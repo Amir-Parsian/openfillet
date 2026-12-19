@@ -786,3 +786,85 @@ def test_cli_config_path_after_the_command(capsys, tmp_path):
     path = str(tmp_path / "x.json")
     assert cli.main(["config-path", "--config", path]) == 0
     assert capsys.readouterr().out.strip() == path
+
+
+# ----------------------------------------------------------------------
+# costs and the spending limit
+# ----------------------------------------------------------------------
+
+def test_real_runs_use_the_built_in_prices(tmp_path):
+    profile = {"base_url": "https://api.anthropic.com", "options": {"effort": "high"}}
+    assert R.report_prices("claude-opus-5-5", profile, "live") == {
+        "price_in_per_mtok": 4.0, "price_out_per_mtok": 20.0, "price_cached_per_mtok": 0.2, "price_cache_write_per_mtok": 5.0}
+    assert R.report_prices("some-new-model", profile, "live") == {}
+    assert R.report_prices("claude-opus-5-5", profile, "replay") == {}  # a replay costs nothing
+    own = {"price_in_per_mtok": 1, "price_out_per_mtok": 2}
+    assert R.report_prices("claude-opus-5-5", {"options": own}, "live") == own
+
+
+def test_budget_stops_the_benchmark_and_leaves_cut_runs_out(tmp_path):
+    suite = make_suite(tmp_path, [dict(TASK, id=i) for i in ("a", "b", "c")])
+    config = make_config(tmp_path, {"price_in_per_mtok": 1000, "price_out_per_mtok": 1000})
+    box = oa_tool_call("create_primitive", {"kind": "box", "length": 40, "width": 30, "height": 20})
+    answer = oa_text("The box volume is 24,000 mm³.")
+    http = SequenceHttp([box, answer, box, answer, box, answer])
+    free = run_bench(suite, suite.tasks[:1], [ProfileRef.parse("Local")],
+                     BenchOptions(out_dir=str(tmp_path / "one"), isolate=False, config=config), log=lambda s: None,
+                     backend=FakeBackend(), agent_factory=factory_with(SequenceHttp([box, answer])))
+    one = free["runs"][0]["cost"]
+    assert one > 0 and "spent" not in free
+
+    # enough for the first run and the first model call of the second
+    lines = []
+    results = run_bench(suite, suite.tasks, [ProfileRef.parse("Local")],
+                        BenchOptions(out_dir=str(tmp_path / "out"), isolate=False, config=config, budget=one * 1.01),
+                        log=lines.append, backend=FakeBackend(), agent_factory=factory_with(http))
+    assert [r["task"] for r in results["runs"]] == ["a"] and results["summary"]["overall"]["pass_rate"] == 1.0
+    assert [u["task"] for u in results["unfinished"]] == ["b", "c"]
+    assert len(http.requests) == 3  # the second run stopped before its second call, the third never started
+    assert one < results["spent"] < 2 * one
+    assert "2 run(s) were not finished" in lines[-1]
+    assert "**Incomplete:**" in (tmp_path / "out" / "report.md").read_text(encoding="utf-8")
+
+
+def test_budget_needs_prices(tmp_path, monkeypatch):
+    monkeypatch.setattr(R, "report_prices", lambda *a: {})
+    suite = make_suite(tmp_path, [TASK])
+    with pytest.raises(ValueError, match="a budget needs prices"):
+        run_bench(suite, suite.tasks, [ProfileRef.parse("Local")],
+                  BenchOptions(out_dir=str(tmp_path / "out"), isolate=False, config=make_config(tmp_path), budget=1.0),
+                  log=lambda s: None, backend=FakeBackend())
+
+
+def test_a_crashed_run_is_still_paid_for(tmp_path, monkeypatch):
+    code = ("import json, os; spec = json.load(open(os.environ['OPENFILLET_BENCH_SPEC'])); "
+            "json.dump({'input': 5, 'cached': 4, 'cache_write': 3, 'output': 2}, "
+            "open(os.path.join(spec['run_dir'], 'tokens.json'), 'w')); os._exit(3)")
+    monkeypatch.setattr(R, "worker_command", lambda: [sys.executable, "-c", code])
+    result = R.spawn(_spec(tmp_path), grace=5.0)
+    assert result["status"] == "crashed"
+    assert result["tokens"] == {"input": 5, "cached": 4, "cache_write": 3, "output": 2}
+
+
+def test_interrupting_kills_the_worker(tmp_path, monkeypatch):
+    started = []
+
+    class Proc:
+        def __init__(self, *args, **kwargs):
+            self.killed = False
+            started.append(self)
+
+        def wait(self, timeout=None):
+            if not self.killed:
+                raise KeyboardInterrupt
+            return -9
+
+        def kill(self):
+            self.killed = True
+
+    monkeypatch.setattr(R.subprocess, "Popen", Proc)
+    suite = make_suite(tmp_path, [TASK])
+    lines = []
+    results = run_bench(suite, suite.tasks, [], BenchOptions(out_dir=str(tmp_path / "out"), mode="solutions"),
+                        log=lines.append)
+    assert results["interrupted"] and len(started) == 1 and started[0].killed

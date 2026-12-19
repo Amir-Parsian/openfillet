@@ -36,6 +36,7 @@ and `gemini` work as names. `NAME=MODEL` benchmarks a profile with another model
 | `--max-steps N` | model calls per turn (default: the task's `max_steps`, else 40) |
 | `--python allow\|deny\|off` | `run_python`: auto-approve (default), decline every call, or don't offer the tool |
 | `--jobs N` | runs in parallel, each in its own process |
+| `--budget USD` | spending limit for all runs together, estimated from the model's prices. At the limit the benchmark stops; runs it cut short or never started are listed as unfinished and not counted as failures. Only the model call under way can go past it (one per parallel run) |
 | `--record DIR` / `--replay DIR` | store provider exchanges as cassettes / replay them without API keys |
 | `--solutions` | run the reference solutions instead of a model (checks the checks) |
 | `--min-pass-rate R` | exit with status 1 if the overall pass rate is below `R` (0 to 1) |
@@ -73,14 +74,16 @@ A run **passes** when the model finished normally (status `done`) and every chec
 `max_steps`, `timeout`, `refusal`, `error` (provider or harness error) and `crashed` (the worker process
 died). The failures section of the report links each failed run to its transcript and model.
 
-Costs are estimated when a profile has prices in its `options`, in dollars per million tokens:
+Costs are estimated from the built-in price table (`openfillet/llm/pricing.py`, see [cost.md](cost.md)).
+For a model that is not in it, or to use other prices, set them in the profile's `options`, in dollars per
+million tokens:
 
 ```json
 "options": {"price_in_per_mtok": 3.0, "price_out_per_mtok": 15.0,
             "price_cached_per_mtok": 0.3, "price_cache_write_per_mtok": 3.75}
 ```
 
-Cache prices fall back to the input price. Nothing is hard-coded: prices change, so set your own.
+Cache prices you leave out fall back to the input price. `results.json` records the prices used.
 
 ## Tasks
 

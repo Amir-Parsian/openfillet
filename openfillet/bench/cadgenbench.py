@@ -394,7 +394,8 @@ def cmd_cadgenbench(args: Any) -> int:
         return elsewhere
     options = BenchOptions(out_dir=out_dir, repeat=max(1, args.repeat), timeout=args.timeout, max_steps=args.max_steps,
                            python=args.python, mode=mode, cassette_dir=args.replay or args.record,
-                           isolate=not args.in_process, jobs=max(1, args.jobs), config=args.config)
+                           isolate=not args.in_process, jobs=max(1, args.jobs), config=args.config,
+                           budget=args.budget)
     results = run_bench(suite, suite.tasks, profiles, options)
     meta = submission_meta(args.submitter, args.submission_name, args.agent_url, None, args.agree_to_publish)
     labels = [p["label"] for p in results.get("profiles") or []]

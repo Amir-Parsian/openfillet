@@ -62,7 +62,7 @@ CONSTRAINT_ITEM = {
             {"type": "number"},
             "Arguments as for Sketcher.Constraint after the type: geometry indices, point positions "
             "(1=start, 2=end, 3=center) and finally the value for dimensional constraints (mm; degrees "
-            "for Angle). Examples: Coincident [g1,p1,g2,p2]; Horizontal [g]; DistanceX [g,p1,p2,value] "
+            "for Angle). Examples: Coincident [g1,p1,g2,p2]; Horizontal [g]; DistanceX [g1,p1,g2,p2,value] "
             "or [g,value]; Radius [g,value]; Distance [g1,p1,g2,p2,value]; Angle [g1,g2,deg]. "
             "Geometry -1 is the sketch X axis, -2 the Y axis; point (-1,1) is the sketch origin.",
         ),
@@ -72,6 +72,39 @@ CONSTRAINT_ITEM = {
 }
 
 _DIMENSIONAL = {"Distance", "DistanceX", "DistanceY", "Radius", "Diameter", "Angle"}
+
+# The argument lists Sketcher.Constraint accepts. Any other length does not raise an error: it ends the
+# whole FreeCAD process (seen in 1.1.1), so add_constraints checks before calling it.
+_G, _GG, _PP = "[g]", "[g1,g2]", "[g1,p1,g2,p2]"
+_LENGTH = ("[g,value]", "[g,p,value]", "[g1,p1,g2,p2,value]")
+CONSTRAINT_FORMS = {
+    "Coincident": (_PP,),
+    "PointOnObject": ("[g1,p1,g2]",),
+    "Horizontal": (_G, _PP),
+    "Vertical": (_G, _PP),
+    "Parallel": (_GG,),
+    "Perpendicular": (_GG, "[g1,p1,g2]", _PP),
+    "Tangent": (_GG, "[g1,p1,g2]", _PP),
+    "Equal": (_GG,),
+    "Symmetric": ("[g1,p1,g2,p2,g3]", "[g1,p1,g2,p2,g3,p3]"),
+    "Distance": ("[g,value]", "[g1,g2,value]", "[g1,p1,g2,value]", "[g1,p1,g2,p2,value]"),
+    "DistanceX": _LENGTH,
+    "DistanceY": _LENGTH,
+    "Radius": ("[g,value]",),
+    "Diameter": ("[g,value]",),
+    "Angle": ("[g,degrees]", "[g1,g2,degrees]", "[g1,p1,g2,p2,degrees]"),
+    "Block": (_G,),
+}
+
+
+def check_constraint_args(kind: str, args: List[Any]) -> None:
+    """Raise a ToolError unless ``args`` has a length that ``Sketcher.Constraint`` accepts for ``kind``."""
+    forms = CONSTRAINT_FORMS.get(kind)
+    if forms is None:
+        raise ToolError("unknown constraint type %r; use one of %s" % (kind, ", ".join(CONSTRAINT_TYPES)))
+    if len(args) not in {form.count(",") + 1 for form in forms}:
+        raise ToolError("%s does not take %d argument(s) %s; use %s (g: geometry index, p: point 1=start, 2=end, "
+                        "3=center)" % (kind, len(args), args, " or ".join(forms)))
 
 
 def _geo_modules():
@@ -195,9 +228,8 @@ def add_constraints(ctx: FreeCADContext, sk, items: List[Dict[str, Any]]) -> Lis
     for item in items:
         t = item["type"]
         args: List[Any] = list(item.get("args") or [])
+        check_constraint_args(t, args)
         if t in _DIMENSIONAL:
-            if not args:
-                raise ToolError("%s needs a value as the last argument" % t)
             value = float(args[-1])
             if t == "Angle":
                 value = math.radians(value)

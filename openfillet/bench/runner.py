@@ -40,6 +40,7 @@ DEFAULT_TIMEOUT = 600.0
 DEFAULT_MAX_STEPS = 40
 REFERENCE_LABEL = "reference"
 SPEC_ENV = "OPENFILLET_BENCH_SPEC"
+TOKENS_FILE = "tokens.json"
 
 # Added to the system prompt for benchmark runs (like the web app's note): one document per run,
 # files stay in the run's folder, and nobody answers follow-up questions.
@@ -92,6 +93,7 @@ class BenchOptions:
     jobs: int = 1  # parallel workers (isolated runs only)
     config: Optional[str] = None  # settings file with the profiles
     grace: float = 180.0  # extra seconds before an isolated run is killed
+    budget: Optional[float] = None  # US dollars for all runs together; no limit by default
 
 
 @dataclass
@@ -111,6 +113,7 @@ class RunSpec:
     timeout: float = DEFAULT_TIMEOUT
     config: Optional[str] = None
     cassette: Optional[str] = None
+    budget: Optional[float] = None  # dollars this run may still spend
 
     def task_obj(self) -> Task:
         data = dict(self.task)
@@ -247,16 +250,27 @@ class Recorder:
                 self.python_calls += 1
                 if data.get("declined"):
                     self.python_declined += 1
-        elif kind == "usage" and data.get("model"):
-            self.model = data["model"]
+        elif kind == "usage":
+            self.model = data.get("model") or self.model
+            self.save_tokens()
         elif kind in ("assistant_message", "turn_end"):
             self.save()
+
+    def save_tokens(self) -> None:
+        """Keep the tokens used so far on disk, so a run that is killed or crashes is still paid for."""
+        if self.transcript_path and self.agent is not None:
+            _write_json(os.path.join(os.path.dirname(self.transcript_path), TOKENS_FILE), usage_tokens(self.agent.usage))
 
     def save(self) -> None:
         if self.transcript_path and self.agent is not None:
             from ..agent.session import agent_to_json
 
             _write_text(self.transcript_path, agent_to_json(self.agent))
+
+
+def usage_tokens(usage: Any) -> Dict[str, int]:
+    return {"input": usage.input_tokens, "cached": usage.cache_read_tokens, "cache_write": usage.cache_write_tokens,
+            "output": usage.output_tokens}
 
 
 def _write_text(path: str, text: str) -> None:
@@ -365,6 +379,8 @@ def _run_agent(spec: RunSpec, task: Task, ctx: Any, result: Dict[str, Any], agen
     profile = resolve_profile(spec, cassette)
     result["model"] = profile.model
     settings = bench_settings(profile, spec.python, spec.max_steps)
+    if spec.budget is not None:  # the day limit counts every turn of this run (its ledger starts empty)
+        settings.budget_day_usd = spec.budget
     approver = (lambda name, args: spec.python == "allow")
     factory = agent_factory or create_agent
     agent = factory(settings, profile, gui=False, approver=approver, tool_context=ctx, environment=BENCH_ENVIRONMENT)
@@ -420,8 +436,7 @@ def _run_agent(spec: RunSpec, task: Task, ctx: Any, result: Dict[str, Any], agen
             "tool_errors": recorder.tool_errors,
             "run_python": recorder.python_calls,
             "run_python_declined": recorder.python_declined,
-            "tokens": {"input": agent.usage.input_tokens, "cached": agent.usage.cache_read_tokens,
-                       "cache_write": agent.usage.cache_write_tokens, "output": agent.usage.output_tokens},
+            "tokens": usage_tokens(agent.usage),
             "final_text": text[:4000],
         })
         if recorder.model:
@@ -554,12 +569,21 @@ def spawn(spec: RunSpec, grace: float) -> Dict[str, Any]:
             proc.kill()
             code = proc.wait()
             killed = True
+        except BaseException:  # Ctrl+C: a worker left behind would go on calling (and paying for) the model
+            proc.kill()
+            proc.wait()
+            raise
     result_path = os.path.join(spec.run_dir, "result.json")
     if os.path.exists(result_path):
         with open(result_path, "r", encoding="utf-8") as fh:
             return json.load(fh)
     result = base_result(spec)
     result["seconds"] = round(time.time() - started, 2)
+    try:
+        with open(os.path.join(spec.run_dir, TOKENS_FILE), "r", encoding="utf-8") as fh:
+            result["tokens"].update(json.load(fh))
+    except (OSError, ValueError):  # it made no model call
+        pass
     if os.path.exists(os.path.join(spec.run_dir, "transcript.md")):
         result["transcript"] = _rel(os.path.join(spec.run_dir, "transcript.md"), spec.out_dir)
     if killed:
@@ -614,6 +638,19 @@ def plan_runs(suite: Suite, tasks: Sequence[Task], profiles: Sequence[ProfileRef
     return specs
 
 
+def report_prices(model: Optional[str], profile: Dict[str, Any], mode: str) -> Dict[str, Any]:
+    """The profile's ``price_*`` options; for real runs without them, the built-in prices of ``model``
+    (empty when it is not in the table)."""
+    from ..llm.pricing import PRICE_KEYS, price_for
+
+    options = profile.get("options") or {}
+    own = {k: v for k, v in options.items() if k.startswith("price_")}
+    if own or mode not in ("live", "record"):
+        return own
+    price = price_for(model or "", options, profile.get("base_url") or "")
+    return {name: getattr(price, part) for part, name in PRICE_KEYS.items()} if price is not None else {}
+
+
 def describe_profiles(specs: Sequence[RunSpec], options: BenchOptions) -> List[Dict[str, Any]]:
     """Report data for each profile label: provider, model and prices (``price_*`` options)."""
     from ..config import load_settings
@@ -634,7 +671,7 @@ def describe_profiles(specs: Sequence[RunSpec], options: BenchOptions) -> List[D
         if data:
             info.update({"name": data.get("name", info["name"]), "kind": data.get("kind"),
                          "model": ref.model or data.get("model")})
-            info["prices"] = {k: v for k, v in (data.get("options") or {}).items() if k.startswith("price_")}
+            info["prices"] = report_prices(info["model"], data, options.mode)
         out[ref.label] = info
     return list(out.values())
 
@@ -643,13 +680,21 @@ def run_bench(suite: Suite, tasks: Sequence[Task], profiles: Sequence[ProfileRef
               log: Callable[[str], None] = print, backend: Any = None,
               agent_factory: Optional[Callable] = None) -> Dict[str, Any]:
     """Execute every planned run, write ``results.json`` as runs finish, and return the results."""
-    from .report import finish_results, write_reports
+    from .report import finish_results, run_cost, write_reports
 
     if options.mode not in MODES:
         raise ValueError("unknown mode %r" % options.mode)
     if options.python not in PYTHON_MODES:
         raise ValueError("--python must be one of %s" % ", ".join(PYTHON_MODES))
     specs = plan_runs(suite, tasks, profiles, options)
+    profile_info = describe_profiles(specs, options)
+    prices = {p["label"]: p.get("prices") or {} for p in profile_info}
+    budget = options.budget if options.mode in ("live", "record") else None
+    if budget is not None:
+        unpriced = [label for label, p in prices.items() if run_cost({}, p) is None]
+        if unpriced:
+            raise ValueError("a budget needs prices: set price_in_per_mtok and price_out_per_mtok in the options of %s"
+                             % ", ".join(unpriced))
     out_dir = os.path.abspath(options.out_dir)
     os.makedirs(out_dir, exist_ok=True)
     results: Dict[str, Any] = {
@@ -661,9 +706,10 @@ def run_bench(suite: Suite, tasks: Sequence[Task], profiles: Sequence[ProfileRef
         "python_version": "%d.%d.%d" % sys.version_info[:3],
         "freecad": None,
         "options": {"repeat": options.repeat, "timeout": options.timeout, "max_steps": options.max_steps,
-                    "python": options.python, "isolate": options.isolate, "jobs": options.jobs},
+                    "python": options.python, "isolate": options.isolate, "jobs": options.jobs,
+                    "budget": budget},
         "tasks_dir": suite.tasks_dir,
-        "profiles": describe_profiles(specs, options),
+        "profiles": profile_info,
         "tasks": [{"id": t.id, "category": t.category, "tier": t.tier, "difficulty": t.difficulty,
                    "turns": len(t.turns), "description": t.description}
                   for t in tasks if any(s.task["id"] == t.id for s in specs)],
@@ -671,6 +717,8 @@ def run_bench(suite: Suite, tasks: Sequence[Task], profiles: Sequence[ProfileRef
     }
     lock = threading.Lock()
     done = [0]
+    spent = [0.0]
+    unfinished: List[Dict[str, Any]] = []  # runs the budget prevented or cut short: not the model's failures
     width = len(str(len(specs)))
     stop = threading.Event()
     n_tasks = len({s.task["id"] for s in specs})
@@ -682,6 +730,14 @@ def run_bench(suite: Suite, tasks: Sequence[Task], profiles: Sequence[ProfileRef
         if stop.is_set():
             return
         spec = specs[index]
+        if budget is not None:
+            with lock:
+                left = budget - spent[0]
+                if left <= 0:
+                    unfinished.append({"profile": spec.profile["label"], "task": spec.task["id"],
+                                       "repeat": spec.repeat, "cost": 0.0})
+                    return
+            spec.budget = left
         try:
             if options.isolate:
                 res = spawn(spec, options.grace)
@@ -691,11 +747,19 @@ def run_bench(suite: Suite, tasks: Sequence[Task], profiles: Sequence[ProfileRef
             res = base_result(spec)
             res["error"] = "%s: %s" % (type(exc).__name__, exc)
         with lock:
+            cost = run_cost(res.get("tokens") or {}, prices.get(spec.profile["label"], {}))
+            spent[0] += cost or 0.0
+            if budget is not None and res.get("status") == "budget":
+                unfinished.append({"profile": spec.profile["label"], "task": spec.task["id"],
+                                   "repeat": spec.repeat, "cost": cost})
+                log("%s · %s #%s: cut short by the budget" % (spec.profile["label"], spec.task["id"], spec.repeat))
+                return
             results["runs"][index] = res
             if res.get("freecad") and not results["freecad"]:
                 results["freecad"] = res["freecad"]
             done[0] += 1
-            log("[%*d/%d] %s" % (width, done[0], len(specs), run_line(res)))
+            log("[%*d/%d] %s%s" % (width, done[0], len(specs), run_line(res),
+                                   " [$%.2f of $%.2f]" % (spent[0], budget) if budget is not None else ""))
             _write_json(os.path.join(out_dir, "results.json"), dict(results, runs=[r for r in results["runs"] if r]))
 
     jobs = max(1, options.jobs) if options.isolate else 1
@@ -714,6 +778,12 @@ def run_bench(suite: Suite, tasks: Sequence[Task], profiles: Sequence[ProfileRef
         log("Interrupted: reporting the %d finished run(s)." % done[0])
     results["finished"] = time.strftime("%Y-%m-%dT%H:%M:%S")
     results["runs"] = [r for r in results["runs"] if r]
+    if budget is not None:
+        results["spent"] = round(spent[0], 6)
+    if unfinished:
+        results["unfinished"] = unfinished
+        log("The budget of $%.2f is used up ($%.2f spent): %d run(s) were not finished and are not in the results."
+            % (budget, spent[0], len(unfinished)))
     finish_results(results)
     write_reports(out_dir, results)
     return results

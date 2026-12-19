@@ -86,7 +86,7 @@ the zip until it is true. `submitter_name` defaults to your user name, `submissi
 ## Submitting (the owner's steps)
 
 1. Run step 3 above with the model to submit. One full run is 81 model sessions with images; budget
-   accordingly (set `price_*` options on the profile to see the cost in `report.md`).
+   accordingly (`--budget USD` sets a spending limit; `report.md` shows the estimated cost).
 2. Optional local self-check with the benchmark's own validity gate (needs Python 3.12 and the
    `cadgenbench` package from its repository):
    `python cadgenbench-data/sanity_check_submission.py cgb-results/cadgenbench/<profile>/101/output.step`

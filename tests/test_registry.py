@@ -101,3 +101,14 @@ def test_builtin_registry_is_portable():
     assert "capture_view" in names and "set_view" not in names
     reg2 = build_registry(disabled=["run_python"])
     assert "run_python" not in reg2
+
+
+def test_wrong_constraint_arguments_are_refused_before_freecad_sees_them():
+    from openfillet.tools.sketch_tools import CONSTRAINT_FORMS, CONSTRAINT_TYPES, check_constraint_args
+
+    assert set(CONSTRAINT_FORMS) == set(CONSTRAINT_TYPES)
+    check_constraint_args("DistanceX", [-1, 1, 0, 1, 20])
+    check_constraint_args("Horizontal", [0])
+    for kind, args in (("DistanceX", [-1, 1, 0, 20]), ("Coincident", [0, 1, 1]), ("Radius", []), ("Equal", [0])):
+        with pytest.raises(ToolError, match=r"%s does not take .* use \[g" % kind):
+            check_constraint_args(kind, args)

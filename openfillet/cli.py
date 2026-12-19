@@ -666,6 +666,9 @@ def cmd_bench(args) -> int:
         print("%d task(s) in %s" % (len(tasks), suite.tasks_dir))
         return 0
 
+    if args.budget is not None and not 0 < args.budget < float("inf"):
+        print("--budget must be more than 0.", file=sys.stderr)
+        return 2
     mode = "replay" if args.replay else "record" if args.record else "solutions" if args.solutions else "live"
     profiles = [ProfileRef.parse(p) for p in args.profile or ()]
     if mode in ("live", "record"):
@@ -704,9 +707,13 @@ def cmd_bench(args) -> int:
     options = BenchOptions(
         out_dir=args.out, repeat=max(1, args.repeat), timeout=args.timeout, max_steps=args.max_steps,
         python=args.python, mode=mode, cassette_dir=args.replay or args.record, isolate=not args.in_process,
-        jobs=max(1, args.jobs), config=args.config,
+        jobs=max(1, args.jobs), config=args.config, budget=args.budget,
     )
-    results = run_bench(suite, tasks, profiles, options)
+    try:
+        results = run_bench(suite, tasks, profiles, options)
+    except ValueError as exc:
+        print("Cannot start: %s" % exc, file=sys.stderr)
+        return 2
     if results.get("interrupted"):
         return 130
     overall = results["summary"]["overall"]
@@ -844,6 +851,9 @@ def build_parser() -> argparse.ArgumentParser:
     bench.add_argument("--out", default="bench-results", help="results folder (default: bench-results)")
     bench.add_argument("--timeout", type=float, help="seconds per run (default: the task's, else 600)")
     bench.add_argument("--max-steps", type=int, help="model calls per turn (default: the task's, else 40)")
+    bench.add_argument("--budget", type=float, metavar="USD",
+                       help="stop when the runs have cost this much in total, estimated from the model's prices; only "
+                            "the model call under way can go past it, one per parallel run (default: no limit)")
     bench.add_argument("--python", choices=("allow", "deny", "off"), default="allow",
                        help="run_python: auto-approve (default), decline every call, or don't offer the tool")
     mode = bench.add_mutually_exclusive_group()

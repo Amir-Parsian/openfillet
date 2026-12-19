@@ -8,6 +8,21 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ## [Unreleased]
 
+### Added
+
+- `openfillet bench --budget USD`: a spending limit for a benchmark. Runs it cuts short are listed as
+  unfinished, not counted as failures.
+
+### Changed
+
+- The benchmark report estimates costs from the built-in prices when the profile sets none.
+
+### Fixed
+
+- A sketch constraint with the wrong number of arguments no longer ends FreeCAD: the model gets an error that
+  lists the accepted forms. The tool description itself gave such a form as an example (`DistanceX`).
+- Interrupting `openfillet bench` also stops the run under way; its worker used to go on calling the model.
+
 ## [0.1.0] - 2026-12-19
 
 The first public release. The app, its tools and the add-on came with pull requests #1 to #18, and most of
