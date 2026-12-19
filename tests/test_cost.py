@@ -41,6 +41,48 @@ def test_price_table_lookup():
     assert price_for("some-new-model") is None
 
 
+def test_every_hosted_default_model_of_the_big_providers_has_a_price():
+    from openfillet.llm.presets import PRESETS_BY_ID
+
+    for preset in ("anthropic", "openai", "gemini", "openrouter"):
+        assert price_for(PRESETS_BY_ID[preset].model) is not None, preset
+
+
+def test_long_prompts_cost_more():
+    p = price_for("gpt-6.2-astra")
+    assert (p.input, p.output, p.cached, p.cache_write) == (8.0, 40.0, 0.4, 10.0)
+    assert p.for_prompt(272000) == p
+    long = p.for_prompt(272001)
+    assert (long.input, long.output, long.cached, long.cache_write) == (16.0, 60.0, 0.8, 20.0)
+    haiku = price_for("claude-haiku-5-5-20260901").for_prompt(100001)
+    assert (haiku.input, haiku.output, haiku.cached, haiku.cache_write) == pytest.approx((0.5, 2.5, 0.05, 0.625))
+    assert price_for("claude-opus-5-5").for_prompt(900000) == price_for("claude-opus-5-5")
+    # the meter prices each call by its own prompt, cached tokens included
+    meter = CostMeter(p, model="gpt-6.2-astra")
+    meter.begin_turn()
+    meter.add(Usage(input_tokens=1000, cache_read_tokens=200000, output_tokens=100))
+    short = p.cost(1000, 200000, 0, 100)
+    assert meter.turn.cost == pytest.approx(short)
+    meter.add(Usage(input_tokens=1000, cache_read_tokens=300000, output_tokens=100))
+    assert meter.turn.cost == pytest.approx(short + (1000 * 16 + 300000 * 0.8 + 100 * 60) / 1e6)
+    # a profile's own prices apply at any length
+    own = price_for("gpt-6.2-astra", {PRICE_KEYS["input"]: 1, PRICE_KEYS["output"]: 2})
+    assert own.for_prompt(500000) == own
+
+
+def test_openai_cache_writes_are_counted():
+    from openfillet.llm.openai_compat import OpenAICompatProvider
+    from openfillet.llm.openai_responses import OpenAIResponsesProvider
+
+    details = {"cached_tokens": 4000, "cache_write_tokens": 7000}
+    for u in (OpenAIResponsesProvider._usage({"input_tokens": 12000, "input_tokens_details": details,
+                                              "output_tokens": 50}),
+              OpenAICompatProvider._usage({"prompt_tokens": 12000, "prompt_tokens_details": details,
+                                           "completion_tokens": 50})):
+        assert (u.input_tokens, u.cache_read_tokens, u.cache_write_tokens, u.output_tokens) == (1000, 4000, 7000, 50)
+        assert u.total_input == 12000
+
+
 def test_profile_prices_and_local_models():
     p = price_for("some-new-model", {PRICE_KEYS["input"]: 2, PRICE_KEYS["output"]: 8})
     assert (p.input, p.output, p.cached, p.cache_write, p.source) == (2.0, 8.0, 2.0, 2.0, "profile")

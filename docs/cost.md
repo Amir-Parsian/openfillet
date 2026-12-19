@@ -179,7 +179,7 @@ to the settings file for the FreeCAD add-on (`usage-freecad.json`) and the CLI (
 ### Prices
 
 The built-in table (`openfillet/llm/pricing.py`) holds list prices in US dollars per million tokens,
-checked on **2026-12-11**:
+checked on **2026-12-20**:
 
 | Model | Input | Cache read | Cache write | Output |
 |---|---:|---:|---:|---:|
@@ -193,27 +193,54 @@ checked on **2026-12-11**:
 | claude-sonnet-4-6 | 3.00 | 0.30 | 3.75 | 15.00 |
 | claude-haiku-5-5 | 0.10 | 0.01 | 0.125 | 0.50 |
 | claude-haiku-4-5 | 1.00 | 0.10 | 1.25 | 5.00 |
-| gpt-5 | 1.25 | 0.125 | 1.25 | 10.00 |
+| gpt-6.3-astra, gpt-6.2-astra | 8.00 | 0.40 | 10.00 | 40.00 |
+| gpt-6-astra | 10.00 | 1.00 | 12.50 | 50.00 |
+| gpt-6.2-sol, gpt-6.1-sol | 2.00 | 0.10 | 2.50 | 10.00 |
+| gpt-6-sol | 2.00 | 0.20 | 2.50 | 10.00 |
+| gpt-6.1-terra | 1.00 | 0.05 | 1.25 | 5.00 |
+| gpt-6-luna | 0.10 | 0.01 | 0.125 | 0.50 |
+| gpt-5.6-sol | 5.00 | 0.50 | 6.25 | 30.00 |
+| gpt-5.6-terra | 2.00 | 0.20 | 2.50 | 12.00 |
+| gpt-5.6-luna | 0.20 | 0.02 | 0.25 | 1.20 |
+| gpt-5.5 | 5.00 | 0.50 | 5.00 | 30.00 |
+| gpt-5.4 | 2.50 | 0.25 | 2.50 | 15.00 |
+| gpt-5.4-mini | 0.75 | 0.075 | 0.75 | 4.50 |
+| gpt-5.4-nano | 0.20 | 0.02 | 0.20 | 1.25 |
+| gpt-5, gpt-5.1 | 1.25 | 0.125 | 1.25 | 10.00 |
 | gpt-5-mini | 0.25 | 0.025 | 0.25 | 2.00 |
 | gpt-5-nano | 0.05 | 0.005 | 0.05 | 0.40 |
 | gpt-5.2 | 1.75 | 0.175 | 1.75 | 14.00 |
 | gpt-4.1 | 2.00 | 0.50 | 2.00 | 8.00 |
+| gemini-4-carbon | 4.00 | 0.20 | 4.00 | 20.00 |
+| gemini-4-neon | 3.00 | 0.15 | 3.00 | 15.00 |
+| gemini-4-hydrogen | 1.50 | 0.075 | 1.50 | 7.50 |
 | gemini-2.5-pro | 1.25 | 0.125 | 1.25 | 10.00 |
 | gemini-2.5-flash | 0.30 | 0.03 | 0.30 | 2.50 |
-| gemini-3.1-pro-preview | 2.00 | (input price) | 2.00 | 12.00 |
+| gemini-3.1-pro-preview | 2.00 | 0.20 | 2.00 | 12.00 |
 
-Sources: Anthropic's model and pricing tables (as of 2026-11-03; cache writes are 1.25 times the
-input price for 5-minute entries); OpenAI's and Google's API pricing pages **as reported by web
-search**, because the pages themselves could not be fetched from the environment this was written
-in. Check them before relying on them. Gemini 2.5 Pro and 3.1 Pro charge more above 200k-token
-prompts; the table uses the lower rates. Model ids with a snapshot suffix (`-20251001`,
+Some models charge more for a request with a long prompt (cached tokens included), and then for all of
+its tokens. Each request is priced by its own length:
+
+| Model | Prompt over | Input and cache | Output |
+|---|---:|---:|---:|
+| claude-haiku-5-5 | 100,000 tokens | × 5 | × 5 |
+| gemini-2.5-pro, gemini-3.1-pro-preview | 200,000 tokens | × 2 | × 1.5 |
+| gpt-6 and gpt-5.6 models, gpt-5.5, gpt-5.4 | 272,000 tokens | × 2 | × 1.5 |
+
+Sources: the pricing pages of [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing),
+[OpenAI](https://developers.openai.com/api/docs/pricing) and
+[Google](https://ai.google.dev/gemini-api/docs/pricing). Cache writes are 1.25 times the input price for
+Anthropic's 5-minute entries and, from GPT-5.6 on, OpenAI's 30-minute entries. Google will charge the same
+on Gemini 4 models from 2027-01-12; the table does not have that yet. gpt-5, gpt-5-mini, gpt-5-nano,
+gemini-2.5-pro and gemini-2.5-flash are no longer on those pages and keep their earlier prices. Model ids with a snapshot suffix (`-20251001`,
 `-2025-08-07`, `-latest`) or a provider prefix (`anthropic/`, `models/`, Bedrock's `us.anthropic.`)
 use the same row.
 
 A profile can set its own prices in its options, with the keys the benchmark already uses:
 `price_in_per_mtok` and `price_out_per_mtok`, and optionally `price_cached_per_mtok` and
 `price_cache_write_per_mtok` (without them, cache reads and writes cost the input price, unless the
-input price matches the built-in row). A model with neither is shown as **price unknown**: its tokens
+input price matches the built-in row). A profile's own prices apply at any prompt
+length. A model with neither is shown as **price unknown**: its tokens
 are counted, and token budgets apply, but dollar budgets cannot. Models on `localhost` (Ollama, LM
 Studio) cost $0.
 
