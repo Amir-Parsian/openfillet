@@ -177,7 +177,8 @@ submitted as **1.0.0** (`<version>` and `<date>` in `package.xml`, `version` in 
 `__version__` in `openfillet/__init__.py`), and tag it. Under SemVer a `0.x` version means "initial
 development, anything may change", which a reviewer can read as alpha. Also:
 
-- add a short *What works / known limitations* section to the README, as the Qualities ask;
+- add a short *What works / known limitations* section to the README, as the Qualities ask (done:
+  [What works and what doesn't yet](../README.md#what-works-and-what-doesnt-yet));
 - collect evidence of user testing before submitting (for example a forum thread or issues from
   testers), as *Publishing to the Index* recommends;
 - tag the GitHub repository with the `freecad` and `addon` topics;
@@ -236,7 +237,8 @@ If the maintainers add it to `Data/Index.json`, the entry follows the Addon Cata
 1. Wait until 30 December 2026 (repository age).
 2. Decide on the file-tool approval in the add-on and the auto-approve and MCP warnings (table above).
 3. Release 1.0.0 (version and date in `package.xml`, `pyproject.toml`, `openfillet/__init__.py`) and
-   tag it; add the *What works / known limitations* section to the README.
+   tag it. (The README's *What works and what doesn't yet* section, which the Qualities ask for, is
+   there.)
 4. Try the consent dialog and key storage once on real macOS and Windows (only Linux was run for real).
 5. Gather user testing feedback; add the `freecad` and `addon` topics to the repository.
 6. Open the *Addon - Addition* issue with the text above.

@@ -29,7 +29,8 @@ powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/Ami
 
 Or `pipx install openfillet`. The installer offers to download FreeCAD if you don't have it, and **Open sample
 project** on the first screen plays a recorded demo without an API key. More: [Install and
-start](#install-and-start), [Set up a model](#set-up-a-model), [Use from an MCP client](#use-from-an-mcp-client).
+start](#install-and-start), [Set up a model](#set-up-a-model), [Use from an MCP client](#use-from-an-mcp-client),
+[What works and what doesn't yet](#what-works-and-what-doesnt-yet).
 
 An AI CAD copilot with its own interface and [FreeCAD](https://www.freecad.org) as the engine in the
 background. Describe a part in plain language, and the copilot builds or changes it through FreeCAD
@@ -153,6 +154,43 @@ installing anything else.
   catch regressions after prompt or tool changes. Pass rates by model: [docs/results.md](docs/results.md)
   (none published yet). Also runs [CADGenBench](docs/cadgenbench.md).
 - **MCP server.** Use the CAD tools from Claude Desktop, Claude Code, Cursor or another MCP client.
+
+## What works and what doesn't yet
+
+OpenFillet is at 0.1, its first public release. This is what to expect; each guide in [docs](docs/) lists
+its own limits in more detail.
+
+**Tested.** CI builds parts with the 64 tools in FreeCAD 1.0 and the latest FreeCAD release, on Linux: each
+of the 47 benchmark tasks has a reference solution that must pass its geometric checks, and the README demo
+runs there as a test. The unit tests and the installers also run on macOS and Windows. FreeCAD 0.21 is
+supported on a best-effort basis.
+
+**Depends on the model.** The tools are the same for every model, but how well a part comes out is up to
+the model you choose. Models with tool calling and vision do best. No benchmark results for real models are
+published yet ([docs/results.md](docs/results.md)), and local models have not been measured.
+
+**Not tried by hand on macOS and Windows yet.** The desktop app, the consent dialog and saving keys in the
+system's secure storage have been used for real on Linux only. If you try them on a Mac or on Windows,
+please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/choose).
+
+**Not supported yet:**
+
+- Drawings: GD&T feature control frames and datums, surface-finish symbols on single surfaces, aligned and
+  offset sections ([drawings](docs/drawings.md#limits)).
+- Holes: fine metric and pipe threads (NPT, BSP), inch sizes over 1 in, holes on curved faces
+  ([holes](docs/holes.md#not-yet-supported)).
+- Assemblies: joint limits, screw and belt joints, and editing a joint in place
+  ([assemblies](docs/assemblies.md#limits)).
+- The add-on's panel has no version history; its **Undo turn** goes back one request at a time
+  ([history](docs/history.md)).
+- FreeCAD from Flatpak or snap cannot be the engine (see [Install and start](#install-and-start)).
+
+**Check before you make a part.** The manufacturing checks are heuristics that catch common mistakes; they
+don't promise that a part will print or machine ([docs/dfm.md](docs/dfm.md)). Mass assumes a uniform, solid
+material. Check dimensions yourself.
+
+**Still changing.** Settings, tool names and the MCP surface may change before 1.0; the
+[changelog](CHANGELOG.md) will say when they do.
 
 ## Install and start
 
