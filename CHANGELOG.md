@@ -8,6 +8,11 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ## [Unreleased]
 
+### Fixed
+
+- A sketch constraint with the wrong number of arguments no longer ends FreeCAD: the model gets an error that
+  lists the accepted forms. The tool description itself gave such a form as an example (`DistanceX`).
+
 ## [0.1.0] - 2026-12-19
 
 The first public release. The app, its tools and the add-on came with pull requests #1 to #18, and most of

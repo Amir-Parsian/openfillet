@@ -496,3 +496,25 @@ def test_partdesign_pattern_becomes_body_tip(run, doc, tmp_path, App, kind, extr
         assert solids and solids[0].Shape.Volume == approx(expected)
     finally:
         App.closeDocument(other.Name)
+
+
+def test_constraint_argument_counts(run, doc):
+    """A wrong argument count must be a readable error: Sketcher.Constraint would end the process."""
+    import FreeCAD
+    import Part
+    import Sketcher
+
+    from openfillet.tools.sketch_tools import CONSTRAINT_FORMS, CONSTRAINT_TYPES
+
+    assert set(CONSTRAINT_FORMS) == set(CONSTRAINT_TYPES)
+    sk = doc.addObject("Sketcher::SketchObject", "Forms")
+    v = FreeCAD.Vector
+    sk.addGeometry([Part.LineSegment(v(0, 0, 0), v(10, 1, 0)), Part.LineSegment(v(0, 5, 0), v(10, 9, 0))], False)
+    for kind, forms in CONSTRAINT_FORMS.items():
+        for form in forms:  # each accepted form can be constructed
+            dimensional = form.endswith(("value]", "degrees]"))
+            ints = [0, 1, 1, 1, -1, 1][:form.count(",") + (0 if dimensional else 1)]
+            assert Sketcher.Constraint(kind, *(ints + ([5.0] if dimensional else []))).Type == kind
+        longest = max(form.count(",") + 1 for form in forms)
+        r = run.raw("edit_sketch", sketch=sk.Name, add_constraints=[{"type": kind, "args": [0] * (longest + 1)}])
+        assert r.is_error and kind in r.text and "use [" in r.text
