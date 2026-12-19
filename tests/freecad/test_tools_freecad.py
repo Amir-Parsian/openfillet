@@ -518,3 +518,15 @@ def test_constraint_argument_counts(run, doc):
         longest = max(form.count(",") + 1 for form in forms)
         r = run.raw("edit_sketch", sketch=sk.Name, add_constraints=[{"type": kind, "args": [0] * (longest + 1)}])
         assert r.is_error and kind in r.text and "use [" in r.text
+
+
+def test_rectangle_lines_are_as_described(run, doc):
+    """create_sketch's description names a rectangle's lines and how to dimension them."""
+    sk = run("create_sketch", body="none", geometry=[{"type": "rectangle", "corner": [0, 0], "width": 20, "height": 10}],
+             constraints=[{"type": "DistanceX", "args": [0, 30]}, {"type": "DistanceY", "args": [1, 15]}])
+    assert sk["added"][0]["geometry_indices"] == [0, 1, 2, 3]
+    lines = doc.getObject(sk["created"]).Geometry
+    ends = [(g.StartPoint, g.EndPoint) for g in lines]
+    x0, y0 = ends[0][0].x, ends[0][0].y
+    corners = [(round(a.x - x0, 6), round(a.y - y0, 6)) for a, _ in ends]
+    assert corners == [(0, 0), (30, 0), (30, 15), (0, 15)]  # bottom, right, top, left

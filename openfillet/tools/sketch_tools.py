@@ -61,7 +61,7 @@ CONSTRAINT_ITEM = {
         "args": array(
             {"type": "number"},
             "Arguments as for Sketcher.Constraint after the type: geometry indices, point positions "
-            "(1=start, 2=end, 3=center) and finally the value for dimensional constraints (mm; degrees "
+            "(1=start, 2=end, 3=center; a line has only 1 and 2) and finally the value for dimensional constraints (mm; degrees "
             "for Angle). Examples: Coincident [g1,p1,g2,p2]; Horizontal [g]; DistanceX [g1,p1,g2,p2,value] "
             "or [g,value]; Radius [g,value]; Distance [g1,p1,g2,p2,value]; Angle [g1,g2,deg]. "
             "Geometry -1 is the sketch X axis, -2 the Y axis; point (-1,1) is the sketch origin.",
@@ -323,6 +323,9 @@ def register(reg: ToolRegistry) -> None:
         existing solid. If 'body' is given (or the document has a single active Body) the sketch goes
         into that PartDesign Body; use body="none" to force a free-standing sketch.
         Rectangles, polygons and slots are created with their corners joined (coincident) automatically.
+        Each shape is several geometries, numbered from 0 in drawing order. A rectangle is four lines:
+        bottom, right, top, left (0-3 if drawn first), already horizontal and vertical; its width is
+        DistanceX [0,w], its height DistanceY [1,h]. A slot is two arcs, then two lines.
         Coordinates are 2D sketch coordinates in mm. The result lists the geometry indices to use in
         constraints, whether the profile is closed, and how sketch axes map to global axes.
         Plane conventions: XY: x->X, y->Y; XZ: x->X, y->Z; YZ: x->Y, y->Z.
