@@ -28,7 +28,7 @@ def test_normalize_size(text, size):
     ("M7", "unknown size"), ("M30", "unknown size"), ("3", "ambiguous size"), ("#10-24 UNF", "has 32 threads"),
     ("#7", "unknown size"), ("1/4-24", "not a UNC, UNF or UNEF"), ("#0 UNC", "no #0 UNC"), ("3/16-24", "unknown"),
     ("1-14", "not a UNC"), ("1 1/8-7", "unknown size"),
-    ("M8x1", "only coarse threads"), ("M3xabc", "bad thread size"), ("", "unknown size"),
+    ("M8x0.9", "or a fine pitch"), ("M3xabc", "bad thread size"), ("", "unknown size"),
 ])
 def test_normalize_size_errors(text, msg):
     with pytest.raises(ValueError) as exc:
@@ -90,6 +90,68 @@ def test_user_docs_table_matches_the_data():
         assert tuple(nums(clear)) == st.CLEARANCE[size]
         assert (tuple(nums(cbore)) if nums(cbore) else None) == st.counterbore(size)
         assert (float(csink) if csink != "–" else None) == st.COUNTERSINK.get(size)
+
+
+# ----------------------------------------------------------------------
+# fine metric threads
+# ----------------------------------------------------------------------
+
+@pytest.mark.parametrize("text,size", [
+    ("M10x1.25", "M10x1.25"), ("m10 x 1.25", "M10x1.25"), ("M10×1.25", "M10x1.25"),
+    ("M8x1", "M8x1"), ("M8X1.0", "M8x1"), ("M12x1.5", "M12x1.5"), ("M24x2", "M24x2"),
+])
+def test_normalize_fine_sizes(text, size):
+    assert st.normalize_size(text) == size
+    assert st.nominal_size(size) == size.split("x")[0]
+    assert st.is_inch(size) is False
+
+
+def test_a_plain_metric_size_stays_coarse():
+    assert st.normalize_size("M10") == "M10"
+    assert st.pitch("M10") == 1.5 and st.thread_series("M10") == "ISO metric coarse"
+    assert st.pitch("M10x1.25") == 1.25 and st.thread_series("M10x1.25") == "ISO metric fine"
+
+
+def test_fine_lookups():
+    assert st.pitch("M10x1.25") == 1.25
+    assert st.nominal_diameter("M10x1.25") == 10.0
+    assert st.tap_drill("M10x1.25") == 8.8
+    assert st.tap_drill("M8x1") == 7.0
+    assert st.thread_designation("M10x1.25") == "M10x1.25-6H"
+
+
+@pytest.mark.parametrize("size", st.FINE_SIZES)
+def test_fine_tables_are_consistent(size):
+    d, p = st.METRIC_FINE[size]
+    assert size == "M%gx%g" % (d, p)
+    nominal = st.nominal_size(size)
+    assert nominal in st.SIZES
+    assert st.METRIC_COARSE[nominal][1] > p  # a fine pitch is finer than the coarse one
+    assert abs(st.tap_drill(size) - (d - p)) <= 0.05 + 1e-9  # ISO 2306: about d - P
+    assert st.tap_drill(size) < d
+
+
+@pytest.mark.parametrize("size", st.FINE_SIZES)
+def test_fine_sizes_share_the_coarse_clearance_and_heads(size):
+    nominal = st.nominal_size(size)
+    assert st.clearance(size) == st.clearance(nominal)
+    assert st.counterbore(size) == st.counterbore(nominal)
+    assert st.countersink(size) == st.countersink(nominal)
+
+
+def test_user_docs_fine_table_matches_the_data():
+    import os
+
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs", "holes.md")
+    rows = {}
+    for line in open(path, encoding="utf-8"):
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if cells and cells[0] in st.FINE_SIZES:
+            rows[cells[0]] = cells
+    assert list(rows) == st.FINE_SIZES
+    for size, (_size, pitch, tap) in rows.items():
+        assert float(pitch) == st.pitch(size)
+        assert float(tap) == st.tap_drill(size)
 
 
 # ----------------------------------------------------------------------
