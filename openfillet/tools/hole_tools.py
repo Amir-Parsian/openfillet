@@ -413,7 +413,7 @@ def register(reg: ToolRegistry) -> None:
         end of the cylindrical part (an angled drill point adds a 118 deg cone below). Inside a
         PartDesign Body this creates a PartDesign::Hole; for Part solids it cuts an equivalent solid.
         Use it instead of sketch + pocket for screw holes. Find the face and points on it with
-        get_topology or measure. Sizes: metric M1.6 to M24 (coarse) and inch #0 to 1 in, UNC, UNF and
+        get_topology or measure. Sizes: metric M1.6 to M24 (coarse), fine metric as M10x1.25, and inch #0 to 1 in, UNC, UNF and
         UNEF ('1/4-20 UNC', '#10-32', '1/2-13'). Lengths are mm unless units='in' (positions are
         always document coordinates in mm); a value may also carry its unit, e.g. depth '0.5 in'.
         The result gives the drawing callout and, for inch holes, the sizes in inches.
