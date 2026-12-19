@@ -84,7 +84,7 @@ def test_counterbore_and_countersink():
     (dict(size="M3"), "give a depth"),
     (dict(size="M3", depth=0), "depth must be positive"),
     (dict(size="M7", depth=5), "unknown size 'M7'"),
-    (dict(size="M8x1", depth=5), "only coarse threads"),
+    (dict(size="M8x0.9", depth=5), "or a fine pitch"),
     (dict(depth=5), "give 'diameter'"),
     (dict(size="custom", depth=5), "give 'diameter'"),
     (dict(kind="tapped", diameter=4, depth=5), "need a standard size"),
@@ -109,6 +109,17 @@ def test_argument_errors(args, msg):
     with pytest.raises(ToolError) as exc:
         resolve_spec(args)
     assert msg in str(exc.value)
+
+
+def test_a_fine_thread_resolves_like_a_coarse_one():
+    tapped = spec(size="M10x1.25", kind="tapped", depth=5).summary()
+    assert tapped["drill_diameter"] == 8.8
+    assert tapped["drill_standard"] == "ISO 2306 tap drill"
+    assert tapped["thread"]["designation"] == "M10x1.25-6H"
+    assert tapped["callout"] == "M10x1.25 ↧5"
+    # clearance and heads follow the nominal diameter
+    assert (spec(size="M10x1.25", depth=5).summary()["drill_diameter"]
+            == spec(size="M10", depth=5).summary()["drill_diameter"])
 
 
 def test_through_all_ignores_drill_point_and_depth():
