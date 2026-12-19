@@ -8,20 +8,28 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-20
+
 ### Added
 
 - `openfillet bench --budget USD`: a spending limit for a benchmark. Runs it cuts short are listed as
   unfinished, not counted as failures.
+- Prices for OpenAI's gpt-6 and gpt-5.4 to gpt-5.6 models and Google's Gemini 4 models. The presets' default
+  models for OpenAI and Gemini had none, so their costs showed as unknown and dollar budgets did not apply.
 
 ### Changed
 
 - The benchmark report estimates costs from the built-in prices when the profile sets none.
+- The sketch tools' description says which lines a rectangle consists of and how to dimension it.
 
 ### Fixed
 
 - A sketch constraint with the wrong number of arguments no longer ends FreeCAD: the model gets an error that
   lists the accepted forms. The tool description itself gave such a form as an example (`DistanceX`).
 - Interrupting `openfillet bench` also stops the run under way; its worker used to go on calling the model.
+- Costs count what was left out before: OpenAI's charge for cache writes (GPT-5.6 and later), and the higher
+  prices of some models for long prompts (Claude Haiku 5.5 over 100,000 tokens, Gemini Pro over 200,000, OpenAI
+  over 272,000). Dollar budgets now stop in time for them.
 
 ## [0.1.0] - 2026-12-19
 
@@ -148,7 +156,8 @@ For anyone who used the project from GitHub before this release:
 - `openfillet serve` needs a session token too, and a profile's saved API key is dropped when its address
   moves to another server.
 
-[Unreleased]: https://github.com/Amir-Parsian/openfillet/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/Amir-Parsian/openfillet/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/Amir-Parsian/openfillet/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/Amir-Parsian/openfillet/releases/tag/v0.1.0
 [#1]: https://github.com/Amir-Parsian/openfillet/pull/1
 [#2]: https://github.com/Amir-Parsian/openfillet/pull/2

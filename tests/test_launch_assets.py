@@ -56,7 +56,7 @@ def test_social_preview_has_githubs_size():
 def test_changelog_follows_keep_a_changelog():
     text = read("CHANGELOG.md")
     headings = re.findall(r"^## \[([^\]]+)\]", text, re.M)
-    assert headings[:2] == ["Unreleased", "0.1.0"], headings
+    assert headings[0] == "Unreleased" and headings[-1] == "0.1.0", headings
     defined = set(re.findall(r"^\[([^\]]+)\]: https://", text, re.M))
     for ref in set(re.findall(r"\[(#\d+)\]", text)) | set(headings):
         assert ref in defined, ref
