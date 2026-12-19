@@ -5,16 +5,18 @@ Pure data plus small lookup helpers: no FreeCAD, standard library only, so the t
 tested and shared (the ``hole`` tool, drawing callouts and the page's Hole dialog).
 
 The lookup functions return millimetres (FreeCAD's unit) for every size, angles in degrees. Metric
-sizes are ISO coarse threads M1.6 to M24 (ISO 261 first and second choice); inch sizes are Unified
-threads #0 to 1 in, UNC, UNF and UNEF (ASME B1.1), whose tables below are kept in inches as
-published. Fine metric threads are not covered yet.
+sizes are ISO coarse threads M1.6 to M24 (ISO 261 first and second choice) and the ISO 261 fine
+pitches of M8 to M24 written as ``M10x1.25``; inch sizes are Unified threads #0 to 1 in, UNC, UNF and
+UNEF (ASME B1.1), whose tables below are kept in inches as published.
 
 Metric sources:
 
-* Coarse pitch: ISO 261 / ISO 262.
-* Tap drill: ISO 2306 for the 6H tolerance class, which for coarse threads is the workshop rule
-  "nominal diameter minus pitch" rounded to a stock drill size (M5 -> 4.2, M8 -> 6.8). FreeCAD's
-  PartDesign Hole uses the same values.
+* Coarse pitch: ISO 261 / ISO 262. Fine pitch: ISO 261, the first-choice fine pitches of M8 to M24
+  (the second-choice 1 mm and 0.75 mm series are not covered yet).
+* Tap drill: ISO 2306 for the 6H tolerance class, which is the workshop rule "nominal diameter minus
+  pitch" rounded to a stock drill size (M5 -> 4.2, M8 -> 6.8). The coarse table is written out as
+  published; a fine size is computed from its pitch (M10x1.25 -> 8.8). FreeCAD's PartDesign Hole uses
+  the same values.
 * Clearance holes: ISO 273, series fine / medium / coarse, called ``close`` / ``normal`` / ``loose``
   here (the names most CAD tools use).
 * Counterbores: for socket head cap screws ISO 4762 (M18 and M22: DIN 912, the same head). Diameter
@@ -56,7 +58,24 @@ METRIC_COARSE: Dict[str, Tuple[float, float]] = {
     "M24": (24.0, 3.0),
 }
 
+# size: (nominal diameter d, fine pitch P) - ISO 261, first-choice fine pitches of M8 to M24
+METRIC_FINE: Dict[str, Tuple[float, float]] = {
+    "M8x1": (8.0, 1.0),
+    "M10x1.25": (10.0, 1.25),
+    "M12x1.5": (12.0, 1.5),
+    "M12x1.25": (12.0, 1.25),
+    "M14x1.5": (14.0, 1.5),
+    "M16x1.5": (16.0, 1.5),
+    "M18x2": (18.0, 2.0),
+    "M18x1.5": (18.0, 1.5),
+    "M20x2": (20.0, 2.0),
+    "M20x1.5": (20.0, 1.5),
+    "M22x1.5": (22.0, 1.5),
+    "M24x2": (24.0, 2.0),
+}
+
 SIZES: List[str] = list(METRIC_COARSE)
+FINE_SIZES: List[str] = list(METRIC_FINE)
 
 # size: tap drill diameter - ISO 2306 (6H), about d - P rounded to a stock drill
 TAP_DRILL: Dict[str, float] = {
@@ -308,6 +327,16 @@ def _format_number(value: float) -> str:
     return ("%.3f" % value).rstrip("0").rstrip(".")
 
 
+def _stock_drill(diameter: float) -> float:
+    """Round a tap drill to the nearest 0.1 mm stock size (ISO 2306 gives d - P)."""
+    return int(diameter * 10 + 0.5 + 1e-9) / 10.0
+
+
+def _metric_row(size: str) -> Tuple[float, float]:
+    """(nominal diameter, pitch) of a normalized metric size, coarse or fine."""
+    return METRIC_COARSE.get(size) or METRIC_FINE[size]
+
+
 def _normalize_metric(raw: str) -> str:
     s = raw.upper().replace(" ", "").replace("×", "X")
     pitch: Optional[float] = None
@@ -324,12 +353,18 @@ def _normalize_metric(raw: str) -> str:
     if size not in METRIC_COARSE:
         raise ValueError("unknown size %r; use one of %s" % (raw, ", ".join(SIZES)))
     coarse = METRIC_COARSE[size][1]
-    if pitch is not None and abs(pitch - coarse) > 1e-9:
-        raise ValueError(
-            "%s has a %s mm pitch; only coarse threads are supported (%sx%s)"
-            % (raw, _format_number(pitch), size, _format_number(coarse))
-        )
-    return size
+    if pitch is None or abs(pitch - coarse) <= 1e-9:
+        return size
+    fine = "%sx%s" % (size, _format_number(pitch))
+    if fine in METRIC_FINE:
+        return fine
+    fine_pitches = [s[len(size) + 1:] for s in FINE_SIZES if s.startswith(size + "x")]
+    raise ValueError(
+        "%s has a %s mm pitch; use %s (coarse, %s)%s"
+        % (raw, _format_number(pitch), size, _format_number(coarse),
+           " or a fine pitch: %s" % ", ".join(fine_pitches) if fine_pitches
+           else ", which has no fine pitch in the table")
+    )
 
 
 # '#10', 'No. 10', '10', '1/4', '1 1/4', '0.25', '.190' then optional '-20' TPI, series, class
@@ -430,15 +465,19 @@ def _inch_parts(size: str) -> Tuple[str, int, str]:
 
 
 def nominal_size(size: str) -> str:
-    """The screw size without the thread: 'M5' -> 'M5'; '#10-32 UNF' -> '#10'."""
+    """The screw size without the thread: 'M5' -> 'M5'; 'M10x1.25' -> 'M10'; '#10-32 UNF' -> '#10'."""
     s = normalize_size(size)
-    return s if s.startswith("M") else _inch_parts(s)[0]
+    if s.startswith("M"):
+        return "M" + _format_number(_metric_row(s)[0])
+    return _inch_parts(s)[0]
 
 
 def thread_series(size: str) -> str:
     """'ISO metric coarse', 'UNC', 'UNF' or 'UNEF'."""
     s = normalize_size(size)
-    return "ISO metric coarse" if s.startswith("M") else _inch_parts(s)[2]
+    if not s.startswith("M"):
+        return _inch_parts(s)[2]
+    return "ISO metric fine" if s in METRIC_FINE else "ISO metric coarse"
 
 
 def threads_per_inch(size: str) -> Optional[int]:
@@ -449,7 +488,7 @@ def threads_per_inch(size: str) -> Optional[int]:
 def nominal_diameter(size: str) -> float:
     s = normalize_size(size)
     if s.startswith("M"):
-        return METRIC_COARSE[s][0]
+        return _metric_row(s)[0]
     return INCH_NOMINAL[_inch_parts(s)[0]] * MM_PER_INCH
 
 
@@ -457,15 +496,18 @@ def pitch(size: str) -> float:
     """Thread pitch in mm (25.4 / TPI for inch threads)."""
     s = normalize_size(size)
     if s.startswith("M"):
-        return METRIC_COARSE[s][1]
+        return _metric_row(s)[1]
     return MM_PER_INCH / _inch_parts(s)[1]
 
 
 def tap_drill(size: str) -> float:
     s = normalize_size(size)
-    if s.startswith("M"):
+    if not s.startswith("M"):
+        return INCH_TAP_DRILL[s][1] * MM_PER_INCH
+    if s in TAP_DRILL:
         return TAP_DRILL[s]
-    return INCH_TAP_DRILL[s][1] * MM_PER_INCH
+    d, p = METRIC_FINE[s]
+    return _stock_drill(d - p)
 
 
 def tap_drill_name(size: str) -> Optional[str]:
@@ -490,7 +532,7 @@ def clearance(size: str, fit: str = "normal") -> float:
     f = _check_fit(fit)
     s = normalize_size(size)
     if s.startswith("M"):
-        return CLEARANCE[s][FITS.index(f)]
+        return CLEARANCE[nominal_size(s)][FITS.index(f)]
     row = INCH_CLEARANCE.get(_inch_parts(s)[0])
     if row is None:
         raise ValueError("ASME B18.2.8 has no clearance hole for %s; use kind='plain' with a diameter" % s)
@@ -519,7 +561,7 @@ def counterbore(size: str) -> Optional[Tuple[float, float]]:
     or None if the size has none."""
     s = normalize_size(size)
     if s.startswith("M"):
-        return COUNTERBORE.get(s)
+        return COUNTERBORE.get(nominal_size(s))
     row = INCH_COUNTERBORE.get(_inch_parts(s)[0])
     return None if row is None else (row[0] * MM_PER_INCH, row[1] * MM_PER_INCH)
 
@@ -533,7 +575,7 @@ def countersink(size: str) -> Optional[Tuple[float, float]]:
     ASME B18.3 flat head, 82 deg), or None if the size has none."""
     s = normalize_size(size)
     if s.startswith("M"):
-        d = COUNTERSINK.get(s)
+        d = COUNTERSINK.get(nominal_size(s))
         return None if d is None else (d, COUNTERSINK_ANGLE)
     d = INCH_COUNTERSINK.get(_inch_parts(s)[0])
     return None if d is None else (d * MM_PER_INCH, INCH_COUNTERSINK_ANGLE)
