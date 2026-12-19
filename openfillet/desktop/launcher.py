@@ -318,8 +318,10 @@ def run(args: argparse.Namespace) -> int:
             folder.write(memory, json.dumps(proc.engine.to_json()))
         except OSError:
             pass
-    folder.write(folder.instance, json.dumps({"pid": os.getpid(), "port": port, "token": token}))
+    # The page first: instance.json tells a second launch (and the tests) that the app is up, so what it
+    # points to must exist by then.
     folder.write(folder.page, open_page(login_url(port, token)))
+    folder.write(folder.instance, json.dumps({"pid": os.getpid(), "port": port, "token": token}))
     say("Engine: %s" % describe(proc.engine, proc.info))
     say("Settings: %s" % config)
     say("Projects: %s" % data)
