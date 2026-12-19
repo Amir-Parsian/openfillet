@@ -29,8 +29,17 @@ toleranced diameters to ±0.001 mm.
 
 ## How to produce the table
 
-You need FreeCAD (1.0 or later) and API keys for the models. Costs come from the `price_*` options of
-the profiles, so set them if you want a cost column (see [benchmark.md](benchmark.md#results)).
+You need FreeCAD (1.0 or later) and API keys for the models. Costs come from the built-in prices, or the
+profile's `price_*` options (see [benchmark.md](benchmark.md#results)).
+
+**First, a small trial**, to see what a full run would cost: six tasks of both tiers, with a spending limit.
+
+```bash
+python -m openfillet bench --profile anthropic=claude-haiku-5-5 --profile anthropic=claude-sonnet-5-5 \
+  --profile anthropic=claude-opus-5-5 --task plate-4-holes --task edit-step-pocket --task param-plate \
+  --task flange-bolt-circle --task multi-turn-redesign --task spur-gear \
+  --budget 10 --allow-remote --out bench-results/trial
+```
 
 **Locally**
 

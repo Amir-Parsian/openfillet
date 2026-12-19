@@ -1,7 +1,7 @@
 """Benchmark reports: ``results.json``, ``report.md`` and a self-contained ``report.html``.
 
-Costs are estimated only when a profile defines prices in its ``options`` (US dollars per million
-tokens): ``price_in_per_mtok``, ``price_out_per_mtok`` and, optionally, ``price_cached_per_mtok``
+Costs are estimated from the prices the runner records for each profile (US dollars per million
+tokens), its own ``options`` or the built-in table: ``price_in_per_mtok``, ``price_out_per_mtok`` and, optionally, ``price_cached_per_mtok``
 (cache reads) and ``price_cache_write_per_mtok``. Missing cache prices fall back to the input price.
 """
 
@@ -203,7 +203,10 @@ def render_markdown(results: Dict[str, Any]) -> str:
             fmt_tokens(t["input"]), fmt_tokens(t["cached"]), fmt_tokens(t["output"]), fmt_seconds(s["avg_seconds"]),
             fmt_cost(s["cost"])))
     out += ["", "Steps, tool calls, errors, tokens and time are averages per run. *Tasks solved*: passed in at least "
-            "one repeat. Cost is estimated from the profile's `price_*` options and shown only when they are set.", ""]
+            "one repeat. Cost is estimated from the profile's `price_*` options, else from the built-in prices.", ""]
+    if results.get("unfinished"):
+        out += ["**Incomplete:** the budget of $%.2f ran out, so %d run(s) were not finished and are not counted." % (
+            (results.get("options") or {}).get("budget") or 0.0, len(results["unfinished"])), ""]
     statuses = {label: summary["profiles"][label]["statuses"] for label in labels}
     if any(set(st) - {"done"} for st in statuses.values()):
         out += ["Run endings: " + "; ".join("%s: %s" % (_md(label), ", ".join("%s %d" % (_md(k), v) for k, v in sorted(st.items())))
@@ -334,7 +337,10 @@ def render_html(results: Dict[str, Any]) -> str:
                          fmt_tokens(t["cached"]), fmt_tokens(t["output"]), fmt_seconds(s["avg_seconds"]),
                          fmt_cost(s["cost"])))
     parts.append("</table><p class=\"muted\">Averages per run. Cost is estimated from the profile's "
-                 "<code>price_*</code> options.</p>")
+                 "<code>price_*</code> options, else from the built-in prices.</p>")
+    if results.get("unfinished"):
+        parts.append("<p><b>Incomplete:</b> the budget ran out, so %d run(s) were not finished and are not "
+                     "counted.</p>" % len(results["unfinished"]))
 
     head = "".join("<th>%s</th>" % e(lb) for lb in labels)
     parts.append("<h2>Pass rate by category</h2><table><tr><th>Category</th>%s</tr>" % head)
@@ -518,8 +524,8 @@ def render_table(result_sets: Sequence[Dict[str, Any]], by: str = "tier",
             row["tasks"], row["steps"], fmt_tokens(row["tokens_in"]), fmt_tokens(row["tokens_out"]),
             fmt_cost(row["cost"]), fmt_seconds(row["seconds"])))
     out += ["", "Pass rate: runs where the model finished and every geometric check passed. Steps (model calls), "
-            "tokens (input including cached), cost and time are means per run; cost only where the profile "
-            "has `price_*` options."]
+            "tokens (input including cached), cost and time are means per run; cost only where the model's "
+            "prices are known."]
     sources = []
     for results in result_sets:
         opts = results.get("options") or {}
