@@ -52,7 +52,7 @@ inward normal.
 | `object` | Body, PartDesign feature or Part solid to drill into |
 | `face` | Flat face to drill into, for example `Face6` |
 | `positions` | Hole centers `[[x, y, z], ...]` on the face (within 0.05 mm of its plane) |
-| `size` | `M1.6` … `M24` (coarse threads), inch `#0` … `1` in UNC, UNF and UNEF (`1/4-20 UNC`, `#10-32`, `1/2-13`, `3/8 UNF`), or `custom` with `diameter` |
+| `size` | `M1.6` … `M24` (coarse threads), a fine metric thread as `M10x1.25`, inch `#0` … `1` in UNC, UNF and UNEF (`1/4-20 UNC`, `#10-32`, `1/2-13`, `3/8 UNF`), or `custom` with `diameter` |
 | `kind` | `clearance` (default with a size), `tapped`, or `plain` (default without a size; uses `diameter`) |
 | `fit` | Clearance fit per ISO 273 / ASME B18.2.8: `close`, `normal` (default), `loose` |
 | `diameter` | Hole diameter for `plain` holes or `size=custom` |
@@ -133,6 +133,30 @@ Sources (also documented in `openfillet/tools/standards.py`):
   0.3 to 0.8 mm, so the head sits just below the surface.
 - Countersink diameter: the ISO 10642 theoretical maximum head diameter plus 0.2 mm, rounded up to
   0.1 mm.
+
+### Metric fine threads
+
+Write the pitch after the size, as `M10x1.25` or `M10×1.25`; a plain `M10` stays coarse. Only the
+first-choice fine pitches of ISO 261 are listed. The tap drill is ISO 2306, about nominal diameter
+minus pitch, rounded to a stock drill. Clearance holes, counterbores and countersinks follow the
+nominal diameter, so they are the ones in the table above.
+
+| Size | Pitch | Tap drill |
+|---|---|---|
+| M8x1 | 1 | 7 |
+| M10x1.25 | 1.25 | 8.8 |
+| M12x1.5 | 1.5 | 10.5 |
+| M12x1.25 | 1.25 | 10.8 |
+| M14x1.5 | 1.5 | 12.5 |
+| M16x1.5 | 1.5 | 14.5 |
+| M18x2 | 2 | 16 |
+| M18x1.5 | 1.5 | 16.5 |
+| M20x2 | 2 | 18 |
+| M20x1.5 | 1.5 | 18.5 |
+| M22x1.5 | 1.5 | 20.5 |
+| M24x2 | 2 | 22 |
+
+Source: ISO 261 (fine pitches), ISO 2306 (tap drill).
 
 ### Inch
 
