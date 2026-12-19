@@ -10,6 +10,8 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- Fine metric threads in the hole tool: `M8x1`, `M10x1.25` and the other first-choice ISO 261 fine
+  pitches of M8 to M24, with their ISO 2306 tap drills.
 - `openfillet bench --budget USD`: a spending limit for a benchmark. Runs it cuts short are listed as
   unfinished, not counted as failures.
 
