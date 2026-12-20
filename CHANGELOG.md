@@ -11,8 +11,8 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 ### Added
 
 - Assemblies: joint limits (`min_angle`, `max_angle`, `min_length`, `max_length`) on revolute, slider
-  and cylindrical joints, and screw and belt joints next to gears and rack-and-pinion (gears and belt need FreeCAD 1.1: they
-  crash FreeCAD 1.0's solver, so they are refused there). `add_joint`
+  and cylindrical joints, and screw and belt joints next to gears and rack-and-pinion. Gears and belt
+  joints need FreeCAD 1.1: they crash FreeCAD 1.0's solver, so they are refused there. `add_joint`
   reports the joint's position on FreeCAD's scale.
 - `edit_joint`: change a joint's references, type, offset, angle, coupling values, limits, label or
   suppression in place.
@@ -22,6 +22,20 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 - `explode_assembly`: an exploded copy of an assembly along automatic or chosen directions, for
   screenshots and exploded drawings with balloons; `collapse=true` removes it. The original assembly
   and its joints are not changed.
+- `add_standard_part`: screws (ISO 4762, 4017, 4014, 10642, 7380; M2 to M24 in the standards' preferred
+  lengths), ISO 4032 nuts, ISO 7089 / 7090 washers, ISO 8734 dowel pins, deep groove ball bearings, involute
+  spur gears and racks (`mesh_with` places one in mesh with another) and T-slot profiles, sized from tables
+  with their sources, labelled with their designation and steel (profiles aluminium) by default. See
+  [docs/standard-parts.md](docs/standard-parts.md).
+- `fasten`: puts matching screws, and washers and nuts if asked, into the holes the `hole` tool recorded,
+  seated on the counterbore floor, in the countersink or on the face, with the shortest preferred length that
+  clamps the part and holds; checks the result for collisions.
+- The bill of materials lists the designation of standard parts.
+
+### Changed
+
+- Specialised tool groups can wait for `load_tools` with the full tool set too, not only with the lean one,
+  so new tools do not make every request longer. The standard-parts tools are such a group.
 
 ## [0.1.1] - 2026-12-20
 

@@ -76,6 +76,8 @@ assembly: you can open it, drag parts, edit joints and add your own in the Assem
    one part. Parts inside sub-assemblies are listed with their total quantities (`flatten=false`
    lists the sub-assemblies instead). With a `.csv` or `.md` path it writes the table to a file; in
    the web app the file appears in the project's file list.
+   Standard parts ([standard-parts.md](standard-parts.md)) also show their designation, such as
+   `ISO 4762 M5x16`; screws that `fasten` adds are links to one part, so they are counted.
 
 Materials are the ones `set_material` assigns (see [Materials, mass and inertia](materials.md)). A
 material set on a source part applies to all its links; a link can also have its own, and then gets a
