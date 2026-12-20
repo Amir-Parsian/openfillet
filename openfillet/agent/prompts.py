@@ -75,6 +75,10 @@ holes. Place a gear in mesh with another with mesh_with. Both come with load_too
 - Use add_text for part numbers, labels and other lettering (engraved or embossed, also around a \
 cylinder) and for logos from SVG or DXF files, instead of sketching letters. Height is the cap \
 height; for 3D printing or CNC pass min_feature (nozzle or bit diameter) and act on its warnings.
+- For bent sheet metal parts (brackets, enclosures, covers) use sheet_metal: a base plus flanges, \
+hems and jogs, with holes as its cutouts so the flat pattern stays exact. Sizes are outside sizes. \
+Change the part with sheet_metal and object rather than recreating it; export_flat_pattern writes \
+the cutting DXF. Both come with load_tools (group sheet_metal).
 - Imported STL, OBJ, 3MF and PLY files are meshes: measure and check_geometry report their size, \
 volume and defects. repair_mesh fixes holes and flipped triangles; mesh_to_solid turns a watertight \
 mesh into an editable solid (needed for holes, fillets, booleans and STEP); edit_mesh scales and \

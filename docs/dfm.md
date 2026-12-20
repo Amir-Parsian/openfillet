@@ -198,7 +198,9 @@ Limits:
 
 - These are common rules of thumb. Your fabricator's rules depend on material, tooling and process
   (laser, punch, brake).
-- Flat patterns, bend reliefs, K-factors and grain direction are not checked.
+- Flat patterns, bend reliefs, K-factors and grain direction are not checked from the geometry alone. For
+  parts made with the `sheet_metal` tool, the check also reads their description: flange lengths, bend
+  reliefs and cutouts near bends ([sheet-metal.md](sheet-metal.md#manufacturability)).
 
 ## Injection moulding: `process: "injection_molding"`
 

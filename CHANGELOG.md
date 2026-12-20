@@ -32,11 +32,19 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   drawing, attached to a surface seen edge-on in a view or under a size dimension or hole callout. The
   layout keeps room for them, the PDF, SVG and DXF exports draw them (DXF layers `GDT` and `SURFACE`),
   FreeCAD's page shows them, and `get_drawing_info` lists them.
+- Sheet metal parts: the `sheet_metal` tool builds a bent part from a base, flanges, hems, jogs and cutouts
+  stored as a description on the document, with its flat pattern from the K-factor (given, from a bend
+  table, or from a chart by material). Four flanges close a box at the corners, and flanges that end
+  inside an edge get bend reliefs. Changing the part rebuilds the solid and the flat pattern. See
+  [docs/sheet-metal.md](docs/sheet-metal.md).
+- `export_flat_pattern` writes the flat pattern as DXF, with bend lines and bend notes on their own layers.
 
 ### Changed
 
 - Specialised tool groups can wait for `load_tools` with the full tool set too, not only with the lean one,
   so new tools do not make every request longer. The drawing and standard-parts tools are such groups.
+- `check_manufacturability` with `process: sheet_metal` reads a sheet metal part's description: it takes
+  the thickness from it and checks flange lengths, bend reliefs and cutouts near bends.
 
 ## [0.1.1] - 2026-12-20
 
