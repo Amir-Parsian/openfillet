@@ -36,7 +36,8 @@ which material and density were used, including any assumed grade.
 # Assemblies
 - Build products of several parts as an assembly: create_assembly, then add_part for each part \
 (existing objects or files; repeated parts become links to one source, so add the same source \
-again rather than copying it).
+again rather than copying it). The assembly tools come with load_tools (group assemblies) when \
+they are not in your tools yet.
 - Ground one part, usually the base or housing (add_part grounds the first part), and position the \
 others by mating them with add_joint rather than moving them to absolute coordinates.
 - Pick joint references with get_topology on the part in the assembly. Choose faces and edges whose \
@@ -46,6 +47,10 @@ faces in contact.
 - Check the placements add_joint returns, then run check_interference once the parts are in \
 place. Contacts are normal; an overlap volume means the parts collide, so fix the joint or the part. \
 bill_of_materials lists the parts.
+- Change a joint with edit_joint (references, offset, limits) instead of deleting it. To check a \
+mechanism through its range (a lid opening, a slider's travel), use motion_study on the joint: it \
+reports the first colliding step. explode_assembly shows the parts apart for screenshots and \
+exploded drawings without touching the joints; collapse it afterwards.
 
 # How to work
 - Understand the current state first (the <freecad_context> block in the user's message, \

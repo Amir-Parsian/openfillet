@@ -1,0 +1,421 @@
+"""Joint limits, edit_joint, screw and belt joints, motion studies and exploded views against a real
+FreeCAD (Assembly workbench, 1.0+)."""
+
+import json
+import math
+
+import pytest
+
+from test_assembly_freecad import bb_list, bbox, close, feature, has_solver, is_top_face, local_element, top_circle, topo
+
+
+@pytest.fixture
+def solver(App, doc):
+    if not has_solver(App):
+        pytest.skip("this FreeCAD has no Assembly workbench")
+
+
+def turn_angle(pl):
+    """Signed rotation of a placement about +Z (degrees)."""
+    import FreeCAD
+
+    x = pl.Rotation.multVec(FreeCAD.Vector(1, 0, 0))
+    return math.degrees(math.atan2(x.y, x.x))
+
+
+# ----------------------------------------------------------------------
+# an arm that swings about a post (revolute joint on the parts' origins, axis +Z) towards a stop
+# ----------------------------------------------------------------------
+
+@pytest.fixture
+def arm(App, doc, run, solver):
+    """Post (grounded, r 5 at the origin), Stop (grounded block x 5..15, y 20..30) and Arm (x 6..50,
+    y -3..3) on a revolute joint about the Z axis through the origin. Turning the arm towards +Y, its
+    leading side first touches the stop's corner (15, 20) at 53.13 - asin(3/25) = 46.24 degrees."""
+    import Part
+
+    feature(doc, "Post", Part.makeCylinder(5, 20))
+    feature(doc, "Stop", Part.makeBox(10, 10, 20, App.Vector(5, 20, 0)))
+    feature(doc, "Arm", Part.makeBox(44, 6, 5, App.Vector(6, -3, 5)))
+    doc.recompute()
+    run("create_assembly", label="Swing")
+    post = run("add_part", source="Post")["added"]["name"]
+    stop = run("add_part", source="Stop", grounded=True)["added"]["name"]
+    arm = run("add_part", source="Arm")["added"]["name"]
+    hinge = run("add_joint", type="revolute", a=post, b=arm, label="Hinge")
+    assert hinge["position"] == {"angle": pytest.approx(0, abs=1e-6)}
+    return {"post": post, "stop": stop, "arm": arm, "joint": hinge["joint"]}
+
+
+def first_contact_angle():
+    return math.degrees(math.atan2(20, 15)) - math.degrees(math.asin(3 / 25.0))
+
+
+def test_motion_study_finds_the_first_collision(App, doc, run, arm):
+    part = doc.getObject(arm["arm"])
+    before = App.Placement(part.Placement)
+    joint = doc.getObject(arm["joint"])
+    out = run("motion_study", joint="Hinge", start=0, end=90, steps=9)
+    assert out["moves"] == "angle" and out["unit"] == "deg" and out["range"] == [0, 90]
+    assert [s["angle"] for s in out["steps"]] == [10.0 * i for i in range(10)]
+    assert out["moving_parts"] == [{"part": arm["arm"], "label": part.Label}]
+    hit = out["first_collision"]
+    assert first_contact_angle() == pytest.approx(46.24, abs=0.01)
+    assert hit["step"] == 5 and hit["angle"] == 50  # 40 degrees is clear, 50 is not
+    assert {tuple(sorted(p["parts"])) for p in hit["pairs"]} == {tuple(sorted([part.Label, "Stop_1"]))}
+    assert all("collisions" not in s for s in out["steps"][:5]) and out["collision_free"] is False
+    # each step reports where the arm is: turned by the step's angle about Z
+    for s in out["steps"]:
+        pl = s["placements"][0]
+        assert pl["part"] == arm["arm"]
+        signed = pl["rotation_angle_deg"] * (1 if pl["rotation_axis"][2] >= 0 else -1)
+        assert signed == pytest.approx(s["angle"], abs=1e-3) or (s["angle"] == 0 and abs(signed) < 1e-3)
+    # the arm is 1 mm from the post all the way round
+    assert out["steps"][0]["min_clearance"] == pytest.approx(1.0, abs=1e-3)
+    # everything is back as it was
+    assert out["restored"] is True and part.Placement.isSame(before, 1e-9)
+    assert joint.JointType == "Revolute" and joint.Label == "Hinge" and joint.Detach1 is False
+
+
+def test_motion_study_against_chosen_parts_and_relative_range(App, doc, run, arm):
+    out = run("motion_study", joint=arm["joint"], start=0, end=40, steps=4, objects=["Stop_1"])
+    assert out["first_collision"] is None and out["collision_free"] is True
+    # at 40 degrees the stop's corner (15, 20) is 2.68 mm from the arm's side
+    a = math.radians(40)
+    expected = (-15 * math.sin(a) + 20 * math.cos(a)) - 3
+    assert out["steps"][-1]["min_clearance"] == pytest.approx(expected, abs=0.01)
+    assert out["steps"][-1]["closest"] == [doc.getObject(arm["arm"]).Label, "Stop_1"]
+    assert out["min_clearance"]["step"] == 4
+    rel = run("motion_study", joint="Hinge", end=-30, relative=True, steps=3)
+    assert rel["range"] == [0, -30] and rel["first_collision"] is None
+
+
+def test_limits_set_the_default_range(App, doc, run, arm):
+    out = run("edit_joint", joint="Hinge", min_angle=-5, max_angle=40)
+    assert out["limits"] == {"min_angle": -5, "max_angle": 40} and "limit_warning" not in out
+    assert out["position"]["angle"] == pytest.approx(0, abs=1e-3)  # the limits did not move the arm
+    joint = doc.getObject(arm["joint"])
+    assert joint.EnableAngleMin and joint.EnableAngleMax and float(getattr(joint.AngleMax, "Value", joint.AngleMax)) == 40
+    study = run("motion_study", joint="Hinge", steps=9)
+    assert study["range"] == [-5, 40] and study["first_collision"] is None and study["limits"]["max_angle"] == 40
+    wide = run("motion_study", joint="Hinge", end=60, steps=6)  # from the lower limit, -5
+    assert wide["beyond_limits"] == "steps 5-6 are outside the joint's limits"
+    bad = run.raw("edit_joint", joint="Hinge", min_length=1)
+    assert bad.is_error and "min_length does not apply" in bad.text
+    run("edit_joint", joint="Hinge", clear_limits=True)
+    assert not joint.EnableAngleMin and not joint.EnableAngleMax
+    from openfillet.agent.context import document_context
+
+    run("edit_joint", joint="Hinge", max_angle=75)
+    assert "limits angle ..75 deg" in document_context(run.ctx)
+
+
+def test_motion_study_frames_and_gif(App, doc, run, arm, tmp_path):
+    from openfillet.llm.types import ImageBlock
+
+    path = str(tmp_path / "swing.gif")
+    res = run.raw("motion_study", joint="Hinge", start=0, end=90, steps=9, frames=4, path=path)
+    assert not res.is_error, res.text
+    images = [b for b in res.content if isinstance(b, ImageBlock)]
+    assert len(images) == 1 and images[0].media_type == "image/png"
+    import json
+
+    out = json.loads(res.content[0].text)
+    assert out["frames"]["steps"] == [0, 3, 5, 9]  # step 5, the first collision, is one of them
+    data = open(path, "rb").read()
+    assert data[:6] == b"GIF89a" and data.count(b"\x21\xf9\x04") == 4
+    assert out["restored"] is True
+    assert run.raw("motion_study", joint="Hinge", end=10, path=path).is_error  # no silent overwrite
+
+
+def test_motion_study_refuses_other_joints(App, doc, run, solver):
+    import Part
+
+    feature(doc, "A", Part.makeBox(10, 10, 10))
+    feature(doc, "B", Part.makeBox(10, 10, 10, App.Vector(20, 0, 0)))
+    doc.recompute()
+    run("create_assembly")
+    a = run("add_part", source="A")["added"]["name"]
+    b = run("add_part", source="B")["added"]["name"]
+    fixed = run("add_joint", type="fixed", a=a + ":Face6", b=b + ":Face5")
+    res = run.raw("motion_study", joint=fixed["joint"], end=10)
+    assert res.is_error and "revolute, slider and cylindrical" in res.text
+
+
+# ----------------------------------------------------------------------
+# a carriage on a slider, moving up into a ceiling
+# ----------------------------------------------------------------------
+
+@pytest.fixture
+def carriage(App, doc, run, solver):
+    import Part
+
+    feature(doc, "Rail", Part.makeBox(100, 10, 10, App.Vector(-50, -5, -10)))
+    feature(doc, "Ceiling", Part.makeBox(10, 10, 5, App.Vector(-5, -5, 25)))
+    feature(doc, "Carriage", Part.makeBox(10, 10, 10, App.Vector(-5, -5, 0)))
+    doc.recompute()
+    run("create_assembly", label="Lift")
+    rail = run("add_part", source="Rail")["added"]["name"]
+    run("add_part", source="Ceiling", grounded=True)
+    car = run("add_part", source="Carriage")["added"]["name"]
+    slide = run("add_joint", type="slider", a=rail, b=car, label="Slide", min_length=-1, max_length=30)
+    assert slide["limits"] == {"min_length": -1, "max_length": 30}
+    assert slide["position"] == {"length": pytest.approx(0, abs=1e-6)} and slide["remaining_dof"] == 1
+    return {"rail": rail, "car": car, "joint": slide["joint"]}
+
+
+def test_slider_motion_study(App, doc, run, carriage):
+    part = doc.getObject(carriage["car"])
+    before = App.Placement(part.Placement)
+    out = run("motion_study", joint="Slide", start=0, end=30, steps=3)
+    assert out["moves"] == "length" and out["range"] == [0, 30] and out["limits"]["max_length"] == 30
+    zs = [s["placements"][0]["position"][2] for s in out["steps"]]
+    assert zs == pytest.approx([0, 10, 20, 30], abs=1e-4)
+    # the carriage (z 0..10) reaches the ceiling (z 25..30) after 15 mm
+    assert out["first_collision"]["step"] == 2 and out["steps"][1]["min_clearance"] == pytest.approx(5, abs=1e-3)
+    assert part.Placement.isSame(before, 1e-9) and out["restored"] is True
+
+
+def test_edit_slider_limits_and_suppress(App, doc, run, carriage):
+    out = run("edit_joint", joint="Slide", max_length=12)
+    assert out["limits"] == {"min_length": -1, "max_length": 12}
+    bad = run.raw("edit_joint", joint="Slide", min_length=20)
+    assert bad.is_error and "larger than max_length" in bad.text
+    off = run("edit_joint", joint="Slide", suppressed=True)
+    assert off["suppressed"] is True and "suppressed" in off["changed"]
+    res = run.raw("motion_study", joint="Slide", end=5)
+    assert res.is_error and "suppressed" in res.text
+    on = run("edit_joint", joint="Slide", suppressed=False)
+    assert "suppressed" not in on and on["remaining_dof"] == 1
+
+
+# ----------------------------------------------------------------------
+# editing a joint in place
+# ----------------------------------------------------------------------
+
+@pytest.fixture
+def stacked(App, doc, run, solver):
+    import Part
+
+    feature(doc, "Base", Part.makeBox(10, 10, 10))
+    feature(doc, "Block", Part.makeBox(10, 10, 10), App.Placement(App.Vector(30, 0, 0), App.Rotation()))
+    doc.recompute()
+    run("create_assembly")
+    base = run("add_part", source="Base")["added"]["name"]
+    block = run("add_part", source="Block")["added"]["name"]
+    out = run("add_joint", type="fixed", a=base + ":Face6", b=block + ":Face5", orientation="opposed", offset=2,
+              label="Seat")
+    assert close(bb_list(bbox(doc.getObject(block))), [0, 0, 12, 10, 10, 22])
+    return {"base": base, "block": block, "joint": out["joint"]}
+
+
+def test_edit_joint_offset_angle_and_references(App, doc, run, stacked):
+    block = doc.getObject(stacked["block"])
+    n = len(doc.Objects)
+    out = run("edit_joint", joint="Seat", offset=5)
+    assert out["changed"] == ["offset"] and [m["part"] for m in out["moved"]] == [stacked["block"]]
+    assert close(bb_list(bbox(block)), [0, 0, 15, 10, 10, 25])
+    out = run("edit_joint", joint="Seat", angle=90)  # the offset stays
+    assert close(bb_list(bbox(block)), [0, 0, 15, 10, 10, 25])
+    assert math.degrees(block.Placement.Rotation.Angle) == pytest.approx(90)
+    # new references: flush top faces
+    out = run("edit_joint", joint="Seat", a=stacked["base"] + ":Face6", b=stacked["block"] + ":Face6",
+              orientation="aligned", offset=0, angle=0)
+    assert out["orientation"] == "aligned" and out["b"] == stacked["block"] + ":Face6"
+    assert close(bb_list(bbox(block)), [0, 0, 0, 10, 10, 10])
+    assert len(doc.Objects) == n  # edited in place, nothing added
+    assert run("edit_joint", joint="Seat", label="Flush")["label"] == "Flush"
+    nothing = run.raw("edit_joint", joint="Flush")
+    assert nothing.is_error and "nothing to change" in nothing.text
+    half = run.raw("edit_joint", joint="Flush", a=stacked["base"])
+    assert half.is_error and "pass both 'a' and 'b'" in half.text
+
+
+def test_edit_joint_type_and_rollback(App, doc, run, stacked):
+    block = doc.getObject(stacked["block"])
+    joint = doc.getObject(stacked["joint"])
+    out = run("edit_joint", joint="Seat", type="revolute")
+    assert out["type"] == "revolute" and joint.JointType == "Revolute" and out["remaining_dof"] == 1
+    assert set(out["position"]) == {"angle"}
+    run("edit_joint", joint="Seat", type="fixed")
+    run("add_joint", type="grounded", a=stacked["block"])  # now both parts are fixed in place
+    before = App.Placement(block.Placement)
+    offset = App.Placement(joint.Offset1), App.Placement(joint.Offset2)
+    res = run.raw("edit_joint", joint="Seat", offset=7)
+    assert res.is_error and "not changed" in res.text
+    assert block.Placement.isSame(before, 1e-9)
+    assert joint.Offset1.isSame(offset[0], 1e-9) and joint.Offset2.isSame(offset[1], 1e-9)
+    notjoint = run.raw("edit_joint", joint=stacked["block"], offset=1)
+    assert notjoint.is_error and "is not a joint" in notjoint.text
+
+
+# ----------------------------------------------------------------------
+# screw and belt joints
+# ----------------------------------------------------------------------
+
+def test_screw_joint_moves_the_nut_by_the_lead(App, doc, run, solver):
+    import Part
+
+    feature(doc, "Frame", Part.makeBox(40, 40, 5, App.Vector(-20, -20, -5)))
+    feature(doc, "Screw", Part.makeCylinder(4, 60))
+    feature(doc, "Nut", Part.makeBox(30, 16, 8, App.Vector(-15, -8, 20)).cut(Part.makeCylinder(4, 60)))
+    doc.recompute()
+    run("create_assembly", label="Drive")
+    frame = run("add_part", source="Frame")["added"]["name"]
+    screw = run("add_part", source="Screw")["added"]["name"]
+    nut = run("add_part", source="Nut")["added"]["name"]
+    run("add_joint", type="revolute", a=frame, b=screw, label="Spin")
+    lonely = run.raw("add_joint", type="screw", a=screw, b=nut, pitch=2)
+    assert lonely.is_error and "slider joint" in lonely.text
+    run("add_joint", type="slider", a=frame, b=nut, label="Guide")
+    out = run("add_joint", type="screw", a=screw, b=nut, pitch=2, label="Lead")
+    assert out["type"] == "screw"
+    assert float(getattr(doc.getObject(out["joint"]).Distance, "Value", doc.getObject(out["joint"]).Distance)) == 2
+    study = run("motion_study", joint="Spin", end=180, relative=True, steps=6, objects=[frame])
+    zs = [s["placements"] for s in study["steps"]]
+    nut_z = [next(p["position"][2] for p in pls if p["part"] == nut) for pls in zs]
+    assert abs(nut_z[-1] - nut_z[0]) == pytest.approx(1.0, abs=0.02)  # half a turn of a 2 mm lead
+    assert study["restored"] is True
+
+
+def test_belt_joint_turns_the_driven_pulley(App, doc, run, solver):
+    import Part
+
+    if tuple(int(v) for v in App.Version()[:2]) < (1, 1):
+        feature(doc, "A", Part.makeBox(1, 1, 1))
+        feature(doc, "B", Part.makeBox(1, 1, 1, App.Vector(5, 0, 0)))
+        doc.recompute()
+        run("create_assembly")
+        pa = run("add_part", source="A")["added"]["name"]
+        pb = run("add_part", source="B")["added"]["name"]
+        with pytest.raises(Exception, match="need FreeCAD 1.1"):
+            run("add_joint", type="belt", a=pa, b=pb, radius=10, radius_b=20)
+        return
+
+    feature(doc, "Plate", Part.makeBox(120, 40, 5, App.Vector(-20, -20, -5)))
+    feature(doc, "Small", Part.makeCylinder(10, 8))
+    feature(doc, "Large", Part.makeCylinder(20, 8, App.Vector(80, 0, 0)))
+    doc.recompute()
+    run("create_assembly", label="Belt drive")
+    plate = run("add_part", source="Plate")["added"]["name"]
+    small = run("add_part", source="Small")["added"]["name"]
+    large = run("add_part", source="Large")["added"]["name"]
+    run("add_joint", type="revolute", a=plate, b=small, label="Motor")
+    circle = [e for e in run("get_topology", object=large, kind="edges", type_filter="Circle", at="min_z")
+              ["elements"]][0]["name"]
+    run("add_joint", type="revolute", a=plate, b="%s:%s" % (large, circle), label="Output")
+    belt = run("add_joint", type="belt", a=small, b="%s:%s" % (large, circle), radius=10, radius_b=20)
+    assert belt["type"] == "belt"
+    res = run.raw("motion_study", joint="Motor", end=90, relative=True, steps=6)
+    if res.is_error:  # FreeCAD 26.3's solver fails when the motor pulley is held: refused clearly
+        assert "through gears or belt joints" in res.text and "Suppress" in res.text, res.text
+        return
+    study = json.loads(res.text)
+    assert "blocked" not in study and study["steps"] and "placements" in study["steps"][-1], study
+    last = {p["part"]: p for p in study["steps"][-1]["placements"]}
+    assert abs(last[large]["rotation_angle_deg"]) == pytest.approx(45, abs=0.5)  # 90 deg x 10/20
+
+
+# ----------------------------------------------------------------------
+# exploded views
+# ----------------------------------------------------------------------
+
+@pytest.fixture
+def spindle(App, doc, run, solver):
+    """The housing / bearing / shaft assembly of test_assembly_freecad, assembled."""
+    import Part
+
+    feature(doc, "Housing", Part.makeBox(60, 60, 20, App.Vector(-30, -30, 0)).cut(Part.makeCylinder(11, 20)))
+    feature(doc, "Bearing", Part.makeCylinder(11, 8).cut(Part.makeCylinder(5, 8)),
+            App.Placement(App.Vector(100, 0, 0), App.Rotation()))
+    feature(doc, "Shaft", Part.makeCylinder(5, 50), App.Placement(App.Vector(0, 100, 0), App.Rotation()))
+    doc.recompute()
+    asm = run("create_assembly", label="Spindle")["created"]
+    h = run("add_part", source="Housing")["added"]["name"]
+    b = run("add_part", source="Bearing")["added"]["name"]
+    s = run("add_part", source="Shaft")["added"]["name"]
+    top = topo(run, h, "faces", aligned="+z", at="max_z")[0]["name"]
+    bearing_top = local_element(doc.getObject("Bearing"), "Face", is_top_face)
+    run("add_joint", type="fixed", a="%s:%s" % (h, top), b="%s:%s" % (b, bearing_top), orientation="aligned")
+    bore_top = [e for e in topo(run, b, "edges", type_filter="Circle", at="max_z") if e["radius"] == 5][0]["name"]
+    shaft_top = local_element(doc.getObject("Shaft"), "Edge", top_circle(5))
+    run("add_joint", type="revolute", a="%s:%s" % (b, bore_top), b="%s:%s" % (s, shaft_top), orientation="aligned")
+    assert close(bb_list(bbox(doc.getObject(b))), [-11, -11, 12, 11, 11, 20])
+    assert close(bb_list(bbox(doc.getObject(s))), [-5, -5, -30, 5, 5, 20])
+    return {"asm": asm, "housing": h, "bearing": b, "shaft": s}
+
+
+def placements(doc, names):
+    return {n: doc.getObject(n).Placement.toMatrix().A for n in names}
+
+
+def test_explode_moves_parts_apart_and_collapses_exactly(App, doc, run, spindle):
+    names = [spindle["housing"], spindle["bearing"], spindle["shaft"]]
+    before = placements(doc, names)
+    asm = doc.getObject(spindle["asm"])
+    out = run("explode_assembly")
+    copy = doc.getObject(out["exploded"])
+    assert copy is not None and copy.Visibility and not asm.Visibility
+    moves = {m["part"]: m for m in out["moves"]}
+    assert moves[spindle["housing"]]["distance"] == 0
+    assert moves[spindle["bearing"]]["direction"] == [0, 0, 1] and moves[spindle["bearing"]]["distance"] > 8
+    assert moves[spindle["shaft"]]["direction"][2] in (-1, 1)
+    assert "still_overlapping" not in out
+    # the exploded copy has no collisions, and its parts list is the assembly's
+    clash = run("check_interference", objects=[copy.Name])
+    assert clash["interferences"] == 0 and clash["contacts"] == 0 and clash["parts"] == 3
+    bom = run("bill_of_materials", assembly=spindle["asm"])
+    bom_copy = run("bill_of_materials", assembly=copy.Name)
+    assert [(r["label"], r["quantity"]) for r in bom_copy["rows"]] == [(r["label"], r["quantity"]) for r in bom["rows"]]
+    # the assembly, its parts and joints are untouched
+    assert placements(doc, names) == before
+    # again with more space: the same copy, further apart
+    wider = run("explode_assembly", spacing=3)
+    assert wider["exploded"] == copy.Name
+    assert {m["part"]: m["distance"] for m in wider["moves"]}[spindle["bearing"]] > moves[spindle["bearing"]]["distance"]
+    copy_name = copy.Name
+    gone = run("explode_assembly", collapse=True)
+    assert gone["removed"] == [copy_name] and doc.getObject(copy_name) is None and asm.Visibility
+    assert placements(doc, names) == before
+    assert run("explode_assembly", collapse=True)["note"].endswith("was not exploded")
+
+
+def test_explicit_explode_steps(App, doc, run, spindle):
+    out = run("explode_assembly", steps=[{"parts": [spindle["shaft"]], "direction": [0, 0, -2], "distance": 60}])
+    moves = {m["part"]: m for m in out["moves"]}
+    assert moves[spindle["shaft"]]["distance"] == 60 and moves[spindle["shaft"]]["direction"] == [0, 0, -1]
+    assert moves[spindle["bearing"]]["distance"] == 0
+    copy = doc.getObject(out["exploded"])
+    shaft = [o for o in copy.Group if o.ExplodedPart == spindle["shaft"]][0]
+    assert close(bb_list(bbox(shaft)), [-5, -5, -90, 5, 5, -40])
+    bad = run.raw("explode_assembly", steps=[{"parts": ["Nope"], "direction": [0, 0, 1], "distance": 5}])
+    assert bad.is_error
+    run("undo")
+    assert doc.getObject(out["exploded"]) is None and doc.getObject(spindle["asm"]).Visibility
+
+
+def test_exploded_drawing_with_balloons(App, doc, run, spindle):
+    out = run("explode_assembly")
+    page = run("create_drawing", views=["iso"])  # the visible model is the exploded copy
+    assert [(r["label"], r["quantity"]) for r in page["parts_list"]] == [("Housing", "1"), ("Bearing", "1"),
+                                                                         ("Shaft", "1")]
+    assert [b["item"] for b in page["balloons"]] == ["1", "2", "3"] and "balloons_missing" not in page
+    kept = run("explode_assembly", collapse=True)
+    assert kept["kept_hidden"] and doc.getObject(out["exploded"]) is not None
+    assert not doc.getObject(out["exploded"]).Visibility and doc.getObject(spindle["asm"]).Visibility
+
+
+def test_explode_nested_sub_assembly(App, doc, run, spindle):
+    """A sub-assembly is exploded as one part, and the bill of materials still counts its parts."""
+    import Part
+
+    feature(doc, "Base", Part.makeBox(100, 100, 10, App.Vector(-50, -50, -40)))
+    doc.recompute()
+    machine = run("create_assembly", label="Machine")["created"]
+    run("add_part", source="Base", assembly=machine)
+    run("add_part", source=spindle["asm"], assembly=machine, grounded=False)
+    out = run("explode_assembly", assembly=machine)
+    assert len(out["moves"]) == 2
+    rows = run("bill_of_materials", assembly=out["exploded"])["rows"]
+    assert sorted((r["label"], r["quantity"]) for r in rows) == [("Base", 1), ("Bearing", 1), ("Housing", 1),
+                                                                 ("Shaft", 1)]

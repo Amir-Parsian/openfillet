@@ -23,6 +23,18 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   printing). Modeled threads are checked for a valid solid and their swept volume.
 - A `thread` tool: cosmetic or modeled threads on a shaft, a pipe end or an existing bore, recorded in
   a `CopilotThreads` property; threaded bores show on drawings like tapped holes. Like the standard-parts tools, the model loads it with `load_tools` when needed.
+- Assemblies: joint limits (`min_angle`, `max_angle`, `min_length`, `max_length`) on revolute, slider
+  and cylindrical joints, and screw and belt joints next to gears and rack-and-pinion. Gears and belt
+  joints need FreeCAD 1.1: they crash FreeCAD 1.0's solver, so they are refused there. `add_joint`
+  reports the joint's position on FreeCAD's scale.
+- `edit_joint`: change a joint's references, type, offset, angle, coupling values, limits, label or
+  suppression in place.
+- `motion_study`: drive a revolute or slider joint through a range in steps, check each step for
+  collisions and the minimum clearance, report the first colliding step, and optionally render frames
+  and an animated GIF (pure-Python encoder in `scene/gif.py`).
+- `explode_assembly`: an exploded copy of an assembly along automatic or chosen directions, for
+  screenshots and exploded drawings with balloons; `collapse=true` removes it. The original assembly
+  and its joints are not changed.
 - `add_standard_part`: screws (ISO 4762, 4017, 4014, 10642, 7380; M2 to M24 in the standards' preferred
   lengths), ISO 4032 nuts, ISO 7089 / 7090 washers, ISO 8734 dowel pins, deep groove ball bearings, involute
   spur gears and racks (`mesh_with` places one in mesh with another) and T-slot profiles, sized from tables

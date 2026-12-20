@@ -175,7 +175,8 @@ the pair as one step, and if the tool fails, `invoke()` undoes the prepare step 
 
 ### Assemblies
 `tools/assembly_tools.py` holds the assembly tools (`create_assembly`, `add_part`, `add_joint`,
-`check_interference`, `bill_of_materials`); the user guide is [assemblies.md](assemblies.md). FreeCAD's
+`check_interference`, `bill_of_materials`, `edit_joint`), and `tools/assembly_motion.py` the motion study
+and exploded views; the user guide is [assemblies.md](assemblies.md). FreeCAD's
 Assembly workbench has no stable Python API: joints are Python feature objects from
 `Mod/Assembly/JointObject.py`, and after 1.0 their references moved from the assembly
 (`[assembly, ["Link001.Face3", ...]]`) to the part (`[link, ["Face3", ...]]`). Every call into the
@@ -188,6 +189,13 @@ Parts are `App::Link`s inside the assembly, so their shapes are in the assembly'
 links and objects in App::Part containers in document coordinates via `Part.getShape(root, "Sub.Path.")`;
 other objects keep `obj.Shape` as before. `add_joint` checks the solved result itself (joint origins and
 axes) besides the solver's return code, so a joint that conflicts with others is rolled back.
+
+`motion_study` drives a joint with `assembly_api.JointDriver`: it turns the joint temporarily into a
+Fixed joint whose first placement is detached and set to the target value, solves, and restores the
+joint and all part placements afterwards. FreeCAD's simulation object needs the GUI, so it isn't used.
+`explode_assembly` doesn't move the assembly's parts (the assembly solves on every recompute): it makes
+an `App::Part` of links with the exploded placements, marked by an `ExplodedFrom` property, which the
+assembly tools skip and drawings and screenshots use like any other object.
 
 ### Threading
 FreeCAD isn't thread-safe. The agent runs in a worker thread so the UI stays responsive during network

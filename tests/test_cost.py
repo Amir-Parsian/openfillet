@@ -380,7 +380,7 @@ def test_lean_tool_set_loads_groups_on_request():
     assert "create_drawing" in [t.name for t in fresh.tool_specs()]
     full, _ = billed_agent([], Usage(), Budget())
     specs = full.tool_specs()
-    assert "create_assembly" in [t.name for t in specs]
+    assert "export_2d" in [t.name for t in specs] and "create_assembly" not in [t.name for t in specs]
     for t in specs:
         if t.name == LOAD_TOOL:
             assert set(t.parameters["properties"]["groups"]["items"]["enum"]) <= set(ON_REQUEST)

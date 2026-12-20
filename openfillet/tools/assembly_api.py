@@ -35,7 +35,20 @@ JOINT_TYPES = {
     "perpendicular": "Perpendicular",
     "angle": "Angle",
     "rack_pinion": "RackPinion",
+    "screw": "Screw",
     "gears": "Gears",
+    "belt": "Belt",
+}
+
+# Joints that limits apply to (JointObject.JointUsingLimitLength / JointUsingLimitAngle, FreeCAD 1.0+).
+LENGTH_LIMIT_JOINTS = ("Cylindrical", "Slider")
+ANGLE_LIMIT_JOINTS = ("Revolute", "Cylindrical")
+# limit name -> (enable property, value property)
+LIMIT_PROPS = {
+    "min_length": ("EnableLengthMin", "LengthMin"),
+    "max_length": ("EnableLengthMax", "LengthMax"),
+    "min_angle": ("EnableAngleMin", "AngleMin"),
+    "max_angle": ("EnableAngleMax", "AngleMax"),
 }
 
 # Degrees of freedom each joint type removes (for the Gruebler estimate of what is left).
@@ -283,6 +296,172 @@ def set_offset(joint, side: int, offset: float = 0.0, angle: float = 0.0) -> Non
 def flip(joint) -> None:
     """FreeCAD's "Reverse": turn the free part over so the joint axes point the other way."""
     joint.Proxy.flipOnePart(joint)
+
+
+def get_offset(joint, side: int) -> Tuple[float, float]:
+    """(offset along, angle in degrees about) the Z axis of one joint coordinate system's attachment offset."""
+    pl = getattr(joint, "Offset%d" % side)
+    return float(pl.Base.z), float(pl.Rotation.toEuler()[0])  # (yaw, pitch, roll) in degrees
+
+
+def set_type(joint, ftype: str) -> None:
+    """Change a joint's type in place (FreeCAD renames a label that holds the old type's name)."""
+    JointObject, _ = _modules()
+    if ftype not in list(JointObject.JointTypes):
+        raise ValueError("this FreeCAD has no %s joint" % ftype)
+    joint.JointType = ftype
+
+
+def suppress(joint, suppressed: bool) -> None:
+    if hasattr(joint, "Suppressed"):
+        joint.Suppressed = bool(suppressed)
+    else:  # FreeCAD 1.0
+        joint.Activated = not suppressed
+
+
+# ----------------------------------------------------------------------
+# limits
+# ----------------------------------------------------------------------
+
+def limit_kinds(ftype: str) -> List[str]:
+    """The limits a joint type supports: min/max_length and/or min/max_angle."""
+    out = []
+    if ftype in LENGTH_LIMIT_JOINTS:
+        out += ["min_length", "max_length"]
+    if ftype in ANGLE_LIMIT_JOINTS:
+        out += ["min_angle", "max_angle"]
+    return out
+
+
+def has_limits(joint) -> bool:
+    return all(hasattr(joint, p) for pair in LIMIT_PROPS.values() for p in pair)
+
+
+def get_limits(joint) -> dict:
+    """The enabled limits of a joint: {"min_angle": -10.0, ...} (mm and degrees)."""
+    out = {}
+    if not has_limits(joint):
+        return out
+    for name in limit_kinds(joint_type(joint)):
+        enable, value = LIMIT_PROPS[name]
+        if getattr(joint, enable):
+            out[name] = _number(getattr(joint, value))
+    return out
+
+
+def set_limit(joint, name: str, value: Optional[float]) -> None:
+    """Enable the limit ``name`` at ``value`` (mm or degrees), or disable it with None."""
+    enable, prop = LIMIT_PROPS[name]
+    if value is None:
+        setattr(joint, enable, False)
+        return
+    setattr(joint, prop, float(value))
+    setattr(joint, enable, True)
+
+
+def _number(value) -> float:
+    """A float from a float or a FreeCAD Quantity (mm or degrees)."""
+    return float(getattr(value, "Value", value))
+
+
+# ----------------------------------------------------------------------
+# joint position: FreeCAD's own measure (AssemblyUtils getJointCurrentValue), used by limits and motions
+# ----------------------------------------------------------------------
+
+def relative_jcs(asm, joint):
+    """Placement of the second joint coordinate system in the first one's frame."""
+    return jcs_global(asm, joint, 1).inverse().multiply(jcs_global(asm, joint, 2))
+
+
+def joint_angle(asm, joint) -> float:
+    """The angle (degrees, -180..180) of the second coordinate system's X axis about the first one's Z
+    axis: the value FreeCAD's angle limits apply to."""
+    App = _app()
+    x = relative_jcs(asm, joint).Rotation.multVec(App.Vector(1, 0, 0))
+    return math.degrees(math.atan2(x.y, x.x))
+
+
+def joint_length(asm, joint) -> float:
+    """The distance (mm) between the joint's two origins, negative when the second lies below the first
+    along its Z axis: the value FreeCAD's length limits apply to."""
+    rel = relative_jcs(asm, joint)
+    p1, p2 = jcs_global(asm, joint, 1), jcs_global(asm, joint, 2)
+    d = p1.Base.sub(p2.Base).Length
+    return -d if rel.Base.z < 0 else d
+
+
+def joint_position(asm, joint) -> dict:
+    """The current angle and/or length of a revolute, cylindrical or slider joint."""
+    jt = joint_type(joint)
+    out = {}
+    if jt in ANGLE_LIMIT_JOINTS:
+        out["angle"] = joint_angle(asm, joint)
+    if jt in LENGTH_LIMIT_JOINTS:
+        out["length"] = joint_length(asm, joint)
+    return out
+
+
+class JointDriver:
+    """Drives one revolute, cylindrical or slider joint to given angles or lengths, solving the assembly
+    at each one, and puts everything back afterwards.
+
+    While driving, the joint is a Fixed joint whose first coordinate system is detached (``Detach1``) and
+    placed at its original placement times a transform that holds the second one at the wanted value.
+    At the start that transform is the joints' current relative placement, so the Fixed joint holds the
+    parts exactly where they are; each step turns it about (or moves it along) the joint's Z axis. Only
+    the joint's own type, label, Detach1 and Placement1 change, and the parts' placements; ``restore()``
+    puts back all of them.
+    """
+
+    def __init__(self, asm, joint, quantity: str) -> None:
+        self.asm, self.joint, self.quantity = asm, joint, quantity
+        self.parts = {p.Name: p.Placement for p in components(asm)}
+        self.saved = (joint_type(joint), joint.Label, bool(joint.Detach1), joint.Placement1)
+        self.base = joint.Placement1
+        self.rel = relative_jcs(asm, joint)
+        self.start = joint_angle(asm, joint) if quantity == "angle" else joint_length(asm, joint)
+        self.active = False
+
+    def drive(self, value: float) -> int:
+        """Solve with the joint at ``value`` (degrees or mm, unwrapped: 270 is three quarters of a turn
+        from 0). Returns the solver's code."""
+        App = _app()
+        delta = float(value) - self.start
+        if self.quantity == "angle":
+            move = App.Placement(App.Vector(), App.Rotation(App.Vector(0, 0, 1), delta))
+        else:
+            move = App.Placement(App.Vector(0, 0, delta), App.Rotation())
+        if not self.active:
+            self.joint.Detach1 = True
+            set_type(self.joint, "Fixed")
+            self.active = True
+        self.joint.Placement1 = self.base.multiply(move.multiply(self.rel))
+        return solve(self.asm)
+
+    def measure(self) -> float:
+        """The joint's current value, measured with its own first coordinate system (not the driven one)."""
+        App = _app()
+        part = ref_part(self.asm, self.joint.Reference1)
+        jcs1 = global_placement_of(self.asm, part).multiply(self.base) if part is not None else self.base
+        rel = jcs1.inverse().multiply(jcs_global(self.asm, self.joint, 2))
+        if self.quantity == "angle":
+            x = rel.Rotation.multVec(App.Vector(1, 0, 0))
+            return math.degrees(math.atan2(x.y, x.x))
+        d = jcs1.Base.sub(jcs_global(self.asm, self.joint, 2).Base).Length
+        return -d if rel.Base.z < 0 else d
+
+    def restore(self) -> None:
+        ftype, label, detach, placement = self.saved
+        if self.active:
+            set_type(self.joint, ftype)
+            self.joint.Label = label
+            self.joint.Placement1 = placement
+            self.joint.Detach1 = detach
+            self.active = False
+        for p in components(self.asm):
+            old = self.parts.get(p.Name)
+            if old is not None and not p.Placement.isSame(old, 0.0):
+                p.Placement = old
 
 
 def solve(asm) -> int:

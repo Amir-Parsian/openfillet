@@ -24,6 +24,7 @@ _MODULES = (
     "drawing_tools",
     "drawing_gdt_tools",
     "assembly_tools",
+    "assembly_motion",
     "python_tools",
     "print_tools",
     "fem_tools",

@@ -25,8 +25,10 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
                  "GD&T and surface finish symbols, title block and notes, PDF/SVG/DXF export",
                  ("create_drawing", "add_dimensions", "add_section_view", "add_detail_view", "set_tolerance",
                   "update_drawing", "export_drawing", "get_drawing_info", "add_gdt")),
-    "assemblies": ("assemblies of several parts: parts, joints, interference checks, bill of materials",
-                   ("create_assembly", "add_part", "add_joint", "check_interference", "bill_of_materials")),
+    "assemblies": ("assemblies of several parts: parts, joints and their limits, interference checks, bill of "
+                   "materials, motion studies, exploded views",
+                   ("create_assembly", "add_part", "add_joint", "check_interference", "bill_of_materials",
+                    "edit_joint", "motion_study", "explode_assembly")),
     "cutting_files": ("1:1 DXF/SVG outlines of a face, section or projection (export_2d)", ("export_2d",)),
     "manufacturing_checks": ("printability (FDM/SLA) and manufacturability (CNC, sheet metal, moulding) checks",
                              ("check_printability", "check_manufacturability")),
@@ -49,7 +51,8 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
 
 
 # Groups that wait for ``load_tools`` with every tool set (see the module's docstring).
-ON_REQUEST: Tuple[str, ...] = ("drawings", "standard_parts", "sheet_metal", "printing", "simulation", "threads")
+ON_REQUEST: Tuple[str, ...] = ("drawings", "assemblies", "standard_parts", "sheet_metal", "printing", "simulation",
+                               "threads")
 
 
 def group_of(tool: str) -> str:

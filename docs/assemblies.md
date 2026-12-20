@@ -8,6 +8,8 @@ them in a bill of materials. Ask in plain language, for example:
 - *"Add four M5 bolts from bolt.step into the holes of the plate."*
 - *"Do any parts collide? Which ones are closer than 0.5 mm?"*
 - *"Write a bill of materials to bom.csv."*
+- *"Limit the lid's hinge to 0 to 110 degrees. Does it open that far without hitting the hinge?"*
+- *"Show the assembly exploded and make an exploded drawing with balloons."*
 
 It uses FreeCAD's Assembly workbench (FreeCAD 1.0 and newer), so the result is an ordinary FreeCAD
 assembly: you can open it, drag parts, edit joints and add your own in the Assembly workbench.
@@ -34,7 +36,8 @@ assembly: you can open it, drag parts, edit joints and add your own in the Assem
    | whole part | the part's origin | the part's Z axis |
 
    Joint types: fixed, revolute, cylindrical, slider, ball, distance, parallel, perpendicular,
-   angle, rack and pinion, and gears. `grounded` fixes a part in place.
+   angle, and four that couple other joints: rack and pinion, screw, gears and belt. `grounded`
+   fixes a part in place.
 
    - `orientation` sets which way the parts face: `aligned` for flush faces or coaxial parts
      pointing the same way, `opposed` for faces in contact. `auto` keeps whichever is closer to
@@ -42,6 +45,17 @@ assembly: you can open it, drag parts, edit joints and add your own in the Assem
    - `offset` moves the second part along the first reference's direction, so with faces in
      contact a positive offset leaves a gap. `angle` turns it about the joint axis. For a distance
      joint, `offset` is the distance; for an angle joint, `angle` is the angle.
+   - Couplings: `rack_pinion` takes the pinion's pitch `radius`; `gears` and `belt` take both pitch
+     radii (`radius`, `radius_b`; gears turn opposite ways, a belt's pulleys the same way); `screw`
+     takes the `pitch` (lead: how far the nut moves per turn). A screw or rack-and-pinion joint
+     couples a turning part with a sliding one, and FreeCAD ignores it unless one of the two parts
+     has a slider joint, so the copilot refuses it until that slider exists.
+   - Limits: revolute and cylindrical joints take `min_angle` / `max_angle` (degrees), slider and
+     cylindrical joints `min_length` / `max_length` (mm). They are on FreeCAD's own scale, which the
+     result reports as `position`: the angle of the second part's joint coordinate system about the
+     joint axis (-180 to 180 degrees), and the distance between the two joint origins along it. So
+     "0 to 110 degrees from where it is now" with `position.angle` 20 is `min_angle` 20,
+     `max_angle` 130 (angles stay within -180..180). The solver keeps the joint within its limits.
 
    The tool returns the new global placements of the parts that moved, and the remaining degrees of
    freedom. That number is an estimate: 6 per free part minus what each joint removes, without
@@ -49,11 +63,15 @@ assembly: you can open it, drag parts, edit joints and add your own in the Assem
    solver fails, or the result doesn't satisfy the joint (within 0.001 mm), the joint isn't added
    and the parts stay where they were.
 
-4. **`check_interference`** checks every pair of parts (or the objects you name) in their assembly
+4. **`edit_joint`** changes a joint in place instead of deleting and adding it again: its
+   references, type, orientation, offset, angle, coupling values, limits (`clear_limits` removes
+   them), label, or `suppressed`. Only what you pass changes, the assembly is solved again, and the
+   result is the same as `add_joint`'s. If the solver fails, nothing changes.
+5. **`check_interference`** checks every pair of parts (or the objects you name) in their assembly
    positions. It reports collisions with the overlap volume, location and size, touching parts, and,
    with `clearance`, pairs closer than that. Bounding boxes rule out most pairs first; the 50-part test
    assembly takes about 0.3 s. Touching is normal for mating faces; an overlap volume is a collision.
-5. **`bill_of_materials`** lists one row per distinct part with its quantity, label, source file,
+6. **`bill_of_materials`** lists one row per distinct part with its quantity, label, source file,
    size, and, when the part has one, its material and mass. Links to the same object count as
    one part. Parts inside sub-assemblies are listed with their total quantities (`flatten=false`
    lists the sub-assemblies instead). With a `.csv` or `.md` path it writes the table to a file; in
@@ -71,6 +89,59 @@ the copilot can check how parts meet after a joint has moved them. In the web ap
 assembly is shown part by part, so a picked face names the part (`Bearing_1: Face3`) and "mate this
 face with that one" works.
 
+## Motion studies
+
+**`motion_study`** drives one revolute, slider or cylindrical joint through a range, solves the
+assembly at each step, and checks the parts that move against the others. Ask, for example, *"Does
+the lid open to 110 degrees without hitting the hinge?"*:
+
+- The range is `start` to `end` on the joint's `position` scale (degrees or mm), or measured from the
+  current position with `relative`. Without them it is the joint's limits. `steps` (default 12)
+  divides it evenly; a cylindrical joint turns, or slides with `motion=slide`.
+- Parts joined to the moving one follow, as they would when you drag it in FreeCAD: a lid's handle,
+  a slider-crank's rod. A screw or belt joint turns or moves its partner.
+- For each step the result gives the value, the collisions (pairs with an overlap volume, and with
+  `clearance` pairs closer than that), the smallest clearance between a moving part and a part that
+  stays put (pairs that touch, such as a pin in its hole, are left out), and the placements of the
+  parts that move. `first_collision` is the first step with a collision. `objects` limits the check
+  to some parts.
+- If the other joints stop the motion, or the solver fails, the study ends there and `blocked`
+  says at which step.
+- `frames` renders that many steps (the first collision included) with the server's renderer and
+  returns them as one picture, left to right and top to bottom; `path` writes them as an animated
+  GIF (12 frames unless you say otherwise). In the web app the GIF appears in the project's files.
+- Afterwards everything is as it was: the joint, the parts' placements and the joint's limits.
+
+How it works: FreeCAD 1.1 has a Simulation (Assembly_CreateSimulation), but it needs its task panel
+in the GUI and FreeCAD 1.0 doesn't have it, so the study solves step by step instead. While it runs,
+the driven joint is a Fixed joint whose first coordinate system is detached (`Detach1`) and turned
+about, or moved along, its Z axis to each value. Large turns are solved in steps of at most 15
+degrees, so the solver follows the motion instead of jumping to another solution. The joint's
+type, label and placement are put back at the end.
+
+## Exploded views
+
+**`explode_assembly`** shows an assembly with its parts apart, for screenshots and drawings,
+without moving the assembly's parts or changing its joints. It makes an exploded copy, an
+`App::Part` named `Exploded` with a link to each part, shows it and hides the assembly:
+
+- Automatic (the default): starting from the grounded parts, each part moves along the axis of the
+  joint that holds it, away from the part it is joined to, far enough to clear it plus a gap; parts
+  joined to a part that moved move with it. Parts leaving the same part in the same direction are
+  stacked so they don't end up inside each other, and parts no joint reaches move outwards from the
+  assembly's centre. `spacing` scales the gaps.
+- Explicit: `steps` is a list of moves, each `{parts, direction, distance}`, applied in order. With
+  `steps` the automatic explode is off unless you also pass `auto=true`.
+- The result lists each part's move (direction, distance, and which joint chose it) and any parts
+  that still overlap.
+- `capture_view` (and the 3D view in the app) show the exploded copy. `create_drawing` draws it
+  when it is the visible model (or with `objects=["Exploded"]`), with the assembly's parts list
+  and balloons on the parts where they are in the exploded view.
+- Running `explode_assembly` again replaces the moves in the same copy. `collapse=true` removes the
+  copy and shows the assembly again; if a drawing shows the copy, it is hidden instead.
+
+Sub-assemblies move as one part. The exploded copy's bill of materials is the assembly's.
+
 ## Downloads and exports
 
 STEP exports keep the assembly's structure: each part is a component, and repeated parts are
@@ -81,22 +152,37 @@ same for the project's model.
 
 ## FreeCAD versions
 
-- **FreeCAD 1.0 and newer**: everything above. The Assembly workbench's Python API changed after 1.0
+- **FreeCAD 1.0 and newer**: everything above, joint limits, screw and belt joints, motion studies
+  and exploded views included. The Assembly workbench's Python API changed after 1.0
   (joint references are rooted at the part instead of the assembly), and the copilot handles both.
   All Assembly workbench calls are in `openfillet/tools/assembly_api.py`.
 - **FreeCAD 1.0** (seen with 1.0.0; the current release doesn't have the problem): undoing the creation of a link or a
   joint corrupts the document, and FreeCAD can crash at the next change. To avoid that, `add_part` and `add_joint` create the new object in
-  an undo step of its own, "Copilot: add_part (prepare)", before linking it in the tool's main step.
+  an undo step of its own, "Copilot: add_part (prepare)", before linking it in the tool's main step
+  (`explode_assembly` does the same for its links).
   Each is safe to undo. The copilot's undo and **Undo turn** treat the pair as one step; in
   FreeCAD's own Edit menu it takes two **Undo**s.
+  Gears and belt joints crash FreeCAD 1.0's solver, so `add_joint` and `edit_joint` refuse them there;
+  they need FreeCAD 1.1 or newer.
 - **FreeCAD 0.21** has no Assembly workbench. `create_assembly` makes a plain `App::Part` container
   instead: `add_part` (with `position` and rotation), `check_interference` and `bill_of_materials`
   work, and `add_joint` explains that joints need FreeCAD 1.0.
 
 ## Limits
 
-- Joint limits (minimum and maximum lengths and angles), screw and belt joints, and editing an
-  existing joint aren't covered by the tools yet; the copilot can delete a joint and add it again,
-  or use `run_python`.
+- Limits are on FreeCAD's scale (see `position` above), not "from where the part is now". Angles are
+  -180 to 180 degrees, so a range that crosses 180 can't be expressed with one pair of limits.
+- A motion study drives one joint at a time, at evenly spaced values; it doesn't simulate time,
+  forces or contact, and it doesn't stop parts at a collision: they pass through each other, and the
+  result says from which step. Collisions between steps are not seen, so use enough steps for thin
+  parts.
+- A motion study can't drive a mechanism through gears or belt joints yet: FreeCAD's solver fails when
+  the driven joint is held, so `motion_study` says so; suppress the coupling to study the parts
+  separately. Screw joints work.
+- Moving parts are not checked for clearance against each other (most move together), only for
+  collisions.
+- An exploded copy is a snapshot: if you move the assembly's parts or add parts, run
+  `explode_assembly` again. It doesn't create FreeCAD's own exploded view objects
+  (Assembly_CreateView), and sub-assemblies are not exploded inside.
 - Sub-assemblies are treated as rigid parts by the joints; the interference check and the bill of
   materials look inside them.

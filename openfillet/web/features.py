@@ -318,6 +318,19 @@ FEATURES: Tuple[Feature, ...] = (
        "List an assembly's parts with quantities, materials and masses.",
        "bom parts list quantity quantities count", "bill_of_materials",
        "Make a bill of materials for the assembly."),
+    _f("joint-edit", "Edit joints and limits", "Assemblies",
+       "Change a joint in place: references, offset, angle, type, or its angle and length limits.",
+       "edit joint change joint limit limits range stop travel min max angle length suppress screw belt",
+       "edit_joint", "Limit the lid's hinge to 0 to 110 degrees."),
+    _f("motion", "Motion study", "Assemblies",
+       "Turn a hinge or move a slider through its range and find where parts collide; optional animation.",
+       "motion study simulate simulation animate animation kinematics range of motion open close sweep "
+       "travel collision gif frames", "motion_study",
+       "Does the lid open to 110 degrees without hitting the hinge?"),
+    _f("explode", "Exploded view", "Assemblies",
+       "Move an assembly's parts apart for screenshots and exploded drawings with balloons, and back.",
+       "explode exploded view disassemble apart spread collapse assembly drawing balloons",
+       "explode_assembly", "Show the assembly exploded and make an exploded drawing with balloons."),
     # -- standard parts ----------------------------------------------------------------------------
     _f("standard-parts", "Screws, nuts, bearings, gears and other standard parts", "Standard parts",
        "Catalogue parts from ISO tables: socket head, hex, countersunk and button head screws, nuts, washers, "
