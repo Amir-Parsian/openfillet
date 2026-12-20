@@ -176,6 +176,9 @@ same for the project's model.
   forces or contact, and it doesn't stop parts at a collision: they pass through each other, and the
   result says from which step. Collisions between steps are not seen, so use enough steps for thin
   parts.
+- A motion study can't drive a mechanism through gears or belt joints yet: FreeCAD's solver fails when
+  the driven joint is held, so `motion_study` says so; suppress the coupling to study the parts
+  separately. Screw joints work.
 - Moving parts are not checked for clearance against each other (most move together), only for
   collisions.
 - An exploded copy is a snapshot: if you move the assembly's parts or add parts, run

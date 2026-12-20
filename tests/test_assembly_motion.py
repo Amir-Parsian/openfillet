@@ -89,6 +89,19 @@ def test_gears_and_belt_are_refused_on_freecad_1_0(monkeypatch):
                 _check_coupling(None, jtype, None, None)
 
 
+def test_gear_couplings_are_found_for_the_motion_study_refusal(monkeypatch):
+    from openfillet.tools import assembly_motion
+
+    driven = SimpleNamespace(t="Revolute", on=True)
+    belt = SimpleNamespace(t="Belt", on=True)
+    off = SimpleNamespace(t="Gears", on=False)
+    screw = SimpleNamespace(t="Screw", on=True)
+    monkeypatch.setattr(api, "joints", lambda asm: [driven, belt, off, screw])
+    monkeypatch.setattr(api, "joint_type", lambda j: j.t)
+    monkeypatch.setattr(api, "is_active", lambda j: j.on)
+    assert assembly_motion._gear_couplings(None, driven) == [belt]
+
+
 def test_position_outside_limits():
     assert _outside_limits({"angle": 45.0}, {"min_angle": 0.0, "max_angle": 90.0}) == ""
     assert "outside its limits (0 to 90)" in _outside_limits({"angle": 120.0}, {"min_angle": 0.0, "max_angle": 90.0})

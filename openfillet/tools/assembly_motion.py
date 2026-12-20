@@ -422,6 +422,14 @@ def register(reg: ToolRegistry) -> None:
                                "the other joints hold the parts (reached %.4g %s)" % (reached, unit)}
                     break
                 recorded.append({name: p.Placement for name, p in all_parts.items()})
+            if blocked and blocked["step"] == 0 and not recorded:
+                coupled = _gear_couplings(asm, joint)
+                if coupled:
+                    raise ToolError(
+                        "FreeCAD's solver fails as soon as %s is held at a fixed angle while the %s joint %s "
+                        "couples its parts, so motion studies can't drive a mechanism through gears or belt "
+                        "joints yet. Suppress %s (edit_joint suppressed=true) to study the parts separately."
+                        % (joint.Label, api.joint_type(coupled[0]).lower(), coupled[0].Label, coupled[0].Label))
             moving = {name for name in all_parts
                       if any(not rec[name].isSame(recorded[0][name], 1e-7) for rec in recorded[1:])} if recorded else set()
             others = [it[:3] for it in items_all if it[3] not in moving
@@ -646,6 +654,12 @@ def _explode_target(ctx: FreeCADContext, ref: Optional[str]):
     return find_assembly(ctx, ref)
 
 
+def _gear_couplings(asm, driven) -> List[Any]:
+    """Active gears and belt joints of the assembly, other than the driven joint."""
+    return [j for j in api.joints(asm) if j is not driven and api.is_active(j)
+            and api.joint_type(j) in ("Gears", "Belt")]
+
+
 def _collapse(doc, asm, copies: List[Any]) -> Dict[str, Any]:
     asm.Visibility = True
     if not copies:
@@ -658,10 +672,11 @@ def _collapse(doc, asm, copies: List[Any]) -> Dict[str, Any]:
             copy.Visibility = False
             kept.append("%s (used by %s)" % (copy.Name, ", ".join(sorted({u.Name for u in users}))[:200]))
             continue
-        for link in list(copy.Group):
-            doc.removeObject(link.Name)
-        doc.removeObject(copy.Name)
-        out.setdefault("removed", []).append(copy.Name)
+        name = copy.Name  # a deleted object has no name
+        for link_name in [link.Name for link in copy.Group]:
+            doc.removeObject(link_name)
+        doc.removeObject(name)
+        out.setdefault("removed", []).append(name)
     if kept:
         out["kept_hidden"] = kept
         out["note"] = "a drawing shows the exploded view, so it is only hidden; delete the drawing to remove it"

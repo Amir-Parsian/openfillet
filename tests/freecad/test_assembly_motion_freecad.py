@@ -1,6 +1,7 @@
 """Joint limits, edit_joint, screw and belt joints, motion studies and exploded views against a real
 FreeCAD (Assembly workbench, 1.0+)."""
 
+import json
 import math
 
 import pytest
@@ -305,7 +306,11 @@ def test_belt_joint_turns_the_driven_pulley(App, doc, run, solver):
     run("add_joint", type="revolute", a=plate, b="%s:%s" % (large, circle), label="Output")
     belt = run("add_joint", type="belt", a=small, b="%s:%s" % (large, circle), radius=10, radius_b=20)
     assert belt["type"] == "belt"
-    study = run("motion_study", joint="Motor", end=90, relative=True, steps=6)
+    res = run.raw("motion_study", joint="Motor", end=90, relative=True, steps=6)
+    if res.is_error:  # FreeCAD 26.3's solver fails when the motor pulley is held: refused clearly
+        assert "through gears or belt joints" in res.text and "Suppress" in res.text, res.text
+        return
+    study = json.loads(res.text)
     assert "blocked" not in study and study["steps"] and "placements" in study["steps"][-1], study
     last = {p["part"]: p for p in study["steps"][-1]["placements"]}
     assert abs(last[large]["rotation_angle_deg"]) == pytest.approx(45, abs=0.5)  # 90 deg x 10/20
