@@ -216,17 +216,17 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
   ([text](docs/text.md#limits)).
 - Sheet metal: flanges on a flange's side edges, forms such as louvres, unfolding parts with rounded
   edges ([sheet metal](docs/sheet-metal.md#limits)).
-- Assemblies: motion studies of more than one driven joint, time- or force-based simulation, and
-  FreeCAD's own exploded-view objects ([assemblies](docs/assemblies.md#limits)).
+- Assemblies: motion studies of more than one driven joint or through gear and belt couplings, time- or
+  force-based simulation, and FreeCAD's own exploded-view objects ([assemblies](docs/assemblies.md#limits)).
 - Design variants: features switched on or off per variant; variants change parameter values only
   ([variants](docs/variants.md#limits)).
-- Standard parts: modelled threads, inch hex and button head screws, helical and bevel gears; bearings and T-slot
+- Standard parts: threads on screws and nuts (plain shanks and bores), inch hex and button head screws, helical and bevel gears; bearings and T-slot
   profiles are simplified inside ([standard parts](docs/standard-parts.md#limits)).
+- Stress analysis: one solid at a time, fixed supports only, no contact, plasticity, buckling or fatigue;
+  modal analysis without damping or amplitudes ([stress analysis](docs/fem.md#limits)).
 - The add-on's panel has no version history; its **Undo turn** goes back one request at a time
   ([history](docs/history.md)).
 - FreeCAD from Flatpak or snap cannot be the engine (see [Install and start](#install-and-start)).
-- Stress analysis: one solid at a time, fixed supports only, no contact, plasticity, buckling or fatigue;
-  modal analysis without damping or amplitudes ([stress analysis](docs/fem.md#limits)).
 
 **Check before you make a part.** The manufacturing checks are heuristics that catch common mistakes; they
 don't promise that a part will print or machine ([docs/dfm.md](docs/dfm.md)). Mass assumes a uniform, solid

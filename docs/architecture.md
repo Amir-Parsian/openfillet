@@ -264,6 +264,13 @@ the web app, and the whole format layer is unit-tested without FreeCAD.
 - Results are checked. A hole that removes no material is an error (rolled back). The tool warns when it
   finds fewer new cylindrical faces of the drill radius than holes, when a head breaks out of the face,
   or when holes overlap.
+- `thread` (`tools/thread_tools.py`) puts a screw or pipe thread on a cylindrical face: cosmetic by default
+  (recorded as JSON in `CopilotThreads` for drawings and BOMs), or modeled. Modeled threads, from `thread`
+  and from `hole`, are one helical sweep of a planar profile (`tools/thread_geometry.py`): the ridge of
+  the mating bolt for internal threads, the groove of the mating nut for external ones, moved by the
+  `clearance` for 3D printing. In a Body that is a `PartDesign::SubtractiveHelix`, otherwise a `Part::Cut`
+  of a swept tool solid. The sweep's volume is known exactly (2π times the profile's first moment about
+  the axis, per turn), so the FreeCAD solid is checked against it.
 
 ### Standard parts
 - `tools/part_tables.py` holds the catalogue tables (screws, nuts, washers, pins, bearings, T-slot profiles)
@@ -312,6 +319,26 @@ the parameter spreadsheet, recomputes, checks (`Shape.check` plus features newly
 `io_tools.export_objects` or `io2d.export_profile`, and puts the original cell contents back in a
 `finally` block. All of it is one undo transaction; the tool is in the `variants` group, loaded on
 request, and is marked destructive for MCP clients because it replaces its export files.
+
+### Sheet metal
+`tools/sheet_metal.py` plans a part from its JSON description (thickness, bend radius, K-factor or bend
+table, base, flanges, hems, jogs, cutouts) without FreeCAD: each flat segment's outline and removed
+regions in its own (u, v) coordinates, where it lies folded and flat, and each bend's zone and developed
+strip. `tools/sheet_metal_tools.py` (`sheet_metal`, `export_flat_pattern`, `unfold_sheet_metal`) builds the
+folded solid and the flat face from that plan and stores the description in `CopilotSheetMetal`, so an
+edit regenerates both. `tools/sheet_metal_unfold.py` flattens a bent solid made elsewhere by walking the
+sheet's skin from its largest flat face and unrolling each bend by its bend allowance; a solid that is
+not a sheet of constant thickness is refused. The user guide is [sheet-metal.md](sheet-metal.md).
+
+### Slicing for 3D printing
+`tools/print_tools.py` registers `slice_for_print`: it meshes and orients the parts, writes a 3MF
+(`slicing/threemf.py`, names, colours, materials, assemblies as multi-part objects) and slices it with an
+installed slicer. `slicing/finder.py` finds PrusaSlicer, OrcaSlicer and its forks or CuraEngine (only by
+absolute path); `slicing/profiles.py` flattens the slicer's bundled system profiles into one
+configuration without any `post_process` step; `slicing/driver.py` plans the command line (unit-tested
+without a slicer), runs it with a timeout and the web app's Stop, and `slicing/results.py` reads time,
+filament and cost from the output. Without a slicer, `slicing/printers.py` gives the bed sizes and a rough
+estimate. The user guide is [printing.md](printing.md).
 
 ### Materials and mass
 `tools/materials.py` holds the curated material table (with sources), name lookup, unit helpers and
