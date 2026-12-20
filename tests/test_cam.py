@@ -228,3 +228,48 @@ def test_a_program_from_freecad():
     assert 380 < a["time_s"] < 470
     outline = text[text.index("(OP 5"):]
     assert outline.count("Z-9.2") >= 6  # the tool rides over the tabs, 2 mm above the cut's bottom
+
+
+# ----------------------------------------------------------------------
+# turning the part over for a second setup (no FreeCAD needed)
+# ----------------------------------------------------------------------
+
+def test_flipping_points_and_directions():
+    from openfillet.tools.cam_tools import flip_point, flip_vector
+
+    c = (40, 30, 5)
+    assert flip_point((50, 10, 0), c, "y") == (30, 10, 10)  # left and right swap, the bottom goes up
+    assert flip_point((50, 10, 0), c, "x") == (50, 50, 10)  # front and back swap
+    for axis in ("x", "y"):
+        p = (12.5, 7, 3)
+        assert flip_point(flip_point(p, c, axis), c, axis) == pytest.approx(p)
+        assert flip_vector((0, 0, 1), axis)[2] == -1  # drilled up from below: down in the second setup
+        assert flip_vector(flip_vector((0.6, 0.8, 0), axis), axis) == (0.6, 0.8, 0)
+
+
+def test_flip_note_says_how_to_zero_again():
+    from openfillet.tools.cam_tools import flip_note
+
+    y = flip_note("y", "corner", (96, 76))
+    assert "left to right" in y and "old front right corner" in y and "exactly 96 mm in X" in y
+    x = flip_note("x", "corner", (96, 76))
+    assert "front to back" in x and "old back left corner" in x and "exactly 76 mm in Y" in x
+    c = flip_note("x", "center", (96, 76))
+    assert "centre" in c and "exactly" not in c
+    assert all("Zero Z on the new top" in n for n in (x, y, c))
+
+
+def test_drillable_holes_and_the_other_side():
+    from openfillet.tools.cam_tools import drillable
+
+    recs = [
+        {"ref": "A:1", "position": (10, 10, 10), "axis": (0, 0, -1),
+         "record": {"drill_diameter": 5.5, "depth": "through_all"}},
+        {"ref": "A:2", "position": (20, 10, 0), "axis": (0, 0, 1), "record": {"drill_diameter": 3.3, "depth": 6}},
+        {"ref": "A:3", "position": (30, 10, 10), "axis": (0, 0, -1),
+         "record": {"drill_diameter": 4.2, "depth": 8, "drill_point": "flat", "head": {"type": "countersink"}}},
+    ]
+    holes, other, warnings = drillable(recs, 0.0)
+    assert [h["ref"] for h in holes] == ["A:1", "A:3"] and other == ["A:2"]
+    assert holes[0]["depth"] == 10 and holes[0]["through"]
+    assert holes[1]["depth"] == 8 and len(warnings) == 2  # flat bottom, countersink
