@@ -488,16 +488,18 @@ def recorded_holes(ctx: FreeCADContext, obj, wanted: Optional[List[str]] = None)
         if wanted and f.Name not in picks:
             continue
         try:
-            rec = json.loads(getattr(f, HOLE_PROPERTY, None) or getattr(f, POCKET_PROPERTY))
+            data = json.loads(getattr(f, HOLE_PROPERTY, None) or getattr(f, POCKET_PROPERTY))
         except ValueError:
             continue
-        positions = rec.get("positions") or []
+        # one record, or {"holes": [records]} (holes recorded by record_recognized_holes)
+        records = data.get("holes") if isinstance(data, dict) and isinstance(data.get("holes"), list) else [data]
+        spots = [(rec, p) for rec in records if isinstance(rec, dict) for p in rec.get("positions") or []]
         only = picks.get(f.Name) if wanted else None
         if only is not None:
-            bad = [n for n in only if not 1 <= n <= len(positions)]
+            bad = [n for n in only if not 1 <= n <= len(spots)]
             if bad:
-                raise ToolError("%s has %d holes; there is no hole %s" % (f.Name, len(positions), bad[0]))
-        for i, p in enumerate(positions, start=1):
+                raise ToolError("%s has %d holes; there is no hole %s" % (f.Name, len(spots), bad[0]))
+        for i, (rec, p) in enumerate(spots, start=1):
             if only is not None and i not in only:
                 continue
             out.append({"ref": "%s:%d" % (f.Name, i), "feature": f, "index": i, "record": rec, "position": p,

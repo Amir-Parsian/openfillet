@@ -85,9 +85,12 @@ installing anything else.
 - **Streaming chat.** Replies stream in. Each tool call shows as a line you can click to expand, and
   Stop cancels mid-reply. The copilot's screenshots show under their step (click to enlarge), every
   message and code block has a copy button, and **Retry** and **Edit** run a request again.
-- **83 CAD tools**:
+- **85 CAD tools**:
   - inspect: document overview, object details, topology with geometric filters (for example "top
     edges"), selection, measure, geometry check, mass properties (mass, centre of mass, inertia)
+  - feature recognition: the holes of a STEP import with their screw sizes ("M6 clearance", "M8 tap
+    drill") and patterns, its fillets, chamfers, pockets, slots and bosses; recorded holes work with
+    `fasten` and drawing callouts ([guide](docs/feature-recognition.md))
   - materials: a built-in table of common metals, plastics and woods, plus FreeCAD's own material
     library on FreeCAD 1.0+, saved in the document
   - create: primitives, sketches with constraints, extrude/pad, pocket, revolve/groove, loft, sweep,
@@ -197,7 +200,7 @@ installing anything else.
 OpenFillet is at 0.1, its first public release. This is what to expect; each guide in [docs](docs/) lists
 its own limits in more detail.
 
-**Tested.** CI builds parts with the 83 tools in FreeCAD 1.0 and the latest FreeCAD release, on Linux: each
+**Tested.** CI builds parts with the 85 tools in FreeCAD 1.0 and the latest FreeCAD release, on Linux: each
 of the 47 benchmark tasks has a reference solution that must pass its geometric checks, and the README demo
 runs there as a test. The unit tests and the installers also run on macOS and Windows. FreeCAD 0.21 is
 supported on a best-effort basis.
@@ -221,6 +224,8 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
   ([holes](docs/holes.md#limits)).
 - Text: several lines in one call, text inside bores or on cones and spheres, logos on curved faces
   ([text](docs/text.md#limits)).
+- Feature recognition: threads (modelled or cosmetic) on imported parts, holes in curved walls other than
+  cylinders, freeform pockets ([feature recognition](docs/feature-recognition.md#limits)).
 - Sheet metal: flanges on a flange's side edges, forms such as louvres, unfolding parts with rounded
   edges ([sheet metal](docs/sheet-metal.md#limits)).
 - Assemblies: motion studies through gear and belt couplings, time- or force-based simulation (motion

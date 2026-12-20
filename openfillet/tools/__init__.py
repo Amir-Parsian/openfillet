@@ -16,6 +16,7 @@ _MODULES = (
     "print_pockets",
     "text_tools",
     "sheet_metal_tools",
+    "recognition_tools",
     "variant_tools",
     "inspect_tools",
     "dfm_tools",
