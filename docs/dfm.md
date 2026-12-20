@@ -185,6 +185,9 @@ Limits:
 - "Standard" means the tables built into the copilot. Your shop may have other sizes, or ream or
   helically mill holes.
 
+Once the part passes, `generate_toolpaths` with the same `tool_diameter` makes the G-code
+([docs/cam.md](cam.md)).
+
 ## Sheet metal: `process: "sheet_metal"`
 
 The sheet thickness is the most common wall thickness, unless you give `sheet_thickness`.
