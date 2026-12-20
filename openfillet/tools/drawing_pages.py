@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from . import drawing_annotations as annot
 from . import drawing_features as feat
 from . import drawing_gdt as gdt
+from . import drawing_sections as sect
 from . import drawing_sheet as sheet
 from . import drawing_threads as dt
 from .drawing_budget import DrawingBudget
@@ -356,6 +357,7 @@ def relayout(ctx: FreeCADContext, page: Any, meta: Dict[str, Any], sizes: Option
 def arrange(ctx: FreeCADContext, page: Any, meta: Dict[str, Any],
             sizes: Optional[Dict[str, P2]] = None) -> Dict[str, Any]:
     """Reserve room for the managed dimensions and balloons, lay the views out again and place them."""
+    refresh_sections(ctx, page, meta)
     settle(ctx, part_views(page))
     geoms = {v.Name: ViewGeom(v) for v in part_views(page)}
     sizes = dict({name: g.size for name, g in geoms.items()}, **(sizes or {}))
@@ -738,6 +740,7 @@ def render_page(ctx: FreeCADContext, page: Any) -> sheet.Canvas:
     views = part_views(page)
     geoms = {v.Name: ViewGeom(v) for v in views}
     threads, projectors = _thread_projectors(ctx, page, meta, views, geoms)
+    cut_sections = section_records(page, meta)
     for v in views:
         if not getattr(v, "Visibility", True):
             continue
@@ -747,12 +750,14 @@ def render_page(ctx: FreeCADContext, page: Any) -> sheet.Canvas:
         boundary = None
         if v.TypeId == "TechDraw::DrawViewDetail":
             boundary = as_float(v.Radius) * 1.01
+        rec = cut_sections.get(v.Name)
+        seam_lines = section_seams(ctx, v, g, rec) if rec else []
         with canvas.on("HIDDEN"):  # hidden edges first: visible ones that coincide are drawn over them
             for i, e in enumerate(g.edges):
-                if not g.visible(i):
+                if not g.visible(i) and not _on_seams(e, seam_lines):
                     _draw_edge(canvas, e, ox, oy, s, sheet.THIN, sheet.HIDDEN_DASH)
         for i, e in enumerate(g.edges):
-            if not g.visible(i):
+            if not g.visible(i) or _on_seams(e, seam_lines):
                 continue
             elif boundary is not None and _is_boundary(e, boundary):
                 with canvas.on("ANNOTATION"):
@@ -774,6 +779,8 @@ def render_page(ctx: FreeCADContext, page: Any) -> sheet.Canvas:
                     pass  # thread lines are decoration: never fail an export over them
         if v.TypeId == "TechDraw::DrawViewSection":
             _draw_section(ctx, canvas, v, g, geoms)
+        elif rec:
+            draw_cut_section(ctx, canvas, v, g, geoms, rec)
         elif v.TypeId == "TechDraw::DrawViewDetail":
             with canvas.on("ANNOTATION"):
                 _draw_detail(canvas, v, g, geoms)
@@ -928,7 +935,8 @@ def foreign_objects(page: Any) -> List[str]:
                 out.append("%s (cosmetic lines)" % v.Label)
             continue
         if t == "TechDraw::DrawViewSymbol" and (getattr(v, ROLE_PROP, "") in MANAGED_SYMBOLS
-                                                or str(getattr(v, ROLE_PROP, "")).startswith(GDT_ROLE)):
+                                                or str(getattr(v, ROLE_PROP, "")).startswith(
+                                                    (GDT_ROLE, SECTION_ROLE))):
             continue
         out.append("%s (%s)" % (v.Label, t.split("::")[-1]))
     return out
@@ -964,6 +972,7 @@ def sync_sheet_objects(ctx: FreeCADContext, page: Any, meta: Dict[str, Any]) -> 
         obj.Scale = 1.0
         obj.X, obj.Y = rect.center
     sync_gdt_symbols(page, meta)
+    sync_section_symbols(ctx, page, meta)
 
 
 def _draw_section(ctx: FreeCADContext, canvas: sheet.Canvas, sec: Any, geom: ViewGeom,
@@ -1178,6 +1187,8 @@ def page_summary(ctx: FreeCADContext, page: Any, meta: Dict[str, Any]) -> Dict[s
         out["balloons"] = balloons
     if meta.get("gdt"):
         out["gdt"] = describe_gdt(page, meta)
+    if meta.get("sections"):
+        out["cut_sections"] = describe_sections(page, meta)
     problems = layout_problems(page, meta)
     out["fits"] = not problems
     if problems:
@@ -1345,3 +1356,176 @@ def describe_gdt(page: Any, meta: Dict[str, Any]) -> List[Dict[str, Any]]:
                 item["problem"] = "not drawn: its dimension was deleted"
         out.append(item)
     return out
+
+
+# ----------------------------------------------------------------------
+# offset and aligned sections (see drawing_sections)
+# ----------------------------------------------------------------------
+
+SECTION_ROLE = "section:"
+
+
+def section_records(page: Any, meta: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    """The offset and aligned sections whose view and helper are still in the document."""
+    doc = page.Document
+    names = {v.Name for v in part_views(page)}
+    return {name: rec for name, rec in (meta.get("sections") or {}).items()
+            if name in names and doc.getObject(rec.get("helper", "")) is not None}
+
+
+def refresh_sections(ctx: FreeCADContext, page: Any, meta: Dict[str, Any]) -> bool:
+    """Build each offset or aligned section's cut solid again if its part changed; forget sections
+    whose view was deleted (and remove their helper). True if anything changed."""
+    recs = meta.get("sections") or {}
+    if not recs:
+        return False
+    doc = page.Document
+    names = {v.Name for v in part_views(page)}
+    changed = False
+    for name in list(recs):
+        rec = recs[name]
+        helper = doc.getObject(rec.get("helper", ""))
+        if name not in names:
+            if helper is not None:
+                try:
+                    doc.removeObject(helper.Name)
+                except Exception:
+                    pass
+            del recs[name]
+            meta.get("views", {}).pop(name, None)
+            changed = True
+            continue
+        base = doc.getObject(rec.get("base", ""))
+        if helper is None or base is None:
+            continue
+        try:
+            shape = source_shape(ctx, list(base.Source))
+            sig = sect.signature(shape)
+            if sig == rec.get("sig"):
+                continue
+            helper.Shape = sect.cut_solid(ctx, shape, sect.plan_of(rec), sect.frame_of(rec))
+            rec["sig"] = sig
+            changed = True
+        except Exception:
+            continue  # keep the last good cut: the model may be mid-edit
+    return changed
+
+
+def section_seams(ctx: FreeCADContext, v: Any, g: ViewGeom, rec: Dict[str, Any]) -> List[Tuple[P2, P2, float]]:
+    """(point, direction, tolerance) in view mm of the lines where an offset or aligned section changes
+    plane; the edges there are left out (ISO 128-44: the steps are not shown)."""
+    try:
+        fr = sect.frame_of(rec)
+        plan = sect.plan_of(rec)
+        pr = Projector(ctx, v, g, v.Source[0].Shape)
+    except Exception:
+        return []
+    tol = max(1e-3, 1e-5 * max(g.size[0], g.size[1], 1.0))
+    return [(pr(sect.from_plane((s, 0.0), fr)), pr.direction(fr[2]), tol) for s in sect.seams(plan)]
+
+
+def _on_seams(e: Any, seam_lines: Sequence[Tuple[P2, P2, float]]) -> bool:
+    if not seam_lines:
+        return False
+    info = edge_info(e)
+    if info["kind"] != "line":
+        return False
+    return any(sect.on_seam(info["start"], info["end"], o, d, tol) for o, d, tol in seam_lines)
+
+
+def draw_cut_section(ctx: FreeCADContext, canvas: sheet.Canvas, v: Any, g: ViewGeom, geoms: Dict[str, ViewGeom],
+                     rec: Dict[str, Any], marks_only: bool = False) -> None:
+    """Hatching on the cut faces, the caption, and the stepped or bent cutting line on the base view."""
+    ox, oy = view_origin(v)
+    s = view_scale(v)
+    letter = rec.get("letter") or "A"
+    try:
+        fr = sect.frame_of(rec)
+        plan = sect.plan_of(rec)
+    except Exception:
+        return
+    try:
+        solid = v.Source[0].Shape
+        pr = Projector(ctx, v, g, solid)
+        polys = []
+        for f in sect.cut_faces(solid, plan, fr):
+            for w in f.Wires:
+                pts = [pr(as_vec(p)) for p in w.discretize(Deflection=0.01)]
+                polys.append([(ox + s * x, oy + s * y) for x, y in pts])
+        with canvas.on("HATCH"):
+            sheet.hatch(canvas, polys)
+    except Exception:
+        pass
+    with canvas.on("ANNOTATION"):
+        gx0, gx1, gy0, _gy1 = g.bounds
+        canvas.text(ox + s * (gx0 + gx1) / 2.0, oy + s * gy0 - 8.0, "SECTION %s-%s" % (letter, letter), 5.0,
+                    "middle")
+        base = page_object(v, rec.get("base", ""))
+        if base is None or base.Name not in geoms:
+            return
+        bgeom = geoms[base.Name]
+        try:
+            bpr = Projector(ctx, base, bgeom, source_shape(ctx, list(base.Source)))
+        except Exception:
+            return
+        bx, by = view_origin(base)
+        bs = view_scale(base)
+        corners = [bpr(sect.from_plane(c, fr)) for c in plan["corners"]]
+        ext = 5.0 / bs
+        corners[0] = sect.extend_end(corners[1], corners[0], bgeom.bounds, ext)
+        corners[-1] = sect.extend_end(corners[-2], corners[-1], bgeom.bounds, ext)
+        arrows = [bpr.direction(sect.plane_dir(e["arrow"], fr)) for e in plan["ends"]]
+        sect.draw_cutting_path(canvas, [(bx + bs * x, by + bs * y) for x, y in corners], arrows, letter)
+
+
+def page_object(v: Any, name: str) -> Any:
+    try:
+        return v.Document.getObject(name) if name else None
+    except Exception:
+        return None
+
+
+def describe_sections(page: Any, meta: Dict[str, Any]) -> List[Dict[str, Any]]:
+    return [{"view": name, "kind": rec["kind"], "symbol": rec.get("letter"), "base_view": rec.get("base"),
+             "points": [[round(c, 3) for c in p] for p in rec["points"]]}
+            for name, rec in section_records(page, meta).items()]
+
+
+def sync_section_symbols(ctx: FreeCADContext, page: Any, meta: Dict[str, Any]) -> None:
+    """Show each offset or aligned section's hatching, caption and cutting line in FreeCAD's own page
+    view too, as a TechDraw symbol (TechDraw does not know these sections)."""
+    doc = page.Document
+    existing = {str(getattr(v, ROLE_PROP, ""))[len(SECTION_ROLE):]: v for v in page.Views
+                if v.TypeId == "TechDraw::DrawViewSymbol" and str(getattr(v, ROLE_PROP, "")).startswith(SECTION_ROLE)}
+    recs = section_records(page, meta)
+    for key, obj in existing.items():
+        if key not in recs:
+            doc.removeObject(obj.Name)
+    if not recs:
+        return
+    views = part_views(page)
+    geoms = {v.Name: ViewGeom(v) for v in views}
+    for v in views:
+        rec = recs.get(v.Name)
+        if rec is None:
+            continue
+        canvas = sheet.Canvas(meta["width"], meta["height"])
+        draw_cut_section(ctx, canvas, v, geoms[v.Name], geoms, rec)
+        box = gdt.items_box(canvas.items)
+        if box is None:
+            continue
+        box = box.expanded(1.0)
+        local = sheet.Canvas(box.w, box.h)
+        local.items = gdt.shifted(canvas.items, -box.x0, -box.y0)
+        svg = sheet.to_svg(local, background=False)
+        obj = existing.get(v.Name)
+        if obj is None:
+            obj = doc.addObject("TechDraw::DrawViewSymbol", "SectionMarks")
+            page.addView(obj)
+            add_string_property(obj, ROLE_PROP, SECTION_ROLE + v.Name, "The section marks OpenFillet keeps here")
+        obj.Label = "Section %s-%s marks" % (rec.get("letter", "A"), rec.get("letter", "A"))
+        if obj.Symbol != svg:
+            obj.Symbol = svg
+        set_enum(obj, "ScaleType", "Custom")
+        obj.Scale = 1.0
+        obj.X, obj.Y = box.center

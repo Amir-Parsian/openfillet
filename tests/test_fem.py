@@ -166,6 +166,19 @@ def test_ccx_input_deck():
     assert lines[-2:] == ["RF", "*END STEP"]
 
 
+def test_ccx_input_deck_for_natural_frequencies():
+    mesh = fem.read_msh(tet_msh())
+    steel = fem.ElasticMaterial("S235", 210000.0, 0.3, 7850.0, 235.0)
+    lines = fem.ccx_input(mesh, steel, mesh.face_nodes([1]), {}, modes=8).splitlines()
+    assert lines[lines.index("*DENSITY") + 1] == "7.85e-09"  # t/mm^3
+    # the supports belong to the model (before the step) for a frequency step
+    assert lines.index("Nfixed,1,3,0.") < lines.index("*STEP")
+    assert lines[lines.index("*FREQUENCY") + 1] == "8"
+    assert "*CLOAD" not in lines and "*EL FILE" not in lines and lines[-1] == "*END STEP"
+    with pytest.raises(ToolError, match="density"):
+        fem.ccx_input(mesh, fem.ElasticMaterial("x", 1000.0, 0.3), [1], {}, modes=3)
+
+
 def test_gravity_is_a_consistent_body_load_and_reaches_the_supports():
     mesh = fem.read_msh(tet_msh())
     forces, weight = fem.body_loads(mesh, 7850.0, (0.0, 0.0, -fem.GRAVITY_MM_S2))
@@ -245,6 +258,99 @@ def test_read_frd_handles_numbers_without_spaces_between_them():
     # short (5-digit) node numbers
     short = FRD.replace(" -1         1 1.00000E-01", " -1    1 1.00000E-01")
     assert fem.read_frd(short)["DISP"][1] == [0.1, -0.02, 3.0]
+
+
+FRD_MODES = """    1PSTEP                         1           1           1
+    1PMODE                         1
+  100CL  101 833.3571092           2                     2    1MODAL      1
+ -4  DISP        4    1
+ -5  D1          1    2    1    0
+ -5  D2          1    2    2    0
+ -5  D3          1    2    3    0
+ -5  ALL         1    2    0    0    1ALL
+ -1         1 0.00000E+00 0.00000E+00 0.00000E+00
+ -1         2 1.00000E-01 0.00000E+00-2.00000E+00
+ -3
+    1PSTEP                         2           1           1
+  100CL  102 4997.967642           2                     2    2MODAL      1
+ -4  DISP        4    1
+ -5  D1          1    2    1    0
+ -5  D2          1    2    2    0
+ -5  D3          1    2    3    0
+ -5  ALL         1    2    0    0    1ALL
+ -1         1 0.00000E+00 0.00000E+00 0.00000E+00
+ -1         2 0.00000E+00 3.00000E+00 0.00000E+00
+ -3
+ 9999
+"""
+
+DAT_MODES = """
+                        S T E P       1
+
+
+     E I G E N V A L U E   O U T P U T
+
+ MODE NO    EIGENVALUE                       FREQUENCY
+                                     REAL PART            IMAGINARY PART
+                           (RAD/TIME)      (CYCLES/TIME     (RAD/TIME)
+
+      1   0.2741713E+08   0.5236137E+04   0.8333571E+03   0.0000000E+00
+      2   0.9861583E+09   0.3140316E+05   0.4997968E+04   0.0000000E+00
+
+     P A R T I C I P A T I O N   F A C T O R S
+
+MODE NO.   X-COMPONENT     Y-COMPONENT     Z-COMPONENT     X-ROTATION      Y-ROTATION      Z-ROTATION
+
+      1   0.3563064E-08   0.1048442E-03  -0.6929051E-02  -0.3516936E-01   0.5045327E+00   0.7634155E-02
+      2  -0.7562562E-09  -0.6929008E-02  -0.1048467E-03   0.3412080E-01   0.7634205E-02  -0.5045319E+00
+
+     E F F E C T I V E   M O D A L   M A S S
+
+MODE NO.   X-COMPONENT     Y-COMPONENT     Z-COMPONENT     X-ROTATION      Y-ROTATION      Z-ROTATION
+
+      1   0.1269543E-16   0.1099230E-07   0.4801175E-04   0.1236884E-02   0.2545532E+00   0.5828032E-04
+      2   0.5719235E-18   0.4801115E-04   0.1099282E-07   0.1164229E-02   0.5828109E-04   0.2545525E+00
+TOTAL     0.6340713E-04   0.6313230E-04   0.6313353E-04   0.4215161E-02   0.2627425E+00   0.2627417E+00
+"""
+
+
+def test_read_modes_from_frd_and_dat():
+    blocks = fem.read_frd_blocks(FRD_MODES)
+    assert [(name, value) for name, value, _ in blocks] == [("DISP", 833.3571092), ("DISP", 4997.967642)]
+    shapes = fem.mode_shapes(blocks)
+    assert shapes[0][2] == [0.1, 0.0, -2.0] and shapes[1][2] == [0.0, 3.0, 0.0]
+    freqs, masses = fem.read_eigen(DAT_MODES)
+    assert freqs == [(1, pytest.approx(833.3571)), (2, pytest.approx(4997.968))]
+    assert masses[1] == pytest.approx([1.269543e-17, 1.09923e-08, 4.801175e-05])
+    assert set(masses) == {1, 2}  # not the TOTAL row
+    assert fem.read_eigen("no table") == ([], {})
+
+
+def test_resonance_check():
+    assert fem.resonance([833.0, 5000.0], 50.0)["verdict"].startswith("clear: the first")
+    near = fem.resonance([45.0, 300.0], 50.0)
+    assert near["verdict"] == "resonance risk" and near["nearest_mode"] == 1 and near["ratio"] == 0.9
+    assert near["close_modes"] == ["mode 1 (45 Hz) is within 20 % of 50 Hz"]
+    harmonic = fem.resonance([105.0, 300.0], 50.0)  # twice the excitation
+    assert harmonic["verdict"] == "resonance risk" and "2 x 50 Hz" in harmonic["close_modes"][0]
+    above = fem.resonance([20.0, 300.0], 50.0)
+    assert "passes through resonance" in above["verdict"]
+
+
+def test_modal_summary_on_a_tetrahedron():
+    mesh = fem.read_msh(tet_msh())
+    up = {n: [0.0, 0.0, mesh.nodes[n][2]] for n in mesh.nodes}  # moves along z, most at the top corner
+    out = fem.modal_summary(mesh, [(1, 0.01), (2, 120.0)], [up, up], {1: [0, 0, 1e-9], 2: [0, 0, 2e-9]},
+                            4e-9, 1.0, 17.0, excitation_hz=100.0)
+    assert out["frequencies_hz"] == [0.01, 120.0]
+    assert out["modes"][1]["moves_most_along"] == "Z" and out["modes"][1]["moves_most_at"]
+    assert out["modes"][1]["mass_percent_xyz"] == [0.0, 0.0, 50.0]
+    assert out["mass_captured_percent_xyz"] == [0.0, 0.0, 75.0]
+    assert out["excitation"]["nearest_mode"] == 2 and out["excitation"]["verdict"] == "resonance risk"
+    assert any("about 0 Hz" in w for w in out["warnings"])
+    assert any("more modes" in w for w in out["warnings"])  # 2 x 100 Hz is above the highest mode
+    with pytest.raises(ToolError, match="no natural frequencies"):
+        fem.modal_summary(mesh, [], [], {}, 1.0, 1.0, 17.0)
 
 
 def test_read_reaction_totals():
@@ -503,6 +609,7 @@ def test_registry_entries():
     assert tool.parameters["required"] == ["object", "fixed_faces"]
     assert set(props["loads"]["items"]["properties"]) == {"faces", "force", "direction", "pressure"}
     assert props["mesh"]["default"] == "medium" and props["plot"]["default"] == "stress"
+    assert props["analysis"]["enum"] == ["static", "modal"] and props["modes"]["default"] == 6
     assert not reg.get("stress_results").mutates
 
     from openfillet.agent.toolsets import group_of
@@ -537,6 +644,46 @@ def test_plot_scene_splits_triangles_and_draws_face_borders():
     assert max(obj.tri_color) <= 11 and obj.color_table == fem_plot.BANDS
     coarse = fem_plot.plot_scene(mesh.nodes, mesh.tris, mesh.tri_face, values, 0.0, 10.0, limit=16)
     assert coarse.objects[0].triangles == 4 * 4
+
+
+def test_view_payload_for_the_3d_view():
+    import base64
+    from array import array
+
+    mesh = fem.read_msh(tet_msh())
+    values = {n: float(n) for n in mesh.nodes}
+    out = fem_plot.view_payload(mesh.nodes, mesh.tris, mesh.tri_face, values, 0.0, 10.0)
+    pos = array("f", base64.b64decode(out["positions"]))
+    idx = array("I", base64.b64decode(out["indices"]))
+    vals = array("f", base64.b64decode(out["values"]))
+    assert out["triangles"] == 16 and len(idx) == 48  # each 6-node triangle in four
+    assert len(vals) == 4 * 6 and len(pos) == 3 * len(vals)  # every face has its own six vertices
+    assert max(idx) == len(vals) - 1 and sorted(set(vals)) == [float(n) for n in range(1, 11)]
+    assert (out["lo"], out["hi"], len(out["bands"])) == (0.0, 10.0, 12)
+    corners = fem_plot.view_payload(mesh.nodes, mesh.tris, mesh.tri_face, values, 0.0, 10.0, limit=8)
+    assert corners["triangles"] == 4
+
+
+def test_view_result_follows_the_part(monkeypatch):
+    from openfillet.scene import tessellate
+
+    mesh = fem.read_msh(tet_msh())
+    obj = FakeObj("Bracket")
+    ctx = FakeContext(obj)
+    key = ["k1"]
+    monkeypatch.setattr(tessellate, "geometry_key", lambda o, exact=True: key[0])
+    assert fem_tools.view_result(ctx) is None
+    fem_tools.keep_for_view(ctx, obj, mesh, {n: float(n) for n in mesh.nodes}, "Von Mises stress", "MPa", "max 10")
+    got = fem_tools.view_result(ctx)
+    assert got["object"] == "Box" and got["label"] == "Bracket"
+    first = got["id"]
+    assert got["peak"] == [5.0, 0.0, 5.0] and got["hi"] == 10.0  # node 10 (between 4 and 2): the highest value
+    fem_tools.keep_for_view(ctx, obj, mesh, {n: 1.0 for n in mesh.nodes}, "Von Mises stress", "MPa", "max 1")
+    assert fem_tools.view_result(ctx)["id"] > first  # a new result
+    key[0] = "k2"  # the part changed: its colours would be wrong
+    assert fem_tools.view_result(ctx) is None
+    ctx.App.ActiveDocument = None
+    assert fem_tools.view_result(ctx) is None
 
 
 def _pixels(png):
@@ -613,10 +760,20 @@ class FakeShape:
         assert os.path.isfile(path), out
 
 
+class FakeDoc:
+    def __init__(self, obj):
+        self.obj = obj
+
+    def getObject(self, name):
+        return self.obj if name == self.obj.Name else None
+
+
 class FakeContext:
     def __init__(self, obj):
         self.obj = obj
         self.App = FakeApp()
+        self.App.ActiveDocument = FakeDoc(obj)
+        self.state = {}
 
     def get(self, ref):
         if ref not in (self.obj.Name, self.obj.Label):
@@ -705,6 +862,59 @@ def test_no_solver_fails_with_install_instructions(box, monkeypatch):
 
 
 def test_stress_results_without_an_analysis():
-    with pytest.raises(ToolError, match="no stress analysis yet; run analyze_stress"):
+    with pytest.raises(ToolError, match="no stress or modal analysis yet; run analyze_stress"):
         fem_tools.stored_result(None, FakeObj())
 
+
+
+@pytest.mark.skipif(not HAVE_SOLVER, reason="gmsh and ccx are not installed")
+def test_cantilever_natural_frequencies_match_beam_theory(box):
+    ctx, obj = box()
+    ctx.state["browser_view"] = True
+    out = fem_tools.analyze(ctx, {"object": "Beam", "fixed_faces": ["Face1"], "material": "S235", "mesh": "medium",
+                                  "analysis": "modal", "modes": 4, "excitation_hz": 50,
+                                  "loads": [{"faces": ["Face2"], "force": 1}], "view": "iso"})
+    r = out.data
+    # Euler-Bernoulli: f1 = 1.875^2 / (2 pi) sqrt(E I / (rho A L^4)) = 835.5 Hz for 100 x 10 x 10 steel
+    e, rho, area, length = 210000.0, 7850e-12, 100.0, 100.0
+    inertia = 10 * 10 ** 3 / 12.0
+    f1 = 1.8751 ** 2 / (2 * math.pi) * math.sqrt(e * inertia / (rho * area * length ** 4))
+    assert f1 == pytest.approx(835.5, abs=0.1)
+    freqs = r["frequencies_hz"]
+    assert len(freqs) == 4 and r["analysis"] == "modal"
+    # two equal bending modes (the section is square), a little below the slender-beam value (shear)
+    assert freqs[0] == pytest.approx(f1, rel=0.02) and freqs[1] == pytest.approx(freqs[0], rel=0.01)
+    # the second bending modes: f2 / f1 = (4.694 / 1.875)^2 = 6.27, less for a short beam
+    assert freqs[2] / freqs[0] == pytest.approx(6.27, rel=0.06)
+    first = r["modes"][0]
+    assert first["moves_most_along"] in ("Y", "Z") and "Face2" in first["moves_most_at"]
+    # a cantilever's first mode moves 61 % of its mass; the two equal modes may lie in any pair of
+    # directions in the y-z plane, so their masses are compared together
+    pair = [sum(m["mass_percent_xyz"][1:]) for m in r["modes"][:2]]
+    assert sum(pair) == pytest.approx(2 * 61.3, abs=4)
+    assert any("same frequency" in n for n in r["notes"])
+    assert r["excitation"]["verdict"].startswith("clear") and r["excitation"]["nearest_mode"] == 1
+    assert "ignored" in r["note"] and "loads" not in r
+    assert r["summary"].startswith("Beam: natural frequencies") and "Against 50 Hz: clear" in r["summary"]
+    assert len(out.images) == 1 and r["plot"].startswith("mode 1 shape")
+    # the 3D view gets mode 1 coloured by relative motion
+    view = ctx.state[fem_tools.VIEW_STATE]["payload"]
+    assert view["title"].startswith("Mode 1:") and view["hi"] == pytest.approx(1.0)
+    # stored apart from the static result
+    assert obj.status["CopilotModes"] == ["Hidden"] and "CopilotStress" not in obj.PropertiesList
+    back = fem_tools.stored_result(ctx, obj)
+    assert back["frequencies_hz"] == freqs and back["stale"] is False
+    # near resonance: shaken at 820 Hz
+    near = fem_tools.analyze(ctx, {"object": "Beam", "fixed_faces": ["Face1"], "material": "S235", "mesh": "coarse",
+                                   "analysis": "modal", "modes": 2, "excitation_hz": 820, "plot": "none"}).data
+    assert near["excitation"]["verdict"] == "resonance risk"
+    assert any("more modes" in w for w in near["warnings"])
+    # with a static result too, stress_results gives both
+    fem_tools.analyze(ctx, {"object": "Beam", "fixed_faces": ["Face1"], "material": "S235", "mesh": "coarse",
+                            "loads": [{"faces": ["Face2"], "force": 10}], "plot": "none"})
+    both = fem_tools.stored_result(ctx, obj)
+    assert "stress" in both and both["modal"]["frequencies_hz"][0] == near["frequencies_hz"][0]
+    assert ctx.state[fem_tools.VIEW_STATE]["payload"]["title"] == "Von Mises stress"
+    with pytest.raises(ToolError, match="modal analysis needs a density"):
+        fem_tools.analyze(ctx, {"object": "Beam", "fixed_faces": ["Face1"], "youngs_modulus_gpa": 2,
+                                "poisson_ratio": 0.3, "analysis": "modal"})

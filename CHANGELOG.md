@@ -56,6 +56,20 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   seated on the counterbore floor, in the countersink or on the face, with the shortest preferred length that
   clamps the part and holds; checks the result for collisions.
 - The bill of materials lists the designation of standard parts.
+- `run_variants`: design variants (configurations). A table of variants (name and parameter values) or a
+  sweep of one parameter; each variant is set in the parameter spreadsheet, recomputed, checked, measured
+  (size, volume, mass when a material is set) and optionally exported to STEP/STL/3MF/DXF files named
+  after it, then the original values are restored (or one variant is left applied). The table is stored
+  in the document as a "Variants" spreadsheet, so a later request can re-run or extend it. Loaded on
+  request (tool group `variants`). See [docs/variants.md](docs/variants.md).
+- `hardware_pocket`: pockets for 3D printed parts: holes for brass heat-set inserts (M2 to M8, ruthex / CNC
+  Kitchen sizes, L + 1 mm deep, optional chamfer), hexagon nut traps (open at the face, or buried with a slot to
+  slide the nut in) and disc magnet pockets, with print clearance. They are recorded (`CopilotPockets`), and
+  `fasten` puts in the inserts, nuts or magnets with matching screws. See
+  [docs/print-hardware.md](docs/print-hardware.md).
+- Inch fasteners in `add_standard_part` and `fasten`: ASME B18.3 socket head cap screws and flat head socket
+  cap screws, ASME B18.2.2 / B18.6.3 hex nuts and ASME B18.22.1 SAE and USS washers, #4 to 1/2 in, so holes
+  drilled for inch sizes can be fastened.
 - `add_text`: engrave or emboss text and logos on a face. Text in a font file (FreeCAD's osifont by
   default, a family name looked up in the system's font folders, or a .ttf/.otf file) stays editable as a
   ShapeString with a Pocket/Pad or Extrusion and Cut/Fuse; a built-in single-stroke font (Hershey Simplex)
@@ -63,6 +77,10 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   cylinders with a uniform depth; logos come from SVG or DXF files. Text that does not fit the face is
   refused with the height that would fit, and strokes thinner than `min_feature` are flagged. See
   [docs/text.md](docs/text.md).
+- Offset (stepped) and aligned section views: `add_section_view` takes the cutting line's corners as `points`;
+  the base view shows the chain line with its steps or bend, the section shows each leg's cut (an aligned
+  section's inclined leg revolved into the plane) hatched, in the PDF, SVG and DXF writer and in FreeCAD's page.
+  See [docs/drawings.md](docs/drawings.md).
 - GD&T on drawings: `add_gdt` puts datum feature symbols (ISO 5459 / ASME Y14.5), feature control frames
   (all fourteen characteristics, Ø zones, Ⓜ / Ⓛ modifiers, up to three datum references) and surface
   texture symbols (ISO 21920-1: material removal required or prohibited, Ra/Rz value, lay, method) on a
@@ -75,6 +93,10 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   inside an edge get bend reliefs. Changing the part rebuilds the solid and the flat pattern. See
   [docs/sheet-metal.md](docs/sheet-metal.md).
 - `export_flat_pattern` writes the flat pattern as DXF, with bend lines and bend notes on their own layers.
+- `unfold_sheet_metal` makes the flat pattern of a bent solid not made with `sheet_metal`: an imported STEP,
+  or a `sheet_metal` part changed with holes or cuts. It finds the thickness and the bends, takes the
+  K-factor from the given value, a bend table or the material, and refuses solids that are not a sheet of
+  constant thickness. `export_flat_pattern` writes its DXF.
 - `slice_for_print`: slices parts with the slicer installed on the computer (PrusaSlicer, OrcaSlicer, Bambu
   Studio, ElegooSlicer; CuraEngine experimental), found on PATH, as an AppImage or in the usual install
   folders on Linux, macOS and Windows, with the slicer's own profile for the printer named (layer height,
@@ -92,6 +114,12 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   supports, stress above yield, large deflection) and a colour plot of the stress or displacement.
   `stress_results` returns the last result, which is stored in the document. A missing solver gives
   install instructions. See [docs/fem.md](docs/fem.md).
+- Modal analysis: `analyze_stress` with `analysis: "modal"` finds the lowest natural frequencies and mode
+  shapes (CalculiX frequency step), with the effective mass each mode moves and, with `excitation_hz`, a
+  resonance check against that frequency and its double ("will it resonate at the motor's 50 Hz?").
+- The web app's 3D view colours the analysed part by the result (von Mises stress, displacement or the
+  mode's motion) in the plot's bands, with a legend, a marker at the maximum and a button to turn the
+  colours off; they go away when the part changes. `GET /api/projects/<id>/results` serves them.
 - The software renderer draws per-triangle colours (result plots) and reports its projection for overlays.
 - White oak has a Poisson's ratio in the materials table (USDA Wood Handbook, table 5-2).
 

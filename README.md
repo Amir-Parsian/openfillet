@@ -85,7 +85,7 @@ installing anything else.
 - **Streaming chat.** Replies stream in. Each tool call shows as a line you can click to expand, and
   Stop cancels mid-reply. The copilot's screenshots show under their step (click to enlarge), every
   message and code block has a copy button, and **Retry** and **Edit** run a request again.
-- **77 CAD tools**:
+- **80 CAD tools**:
   - inspect: document overview, object details, topology with geometric filters (for example "top
     edges"), selection, measure, geometry check, mass properties (mass, centre of mass, inertia)
   - materials: a built-in table of common metals, plastics and woods, plus FreeCAD's own material
@@ -103,16 +103,20 @@ installing anything else.
     See [docs/holes.md](docs/holes.md).
   - standard parts: ISO screws, nuts, washers and dowel pins, ball bearings, involute spur gears and
     racks, T-slot profiles, labelled with their designation; `fasten` puts matching screws (and washers
-    and nuts) into drilled holes, seated and with the right length. See
-    [docs/standard-parts.md](docs/standard-parts.md).
+    and nuts) into drilled holes, seated and with the right length; inch socket head and flat head
+    screws, nuts and SAE/USS washers (#4 to 1/2 in). See [docs/standard-parts.md](docs/standard-parts.md).
+  - 3D printing hardware: pockets for brass heat-set inserts, nut traps (with a slot to slide the nut in)
+    and magnets, with print clearance; `fasten` fills them. See [docs/print-hardware.md](docs/print-hardware.md).
   - text and logos: engrave or emboss part numbers and labels on flat faces or around cylinders, in
     any installed font or a built-in single-stroke font for CNC, and logos from SVG or DXF files; the
     text stays editable. See [docs/text.md](docs/text.md).
   - sheet metal: bent parts from a base with flanges, hems and jogs, bend reliefs, boxes whose corners
     close, holes on any face, and the flat pattern from the K-factor (or your bend table) as a DXF with
     bend lines and bend notes; changing the thickness or a flange rebuilds both
-    ([guide](docs/sheet-metal.md))
-  - parametric: parameter spreadsheets and expressions
+    ([guide](docs/sheet-metal.md)); bent parts from STEP files unfold into flat patterns too
+  - parametric: parameter spreadsheets and expressions; design variants run a table of sizes or a
+    sweep of one parameter, check, measure and export each, and keep the table in the document
+    ([docs/variants.md](docs/variants.md))
   - assemblies: add parts as links, mate them with joints (FreeCAD's Assembly workbench) with limits,
     screw, gear, belt and rack-and-pinion couplings, edit joints in place, check for collisions and
     clearances, motion studies that find the first colliding step (with an animated GIF), exploded
@@ -138,8 +142,9 @@ installing anything else.
     assemblies as multi-part objects. See [docs/printing.md](docs/printing.md).
   - stress analysis (FEA): will the part hold? Fixed faces, forces, pressures and its own weight;
     peak von Mises stress and deflection with where they are, the safety factor against yield and a
-    colour stress plot, solved with Gmsh and CalculiX like FreeCAD's FEM workbench. See
-    [docs/fem.md](docs/fem.md).
+    colour stress plot (also on the part in the web app's 3D view), solved with Gmsh and CalculiX like
+    FreeCAD's FEM workbench; natural frequencies and mode shapes with a resonance check against a motor's
+    speed. See [docs/fem.md](docs/fem.md).
   - view: screenshots for vision models (rendered on the server when FreeCAD runs without its GUI)
   - escape hatch: `run_python` (asks for your approval) and `inspect_api` for FreeCAD API lookup
 - **Works with both FreeCAD workflows.** Tools detect Part (CSG) versus PartDesign (Body and feature
@@ -185,7 +190,7 @@ installing anything else.
 OpenFillet is at 0.1, its first public release. This is what to expect; each guide in [docs](docs/) lists
 its own limits in more detail.
 
-**Tested.** CI builds parts with the 77 tools in FreeCAD 1.0 and the latest FreeCAD release, on Linux: each
+**Tested.** CI builds parts with the 80 tools in FreeCAD 1.0 and the latest FreeCAD release, on Linux: each
 of the 52 benchmark tasks has a reference solution that must pass its geometric checks, and the README demo
 runs there as a test. The unit tests and the installers also run on macOS and Windows. FreeCAD 0.21 is
 supported on a best-effort basis.
@@ -204,22 +209,23 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
 
 **Not supported yet:**
 
-- Drawings: aligned and offset sections ([drawings](docs/drawings.md#limits)).
 - Holes: holes on curved faces other than the outside of a cylinder, angled holes, taper threads modeled
   as helices, ISO 6410 thread lines in section views ([holes](docs/holes.md#limits)).
 - Text: several lines in one call, text inside bores or on cones and spheres, logos on curved faces
   ([text](docs/text.md#limits)).
-- Sheet metal: unfolding imported bent parts, flanges on a flange's side edges, forms such as louvres
-  ([sheet metal](docs/sheet-metal.md#limits)).
+- Sheet metal: flanges on a flange's side edges, forms such as louvres, unfolding parts with rounded
+  edges ([sheet metal](docs/sheet-metal.md#limits)).
 - Assemblies: motion studies of more than one driven joint, time- or force-based simulation, and
   FreeCAD's own exploded-view objects ([assemblies](docs/assemblies.md#limits)).
-- Standard parts: modelled threads, inch fasteners, helical and bevel gears; bearings and T-slot profiles
-  are simplified inside ([standard parts](docs/standard-parts.md#limits)).
+- Design variants: features switched on or off per variant; variants change parameter values only
+  ([variants](docs/variants.md#limits)).
+- Standard parts: modelled threads, inch hex and button head screws, helical and bevel gears; bearings and T-slot
+  profiles are simplified inside ([standard parts](docs/standard-parts.md#limits)).
 - The add-on's panel has no version history; its **Undo turn** goes back one request at a time
   ([history](docs/history.md)).
 - FreeCAD from Flatpak or snap cannot be the engine (see [Install and start](#install-and-start)).
-- Stress analysis: one solid at a time, fixed supports only, no contact, plasticity, buckling or fatigue
-  ([stress analysis](docs/fem.md#limits)).
+- Stress analysis: one solid at a time, fixed supports only, no contact, plasticity, buckling or fatigue;
+  modal analysis without damping or amplitudes ([stress analysis](docs/fem.md#limits)).
 
 **Check before you make a part.** The manufacturing checks are heuristics that catch common mistakes; they
 don't promise that a part will print or machine ([docs/dfm.md](docs/dfm.md)). Mass assumes a uniform, solid

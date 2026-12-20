@@ -35,24 +35,28 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
     "threads": ("external threads on shafts and pipe ends, threading an existing bore (cosmetic or modeled)",
                 ("thread",)),
     "standard_parts": ("catalogue parts from ISO tables (screws, nuts, washers, dowel pins, ball bearings, spur gears, "
-                       "racks, T-slot profiles) and screws put into drilled holes (fasten)",
-                       ("add_standard_part", "fasten")),
+                       "racks, T-slot profiles; inch screws, nuts, washers), screws put into drilled holes (fasten) "
+                       "and 3D printing pockets for heat-set inserts, nut traps and magnets",
+                       ("add_standard_part", "fasten", "hardware_pocket")),
     "meshes": ("imported STL/OBJ/3MF/PLY meshes: repair, convert to an editable solid, scale and combine",
                ("repair_mesh", "mesh_to_solid", "edit_mesh")),
     "text_and_logos": ("engraved or embossed text (part numbers, labels; flat faces and cylinders) and logos "
                        "from SVG/DXF files", ("add_text",)),
-    "sheet_metal": ("bent sheet metal parts (brackets, enclosures, covers) with flanges, hems and jogs, and their "
-                    "flat pattern DXF with bend lines", ("sheet_metal", "export_flat_pattern")),
+    "sheet_metal": ("bent sheet metal parts (brackets, enclosures, covers) with flanges, hems and jogs, their flat "
+                    "pattern DXF with bend lines, and unfolding imported bent parts",
+                    ("sheet_metal", "unfold_sheet_metal", "export_flat_pattern")),
     "printing": ("slice for a 3D printer with the installed slicer: G-code, print time, filament and cost",
                  ("slice_for_print",)),
     "simulation": ("structural FEA: will a part hold under loads (stress, deflection, safety factor)",
                    ("analyze_stress", "stress_results")),
+    "variants": ("design variants / configurations: run a table of parameter sets or a sweep, check, measure "
+                 "and export each, stored in the document", ("run_variants",)),
 }
 
 
 # Groups that wait for ``load_tools`` with every tool set (see the module's docstring).
 ON_REQUEST: Tuple[str, ...] = ("drawings", "assemblies", "standard_parts", "sheet_metal", "printing", "simulation",
-                               "threads")
+                               "threads", "variants")
 
 
 def group_of(tool: str) -> str:

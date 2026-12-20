@@ -12,7 +12,7 @@ from __future__ import annotations
 from array import array
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from .model import Scene, SceneObject, U32
+from .model import Scene, SceneObject, U32, b64
 from .png import encode_png
 from .raster import Camera, render
 
@@ -196,6 +196,40 @@ def plot_scene(nodes: Dict[int, Sequence[float]], tris: Sequence[Sequence[int]],
     return Scene([obj])
 
 
+MAX_VIEW_TRIANGLES = 200000
+
+
+def view_payload(nodes: Dict[int, Sequence[float]], tris: Sequence[Sequence[int]], tri_face: Sequence[int],
+                 values: Dict[int, float], lo: float, hi: float, limit: int = MAX_VIEW_TRIANGLES) -> Dict[str, Any]:
+    """The mesh boundary with a value per vertex, for the browser's 3D view to colour (in ``BANDS``)
+    in place of the part's own surface: {positions, indices, values} as base64 typed arrays (see
+    :func:`openfillet.scene.model.b64`), lo, hi, bands. Every face gets its own vertices, so its
+    shading stays smooth while the edges between faces stay sharp. A 6-node triangle becomes four
+    flat ones through its mid-side nodes, or one (its corners) for very large meshes."""
+    split = len(tris) * 4 <= limit
+    positions = array("f")
+    vals = array("f")
+    indices = array(U32)
+    index: Dict[Tuple[int, int], int] = {}
+
+    def vertex(n: int, face: int) -> int:
+        k = index.get((face, n))
+        if k is None:
+            k = index[(face, n)] = len(vals)
+            positions.extend(nodes[n][:3])
+            vals.append(values.get(n, 0.0))
+        return k
+
+    for t, face in zip(tris, tri_face):
+        a, b, c, ab, bc, ca = (vertex(n, face) for n in t[:6])
+        if split:
+            indices.extend((a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca))
+        else:
+            indices.extend((a, b, c))
+    return {"positions": b64(positions), "indices": b64(indices), "values": b64(vals), "lo": lo, "hi": hi,
+            "bands": [[round(x, 3) for x in c] for c in BANDS], "triangles": len(indices) // 3}
+
+
 class Canvas:
     """Packed RGB rows to draw on."""
 
@@ -270,8 +304,9 @@ def draw_legend(cv: Canvas, title: str, unit: str, lo: float, hi: float, lines: 
     return width
 
 
-def draw_marker(cv: Canvas, x: float, y: float, text: str, hidden: bool) -> None:
-    """A ring with a dot at the maximum and a label; a hidden point gets a dashed ring."""
+def draw_marker(cv: Canvas, x: float, y: float, text: str, hidden: bool, right: Optional[int] = None) -> None:
+    """A ring with a dot at the maximum and a label (kept left of ``right``); a hidden point gets a
+    dashed ring."""
     import math
 
     size = 2 if cv.h >= 480 else 1
@@ -285,7 +320,7 @@ def draw_marker(cv: Canvas, x: float, y: float, text: str, hidden: bool) -> None
             cv.px(cx + int(round(rr * math.cos(a))), cy + int(round(rr * math.sin(a))), rgb)
     cv.rect(cx - size, cy - size, cx + size + 1, cy + size + 1, TEXT_RGB)
     tx = cx + radius + 4 * size
-    if tx + Canvas.text_width(text, size) > cv.w:
+    if tx + Canvas.text_width(text, size) > (cv.w if right is None else right):
         tx = cx - radius - 4 * size - Canvas.text_width(text, size)
     ty = cy - radius - 8 * size
     cv.rect(tx - 2 * size, ty - 2 * size, tx + Canvas.text_width(text, size) + 2 * size, ty + 9 * size, (255, 255, 255))
@@ -314,6 +349,6 @@ def render_plot(scene: Scene, camera: Camera, width: int, height: int, title: st
         tolerance = 4.0 / float(view["scale"])
         hidden = depth > nearest + tolerance
         if 0 <= x < model_w and 0 <= y < height:
-            draw_marker(cv, x, y, peak_text + (" (BEHIND)" if hidden else ""), hidden)
+            draw_marker(cv, x, y, peak_text + (" (BEHIND)" if hidden else ""), hidden, model_w)
     draw_legend(cv, title, unit, lo, hi, notes)
     return encode_png(width, height, bytes(cv.buf))

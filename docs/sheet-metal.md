@@ -17,6 +17,7 @@ match.
 - *"Add a hem to the front edge of the cover."*
 - *"Make the flanges 35 mm high and the sheet 2.5 mm."*
 - *"Export the flat pattern as DXF."*
+- *"Unfold this STEP of a bent bracket."* (see [Unfolding parts made elsewhere](#unfolding-parts-made-elsewhere))
 
 ## How the part is described
 
@@ -115,6 +116,32 @@ By default the blank's corner is moved to (0, 0); the result says where the base
 `move_to_origin` false the base keeps its x and y. An `.svg` path writes the same contours and bend lines
 without the notes.
 
+## Unfolding parts made elsewhere
+
+`unfold_sheet_metal` makes the flat pattern of a bent solid that was not made with `sheet_metal`: a STEP of
+a bent part from another CAD program or a supplier, or a `sheet_metal` part that was changed afterwards, for
+example with holes from the `hole` tool or a boolean cut. Ask for it like this:
+
+- *"Unfold the imported bracket and export the flat pattern as DXF."*
+- *"The STEP is 1.5 mm stainless; make the flat pattern with our bend table."*
+
+The tool finds the sheet itself. It starts at the largest flat face; the faces that meet it smoothly,
+edge to edge (flat faces and cylindrical bends), are one side of the sheet, and the thickness is the
+distance to the face opposite. Each bend's inside radius and angle come from its cylinders, and its
+allowance from the K-factor: `k_factor` if you give one, a matching `bend_table` row, the chart for
+`material` (or the material assigned to the part), or, for a changed `sheet_metal` part, the settings of
+the part it was made from.
+
+The flat pattern is a hidden object named after the part with `_Flat`. It is seen from the side of the
+largest flat face, so a bend toward you is `UP`. `export_flat_pattern` writes it with the same layers and
+bend notes as above (the bends are called `B1`, `B2`... in the order the tool reaches them). After you
+change the part, unfold it again: the flat pattern does not follow by itself.
+
+The tool refuses a solid that is not sheet metal: one whose volume is not what a sheet of that thickness
+with those faces would have (a machined block, a casting, rounded or tapered edges), faces of other shapes
+(cones, spheres, freeform) in the sheet's surface, or a flat pattern that would overlap itself. A flat
+plate is a sheet without bends.
+
 ## Manufacturability
 
 `check_manufacturability` with `process: sheet_metal` reads the description when the part has one. It
@@ -128,14 +155,14 @@ takes the thickness from it and adds three checks to the geometric ones ([dfm.md
 
 ## Limits
 
-- Imported sheet metal parts (a STEP of a bent part) cannot be unfolded yet. Only parts made with
-  `sheet_metal` have a flat pattern.
+- Unfolding needs flat faces and cylindrical bends of constant thickness. Rolled (conical) parts, forms
+  and parts with rounded edges are refused. A notch across a bend gives two bend lines, one on each side.
 - Flanges go on the base's edges or on a flange's far edge, not on a flange's side edges.
 - Corners close only for two 90° flanges bent the same way at a square corner. Other corners stay open; if
   flanges would run into each other there, the tool refuses the part and says which ones collide.
 - A closed hem is built with a 0.05 mm gap, because two faces cannot touch in one solid.
 - The K-factor chart is a general guide for air bending. Bottoming and coining, springback and grain
   direction are not modelled.
-- Holes made with the `hole` tool or by booleans on the folded solid are not in the flat pattern. Use
-  cutouts.
+- Holes made with the `hole` tool or by booleans on the folded solid are not in the part's own flat
+  pattern. Use cutouts, or unfold the changed part with `unfold_sheet_metal`.
 - Forms (louvres, embosses, ribs) and curved (rolled) flanges are not supported.

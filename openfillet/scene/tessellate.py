@@ -78,12 +78,13 @@ def _placement_key(obj: Any) -> Tuple[float, ...]:
         return ()
 
 
-def geometry_key(obj: Any) -> str:
+def geometry_key(obj: Any, exact: bool = True) -> str:
     """Changes when the object's geometry or global placement changes (cheap: no tessellation).
 
     ``Shape.hashCode()`` alone is not enough: a recomputed shape can get the address, and so
     the hash, of the shape it replaced. The vertex coordinates, element counts and area catch
-    real changes.
+    real changes. With ``exact`` False the hash is left out, so the key survives a recompute that
+    rebuilds the same shape (a property change on a Part::Feature gives it a new hash).
     """
     if _is_mesh(obj):
         try:
@@ -98,7 +99,7 @@ def geometry_key(obj: Any) -> str:
                                           for v in shape.Vertexes]).encode("ascii")).hexdigest()
             faces = len(shape.Faces)
             area = round(shape.Area, 6) if faces <= 5000 else None
-            geom = (shape.hashCode(), faces, len(shape.Edges), vertices, repr(shape.BoundBox), area)
+            geom = (shape.hashCode() if exact else 0, faces, len(shape.Edges), vertices, repr(shape.BoundBox), area)
         except Exception:
             geom = "?"
     return _hash(obj.Name, obj.TypeId, geom, _placement_key(obj))

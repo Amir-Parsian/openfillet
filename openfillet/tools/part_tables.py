@@ -26,6 +26,17 @@ Sources (maximum head sizes, as for the counterbores and countersinks in :mod:`s
   chamfer r min.
 * Spur gears: ISO 53 basic rack (addendum 1 m, dedendum 1.25 m), true involute flanks, ISO 54
   preferred modules.
+* Inch fasteners (#4 to 1/2 in): ASME B18.3 hexagon socket head cap screws (head diameter A max,
+  head height H max, socket J, socket depth T min, thread length LT) and flat countersunk head
+  socket cap screws (82 deg; theoretical head diameter D max, socket J); ASME B18.2.2 hex nuts
+  (1/4 in and up; width across flats F, thickness H) and ASME B18.6.3 machine screw hex nuts (#4 to
+  #10); ASME B18.22.1 type A plain washers, narrow series ("SAE") and wide series ("USS"). Inch
+  lengths are the commonly stocked ones (1/4 to 4 in); dimensions are converted to mm.
+* Heat-set threaded inserts for 3D printed parts (M2 to M8): brass inserts as sold by ruthex
+  (RX series) and CNC Kitchen, which share the sizes: insert length L, knurl diameter, hole
+  diameter, minimum wall. Hole depth at least L + 1 mm. These are vendor values, not a standard.
+* Magnets: neodymium disc magnets d x h (any size), pocket clearance by default 0.1 mm on the
+  diameter per side and 0.2 mm on the depth (print tolerances, adjustable).
 * T-slot profiles: the outline of the common B-type aluminium extrusions (20 x 20 slot 6, 30 x 30
   slot 8, 40 x 40 slot 8): outer size, slot opening, lip thickness and core bore as published by
   the makers. The inside (cavities, webs) is simplified.
@@ -140,12 +151,84 @@ DOWEL_LENGTHS: List[float] = [3, 4, 5, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26,
                               65, 70, 75, 80, 85, 90, 95, 100]
 
 # --------------------------------------------------------------------------------------------
+# inch fasteners (inches; converted to mm where used)
+# --------------------------------------------------------------------------------------------
+
+MM_PER_INCH = 25.4
+
+# size: (J socket, T socket depth min, LT thread length) - ASME B18.3 socket head cap screws
+# (A head diameter and H head height: standards.INCH_SOCKET_HEAD)
+INCH_SHCS: Dict[str, Tuple[float, float, float]] = {
+    "#4": (3 / 32.0, 0.051, 0.75), "#5": (3 / 32.0, 0.057, 0.75), "#6": (7 / 64.0, 0.064, 0.75),
+    "#8": (9 / 64.0, 0.077, 0.875), "#10": (5 / 32.0, 0.090, 0.875), "1/4": (3 / 16.0, 0.120, 1.0),
+    "5/16": (1 / 4.0, 0.151, 1.125), "3/8": (5 / 16.0, 0.182, 1.25), "7/16": (3 / 8.0, 0.213, 1.375),
+    "1/2": (3 / 8.0, 0.245, 1.5),
+}
+
+# size: (J socket, T socket depth) - ASME B18.3 flat countersunk head socket cap screws, 82 deg
+# (D head diameter: standards.INCH_FLAT_HEAD)
+INCH_FLAT: Dict[str, Tuple[float, float]] = {
+    "#4": (1 / 16.0, 0.044), "#5": (5 / 64.0, 0.050), "#6": (5 / 64.0, 0.055), "#8": (3 / 32.0, 0.066),
+    "#10": (1 / 8.0, 0.076), "1/4": (5 / 32.0, 0.098), "5/16": (3 / 16.0, 0.124), "3/8": (7 / 32.0, 0.149),
+    "7/16": (1 / 4.0, 0.148), "1/2": (5 / 16.0, 0.172),
+}
+
+# commonly stocked lengths (in) and each size's range
+INCH_LENGTHS: List[float] = [0.25, 0.3125, 0.375, 0.5, 0.625, 0.75, 0.875, 1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5,
+                             2.75, 3.0, 3.5, 4.0]
+INCH_LENGTH_RANGE: Dict[str, Tuple[float, float]] = {
+    "#4": (0.25, 1.5), "#5": (0.25, 1.5), "#6": (0.25, 2.0), "#8": (0.25, 2.0), "#10": (0.25, 3.0),
+    "1/4": (0.375, 4.0), "5/16": (0.5, 4.0), "3/8": (0.5, 4.0), "7/16": (0.75, 4.0), "1/2": (0.75, 4.0),
+}
+
+# size: (F across flats, H thickness, standard) - ASME B18.6.3 machine screw nuts, ASME B18.2.2 hex nuts
+INCH_HEX_NUT: Dict[str, Tuple[float, float, str]] = {
+    "#4": (0.25, 3 / 32.0, "ASME B18.6.3"), "#5": (5 / 16.0, 7 / 64.0, "ASME B18.6.3"),
+    "#6": (5 / 16.0, 7 / 64.0, "ASME B18.6.3"), "#8": (11 / 32.0, 1 / 8.0, "ASME B18.6.3"),
+    "#10": (3 / 8.0, 1 / 8.0, "ASME B18.6.3"), "1/4": (7 / 16.0, 7 / 32.0, "ASME B18.2.2"),
+    "5/16": (0.5, 17 / 64.0, "ASME B18.2.2"), "3/8": (9 / 16.0, 21 / 64.0, "ASME B18.2.2"),
+    "7/16": (11 / 16.0, 3 / 8.0, "ASME B18.2.2"), "1/2": (0.75, 7 / 16.0, "ASME B18.2.2"),
+}
+
+# size: (inside diameter, outside diameter, thickness) - ASME B18.22.1 type A, narrow ("SAE") and wide ("USS")
+SAE_WASHER: Dict[str, Tuple[float, float, float]] = {
+    "#4": (0.125, 0.312, 0.032), "#6": (0.156, 0.375, 0.049), "#8": (0.188, 0.438, 0.049),
+    "#10": (0.219, 0.500, 0.049), "1/4": (0.281, 0.625, 0.065), "5/16": (0.344, 0.688, 0.065),
+    "3/8": (0.406, 0.812, 0.065), "7/16": (0.469, 0.922, 0.065), "1/2": (0.531, 1.062, 0.095),
+}
+USS_WASHER: Dict[str, Tuple[float, float, float]] = {
+    "1/4": (0.312, 0.734, 0.065), "5/16": (0.375, 0.875, 0.083), "3/8": (0.438, 1.000, 0.083),
+    "7/16": (0.500, 1.250, 0.083), "1/2": (0.562, 1.375, 0.109),
+}
+
+# --------------------------------------------------------------------------------------------
+# 3D printing hardware: heat-set inserts, nut traps, magnets
+# --------------------------------------------------------------------------------------------
+
+# size: [(L, knurl diameter, hole diameter, min wall)] - ruthex RX / CNC Kitchen brass inserts, standard length
+# first, then short. Vendor values (ruthex data sheet; CNC Kitchen sizes), not a standard.
+HEAT_SET_INSERT: Dict[str, List[Tuple[float, float, float, float]]] = {
+    "M2": [(4.0, 3.6, 3.2, 1.3)],
+    "M2.5": [(5.7, 4.6, 4.0, 1.5)],
+    "M3": [(5.7, 4.6, 4.0, 1.6), (3.0, 4.6, 4.0, 1.6)],
+    "M4": [(8.1, 6.3, 5.6, 2.1), (4.0, 6.3, 5.6, 2.1)],
+    "M5": [(9.5, 7.1, 6.4, 2.6), (5.8, 7.1, 6.4, 2.6)],
+    "M6": [(12.7, 8.7, 8.0, 3.0)],
+    "M8": [(12.7, 10.1, 9.7, 3.6)],
+}
+INSERT_EXTRA_DEPTH = 1.0  # hole at least L + 1 mm deep: room for the displaced plastic
+NUT_TRAP_CLEARANCE = 0.2  # mm added to the nut's width across flats and height (print tolerance)
+MAGNET_CLEARANCE = 0.1  # mm per side on the diameter
+MAGNET_DEPTH_CLEARANCE = 0.2  # mm on the depth (room for glue)
+
+# --------------------------------------------------------------------------------------------
 # part types
 # --------------------------------------------------------------------------------------------
 
 SCREWS = ["socket_head_cap_screw", "hex_head_screw", "hex_head_bolt", "countersunk_screw", "button_head_screw"]
-PART_TYPES = SCREWS + ["hex_nut", "washer", "chamfered_washer", "dowel_pin", "ball_bearing", "spur_gear", "rack",
-                       "tslot_profile"]
+PART_TYPES = SCREWS + ["hex_nut", "washer", "chamfered_washer", "uss_washer", "dowel_pin", "ball_bearing",
+                       "spur_gear", "rack", "tslot_profile", "heat_set_insert", "magnet"]
+INCH_TYPES = ["socket_head_cap_screw", "countersunk_screw", "hex_nut", "washer", "uss_washer"]
 
 STANDARD = {
     "socket_head_cap_screw": "ISO 4762",
@@ -158,6 +241,9 @@ STANDARD = {
     "chamfered_washer": "ISO 7090",
     "dowel_pin": "ISO 8734",
     "ball_bearing": "ISO 15",
+    "uss_washer": "ASME B18.22.1",
+    "heat_set_insert": "heat-set insert",
+    "magnet": "disc magnet",
 }
 
 DESCRIPTION = {
@@ -174,9 +260,13 @@ DESCRIPTION = {
     "spur_gear": "spur gear",
     "rack": "gear rack",
     "tslot_profile": "aluminium T-slot profile",
+    "uss_washer": "plain washer, wide (USS)",
+    "heat_set_insert": "brass heat-set threaded insert",
+    "magnet": "neodymium disc magnet",
 }
 
-DEFAULT_MATERIAL = {"tslot_profile": "aluminium"}  # everything else is steel
+DEFAULT_MATERIAL = {"tslot_profile": "aluminium", "heat_set_insert": "brass", "magnet": ""}  # others: steel
+# (magnets: no NdFeB in the material library, so none is assigned unless asked)
 
 
 def default_material(part_type: str) -> str:
@@ -185,6 +275,45 @@ def default_material(part_type: str) -> str:
 
 def _fmt(x: float) -> str:
     return ("%.3f" % x).rstrip("0").rstrip(".")
+
+
+def frac(inches: float) -> str:
+    """0.75 -> '3/4', 1.25 -> '1-1/4', 2 -> '2' (64ths)."""
+    n = int(round(inches * 64))
+    whole, rest = divmod(n, 64)
+    if not rest:
+        return "%d" % whole
+    den = 64
+    while rest % 2 == 0:
+        rest //= 2
+        den //= 2
+    part = "%d/%d" % (rest, den)
+    return "%d-%s" % (whole, part) if whole else part
+
+
+def fastener_size(text: Any) -> str:
+    """'m5' -> 'M5'; '1/4-20', '1/4' -> '1/4-20 UNC'; '#10-32' -> '#10-32 UNF'. Raises ValueError."""
+    return standards.normalize_size(str(text or "").strip())
+
+
+def is_inch(size: str) -> bool:
+    return not size.startswith("M")
+
+
+def thread_dp(size: str) -> Tuple[float, float]:
+    """(nominal diameter, pitch) in mm of a metric or inch size."""
+    return standards.nominal_diameter(size), standards.pitch(size)
+
+
+def standard_name(part_type: str, size: str) -> str:
+    """The standard a part of this type and size is made to."""
+    if not is_inch(size):
+        return STANDARD[part_type]
+    if part_type == "hex_nut":
+        return INCH_HEX_NUT[standards.nominal_size(size)][2]
+    if part_type in ("washer", "uss_washer"):
+        return "ASME B18.22.1"
+    return "ASME B18.3"
 
 
 def metric_size(text: Any) -> str:
@@ -204,8 +333,21 @@ def screw_table(part_type: str) -> Dict[str, Any]:
             "countersunk_screw": COUNTERSUNK, "button_head_screw": BUTTON_HEAD}[part_type]
 
 
+def inch_sizes_for(part_type: str) -> List[str]:
+    """Inch sizes (#4 ... 1/2) of a part type."""
+    table = {"socket_head_cap_screw": INCH_SHCS, "countersunk_screw": INCH_FLAT, "hex_nut": INCH_HEX_NUT,
+             "washer": SAE_WASHER, "uss_washer": USS_WASHER}.get(part_type)
+    if table is None:
+        raise ValueError("%s comes in metric sizes only; inch sizes (#4 to 1/2) are made for %s" % (
+            DESCRIPTION.get(part_type, part_type), ", ".join(INCH_TYPES)))
+    return list(table)
+
+
 def sizes_for(part_type: str) -> List[str]:
-    """Sizes the standard covers for ``part_type`` (screws, nuts, washers), in order."""
+    """Metric sizes the standard covers for ``part_type`` (screws, nuts, washers), in order."""
+    if part_type == "uss_washer":
+        raise ValueError("USS washers are inch only (#4 to 1/2: %s); for metric sizes use washer" %
+                         ", ".join(USS_WASHER))
     if part_type in SCREWS:
         table = screw_table(part_type)
         if part_type == "hex_head_bolt":
@@ -221,7 +363,14 @@ def sizes_for(part_type: str) -> List[str]:
 
 
 def check_size(part_type: str, size: Any) -> str:
-    s = metric_size(size)
+    """The size in canonical form ('M5', '1/4-20 UNC'); raises ValueError when the part does not come in it."""
+    s = fastener_size(size)
+    if is_inch(s):
+        nominal = standards.nominal_size(s)
+        have = inch_sizes_for(part_type)
+        if nominal not in have:
+            raise ValueError("there is no %s %s; inch sizes: %s" % (nominal, DESCRIPTION[part_type], ", ".join(have)))
+        return s
     have = sizes_for(part_type)
     if s not in have:
         raise ValueError("%s has no %s %s; sizes: %s" % (STANDARD[part_type], s, DESCRIPTION[part_type], ", ".join(have)))
@@ -229,6 +378,10 @@ def check_size(part_type: str, size: Any) -> str:
 
 
 def length_range(part_type: str, size: str) -> Tuple[float, float]:
+    """Shortest and longest length (mm)."""
+    if is_inch(size):
+        lo, hi = INCH_LENGTH_RANGE[standards.nominal_size(size)]
+        return lo * MM_PER_INCH, hi * MM_PER_INCH
     row = screw_table(part_type)[size]
     if part_type == "socket_head_cap_screw":
         return row[5], row[6]
@@ -244,16 +397,35 @@ def length_range(part_type: str, size: str) -> Tuple[float, float]:
 def screw_lengths(part_type: str, size: str) -> List[float]:
     """Preferred lengths the standard lists for this screw."""
     lo, hi = length_range(part_type, size)
+    if is_inch(size):
+        return [round(x * MM_PER_INCH, 4) for x in INCH_LENGTHS if lo - 1e-6 <= x * MM_PER_INCH <= hi + 1e-6]
     return [x for x in PREFERRED_LENGTHS if lo - 1e-9 <= x <= hi + 1e-9]
 
 
+def length_text(size: str, mm: float) -> str:
+    """'20 mm', or for inch screws '3/4 in (19.05 mm)'."""
+    if is_inch(size):
+        return "%s in (%s mm)" % (frac(mm / MM_PER_INCH), _fmt(mm))
+    return "%s mm" % _fmt(mm)
+
+
+def _lengths_list(size: str, lengths: List[float]) -> str:
+    if is_inch(size):
+        return ", ".join(frac(x / MM_PER_INCH) for x in lengths) + " in"
+    return ", ".join(_fmt(x) for x in lengths) + " mm"
+
+
 def check_screw_length(part_type: str, size: str, length: float) -> float:
+    """The length in mm. Inch screws take mm (19.05) or inches (0.75): no inch screw is shorter than
+    1/4 in (6.35 mm), so a value of at most 4 that is a stocked inch length means inches."""
     lengths = screw_lengths(part_type, size)
     for x in lengths:
-        if abs(x - length) < 1e-6:
+        if abs(x - length) < (0.01 if is_inch(size) else 1e-6):
             return x
-    raise ValueError("%s %s comes in lengths %s mm, not %s mm" % (STANDARD[part_type], size,
-                     ", ".join(_fmt(x) for x in lengths), _fmt(length)))
+        if is_inch(size) and length <= 4.0 + 1e-9 and abs(x - length * MM_PER_INCH) < 0.01:
+            return x
+    raise ValueError("%s %s comes in lengths %s, not %s%s" % (standard_name(part_type, size), size,
+                     _lengths_list(size, lengths), _fmt(length), "" if is_inch(size) else " mm"))
 
 
 def pick_length(part_type: str, size: str, needed: float, at_most: Optional[float] = None) -> float:
@@ -265,12 +437,16 @@ def pick_length(part_type: str, size: str, needed: float, at_most: Optional[floa
                 break
             return x
     limit = "" if at_most is None else " and at most %s mm" % _fmt(at_most)
-    raise ValueError("no %s %s length is at least %s mm%s; it comes in %s mm" % (
-        STANDARD[part_type], size, _fmt(needed), limit, ", ".join(_fmt(x) for x in lengths)))
+    raise ValueError("no %s %s length is at least %s mm%s; it comes in %s" % (
+        standard_name(part_type, size), size, _fmt(needed), limit, _lengths_list(size, lengths)))
 
 
 def thread_length(part_type: str, size: str, length: float) -> float:
     """Length of the thread from the tip (b), as the standard gives it; the rest is plain shank."""
+    if is_inch(size):
+        if part_type == "countersunk_screw":
+            return length - screw_head(part_type, size)["height"]
+        return min(length, INCH_SHCS[standards.nominal_size(size)][2] * MM_PER_INCH)
     d = standards.METRIC_COARSE[size][0]
     if part_type == "socket_head_cap_screw":
         b = SOCKET_HEAD_CAP[size][4]
@@ -286,6 +462,8 @@ def thread_length(part_type: str, size: str, length: float) -> float:
 def screw_head(part_type: str, size: str) -> Dict[str, Any]:
     """The head: kind (cylinder / hex / countersunk / button), diameter (across corners for hex), height,
     socket size and depth, and the bearing diameter (what sits on the part)."""
+    if is_inch(size):
+        return _inch_head(part_type, size)
     d = standards.METRIC_COARSE[size][0]
     if part_type == "socket_head_cap_screw":
         dk, k, s, t = SOCKET_HEAD_CAP[size][:4]
@@ -303,13 +481,36 @@ def screw_head(part_type: str, size: str) -> Dict[str, Any]:
     return {"kind": "button", "diameter": dk, "height": k, "socket": s, "socket_depth": t, "bearing_diameter": dk}
 
 
+def _inch_head(part_type: str, size: str) -> Dict[str, Any]:
+    n = standards.nominal_size(size)
+    d = standards.nominal_diameter(size)
+    if part_type == "countersunk_screw":
+        dk = standards.INCH_FLAT_HEAD[n] * MM_PER_INCH
+        J, T = INCH_FLAT[n]
+        angle = standards.INCH_COUNTERSINK_ANGLE
+        k = (dk - d) / 2.0 / math.tan(math.radians(angle / 2.0))
+        return {"kind": "countersunk", "diameter": dk, "height": k, "socket": J * MM_PER_INCH,
+                "socket_depth": T * MM_PER_INCH, "angle": angle, "bearing_diameter": dk, "shank": d}
+    A, H = standards.INCH_SOCKET_HEAD[n]
+    J, T, _lt = INCH_SHCS[n]
+    return {"kind": "cylinder", "diameter": A * MM_PER_INCH, "height": H * MM_PER_INCH, "socket": J * MM_PER_INCH,
+            "socket_depth": T * MM_PER_INCH, "bearing_diameter": A * MM_PER_INCH}
+
+
 def screw_spec(part_type: str, size: Any, length: Any) -> Dict[str, Any]:
     """Everything to build and describe a screw. Raises ValueError for sizes and lengths the standard lacks."""
     s = check_size(part_type, size)
     if length is None:
-        raise ValueError("give the screw's length in mm (%s %s: %s)" % (STANDARD[part_type], s, ", ".join(
-            _fmt(x) for x in screw_lengths(part_type, s))))
+        raise ValueError("give the screw's length (%s %s: %s)" % (standard_name(part_type, s), s, _lengths_list(
+            s, screw_lengths(part_type, s))))
     L = check_screw_length(part_type, s, float(length))
+    if is_inch(s):
+        d, p = thread_dp(s)
+        kind = "flat head" if part_type == "countersunk_screw" else "SHCS"
+        return {"type": part_type, "standard": "ASME B18.3", "size": s, "length": L, "length_in": frac(L / MM_PER_INCH),
+                "diameter": d, "pitch": p, "thread": "%s-2A" % s, "thread_length": thread_length(part_type, s, L),
+                "head": screw_head(part_type, s), "description": DESCRIPTION[part_type],
+                "designation": "ASME B18.3 %s %s x %s" % (kind, s, frac(L / MM_PER_INCH))}
     d, p = standards.METRIC_COARSE[s]
     std = STANDARD[part_type]
     return {"type": part_type, "standard": std, "size": s, "length": L, "diameter": d, "pitch": p,
@@ -320,6 +521,13 @@ def screw_spec(part_type: str, size: Any, length: Any) -> Dict[str, Any]:
 
 def nut_spec(size: Any) -> Dict[str, Any]:
     s = check_size("hex_nut", size)
+    if is_inch(s):
+        F, H, std = INCH_HEX_NUT[standards.nominal_size(s)]
+        d, p = thread_dp(s)
+        af = F * MM_PER_INCH
+        return {"type": "hex_nut", "standard": std, "size": s, "diameter": d, "pitch": p, "thread": "%s-2B" % s,
+                "across_flats": af, "across_corners": af / math.cos(math.radians(30)), "height": H * MM_PER_INCH,
+                "designation": "%s hex nut %s" % (std, s), "description": DESCRIPTION["hex_nut"]}
     af, m = HEX_NUT[s]
     d, p = standards.METRIC_COARSE[s]
     return {"type": "hex_nut", "standard": "ISO 4032", "size": s, "diameter": d, "pitch": p, "thread": "%s-6H" % s,
@@ -327,9 +535,20 @@ def nut_spec(size: Any) -> Dict[str, Any]:
             "designation": "ISO 4032 %s" % s, "description": DESCRIPTION["hex_nut"]}
 
 
-def washer_spec(size: Any, chamfered: bool = False) -> Dict[str, Any]:
-    kind = "chamfered_washer" if chamfered else "washer"
+def washer_spec(size: Any, chamfered: bool = False, wide: bool = False) -> Dict[str, Any]:
+    """ISO 7089 / 7090 (metric); inch sizes: ASME B18.22.1 type A, SAE (narrow) or, with ``wide``, USS."""
+    kind = "chamfered_washer" if chamfered else "uss_washer" if wide else "washer"
     s = check_size(kind, size)
+    if is_inch(s):
+        if chamfered:
+            raise ValueError("chamfered washers (ISO 7090) are metric; use washer or uss_washer")
+        n = standards.nominal_size(s)
+        d1, d2, h = (USS_WASHER if wide else SAE_WASHER)[n]
+        series = "USS" if wide else "SAE"
+        return {"type": kind, "standard": "ASME B18.22.1", "size": s, "inner_diameter": d1 * MM_PER_INCH,
+                "outer_diameter": d2 * MM_PER_INCH, "thickness": h * MM_PER_INCH, "series": series,
+                "designation": "ASME B18.22.1 %s %s" % (series, n),
+                "description": DESCRIPTION[kind]}
     d1, d2, h = WASHER[s]
     std = STANDARD[kind]
     return {"type": kind, "standard": std, "size": s, "inner_diameter": d1, "outer_diameter": d2, "thickness": h,
@@ -697,7 +916,7 @@ def fastener_stack(hole: Dict[str, Any], part_type: str, size: str, exit_depth: 
     plus the chosen ``length`` and ``needed`` (the shortest length that works).
     """
     kind = hole.get("kind", "clearance")
-    d, p = standards.METRIC_COARSE[size]
+    d, p = thread_dp(size)
     probe = screw_spec(part_type, size, screw_lengths(part_type, size)[-1])
     countersunk = probe["head"]["kind"] == "countersunk"
     seat = seat_depth(hole, probe)
@@ -708,14 +927,14 @@ def fastener_stack(hole: Dict[str, Any], part_type: str, size: str, exit_depth: 
     if kind != "tapped" and drill is not None and float(drill) <= d + 1e-6:
         raise ValueError("the hole (dia %s mm) is too small for an %s screw; it needs a clearance hole" % (
             _fmt(float(drill)), size))
-    if kind == "tapped" and hole.get("size") not in (None, "custom") and hole.get("size") != size:
+    if kind == "tapped" and hole.get("size") not in (None, "custom") and fastener_size(hole["size"]) != size:
         raise ValueError("the hole is tapped %s; it takes %s screws, not %s" % (hole.get("size"), hole.get("size"), size))
     wash = washer_spec(size) if washer else None
     wh = wash["thickness"] if wash else 0.0
     head_washer = wash is not None and not countersunk and (htype == "none" or kind == "tapped")
     if wash is not None and not head_washer:
         notes.append("no washer under the head: %s" % (
-            "a countersunk head sits in its countersink" if countersunk else "an ISO 7089 washer does not fit the "
+            "a countersunk head sits in its countersink" if countersunk else "a plain washer does not fit the "
             "counterbore"))
     at_most: Optional[float] = None
     if kind == "tapped":
@@ -768,9 +987,9 @@ def fastener_stack(hole: Dict[str, Any], part_type: str, size: str, exit_depth: 
     if length is not None:
         L = check_screw_length(part_type, size, float(length))
         if L < needed - 1e-6:
-            notes.append("a %s mm screw is shorter than the %s mm this joint needs" % (_fmt(L), _fmt(needed)))
+            notes.append("a %s screw is shorter than the %s mm this joint needs" % (length_text(size, L), _fmt(needed)))
         if at_most is not None and L > at_most + 1e-6:
-            raise ValueError("a %s mm screw is too long for the blind tapped hole (at most %s mm)" % (_fmt(L),
+            raise ValueError("a %s screw is too long for the blind tapped hole (at most %s mm)" % (length_text(size, L),
                              _fmt(at_most)))
     else:
         L = pick_length(part_type, size, needed, at_most)
@@ -778,3 +997,225 @@ def fastener_stack(hole: Dict[str, Any], part_type: str, size: str, exit_depth: 
                 "countersunk": countersunk})
     out["notes"] = notes
     return out
+
+
+# --------------------------------------------------------------------------------------------
+# 3D printing hardware: heat-set inserts, nut traps, magnet pockets
+# --------------------------------------------------------------------------------------------
+
+POCKET_KINDS = ["heat_set_insert", "nut_trap", "magnet"]
+
+
+def insert_spec(size: Any, length: Any = None) -> Dict[str, Any]:
+    """A brass heat-set insert (ruthex RX / CNC Kitchen sizes). ``length`` picks a short insert."""
+    s = fastener_size(size)
+    if is_inch(s) or s not in HEAT_SET_INSERT:
+        raise ValueError("heat-set inserts come in %s, not %s" % (", ".join(HEAT_SET_INSERT), s))
+    rows = HEAT_SET_INSERT[s]
+    row = rows[0]
+    if length is not None:
+        match = [x for x in rows if abs(x[0] - float(length)) < 0.05]
+        if not match:
+            raise ValueError("%s heat-set inserts are %s mm long, not %s mm" % (s, " or ".join(_fmt(x[0]) for x in rows),
+                                                                                   _fmt(float(length))))
+        row = match[0]
+    L, od, hole, wall = row
+    d = standards.nominal_diameter(s)
+    return {"type": "heat_set_insert", "standard": "heat-set insert", "size": s, "length": L, "outer_diameter": od,
+            "hole_diameter": hole, "min_wall": wall, "diameter": d, "thread": s,
+            "designation": "Heat-set insert %sx%s" % (s, _fmt(L)), "description": DESCRIPTION["heat_set_insert"]}
+
+
+def magnet_spec(size: Any) -> Dict[str, Any]:
+    """A disc magnet from 'd x h' in mm, e.g. '6x3'."""
+    text = str(size or "").strip().lower().replace(" ", "").replace("mm", "").lstrip("dø")
+    parts = text.split("x")
+    try:
+        d, h = float(parts[0]), float(parts[1])
+        if len(parts) != 2:
+            raise ValueError
+    except (ValueError, IndexError):
+        raise ValueError("give a magnet as diameter x height in mm, e.g. '6x3' (got %r)" % size)
+    if d <= 0 or h <= 0 or d > 100 or h > 100:
+        raise ValueError("a magnet's diameter and height must be between 0 and 100 mm")
+    name = "%sx%s" % (_fmt(d), _fmt(h))
+    return {"type": "magnet", "standard": "disc magnet", "size": name, "diameter": d, "height": h,
+            "designation": "Disc magnet %s" % name, "description": DESCRIPTION["magnet"]}
+
+
+def pocket_spec(kind: str, size: Any, insert_length: Any = None, depth: Optional[float] = None,
+                chamfer: Optional[float] = None, clearance: Optional[float] = None, nut_depth: Optional[float] = None,
+                hole_depth: Optional[float] = None, screw_from: Optional[str] = None,
+                slot: bool = False) -> Dict[str, Any]:
+    """What to cut for a heat-set insert, a nut trap or a magnet, as recorded for ``fasten``. Depths are
+    from the face along the pocket's axis. Raises ValueError."""
+    notes: List[str] = []
+    if kind == "heat_set_insert":
+        ins = insert_spec(size, insert_length)
+        L = ins["length"]
+        D = float(depth) if depth is not None else L + INSERT_EXTRA_DEPTH
+        if D < L - 1e-6:
+            raise ValueError("the pocket (%s mm) is shallower than the %s mm insert" % (_fmt(D), _fmt(L)))
+        if D < L + INSERT_EXTRA_DEPTH - 1e-6:
+            notes.append("the hole is less than L + %s mm deep: the plastic the insert melts has little room" %
+                         _fmt(INSERT_EXTRA_DEPTH))
+        c = float(chamfer or 0.0)
+        if c < 0 or c > ins["hole_diameter"] / 2.0:
+            raise ValueError("chamfer must be between 0 and %s mm" % _fmt(ins["hole_diameter"] / 2.0))
+        return {"kind": kind, "size": ins["size"], "insert": ins["designation"], "insert_length": L,
+                "insert_diameter": ins["outer_diameter"], "drill_diameter": ins["hole_diameter"], "depth": round(D, 6),
+                "chamfer": c, "min_wall": ins["min_wall"], "outer_radius": ins["hole_diameter"] / 2.0 + c,
+                "notes": notes}
+    if kind == "magnet":
+        m = magnet_spec(size)
+        c = MAGNET_CLEARANCE if clearance is None else float(clearance)
+        D = float(depth) if depth is not None else m["height"] + MAGNET_DEPTH_CLEARANCE
+        if D < m["height"] - 1e-6:
+            raise ValueError("the pocket (%s mm) is shallower than the %s mm magnet" % (_fmt(D), _fmt(m["height"])))
+        dia = m["diameter"] + 2 * c
+        return {"kind": kind, "size": m["size"], "magnet": m["designation"], "magnet_diameter": m["diameter"],
+                "magnet_height": m["height"], "drill_diameter": round(dia, 6), "clearance": c, "depth": round(D, 6),
+                "outer_radius": dia / 2.0, "notes": notes}
+    if kind != "nut_trap":
+        raise ValueError("unknown pocket kind %r; use %s" % (kind, ", ".join(POCKET_KINDS)))
+    n = nut_spec(size)
+    s = n["size"]
+    c = NUT_TRAP_CLEARANCE if clearance is None else float(clearance)
+    if c < 0:
+        raise ValueError("clearance cannot be negative")
+    af = n["across_flats"] + c
+    height = n["height"] + c
+    p0 = float(nut_depth or 0.0)
+    if p0 < 0:
+        raise ValueError("nut_depth cannot be negative")
+    if p0 > 0:
+        if depth is not None:
+            raise ValueError("depth is for a nut trap open at the face; a buried one (nut_depth) is the nut's height "
+                             "plus clearance")
+        p1 = p0 + height
+        if not slot:
+            notes.append("the nut is buried %s mm below the face with no slot: pause the print at that height "
+                         "and drop the nut in" % _fmt(p0))
+    else:
+        p1 = float(depth) if depth is not None else height
+        if p1 < n["height"] - 1e-6:
+            raise ValueError("the pocket (%s mm) is shallower than the %s nut (%s mm)" % (_fmt(p1), s,
+                             _fmt(n["height"])))
+    side = screw_from or ("back" if p0 == 0 else "face")
+    if side not in ("face", "back"):
+        raise ValueError("screw_from is 'face' or 'back'")
+    if side == "face" and p0 == 0:
+        raise ValueError("a nut trap open at the face holds its nut against the pocket floor, so the screw comes from "
+                         "the back (screw_from='back'); for a screw from the face, bury the nut (nut_depth)")
+    if side == "back" and hole_depth is not None:
+        raise ValueError("a screw from the back needs the clearance hole through the part (leave hole_depth out)")
+    try:
+        dc = standards.clearance(s, "normal")
+    except (KeyError, ValueError):
+        dc = n["diameter"] * 1.1
+    if hole_depth is not None and float(hole_depth) < p1:
+        raise ValueError("hole_depth must reach past the nut pocket (%s mm)" % _fmt(p1))
+    return {"kind": kind, "size": s, "nut": n["designation"], "across_flats": round(af, 6),
+            "nut_height": n["height"], "clearance": c, "pocket_start": round(p0, 6), "pocket_end": round(p1, 6),
+            "drill_diameter": round(dc, 6), "depth": "through_all" if hole_depth is None else float(hole_depth),
+            "screw_from": side, "slot": bool(slot), "outer_radius": af / math.sqrt(3.0), "notes": notes}
+
+
+def pocket_stack(rec: Dict[str, Any], part_type: str, exit_depth: Optional[float], grip: Optional[float] = None,
+                 engagement: Optional[float] = None, washer: bool = False,
+                 length: Optional[float] = None) -> Dict[str, Any]:
+    """The parts that go into a recorded pocket and where: ``pieces`` [{spec, depth, reverse, hex, allowance}],
+    each at ``depth`` along the pocket's axis from the face and pointing along it (``reverse``: against
+    it, for a screw from the back). ``allowance`` is the overlap with the part that is expected (an
+    insert's knurl in plastic). ``exit_depth``: where a through pocket's hole leaves the part, else None.
+
+    * magnet: the magnet sits on the pocket floor.
+    * heat_set_insert: the insert flush with the face; the screw clamps ``grip`` mm of parts on the face
+      and reaches through the insert (``engagement``, default the insert's length).
+    * nut_trap: the nut bears on the pocket wall towards the screw's head; the screw comes from the face
+      or the back as recorded, clamps ``grip`` mm of parts there and runs two pitches past the nut.
+    """
+    kind = rec.get("kind")
+    notes: List[str] = []
+    if kind == "magnet":
+        m = magnet_spec(rec["size"])
+        return {"pieces": [{"spec": m, "depth": float(rec["depth"]) - m["height"], "reverse": False}], "notes": notes}
+    size = fastener_size(rec["size"])
+    d, p = thread_dp(size)
+    probe = screw_spec(part_type, size, screw_lengths(part_type, size)[-1])
+    if probe["head"]["kind"] == "countersunk":
+        raise ValueError("a countersunk screw needs a countersink to sit in; use socket_head_cap_screw or "
+                         "button_head_screw here")
+    clamp = float(grip or 0.0)
+    if clamp < 0:
+        raise ValueError("grip cannot be negative")
+    if clamp == 0:
+        notes.append("nothing is clamped (grip 0), so the head sits on the printed part; give grip, the thickness "
+                     "of the parts the screw holds")
+    wash = washer_spec(size) if washer else None
+    wh = wash["thickness"] if wash else 0.0
+    bearing = -clamp - wh  # along the screw from the face it starts at
+    pieces: List[Dict[str, Any]] = []
+    reverse = False
+    at_most: Optional[float] = None
+    if kind == "heat_set_insert":
+        ins = insert_spec(size, rec.get("insert_length"))
+        Lins = ins["length"]
+        pieces.append({"spec": ins, "depth": 0.0, "reverse": False, "allowance": math.pi / 4.0 * (
+            ins["outer_diameter"] ** 2 - ins["hole_diameter"] ** 2) * Lins})
+        eng = float(engagement) if engagement is not None else Lins
+        needed = eng - bearing
+        fallback = min(eng, DEFAULT_ENGAGEMENT * d) - bearing
+        if exit_depth is None:
+            at_most = float(rec["depth"]) - bearing
+        start = 0.0
+    elif kind == "nut_trap":
+        n = nut_spec(size)
+        m = n["height"]
+        p0, p1 = float(rec["pocket_start"]), float(rec["pocket_end"])
+        if rec.get("screw_from", "back") == "face":
+            pieces.append({"spec": n, "depth": p0, "reverse": False, "hex": True})
+            needed = p0 + m + NUT_PROTRUSION * p - bearing
+            if exit_depth is None:
+                at_most = float(rec["depth"]) - bearing
+            start = 0.0
+        else:
+            if exit_depth is None:
+                raise ValueError("the screw comes from the back, but the hole does not go through the part")
+            reverse = True
+            pieces.append({"spec": n, "depth": p1, "reverse": True, "hex": True})
+            needed = (exit_depth - p1) + m + NUT_PROTRUSION * p - bearing
+            start = exit_depth
+        fallback = needed
+    else:
+        raise ValueError("unknown pocket kind %r" % kind)
+
+    if length is not None:
+        L = check_screw_length(part_type, size, float(length))
+        if L < needed - 1e-6:
+            notes.append("a %s screw is shorter than the %s mm this joint needs" % (length_text(size, L), _fmt(needed)))
+        if at_most is not None and L > at_most + 1e-6:
+            raise ValueError("a %s screw is too long for the blind pocket (at most %s mm)" % (length_text(size, L),
+                                                                                             _fmt(at_most)))
+    else:
+        try:
+            L = pick_length(part_type, size, needed, at_most)
+        except ValueError:
+            if fallback >= needed - 1e-6:
+                raise
+            L = pick_length(part_type, size, fallback, at_most)
+            notes.append("no stocked length reaches through the whole insert; the screw engages %s mm" % _fmt(
+                L + bearing))
+
+    def at(t: float) -> float:  # depth from the face of a point t along the screw
+        return start - t if reverse else start + t
+
+    screw = screw_spec(part_type, size, L)
+    out_pieces = [{"spec": screw, "depth": at(bearing), "reverse": reverse, "screw": True}]
+    if wash is not None:
+        out_pieces.append({"spec": wash, "depth": at(bearing), "reverse": reverse})  # from the head, wh along
+    tip = at(bearing + L)
+    if reverse and tip < -1e-6:
+        notes.append("the screw's tip stands %s mm out of the face" % _fmt(-tip))
+    return {"pieces": out_pieces + pieces, "screw": screw, "length": L, "needed": round(needed, 4),
+            "bearing": round(at(bearing), 6), "tip": round(tip, 6), "grip": clamp, "notes": notes}

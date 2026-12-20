@@ -9,6 +9,12 @@ It uses the same programs as FreeCAD's FEM workbench: **Gmsh** to mesh the part 
 to solve. They run directly, without FEM objects in the document, so the design tree, exports and
 mass properties stay as they were.
 
+With `analysis: "modal"` it finds the part's **natural frequencies** and mode shapes instead, and checks
+them against a frequency the part is shaken at: "will it resonate at the motor's 50 Hz?" (see
+[Natural frequencies](#natural-frequencies-modal-analysis)).
+
+In the web app the result also colours the part in the 3D view (see [In the 3D view](#in-the-3d-view)).
+
 It is a design check, not a certification. Read [Limits](#limits) before you rely on a number.
 
 ## Using it
@@ -19,6 +25,7 @@ In chat, ask in your own words:
 - *"Fix the base plate and put 0.5 MPa on the top. What's the safety factor in aluminium 6061?"*
 - *"Thicken the arm until the safety factor is at least 2."*
 - *"How much does the shelf sag under its own weight in PLA?"*
+- *"The bracket holds a motor running at 3000 rpm. Will it resonate?"*
 
 The copilot looks up the faces with `get_topology`, assigns or asks for a material, runs the analysis,
 looks at the plot, and reports the numbers. To make a part stronger it changes the geometry where the
@@ -41,6 +48,9 @@ Ctrl+K "stress", "fea" or "safety factor" writes a starter request.
 | `mesh` | `coarse` (seconds), `medium` (default) or `fine` (closer stresses at fillets and holes; up to a few minutes). |
 | `plot` | `stress` (default), `displacement` or `none`. |
 | `view` | The plot's camera: `iso` (default), `front`, `back`, `top`, `bottom`, `left`, `right`. |
+| `analysis` | `static` (default: stresses under the loads) or `modal` (natural frequencies; no loads needed). |
+| `modes` | Modal: how many natural frequencies, lowest first (default 6, at most 20). |
+| `excitation_hz` | Modal: a frequency the part is shaken at, to check for resonance: a motor's speed in revolutions per second (3000 rpm = 50 Hz), mains hum (50 or 60 Hz, or twice that), a fan's blade-pass frequency. |
 
 Units are millimetres, newtons and megapascals (N/mm²) throughout.
 
@@ -110,6 +120,66 @@ document. `stress_results` returns it later, with `stale: true` when the part ha
 follow-up questions don't need another solve. The analysis is one undo step, like any change the
 copilot makes.
 
+## Natural frequencies (modal analysis)
+
+Every part has frequencies at which it vibrates by itself, each with its own shape of motion (a mode):
+a cantilever's first mode swings its tip up and down, the second bends it into an S, and so on. When a
+machine shakes the part at one of these frequencies, the vibration builds up (resonance) and a small
+force makes large motion, noise and fatigue cracks. `analysis: "modal"` computes the lowest natural
+frequencies with the same mesh and supports as a stress analysis, using the material's stiffness and
+density. Loads and gravity are not needed: they do not change the frequencies of a linear analysis.
+
+```json
+{
+  "analysis": "modal",
+  "summary": "Beam: natural frequencies 833.4, 833.4, 4998, 4998 Hz; the first, 833.4 Hz, moves most along Z at Face2, Face3, Face6. Against 50 Hz: clear: the first natural frequency is well above the excitation and its first harmonic (nearest mode 1 at 833.4 Hz, 16.7x).",
+  "frequencies_hz": [833.4, 833.4, 4998, 4998],
+  "modes": [{"mode": 1, "frequency_hz": 833.4, "moves_most_along": "Z", "moves_most_at": ["Face2", "Face3", "Face6"],
+             "mass_percent_xyz": [0, 0, 61.2]}, "..."],
+  "mass_captured_percent_xyz": [0, 80.4, 80.4],
+  "excitation": {"frequency_hz": 50, "nearest_mode": 1, "nearest_frequency_hz": 833.4, "ratio": 16.7,
+                 "verdict": "clear: the first natural frequency is well above the excitation and its first harmonic"},
+  "notes": ["Modes 1 and 2 have the same frequency (a symmetric part): ..."],
+  "plot": "mode 1 shape, iso view, in the attached image"
+}
+```
+
+- **Frequencies** are in Hz, lowest first. `moves_most_along` and `moves_most_at` say in which direction
+  and at which faces each mode moves most.
+- **Mass participation.** `mass_percent_xyz` is the share of the part's mass that a mode moves in x, y and
+  z (its effective modal mass): a mode with a large share is easily excited by shaking along that axis.
+  `mass_captured_percent_xyz` adds them up over the computed modes; well below 80-90 % in the direction
+  that matters means more modes would be worth asking for. (Mass right at the supports never moves, so
+  the totals stay below 100 %.)
+- **Resonance check.** With `excitation_hz`, every mode within 20 % of the excitation or of twice it (the
+  first harmonic, common with unbalance and mains hum) is listed and the verdict is "resonance risk". The
+  usual fix is to move the first natural frequency well above the excitation: stiffen the part (ribs,
+  thicker sections, more supports) or make it lighter. A part whose first frequency is below the
+  excitation passes through resonance whenever the machine starts or stops; the verdict says so.
+- **Mode shapes have no size.** A modal analysis gives the shape of each mode, not how far it moves; that
+  depends on the excitation's force and the damping, which are not modelled. The plot draws the shape
+  exaggerated, coloured by motion relative to its largest (0 to 1), for the mode nearest the excitation
+  (mode 1 without one).
+- **Symmetric parts** (a square bar, a round shaft) have pairs of modes at the same frequency; any mix of
+  the two is a mode too, so their directions are one choice among many (`notes` says so).
+- A mode at about 0 Hz means part of the model is not held: the warning asks for more fixed faces.
+
+The modal result is stored on the object in its own hidden property (`CopilotModes`); `stress_results`
+returns the last static result with the last modal one under `modal`.
+
+## In the 3D view
+
+In the web app, the part analysed last is coloured by the result in the 3D view: von Mises stress (or
+displacement, with `plot: "displacement"`), or for a modal analysis the motion of the plotted mode, in the
+same 12 bands as the plot. A legend at the top left gives the band limits and the maximum, and a ring
+with its value marks where the maximum is. The **✕** on the legend turns the colours off (the part gets
+its own colour back) and a **Show …** button turns them on again. The colours go away by themselves when
+the part changes, since they would no longer fit it; a new analysis brings them back.
+
+The colours are drawn on the analysis mesh, so you can orbit, zoom and cut the part with the section plane
+as usual. They live as long as the project is open in the app: after a restart, run the analysis again
+(the numbers stay available with `stress_results`).
+
 ## How it works
 
 1. The part is exported as BREP to a temporary folder.
@@ -127,8 +197,11 @@ copilot makes.
    writes nodal displacements, nodal stresses (extrapolated from the integration points and averaged) and
    the support reaction. Its equation solver runs on one thread: the multi-threaded SPOOLES solver in
    CalculiX 2.21 now and then returns a wrong solution.
+   A modal analysis instead adds the density and asks CalculiX for the lowest eigenvalues of the
+   stiffness and mass matrices (a `*FREQUENCY` step, solved with ARPACK); its `.dat` file lists the
+   frequencies and the effective modal mass, its `.frd` file one displacement block per mode.
 5. The results are read in plain Python: peaks, locations, faces, safety factor, the equilibrium check
-   and the plot.
+   (or the frequencies, mode shapes and resonance check) and the plot.
 
 The temporary folder is deleted afterwards (set `OPENFILLET_FEM_KEEP=1` to keep it, with the `.geo`,
 `.msh`, `.inp`, `.frd` and `.dat` files, for a look in Gmsh or CalculiX GraphiX).
@@ -156,6 +229,11 @@ The integration tests compare results with textbook solutions:
 | Aluminium bar 50 x 10 x 10 mm in tension, 5000 N: stress F / A | coarse | 50 MPa | within 10 % |
 | 40 mm plate with a 10 mm hole in tension: peak at the hole (Peterson) | medium / fine | 64.6 MPa | 60.6 / 64.2 MPa, on the hole's face |
 | PLA shelf under its own weight: tip deflection w L⁴ / 8 E I | medium | | within 10 % |
+| Steel cantilever 100 x 10 x 10 mm, first natural frequency 1.875² / 2π √(E I / ρ A L⁴) | coarse / medium / fine | 835.5 Hz | 834.0 / 833.4 / 833.0 Hz (two equal modes) |
+| Same: second bending mode (4.694 / 1.875)² f₁ | medium | 5236 Hz (slender beam) | 4998 Hz: shear lowers it in a beam only 10 times longer than thick |
+| Same: first torsion mode 1/4L √(G J / ρ I_p) | medium | 7366 Hz | 7408 Hz |
+| Same: first axial mode 1/4L √(E / ρ) | medium | 12931 Hz | 12970 Hz |
+| Same: effective mass of the first mode | medium | 61.3 % | 61.2 % |
 
 Deflections converge quickly with 10-node elements; peak stresses at fillets, holes and notches need a
 finer mesh. When a number decides something, run the analysis again with `mesh: "fine"` and compare: if
@@ -183,8 +261,12 @@ singularity, see below).
 - **Mesh sensitivity.** Results come from a mesh of tetrahedra; very small features (text, tiny fillets)
   make the mesh large and slow or exceed the node limit, so remove details that carry no load before you
   analyse.
-- **The plot is a picture.** In the web app it shows under the tool step in the chat; the 3D view itself
-  is not coloured by the results yet.
+- **Modal: no damping, no amplitude, no prestress.** The frequencies and shapes are those of the
+  unloaded, undamped part; how far it moves at resonance, and how loads or bolt preload shift the
+  frequencies, are not computed. Fixed faces make the part stiffer than real supports, so real natural
+  frequencies are usually somewhat lower: keep a margin.
+- **The 3D view's colours** show the last analysis of the project while it is open in the web app; the
+  CLI, MCP server and FreeCAD add-on get the plot image only.
 - **A check, not a certification.** Use it to compare designs and find weak spots early. Parts whose
   failure can hurt someone need proper engineering analysis, standards and testing.
 
@@ -195,6 +277,8 @@ singularity, see below).
 - `openfillet/tools/fem.py`: everything between the programs, in plain Python (Gmsh script and mesh
   reader, loads, CalculiX input, result files, summary).
 - `openfillet/scene/fem_plot.py`: the plot (coloured mesh, legend and marker), drawn by the software
-  renderer in `openfillet/scene/raster.py`.
-- Tests: `tests/test_fem.py` (no FreeCAD; the end-to-end tests run when Gmsh and CalculiX are on `PATH`)
-  and `tests/freecad/test_fem_freecad.py` (real parts against the analytic solutions above).
+  renderer in `openfillet/scene/raster.py`, and the coloured mesh for the web app's 3D view
+  (`view_payload`, served at `GET /api/projects/<id>/results` and drawn by `openfillet/web/static/viewer.js`).
+- Tests: `tests/test_fem.py` (no FreeCAD; the end-to-end tests run when Gmsh and CalculiX are on `PATH`),
+  `tests/freecad/test_fem_freecad.py` (real parts against the analytic solutions above) and
+  `tests/test_web_viewer.py` (the colours, legend and marker in Chromium).

@@ -13,6 +13,8 @@ Ask for what you need, for example:
 - *"Make an A3 drawing of the bracket with front, top, right and iso views, overall dimensions and
   hole callouts, and export it as PDF and DXF."*
 - *"Add a section through the holes, seen from the right."*
+- *"Add an offset section through all three holes"*, *"an aligned section through the bore and the
+  hole at 60°."*
 - *"Third angle, please, and put 'S235' in the material field."*
 - *"Give the bore an H7 fit, the overall length ±0.1, and add a detail of the groove at 5:1."*
 - *"Drawing of the gearbox assembly with a parts list and balloons."*
@@ -73,6 +75,19 @@ Ask for what you need, for example:
   tolerance follow the general tolerance in the title block.
 - **Section views**: the part cut by a plane, seen from one side, with the cut face hatched and the
   cutting line, arrows and letters (A-A) on the base view.
+- **Offset and aligned sections** (`add_section_view` with `points`, ISO 128-44 / ASME Y14.3): the
+  cutting line's corners in model coordinates, in order.
+  - *Offset (stepped)*: legs perpendicular to `normal`, joined by right-angled steps, so one view
+    cuts holes that do not lie on one line, e.g. *"a section through all three holes"*. The section
+    shows each leg's cut face; the steps are not drawn in it.
+  - *Aligned*: three points, two legs meeting at a bend (usually a centre). The leg perpendicular to
+    `normal` stays in place; the other is revolved about the bend into its plane, so a hole on a
+    bolt circle at 60° shows at its true radius.
+  - The base view shows the chain line with thick strokes at the ends and at each step or bend,
+    arrows and letters. OpenFillet cuts the part itself and keeps the result in a hidden helper
+    object (*Section A-A cut (drawing helper)*) that an ordinary TechDraw view projects; the cut is
+    made again when the part changes, and the helper is removed with its view. The hatching and
+    the cutting line are also kept as a TechDraw symbol, so FreeCAD's own page shows them.
 - **Detail views** (`add_detail_view`): a small region of a view enlarged, e.g. *"a detail of the
   counterbore at 5:1"*. The region is a circle around a model point, a view edge or vertex (a
   circle edge centres it on the hole) or view coordinates. The base view shows the circle with its
@@ -220,8 +235,11 @@ button; PDF and DXF files download.
 - A surface symbol shows one requirement (position a); a second one, the machining allowance and the
   sampling length are not written.
 - Section planes must be seen edge-on in the base view: the normal runs along the view's horizontal
-  or vertical direction. Aligned and offset sections are not supported. Detail boundaries are
-  circles.
+  or vertical direction. An aligned section has one bend; revolved and removed sections and half
+  sections are not drawn. Detail boundaries are circles.
+- An offset or aligned section is OpenFillet's own, not a TechDraw complex section: in FreeCAD's
+  page its hatching and cutting line are a symbol, which does not move with the view if you drag it
+  by hand.
 - Hole callouts need a view along the hole axis. If no view looks that way, the result of
   `add_dimensions` says which holes were left out, so the copilot can add a view.
 - Balloons go in a column left or right of their view; with many parts in a small view, leaders may
@@ -236,7 +254,7 @@ The tools are in `openfillet/tools/drawing_tools.py`, with the page logic and re
 found with FreeCAD in `drawing_features.py`, and in pure Python: the sheet, layout and SVG/PDF
 writer in `drawing_sheet.py`, tolerances, centre lines, details, balloons, parts list and notes in
 `drawing_annotations.py`, GD&T and surface symbols in `drawing_gdt.py` (the `add_gdt` tool is in
-`drawing_gdt_tools.py`), the DXF writer in `drawing_dxf.py`, and the ISO 286 / ISO 2768 tables in
+`drawing_gdt_tools.py`), offset and aligned sections in `drawing_sections.py`, the DXF writer in `drawing_dxf.py`, and the ISO 286 / ISO 2768 tables in
 `standards.py`. See [architecture.md](architecture.md#drawings-techdraw) for the design:
 why the copilot ships its own title-block template, how views are laid out, and how it waits for
 TechDraw's asynchronous projections.

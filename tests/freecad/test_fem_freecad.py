@@ -141,6 +141,49 @@ def test_partdesign_body_and_gravity(run, doc):
 
 
 @needs_solver
+def test_cantilever_natural_frequencies_and_the_3d_view(run, doc, ctx):
+    """Modal analysis against f1 = 1.875^2 / (2 pi) sqrt(E I / (rho A L^4)); the web app's 3D view gets
+    the mode coloured on the part until the part changes."""
+    import math
+
+    import Part
+
+    part(doc, "Beam", Part.makeBox(100, 10, 10))
+    run("set_material", objects=["Beam"], material="S235")
+    ctx.state["browser_view"] = True  # as in the web app
+    r, images = analyze(run, object="Beam", fixed_faces=["Face1"], analysis="modal", modes=4, excitation_hz=50,
+                        mesh="medium")
+    inertia = 10 * 10 ** 3 / 12.0
+    f1 = 1.8751 ** 2 / (2 * math.pi) * math.sqrt(210000 * inertia / (7850e-12 * 100 * 100.0 ** 4))  # 835.5 Hz
+    freqs = r["frequencies_hz"]
+    assert freqs[0] == approx(f1, rel=0.02) and freqs[1] == approx(freqs[0], rel=0.01)  # square section
+    assert freqs[2] / freqs[0] == approx(6.27, rel=0.06)  # second bending: (4.694 / 1.875)^2
+    assert sum(sum(m["mass_percent_xyz"][1:]) for m in r["modes"][:2]) == approx(2 * 61.3, abs=4)
+    assert r["excitation"]["verdict"].startswith("clear") and "Face2" in r["modes"][0]["moves_most_at"]
+    assert len(images) == 1 and r["plot"].startswith("mode 1 shape")
+    beam = doc.getObject("Beam")
+    assert "Hidden" in beam.getPropertyStatus("CopilotModes") and "CopilotStress" not in beam.PropertiesList
+    assert run("stress_results", object="Beam")["frequencies_hz"] == freqs
+    view = fem_tools.view_result(ctx)
+    assert view["object"] == "Beam" and view["title"].startswith("Mode 1:") and view["triangles"] > 100
+    # a static result on top: stress_results gives both; the view shows the stress
+    analyze(run, object="Beam", fixed_faces=["Face1"], mesh="coarse", plot="none",
+            loads=[{"faces": ["Face2"], "force": 100, "direction": [0, 0, -1]}])
+    both = run("stress_results", object="Beam")
+    assert both["stress"]["max_von_mises_mpa"] > 0 and both["modal"]["frequencies_hz"] == freqs
+    assert fem_tools.view_result(ctx)["title"] == "Von Mises stress"
+    # the part changes: its old colours would be wrong
+    beam.Shape = Part.makeBox(100, 10, 12)
+    doc.recompute()
+    assert fem_tools.view_result(ctx) is None
+    # no density, no modal analysis
+    part(doc, "Odd", Part.makeBox(10, 10, 10))
+    res = run.raw("analyze_stress", object="Odd", fixed_faces=["Face1"], analysis="modal", youngs_modulus_gpa=3,
+                  poisson_ratio=0.35)
+    assert res.is_error and "needs a density" in res.text
+
+
+@needs_solver
 def test_result_is_one_undo_step_survives_saving_and_goes_stale(run, doc, App, tmp_path):
     import Part
 

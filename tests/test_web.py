@@ -814,6 +814,26 @@ def test_cli_serve_needs_freecad(monkeypatch, capsys):
 # 3D view: mesh, selection, camera
 # ----------------------------------------------------------------------
 
+def test_results_endpoint_for_the_3d_view(web):
+    """GET /results: the last analysis coloured on its part, or null; ETag / 304 while it is the same."""
+    c = web.client
+    pid = new_project(c)
+    url = "/api/projects/%s/results" % pid
+    status, headers, raw = c.request("GET", url)  # a backend without analysis results
+    assert status == 200 and json.loads(raw) == {"result": None} and headers["ETag"] == '"none"'
+    kept = {}
+    web.backend.results = lambda ctx: kept.get("result")
+    assert c.json("GET", url) == (200, {"result": None})
+    kept["result"] = {"id": 5, "object": "Box", "title": "Von Mises stress", "lo": 0.0, "hi": 10.0}
+    status, headers, raw = c.request("GET", url)
+    assert status == 200 and json.loads(raw)["result"]["title"] == "Von Mises stress"
+    etag = headers["ETag"]
+    assert c.request("GET", url, headers={"If-None-Match": etag})[0] == 304
+    kept["result"] = dict(kept["result"], id=6)  # a new analysis
+    assert c.request("GET", url, headers={"If-None-Match": etag})[0] == 200
+    assert c.json("GET", "/api/projects/nope/results")[0] == 404
+
+
 def test_mesh_endpoint_etag_gzip_and_updates(web):
     c = web.client
     pid = new_project(c)

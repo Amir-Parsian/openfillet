@@ -273,7 +273,16 @@ the web app, and the whole format layer is unit-tested without FreeCAD.
   axis is empty, material starts at the recorded seat) and measures the grip by intersecting a line just
   outside the hole wall with the solid. Fasteners are `App::Link`s to one hidden source per designation,
   all created in one `link_creation_step`, so FreeCAD < 1.1 gets a single prepare step. It finishes with
-  `find_interferences`, discounting the overlap a tapped hole's thread engagement accounts for.
+  `find_interferences`, discounting the overlap a tapped hole's thread engagement (or a heat-set
+  insert's knurl) accounts for.
+- Inch fasteners use the same part types: `part_tables` keys its inch tables by nominal size and turns
+  a size into millimetres with `standards.nominal_diameter` / `pitch`, so `fastener_stack` and the
+  builders do not care which system a size is in.
+- `tools/print_pockets.py` registers `hardware_pocket`: one static tool solid per position (heat-set
+  insert hole, nut trap hexagon with its clearance hole and slot, magnet pocket), cut with
+  `PartDesign::Boolean` or `Part::Cut`, recorded as `CopilotPockets` (a separate property, so readers
+  of `CopilotHoles` such as drawings never see pockets). `part_tables.pocket_spec` sizes the pockets and
+  `pocket_stack` places the insert, nut, magnet and screw; `fasten` reads both records.
 
 ### Text and logos
 `tools/text_tools.py` registers `add_text`; the user guide is [text.md](text.md). Text in a font file is
@@ -288,6 +297,16 @@ coordinates), so the tool's placement is set after `addObjects` from where it en
 (`tools/fonts.py`) reads the `name` table of TrueType/OpenType files with `struct`. Glyphs a font lacks
 are found by comparing each character's outline with the font's "missing glyph" box, because FreeType
 draws that box instead of failing.
+
+### Design variants
+`tools/variant_tools.py` registers `run_variants`; the user guide is [variants.md](variants.md). The
+variant table is a `Spreadsheet::Sheet` labelled `Variants` (names in column A, parameters in row 1,
+values stored as text with a leading `'`). A run writes each variant's values into the aliased cells of
+the parameter spreadsheet, recomputes, checks (`Shape.check` plus features newly in error) and measures
+(the `mass_properties` tool's function, when every part has a material), exports with
+`io_tools.export_objects` or `io2d.export_profile`, and puts the original cell contents back in a
+`finally` block. All of it is one undo transaction; the tool is in the `variants` group, loaded on
+request, and is marked destructive for MCP clients because it replaces its export files.
 
 ### Materials and mass
 `tools/materials.py` holds the curated material table (with sources), name lookup, unit helpers and
@@ -322,8 +341,12 @@ input deck written by `tools/fem.py`, which also reads the `.msh`, `.frd` and `.
 but the two programs is unit-tested without FreeCAD. Loads are consistent nodal forces; the support
 reaction must balance them or the solve is repeated once and then refused. The summary is stored as JSON
 in a hidden `CopilotStress` property with a fingerprint of the shape (volume, area, faces, size) to detect
-stale results. The plot is a `Scene` with per-triangle colour bands (`scene/fem_plot.py`) drawn by the
-software renderer, with the legend and markers drawn on the image.
+stale results (`CopilotModes` for a modal analysis, a `*FREQUENCY` step read from the `.dat` eigenvalue
+and effective-mass tables and one `.frd` block per mode). The plot is a `Scene` with per-triangle colour
+bands (`scene/fem_plot.py`) drawn by the software renderer, with the legend and markers drawn on the
+image. In the web app the tool also keeps the mesh boundary with a value per vertex in `ctx.state`
+(`fem_view`, with the object's `geometry_key`); `GET /results` serves it while the key still matches, and
+the viewer draws it with a banded shader in place of the part's surface, with a legend and a marker.
 
 ## Desktop app
 
@@ -608,6 +631,7 @@ is the same page the web app serves, so there is one UI to maintain.
 | `drawing_features.py` | centre lines and bolt circles of a view, detail scales, balloon anchors, parts-list rows, tolerances on dimensions | inside functions |
 | `drawing_pages.py` | page settings, layout of a page's views, dimension placement, automatic dimensions, built-in page renderer | inside functions |
 | `drawing_tools.py` | the tools | inside functions |
+| `drawing_sections.py` | offset and aligned sections: plans the cutting path, draws the cutting line (pure); builds the cut solid and finds its cut faces (FreeCAD, lazily) | inside functions |
 | `drawing_gdt_tools.py` | `add_gdt`: finds the view line that shows a face edge-on, or the dimension | inside functions |
 
 Design decisions, and the TechDraw behaviour behind them (checked on FreeCAD 1.0 and 26.3):
@@ -666,6 +690,14 @@ Design decisions, and the TechDraw behaviour behind them (checked on FreeCAD 1.0
   `DrawViewSymbol` with the same drawing, as the parts list is. TechDraw's `DrawLeaderLine` and
   `DrawRichAnno` were not used: their look depends on the GUI's rendering and fonts, and the built-in
   writer would have to interpret them anyway.
+- **Offset and aligned sections.** TechDraw's `DrawComplexSection` was not used: where it puts the
+  revolved pieces of an aligned section, and the coordinates of its result, would have to be matched
+  by the writer's hatching without a way to check them. OpenFillet cuts the part itself instead
+  (boxes removed behind each leg; for an aligned section the two slabs behind the legs, the inclined
+  one revolved about the bend) and keeps the solid in a hidden `Part::Feature` that an ordinary
+  `DrawViewPart` projects, so the hatching comes from the solid's faces on the cutting planes. The
+  path is kept in the page's settings (`sections`) with a signature of the part, and `arrange()` and
+  `export_drawing` cut again when it changes. The writer leaves out the view edges on the steps.
 - **Context.** Pages appear in `<freecad_context>` and `get_document_info` as one line each
   ("A3 sheet, 1:1, 4 views, 12 dimensions"); their views, dimensions and templates are left out.
 

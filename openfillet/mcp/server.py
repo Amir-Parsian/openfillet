@@ -60,8 +60,9 @@ WEBSITE = "https://github.com/Amir-Parsian/openfillet"
 # an ``overwrite`` parameter (export_file, export_2d, export_drawing, ...) write files: see writes_files().
 CHANGES_STATE = frozenset({"manage_document", "set_appearance", "set_view", "undo"})
 # Tools that can destroy work: deleting objects, arbitrary code, and saving over files (manage_document
-# save_as). File writers with an ``overwrite`` parameter count too: they replace files when it is true.
-DESTRUCTIVE = frozenset({"delete_objects", "run_python", "manage_document"})
+# save_as). File writers with an ``overwrite`` parameter count too: they replace files when it is true, and
+# run_variants replaces the files of a variant when it runs again.
+DESTRUCTIVE = frozenset({"delete_objects", "run_python", "manage_document", "run_variants"})
 # Tools that run a program outside FreeCAD (an installed slicer), beyond the document and local files.
 RUNS_PROGRAMS = frozenset({"slice_for_print"})
 _TITLE_WORDS = {"api": "API", "python": "Python", "gdt": "GD&T"}

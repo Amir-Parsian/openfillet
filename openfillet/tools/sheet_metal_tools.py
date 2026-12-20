@@ -1,4 +1,5 @@
-"""Sheet metal tools: sheet_metal (make or change a part) and export_flat_pattern.
+"""Sheet metal tools: sheet_metal (make or change a part), unfold_sheet_metal (flatten a bent solid made
+elsewhere) and export_flat_pattern.
 
 :mod:`sheet_metal` plans the part without FreeCAD; this module builds it. Every flat segment (the
 base and each flange) is a face in its own (u, v) coordinates: its outline minus bend strips, reliefs,
@@ -352,18 +353,38 @@ def _dxf_text(x: float, y: float, height: float, angle: float, text: str, layer:
     return "".join("%3d\n%s\n" % tg for tg in tags)
 
 
-def export_flat(ctx: FreeCADContext, part, path: str, a: Dict[str, Any]) -> Dict[str, Any]:
+def export_flat(ctx: FreeCADContext, part, path: str, a: Dict[str, Any], unfolded=None) -> Dict[str, Any]:
+    """Write the flat pattern of ``part``: a sheet_metal part, or (``unfolded``) the flat pattern object
+    that unfold_sheet_metal made for it."""
+    if unfolded is None:
+        p = sm.plan(sm.normalize(stored_description(part)))
+        flat = build(ctx, p).flat
+        t = p.t
+        rows = [{"id": b.id, "note": b.note(), "direction": b.direction, "angle": r(b.angle),
+                 "inside_radius": r(b.radius), "k_factor": r(b.k), "bend_allowance": r(b.allowance),
+                 "bend_deduction": r(b.deduction), "line": [list(b.flat_line[0]), list(b.flat_line[1])]}
+                for b in p.bends]
+    else:
+        from .sheet_metal_unfold import stored
+
+        data = stored(unfolded) or {}
+        flat = unfolded.Shape.copy()
+        flat.Placement = ctx.App.Placement()
+        t = float(data.get("thickness") or 0.0)
+        rows = [dict(b) for b in data.get("bends") or []]
+    return _write_flat(ctx, part, t, flat, rows, path, a)
+
+
+def _write_flat(ctx: FreeCADContext, part, t: float, flat, rows: List[Dict[str, Any]], path: str,
+                a: Dict[str, Any]) -> Dict[str, Any]:
     from .io2d import Frame, edge_entities
 
-    App = ctx.App
-    V = App.Vector
-    p = sm.plan(sm.normalize(stored_description(part)))
-    built = build(ctx, p)
+    V = ctx.App.Vector
     tol = 0.01
     frame = Frame(V(0, 0, 0), V(1, 0, 0), V(0, 1, 0), V(0, 0, 1))
-    outline, approximated = edge_entities(ctx, built.flat.Edges, frame, tol, True, OUTLINE_LAYER)
+    outline, approximated = edge_entities(ctx, flat.Edges, frame, tol, True, OUTLINE_LAYER)
     outline = g2.drop_tiny(g2.dedupe(outline), 1e-6)
-    bends = [g2.Line(b.flat_line[0], b.flat_line[1], BEND_LAYER) for b in p.bends]
+    bends = [g2.Line(tuple(b["line"][0]), tuple(b["line"][1]), BEND_LAYER) for b in rows]
     box = g2.bbox(outline)
     shift = (0.0, 0.0)
     if a.get("move_to_origin", True):
@@ -374,11 +395,11 @@ def export_flat(ctx: FreeCADContext, part, path: str, a: Dict[str, Any]) -> Dict
     folder = os.path.dirname(path)
     if folder and not os.path.isdir(folder):
         os.makedirs(folder, exist_ok=True)
-    comment = "OpenFillet flat pattern of %s: thickness %s mm, millimetres" % (part.Label, _mm(p.t))
+    comment = "OpenFillet flat pattern of %s: thickness %s mm, millimetres" % (part.Label, _mm(t))
     notes_on = a.get("bend_notes", True)
     bend_rows = []
     texts = []
-    for b, line in zip(p.bends, bends):
+    for b, line in zip(rows, bends):
         (x0, y0), (x1, y1) = line.start, line.end
         length = math.hypot(x1 - x0, y1 - y0)
         ang = math.degrees(math.atan2(y1 - y0, x1 - x0))
@@ -388,10 +409,9 @@ def export_flat(ctx: FreeCADContext, part, path: str, a: Dict[str, Any]) -> Dict
         h = max(1.0, min(3.5, 0.08 * length))
         ca, sa = math.cos(math.radians(ang)), math.sin(math.radians(ang))
         tx, ty = x0 + ca * h - sa * h * 0.6, y0 + sa * h + ca * h * 0.6  # just above the line, near its start
-        texts.append(_dxf_text(tx, ty, h, ang, b.note(), NOTE_LAYER))
-        row = {"id": b.id, "note": b.note(), "direction": b.direction, "angle": r(b.angle), "inside_radius": r(b.radius),
-               "k_factor": r(b.k), "bend_allowance": r(b.allowance), "bend_deduction": r(b.deduction),
-               "line": [[r(line.start[0]), r(line.start[1])], [r(line.end[0]), r(line.end[1])]]}
+        texts.append(_dxf_text(tx, ty, h, ang, b["note"], NOTE_LAYER))
+        row = dict(b)
+        row["line"] = [[r(line.start[0]), r(line.start[1])], [r(line.end[0]), r(line.end[1])]]
         bend_rows.append(row)
     if ext == ".dxf":
         layers = {OUTLINE_LAYER: {"color": 7}, BEND_LAYER: {"color": 1, "linetype": "DASHED"}}
@@ -422,7 +442,7 @@ def export_flat(ctx: FreeCADContext, part, path: str, a: Dict[str, Any]) -> Dict
         "exported": path, "format": fmt, "object": part.Name, "bytes": os.path.getsize(path),
         "size": [r(out_box[2] - out_box[0]), r(out_box[3] - out_box[1])],
         "base_origin_in_file": [r(shift[0]), r(shift[1])],
-        "thickness": r(p.t), "area": r(built.flat.Area, 3),
+        "thickness": r(t), "area": r(flat.Area, 3),
         "layers": {OUTLINE_LAYER: "cut contours", BEND_LAYER: "bend centre lines (dashed)"},
         "entities": written, "contours": {"closed": info["closed"], "open": info["open"]},
         "bends": bend_rows,
@@ -544,14 +564,147 @@ def register(reg: ToolRegistry) -> None:
     def export_flat_pattern(ctx: FreeCADContext, a: Dict[str, Any]):
         from .io_tools import resolve_path
 
-        part = sheet_metal_part(ctx, a["object"])
+        part, unfolded = flat_source(ctx, a["object"])
         path = resolve_path(ctx, a["path"])
         ext = os.path.splitext(path)[1].lower()
         if ext not in (".dxf", ".svg"):
             raise ToolError("export_flat_pattern writes .dxf or .svg files, not %r" % (ext or path))
         if os.path.exists(path) and not a["overwrite"]:
             raise ToolError("%s already exists; set overwrite=true to replace it" % path)
-        return export_flat(ctx, part, path, a)
+        return export_flat(ctx, part, path, a, unfolded)
+
+
+    @reg.tool(
+        "unfold_sheet_metal",
+        """
+        Unfold a bent sheet metal solid that was not made with sheet_metal (an imported STEP, or a
+        sheet_metal part changed with hole or booleans) into a hidden flat pattern object. Finds the
+        thickness and the bends itself; refuses parts that are not a sheet of constant thickness with
+        flat faces and cylindrical bends. Bend allowances use k_factor, else bend_table, else the chart
+        for the material. export_flat_pattern then writes the DXF.
+        """,
+        {
+            "object": string("The bent solid."),
+            "k_factor": props["k_factor"],
+            "material": props["material"],
+            "bend_table": props["bend_table"],
+        },
+        required=["object"],
+        mutates=True,
+        category="create",
+    )
+    def unfold_sheet_metal(ctx: FreeCADContext, a: Dict[str, Any]):
+        return unfold_object(ctx, ctx.get(a["object"]), a)
+
+
+# ----------------------------------------------------------------------------------------------
+# unfolding solids that were not made with sheet_metal
+# ----------------------------------------------------------------------------------------------
+
+def flat_source(ctx: FreeCADContext, ref: str):
+    """For export_flat_pattern: the part and, when it was unfolded by unfold_sheet_metal, its flat
+    pattern object (None for a sheet_metal part)."""
+    from .sheet_metal_unfold import stored
+
+    obj = ctx.get(ref)
+    if stored_description(obj) is not None:
+        return obj, None
+    doc = ctx.active_doc()
+    owner_name = getattr(obj, sm.FLAT_PROPERTY, None)
+    if owner_name:
+        owner = doc.getObject(owner_name)
+        if stored(obj) is not None:
+            return (owner if owner is not None else obj), obj
+        if owner is not None and stored_description(owner) is not None:
+            return owner, None
+    for o in doc.Objects:
+        if getattr(o, sm.FLAT_PROPERTY, None) == obj.Name and stored(o) is not None:
+            return obj, o
+    raise ToolError("%s has no flat pattern: make sheet metal parts with sheet_metal, or unfold a bent solid with "
+                    "unfold_sheet_metal first" % obj.Name)
+
+
+def _bending_for(obj, a: Dict[str, Any], notes: List[str]) -> Tuple[Dict[str, Any], str]:
+    """K-factor settings for unfolding ``obj``: those given, else those of the sheet_metal part it was
+    made from; and the material class for the chart."""
+    bending = sm.normalize_bending(a)
+    origin = described_plan(obj)
+    if origin is not None:
+        for key in ("k_factor", "bend_table"):
+            if key not in bending and origin.desc.get(key) is not None:
+                bending[key] = origin.desc[key]
+    if a.get("material"):
+        res = None
+        try:
+            from . import materials
+
+            res = materials.resolve(a["material"], None)
+        except ToolError:
+            pass
+        category = res.material.category if res is not None and res.material is not None else None
+        cls = sm.material_class(category, a["material"])
+        if cls is None:
+            notes.append("material %r: K-factors use the generic medium (mild steel) column" % a["material"])
+        return bending, cls or "medium"
+    if origin is not None:
+        return bending, origin.material_class
+    from . import materials
+
+    assigned = materials.object_material(obj)
+    cls = sm.material_class(None, assigned.name) if assigned is not None else None
+    if cls is None and "k_factor" not in bending:
+        notes.append("no material given or assigned: K-factors use the generic medium (mild steel) column")
+    return bending, cls or "medium"
+
+
+def unfold_object(ctx: FreeCADContext, obj, a: Dict[str, Any]) -> Dict[str, Any]:
+    import Part  # type: ignore
+
+    from .sheet_metal_unfold import UNFOLD_PROPERTY, unfold
+
+    if stored_description(obj) is not None:
+        flat = flat_object(ctx, obj)
+        raise ToolError("%s was made with sheet_metal and has its flat pattern already (%s); export_flat_pattern "
+                        "writes it" % (obj.Name, flat.Name if flat is not None else obj.Name + "_Flat"))
+    if getattr(obj, sm.FLAT_PROPERTY, None):
+        raise ToolError("%s is a flat pattern; unfold the bent part" % obj.Name)
+    shape = getattr(obj, "Shape", None)
+    if shape is None or shape.isNull():
+        raise ToolError("%s has no shape to unfold" % obj.Name)
+    notes: List[str] = []
+    bending, cls = _bending_for(obj, a, notes)
+    u = unfold(ctx.App, Part, shape, bending, cls)
+    notes = notes + u.notes
+    doc = ctx.active_doc()
+    flat = None
+    for o in doc.Objects:
+        if getattr(o, sm.FLAT_PROPERTY, None) == obj.Name:
+            flat = o
+    if flat is None:
+        flat = doc.addObject("Part::Feature", obj.Name + "_Flat")
+        flat.addProperty("App::PropertyString", sm.FLAT_PROPERTY, "Copilot", "The part this is the flat pattern of")
+        setattr(flat, sm.FLAT_PROPERTY, obj.Name)
+    if UNFOLD_PROPERTY not in flat.PropertiesList:
+        flat.addProperty("App::PropertyString", UNFOLD_PROPERTY, "Copilot", "Thickness and bends found by "
+                         "unfold_sheet_metal (JSON); unfold again after changing the part")
+    flat.Shape = u.flat
+    flat.Placement = ctx.App.Placement()
+    data = u.data()
+    setattr(flat, UNFOLD_PROPERTY, json.dumps(data, separators=(",", ":"), sort_keys=True))
+    flat.Label = obj.Label + " flat pattern"
+    ctx.hide(flat)
+    bb = u.flat.BoundBox
+    out: Dict[str, Any] = {
+        "created": ctx.later(flat), "of": obj.Name, "thickness": r(u.thickness, 4),
+        "base_face": u.base_face, "faces_unfolded": u.faces,
+        "flat_pattern": {"object": flat.Name, "visible": False, "size": [r(bb.XLength), r(bb.YLength)],
+                         "area": r(u.flat.Area, 3), "flat_volume": r(u.flat.Area * u.thickness, 3)},
+        "volume": r(u.volume, 3), "sheet_volume": r(u.sheet_volume, 3), "bends": data["bends"],
+        "next": "export_flat_pattern writes the DXF with bend lines and notes",
+    }
+    if notes:
+        out["notes"] = notes
+    return out
 
 
 def _description(a: Dict[str, Any]) -> Dict[str, Any]:
