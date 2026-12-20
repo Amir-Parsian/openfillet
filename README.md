@@ -85,7 +85,7 @@ installing anything else.
 - **Streaming chat.** Replies stream in. Each tool call shows as a line you can click to expand, and
   Stop cancels mid-reply. The copilot's screenshots show under their step (click to enlarge), every
   message and code block has a copy button, and **Retry** and **Edit** run a request again.
-- **64 CAD tools**:
+- **65 CAD tools**:
   - inspect: document overview, object details, topology with geometric filters (for example "top
     edges"), selection, measure, geometry check, mass properties (mass, centre of mass, inertia)
   - materials: a built-in table of common metals, plastics and woods, plus FreeCAD's own material
@@ -96,9 +96,11 @@ installing anything else.
   - edit in place: set any property from text with units or an expression, suppress features, reorder
     a Body's features and set its tip, re-attach sketches, trim and offset sketch geometry
     (see [docs/editing.md](docs/editing.md))
-  - holes: clearance, tapped, counterbored and countersunk holes for metric screws (M1.6 to M24), with
-    sizes from ISO tables, and inch screws (#0 to 1", UNC/UNF/UNEF) from ASME tables. See
-    [docs/holes.md](docs/holes.md).
+  - holes: clearance, tapped, counterbored and countersunk holes for metric screws (M1.6 to M24, coarse
+    and fine), with sizes from ISO tables, inch screws (#0 to 2", UNC/UNF/UNEF/8-UN) from ASME tables, and
+    pipe ports (BSP G/Rp/Rc, NPT; taper ports get a 1:16 tapered bore); radial holes into shafts;
+    threads on shafts, pipe ends and bores; modeled (helical) threads with a clearance for 3D printing.
+    See [docs/holes.md](docs/holes.md).
   - parametric: parameter spreadsheets and expressions
   - assemblies: add parts as links, mate them with joints (FreeCAD's Assembly workbench), check for
     collisions and clearances, bill of materials
@@ -160,7 +162,7 @@ installing anything else.
 OpenFillet is at 0.1, its first public release. This is what to expect; each guide in [docs](docs/) lists
 its own limits in more detail.
 
-**Tested.** CI builds parts with the 64 tools in FreeCAD 1.0 and the latest FreeCAD release, on Linux: each
+**Tested.** CI builds parts with the 65 tools in FreeCAD 1.0 and the latest FreeCAD release, on Linux: each
 of the 47 benchmark tasks has a reference solution that must pass its geometric checks, and the README demo
 runs there as a test. The unit tests and the installers also run on macOS and Windows. FreeCAD 0.21 is
 supported on a best-effort basis.
@@ -177,8 +179,9 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
 
 - Drawings: GD&T feature control frames and datums, surface-finish symbols on single surfaces, aligned and
   offset sections ([drawings](docs/drawings.md#limits)).
-- Holes: fine metric and pipe threads (NPT, BSP), inch sizes over 1 in, holes on curved faces
-  ([holes](docs/holes.md#not-yet-supported)).
+- Holes: holes on curved faces other than the outside of a cylinder, angled holes, taper threads modeled
+  as helices, left-hand and multi-start threads, drawing callouts for external threads
+  ([holes](docs/holes.md#limits)).
 - Assemblies: joint limits, screw and belt joints, and editing a joint in place
   ([assemblies](docs/assemblies.md#limits)).
 - The add-on's panel has no version history; its **Undo turn** goes back one request at a time
@@ -803,7 +806,7 @@ repository secrets; the job summary shows the report and the results folder is u
 openfillet/
   llm/        provider-neutral messages + adapters (anthropic, openai_compat, openai_responses, gemini), stdlib HTTP/SSE
   tools/      registry + schema validation, FreeCAD context (transactions/rollback), tool modules,
-              standards.py (metric screw and hole size tables)
+              standards.py (screw, thread and hole size tables)
   agent/      agent loop, context compaction, system prompt, <freecad_context> builder, session save/load
   drawing2d/  DXF and SVG readers and writers, 2D geometry (standard library, no FreeCAD)
   desktop/    the desktop app: FreeCAD discovery, the engine process, the window, the launcher
