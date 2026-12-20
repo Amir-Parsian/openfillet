@@ -244,6 +244,28 @@ result reminds you when you did not.
   and their directions, cut length, bends, sheet weight);
 - `material`, `rates`, `notes`, and `estimate_only`, which says that this is an estimate, not a quote.
 
+## Quote sheets
+
+To share an estimate, give `path` (a `.md` or `.csv` file in the project folder; `overwrite` to
+replace one) to `estimate_cost` or `estimate_assembly_cost`. In the web app the file then appears in
+the project's file list.
+
+- **One process** (`.md`): the price per batch (and, for moulding, repeat batches without the mould),
+  the breakdown per part and per batch, what was measured, the rates used and the notes. The `.csv`
+  has a row per quantity: the price per part, the total and each cost item.
+- **A comparison**: the price per part of each process at each quantity with the cheapest marked, the
+  materials, moulding's break-even and the processes left out. The `.csv` has a row per quantity.
+- **An assembly**: the price per batch of assemblies split into made parts, bought parts and labour;
+  each part, made or bought, with its cost per assembly at each batch size; the parts not estimated
+  and the assumed materials. The `.csv` has a row per part, then the labour and the total per
+  assembly.
+
+Every sheet says at the top that it is an estimate, not a quote.
+
+`bill_of_materials` with `cost_batch` (a number of assemblies) adds each part's unit cost and line
+cost per assembly to the bill of materials, from `estimate_assembly_cost` with its defaults, with the
+labour and the total per assembly under the table.
+
 ## Limits
 
 - An estimate, not a quote: no tolerances, surface finish, heat treatment, coating, inspection,
