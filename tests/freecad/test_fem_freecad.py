@@ -81,7 +81,7 @@ def test_cantilever_end_load_matches_beam_theory(run, doc):
     assert "CopilotStress" in beam.PropertiesList and "Hidden" in beam.getPropertyStatus("CopilotStress")
     back = run("stress_results", object="Beam")
     assert back["stale"] is False and back["stress"]["max_von_mises_mpa"] == r["stress"]["max_von_mises_mpa"]
-    assert run("mass_properties", objects=["Beam"])["mass_kg"] == approx(7.85)
+    assert run("mass_properties", objects=["Beam"])["mass_kg"] == approx(0.0785)  # 10 cm^3 of steel
 
 
 @needs_solver
@@ -99,11 +99,11 @@ def test_bar_in_tension_and_its_elongation(run, doc):
 
 
 @needs_solver
-def test_plate_with_hole_peaks_at_the_hole(run, doc):
+def test_plate_with_hole_peaks_at_the_hole(run, doc, App):
     """A 40 mm wide plate with a 10 mm hole in tension: Peterson's net-section factor 2.42 for d/W = 0.25."""
     import Part
 
-    plate = Part.makeBox(100, 40, 5).cut(Part.makeCylinder(5, 5, Part.Vector(50, 20, 0)))
+    plate = Part.makeBox(100, 40, 5).cut(Part.makeCylinder(5, 5, App.Vector(50, 20, 0)))
     part(doc, "Plate", plate)
     hole = face_of(doc.getObject("Plate"), "Cylinder")
     assert len(hole) == 1
@@ -146,10 +146,9 @@ def test_result_is_one_undo_step_survives_saving_and_goes_stale(run, doc, App, t
                    loads=[{"faces": ["Face6"], "pressure": 1}])
     assert r["reaction_force_n"] == approx([0, 0, 600], rel=1e-3)
     path = str(tmp_path / "block.FCStd")
-    doc.saveAs(path)
-    name = doc.Name
-    App.closeDocument(name)
-    doc2 = App.openDocument(path)
+    doc.saveCopy(path)
+    doc2 = App.openDocument(path)  # a second document read from the file
+    App.setActiveDocument(doc2.Name)
     try:
         back = run("stress_results", object="Block")
         assert back["stale"] is False and back["loads"] == ["1 MPa pressure on Face6"]
@@ -159,14 +158,18 @@ def test_result_is_one_undo_step_survives_saving_and_goes_stale(run, doc, App, t
         assert back["stale"] is True and "changed" in back["note"]
     finally:
         App.closeDocument(doc2.Name)
-        App.newDocument(name)
+        App.setActiveDocument(doc.Name)
+    # the analysis was one undo step of its own
+    run("undo")
+    res = run.raw("stress_results", object="Block")
+    assert res.is_error and "run analyze_stress" in res.text
 
 
-def test_errors_tell_the_model_what_to_do(run, doc, monkeypatch):
+def test_errors_tell_the_model_what_to_do(run, doc, App, monkeypatch):
     import Part
 
     part(doc, "Block", Part.makeBox(30, 20, 10))
-    part(doc, "Two", Part.makeCompound([Part.makeBox(5, 5, 5), Part.makeBox(5, 5, 5, Part.Vector(10, 0, 0))]))
+    part(doc, "Two", Part.makeCompound([Part.makeBox(5, 5, 5), Part.makeBox(5, 5, 5, App.Vector(10, 0, 0))]))
     load = [{"faces": ["Face6"], "force": 10}]
     for args, msg in (
         (dict(object="Block", fixed_faces=["Face5"], loads=load), "has no material. Assign one with set_material"),
