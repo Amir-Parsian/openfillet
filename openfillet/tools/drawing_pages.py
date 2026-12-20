@@ -1547,9 +1547,10 @@ def _break_views(page: Any, meta: Dict[str, Any]) -> List[Any]:
     return [v for v in part_views(page) if meta["views"].get(v.Name) not in ("section", "detail")]
 
 
-def apply_break(ctx: FreeCADContext, page: Any, meta: Dict[str, Any], sources: List[Any], axis_name: str,
-                ranges: Optional[Sequence[Sequence[float]]]) -> Dict[str, Any]:
-    """Show the part shortened: build the solid, point the views at it, record the break."""
+def make_break(ctx: FreeCADContext, doc: Any, sources: List[Any], axis_name: str,
+               ranges: Optional[Sequence[Sequence[float]]], helper: Any = None) -> Tuple[Any, Dict[str, Any], Any]:
+    """Build (or rebuild) the shortened part in a hidden helper: (helper, plan, the whole part's shape).
+    Checks every range before changing anything."""
     axis = brk.AXES[axis_name]
     shape = source_shape(ctx, sources)
     extent = brk.axis_extent(shape, axis)
@@ -1563,9 +1564,6 @@ def apply_break(ctx: FreeCADContext, page: Any, meta: Dict[str, Any], sources: L
                                                         axis_name, problem))
     plan = brk.plan_breaks(extent, ranges)
     solid = brk.shortened_solid(ctx, shape, axis, plan)
-    doc = page.Document
-    rec = break_record(meta)
-    helper = doc.getObject(rec["helper"]) if rec else None
     if helper is None:
         helper = doc.addObject("Part::Feature", "BrokenPart")
         add_string_property(helper, ROLE_PROP, BREAK_ROLE, "The shortened part OpenFillet's broken views show")
@@ -1575,9 +1573,15 @@ def apply_break(ctx: FreeCADContext, page: Any, meta: Dict[str, Any], sources: L
             pass
     helper.Shape = solid
     helper.Label = "%s shortened (drawing helper)" % ", ".join(o.Label for o in sources)
-    info = json.dumps(brk.view_info(plan, axis), sort_keys=True)
+    return helper, plan, shape
+
+
+def attach_break(page: Any, meta: Dict[str, Any], helper: Any, plan: Dict[str, Any], sources: List[Any],
+                 axis_name: str, shape: Any) -> None:
+    """Point the page's views at the shortened part and record the break."""
+    info = json.dumps(brk.view_info(plan, brk.AXES[axis_name]), sort_keys=True)
     grp = projection_group(page)
-    if grp is not None:
+    if grp is not None and list(grp.Source) != [helper]:
         grp.Source = [helper]
     for v in _break_views(page, meta):
         if list(v.Source) != [helper]:
@@ -1585,6 +1589,15 @@ def apply_break(ctx: FreeCADContext, page: Any, meta: Dict[str, Any], sources: L
         add_string_property(v, brk.VIEW_PROP, info, "The break OpenFillet's dimensions on this view account for")
     meta["break"] = {"sources": [o.Name for o in sources], "helper": helper.Name, "axis": axis_name,
                      "ranges": [[b["a"], b["b"]] for b in plan["breaks"]], "sig": brk_signature(shape)}
+
+
+def apply_break(ctx: FreeCADContext, page: Any, meta: Dict[str, Any], sources: List[Any], axis_name: str,
+                ranges: Optional[Sequence[Sequence[float]]]) -> Dict[str, Any]:
+    """Show the part shortened: build the solid, point the views at it, record the break."""
+    rec = break_record(meta)
+    current = page.Document.getObject(rec["helper"]) if rec else None
+    helper, plan, shape = make_break(ctx, page.Document, sources, axis_name, ranges, current)
+    attach_break(page, meta, helper, plan, sources, axis_name, shape)
     return plan
 
 

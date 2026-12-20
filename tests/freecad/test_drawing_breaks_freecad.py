@@ -34,22 +34,25 @@ def _view(doc, res, role):
 def test_break_shortens_the_views_and_keeps_true_lengths(run, doc, ctx, shaft, tmp_path):
     from openfillet.tools import drawing_pages as dp
 
-    run("create_drawing", sheet="A3", views=["front", "top", "right"], scale="1:1")
-    bad = run.raw("break_view", ranges=[[20, 100]])
-    assert bad.is_error and "constant cross-section" in bad.text  # the cross hole is in the way
-
-    res = run("break_view")
-    assert res["axis"] == "X" and len(res["breaks"]) == 1
-    br = res["breaks"][0]
+    # a 400 mm shaft at 1:1 does not fit A3 whole: drawn broken in one call it does
+    whole = run.raw("create_drawing", sheet="A3", views=["front", "top", "right"], scale="1:1")
+    assert whole.is_error and "do not fit" in whole.text
+    res = run("create_drawing", sheet="A3", views=["front", "top", "right"], scale="1:1", **{"break": True})
+    assert res["fits"] and res["scale"] == "1:1"
+    assert res["break"]["axis"] == "X" and len(res["break"]["breaks"]) == 1
+    br = res["break"]["breaks"][0]
     # the longest constant stretch is between the hole (x 33) and the collar (x 350): its middle goes
     assert br["from"] == approx(33 + 0.2 * 317, abs=0.01) and br["to"] == approx(350 - 0.2 * 317, abs=0.01)
-    assert res["true_length"] == approx(400)
-    assert res["shown_length"] < 0.6 * 400
+    removed = br["to"] - br["from"]
+    shown = 400 - removed + 0.03 * (400 - removed)
     front = next(v for v in res["views"] if v["role"] == "front")
-    assert front["size_on_sheet"][0] == approx(res["shown_length"], abs=0.2)
-    helper = doc.getObject(doc.getObject(front["name"]).Source[0].Name)
+    assert front["size_on_sheet"][0] == approx(shown, abs=0.2)
+    helper = doc.getObject(front["name"]).Source[0]
     assert str(helper.CopilotRole) == "break_part" and not helper.Visibility
-    assert "layout_problems" not in res
+
+    bad = run.raw("break_view", ranges=[[20, 100]])
+    assert bad.is_error and "constant cross-section" in bad.text  # the cross hole is in the way
+    assert helper.Shape.BoundBox.XLength == approx(shown, abs=1e-6)  # the refused break changed nothing
 
     dims = run("add_dimensions")
     by_role = {d["role"]: d for d in dims["added"]}
@@ -88,7 +91,7 @@ def test_break_shortens_the_views_and_keeps_true_lengths(run, doc, ctx, shaft, t
 
 
 def test_break_follows_the_part_and_can_be_removed(run, doc, ctx, shaft, App, tmp_path):
-    run("create_drawing", sheet="A3", views=["front", "top"], scale="1:1")
+    run("create_drawing", sheet="A2", views=["front", "top"], scale="1:1")
     res = run("break_view", axis="X", ranges=[[100, 250]])
     assert res["breaks"] == [{"from": 100, "to": 250, "removed": 150}]
     front = doc.getObject(next(v["name"] for v in res["views"] if v["role"] == "front"))
@@ -114,7 +117,7 @@ def test_break_follows_the_part_and_can_be_removed(run, doc, ctx, shaft, App, tm
 
 
 def test_break_clears_dimensions_and_refuses_sections(run, doc, shaft):
-    run("create_drawing", sheet="A3", views=["front", "top"], scale="1:1")
+    run("create_drawing", sheet="A2", views=["front", "top"], scale="1:1")
     run("add_dimensions")
     res = run("break_view")
     assert "add_dimensions again" in res["cleared"]

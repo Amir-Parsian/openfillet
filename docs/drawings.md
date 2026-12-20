@@ -100,8 +100,9 @@ Ask for what you need, for example:
   both ends of each gap, and length dimensions that span a gap show the true length, in the PDF,
   SVG and DXF writer and in FreeCAD's page (where their text is set to the true value). A stretch
   that is not an extrusion (a cross hole, a groove, a taper) is refused, so no feature is hidden.
-  Make the break before the dimensions: `break_view` renumbers the view edges and clears the page's
-  dimensions and GD&T. `remove: true` shows the whole part again. Like offset sections, the
+  `create_drawing` with `break: true` draws the part broken from the start, so a 400 mm shaft fits
+  an A3 sheet at 1:1 in one call. Make any later break before the dimensions: `break_view`
+  renumbers the view edges and clears the page's dimensions and GD&T. `remove: true` shows the whole part again. Like offset sections, the
   shortened part is kept in a hidden helper object (*… shortened (drawing helper)*) that the views
   project, and it is made again when the part changes.
 - **Notes**: numbered general notes ("Break all sharp edges 0.3 × 45°.") above the title block.
