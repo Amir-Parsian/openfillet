@@ -181,6 +181,11 @@ FEATURES: Tuple[Feature, ...] = (
        "cnc mill milling machining machinable machinability manufacturability dfm undercut corner radius drill "
        "draft injection molding moulding mould sheet metal bend", "check_manufacturability",
        "Check the part for 3-axis CNC milling with a 6 mm end mill and fix the problems."),
+    _f("stress", "Stress analysis (FEA)", "Inspect",
+       "Check whether a part holds under a load: stress, deflection and safety factor, with a colour plot.",
+       "fea fem finite element stress strain strength load force pressure deflection displacement safety factor "
+       "yield break hold calculix simulation", "analyze_stress stress_results",
+       "Fix the bottom face, put 500 N down on the top face and check the safety factor."),
     # -- meshes (STL, OBJ, 3MF) -----------------------------------------------------------------------
     _f("mesh-repair", "Repair a mesh (STL, OBJ, 3MF)", "Meshes",
        "Fix an imported mesh: holes, flipped or duplicate triangles, non-manifold parts, self-intersections.",

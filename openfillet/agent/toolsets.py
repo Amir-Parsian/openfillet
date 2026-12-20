@@ -29,6 +29,8 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
     "cutting_files": ("1:1 DXF/SVG outlines of a face, section or projection (export_2d)", ("export_2d",)),
     "manufacturing_checks": ("printability (FDM/SLA) and manufacturability (CNC, sheet metal, moulding) checks",
                              ("check_printability", "check_manufacturability")),
+    "stress_analysis": ("structural FEA: will a part hold under loads (stress, deflection, safety factor)",
+                        ("analyze_stress", "stress_results")),
 }
 
 
