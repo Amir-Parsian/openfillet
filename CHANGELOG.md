@@ -10,6 +10,18 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- Left-hand and multi-start threads: `left_hand` and `starts` (1 to 4, metric and Unified) on `hole` and
+  `thread`, designated per ISO 965-1 (`M16xPh3P1.5-6H-LH`) and ASME B1.1 (`1/4-20 UNC-2B-LH`,
+  `.250-.050P-.100L (2 STARTS) UNC-2B`), modeled with one helix per start, with the handedness checked.
+- Drawings call out external threads made with the `thread` tool (a dimension across the shaft in a side view)
+  and draw them the ISO 6410-1 way in exported SVG, PDF and DXF (thin root lines, thick thread limit,
+  three-quarter circle end-on).
+- Benchmark: five advanced tasks with reference solutions and checks: a plate fastened with ISO 4762 screws,
+  a shaft with an M10 thread and a cross hole, an engraved part number, a U-shaped sheet-metal bracket with its
+  flat-pattern DXF, and a meshing spur gear pair. Reference solutions can call the copilot's tools
+  (`openfillet.bench.solution_tools`); new suite checks `parts_at`, `thread_record`, `engraved`,
+  `flat_pattern_dxf`, `gear_pair` and `points_inside`.
+
 - Fine metric threads (ISO 261/262, `M3x0.35` to `M24x2`) with ISO 2306 tap drills and the ISO 965-1 6H minor
   diameter range, for `hole` and drawings (`M8×1`).
 - Inch threads over 1 in to 2 in (ASME B1.1): UNC to 2-4 1/2, UNF to 1 1/2, UNEF to 1 5/8 and the 8-UN series,

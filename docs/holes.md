@@ -76,6 +76,7 @@ keys they don't know.
 | `head_diameter`, `head_depth`, `countersink_angle` | Override the standard head dimensions |
 | `model_thread` | Cut the real helical thread instead of a cosmetic one (parallel threads only; slower) |
 | `thread_clearance` | Modeled threads: radial clearance added to the thread, 0 to 0.4 × pitch, for example 0.15 mm for FDM printing |
+| `left_hand`, `starts` | Tapped holes: a left-hand thread, and the number of starts (1 to 4, metric and Unified), see [Left-hand and multi-start threads](#left-hand-and-multi-start-threads) |
 | `drill_point` | `flat` (default) or `angled` (118°), for blind holes |
 | `label` | Label of the new feature |
 
@@ -188,6 +189,7 @@ The `thread` tool adds a thread to a cylindrical face that already exists:
 | `length` | Thread length from the start end; default the whole face |
 | `start_face` | The planar face at the end the thread starts from. Without it the free end of a shaft (the end that is not attached to anything) or the open end of a bore is used; a pin free at both ends needs it |
 | `modeled`, `clearance` | Cut the real thread, with an optional radial clearance (see above) |
+| `left_hand`, `starts` | A left-hand thread; the number of starts (1 to 4, metric and Unified) |
 | `units`, `label` | As for `hole` |
 
 The face's diameter must fit the size: a shaft a little under the major diameter (down to the 6g / 2A minimum,
@@ -198,8 +200,33 @@ internal one also opens the bore to the tap drill if it is smaller).
 Threads are recorded in a `CopilotThreads` property (a JSON list, one entry per thread) on the threaded object or
 the new feature, with the designation (`M8-6g`, `1/4-20 UNC-2A`, `G1/2A`, `M8-6H`), pitch, length, start and end
 points and the callout (`M8-6g × 20`). Entries for internal threads carry the same keys as a tapped
-`CopilotHoles` record, so drawings list a threaded bore like a tapped hole. Drawings don't annotate external
-threads yet.
+`CopilotHoles` record, so drawings list a threaded bore like a tapped hole.
+
+On a drawing, `add_dimensions` gives each external thread a dimension across the shaft in a view that sees it
+from the side, carrying the callout (`M8-6g × 20`), and the exported drawing (SVG, PDF, DXF) shows the thread the
+ISO 6410-1 way: a thin line at the minor diameter along the thread, a thick line across where it ends, and three
+quarters of a thin circle at the minor diameter in the view that looks at the threaded end.
+
+## Left-hand and multi-start threads
+
+`left_hand: true` (on `hole` for tapped holes, and on `thread`) makes a left-hand thread; `starts` (2 to 4) a
+multi-start thread, whose lead is the number of starts times the pitch. Any thread can be left-hand; multi-start
+threads are metric or Unified.
+
+| Thread | Designation | Drawing label |
+|---|---|---|
+| left-hand M8 | `M8-6H-LH` (bolt `M8-6g-LH`) | `M8-LH` |
+| two-start M16×1.5, lead 3 (ISO 965-1) | `M16xPh3P1.5-6H` | `M16×Ph3P1.5` |
+| left-hand 1/4-20 UNC | `1/4-20 UNC-2B-LH` | `1/4-20 UNC-LH` |
+| two-start 1/4-20 UNC (ASME B1.1) | `.250-.050P-.100L (2 STARTS) UNC-2B` | |
+| left-hand G1/2 | `G1/2-LH` (external `G1/2A-LH`) | `G1/2-LH` |
+
+The records (`CopilotHoles`, `CopilotThreads`) gain `left_hand`, `starts` and `lead` only for such threads. A
+modeled multi-start thread is one helical sweep per start, turned evenly about the axis; in a Body that is one
+`PartDesign::SubtractiveHelix` per start. Every modeled sweep's handedness is checked on the result (the
+material a quarter turn on must sit a quarter lead further along the axis for a right-hand thread). FreeCAD's
+own `PartDesign::Hole` is set to a left-hand thread where it has the `ThreadDirection` property; it has no
+multi-start threads, so those are recorded (and modeled, if asked) by OpenFillet only.
 
 ## Size tables
 
@@ -468,11 +495,15 @@ standards before you release a drawing.
   are not offered. Use the end face for axial holes.
 - Pipe threads have no clearance holes or standard heads. Taper ports need a depth (no `through_all`), and taper
   threads (R, Rc, NPT) are never modeled, only the tapered bore and the recorded thread.
-- Modeled threads are parallel, right-hand, single-start, basic-profile threads (no tolerance zone, no runout:
-  the thread ends abruptly). They take seconds each; dozens of long, fine modeled threads make a slow model.
-- Left-hand, multi-start, ACME, trapezoidal, buttress and NPTF/NPS threads are not in the tables.
-- The `thread` tool needs a full cylindrical face (not a split or partial one), and drawings don't annotate
-  external threads yet.
+- Modeled threads are parallel, basic-profile threads (no tolerance zone, no runout: the thread ends
+  abruptly). They take seconds each; dozens of long, fine modeled threads make a slow model, and a multi-start
+  thread costs one sweep per start.
+- Multi-start threads are metric and Unified only, up to 4 starts. ACME, trapezoidal, buttress and NPTF/NPS
+  threads are not in the tables.
+- The `thread` tool needs a full cylindrical face (not a split or partial one).
+- External threads are drawn and called out from the thread tool's record, in views that see the shaft from the
+  side or look at its threaded end; the record's points don't follow the part if it is moved afterwards.
+  Internal threads in section views are not hatched the ISO 6410 way.
 - 8-UN threads and the larger inch sizes have no clearance or head tables (ASME B18.2.8 and B18.3 stop at 1 in).
 
 FreeCAD 1.0 and the latest release are tested in CI, and 0.21 is supported on a best-effort basis.

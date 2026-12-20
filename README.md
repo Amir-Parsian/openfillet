@@ -206,8 +206,7 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
 
 - Drawings: aligned and offset sections ([drawings](docs/drawings.md#limits)).
 - Holes: holes on curved faces other than the outside of a cylinder, angled holes, taper threads modeled
-  as helices, left-hand and multi-start threads, drawing callouts for external threads
-  ([holes](docs/holes.md#limits)).
+  as helices, ISO 6410 thread lines in section views ([holes](docs/holes.md#limits)).
 - Text: several lines in one call, text inside bores or on cones and spheres, logos on curved faces
   ([text](docs/text.md#limits)).
 - Sheet metal: unfolding imported bent parts, flanges on a flange's side edges, forms such as louvres
