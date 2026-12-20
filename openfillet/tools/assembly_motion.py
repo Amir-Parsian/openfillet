@@ -397,6 +397,10 @@ def register(reg: ToolRegistry) -> None:
         driver = api.JointDriver(asm, joint, quantity)
         drivers = [(driver, values, quantity)] + [(api.JointDriver(asm, e["joint"], e["quantity"]), e["values"],
                                                    e["quantity"]) for e in extra]
+        turned = [(d.joint, vals, d.start) for d, vals, q in drivers if q == "angle"]
+        coupled, coupling_info, unfollowed = follow_couplings(asm, turned)
+        drivers += [(api.JointDriver(asm, j, "angle"), vals, "angle") for j, vals, _cur in coupled]
+        suppressed = _gear_couplings(asm, None)
         out_steps: List[Dict[str, Any]] = []
         recorded: List[Dict[str, Any]] = []
         first_hit: Optional[Dict[str, Any]] = None
@@ -404,6 +408,8 @@ def register(reg: ToolRegistry) -> None:
         blocked = None
         prev = [d.start for d, _v, _q in drivers]
         try:
+            for c in suppressed:  # followed by hand (see follow_couplings): the solver fails with them
+                api.suppress(c, True)
             # 1. solve every step, recording where the parts are; every driven joint moves at once, in
             # increments small enough for the solver to follow (15 degrees)
             for i in range(len(values)):
@@ -434,14 +440,6 @@ def register(reg: ToolRegistry) -> None:
                 if blocked:
                     break
                 recorded.append({name: p.Placement for name, p in all_parts.items()})
-            if blocked and blocked["step"] == 0 and not recorded:
-                coupled = _gear_couplings(asm, joint)
-                if coupled:
-                    raise ToolError(
-                        "FreeCAD's solver fails as soon as %s is held at a fixed angle while the %s joint %s "
-                        "couples its parts, so motion studies can't drive a mechanism through gears or belt "
-                        "joints yet. Suppress %s (edit_joint suppressed=true) to study the parts separately."
-                        % (joint.Label, api.joint_type(coupled[0]).lower(), coupled[0].Label, coupled[0].Label))
             moving = {name for name in all_parts
                       if any(not rec[name].isSame(recorded[0][name], 1e-7) for rec in recorded[1:])} if recorded else set()
             others = [it[:3] for it in items_all if it[3] not in moving
@@ -493,6 +491,8 @@ def register(reg: ToolRegistry) -> None:
         finally:
             for d, _v, _q in reversed(drivers):
                 d.restore()
+            for c in suppressed:
+                api.suppress(c, False)
         restored = all(p.Placement.isSame(driver.parts[name], 1e-9) for name, p in all_parts.items())
 
         out: Dict[str, Any] = {"joint": joint.Name, "label": joint.Label, "type": ftype.lower(), "moves": quantity,
@@ -514,6 +514,11 @@ def register(reg: ToolRegistry) -> None:
                 if outside:
                     item["beyond_limits"] = "steps %s are outside its limits" % _ranges(outside)
                 out["also"].append(item)
+        if coupling_info:
+            out["couplings"] = coupling_info
+        if unfollowed:
+            out["couplings_not_followed"] = ["%s (suppressed during the study: no driven joint turns either of its "
+                                             "parts)" % c.Label for c in unfollowed]
         out["moving_parts"] = [{"part": name, "label": all_parts[name].Label} for name in sorted(moving)]
         if not moving:
             out["note"] = "no part moved: check that the joint connects a free part"
@@ -719,6 +724,305 @@ def _explode_target(ctx: FreeCADContext, ref: Optional[str]):
             if asm is not None:
                 return asm
     return find_assembly(ctx, ref)
+
+
+COUPLED_TYPES = ("Gears", "Belt")
+CARRIER_TYPES = ("Revolute", "Cylindrical")
+_EPS = 1e-9
+
+
+def _z_axis(asm, joint, side: int):
+    import FreeCAD
+
+    return api.jcs_global(asm, joint, side).Rotation.multVec(FreeCAD.Vector(0, 0, 1))
+
+
+def _parallel(a, b) -> bool:
+    return abs(abs(a.dot(b)) - 1.0) < 1e-6
+
+
+def follow_couplings(asm, driven: List[Tuple[Any, List[float], float]]
+                     ) -> Tuple[List[Tuple[Any, List[float], float]], List[Dict[str, Any]], List[Any]]:
+    """Gears and belt joints, followed by hand: FreeCAD's solver fails when a joint coupled by one is
+    held, so the study suppresses the couplings and turns each coupled part on its own revolute joint
+    instead.
+
+    ``driven`` is (joint, values, current value) of every revolute or cylindrical joint the study turns.
+    Returns (joint, values, current) of the other joints to turn as well, a description of each coupling
+    followed, and the couplings that are not (nothing the study drives turns their parts).
+
+    Every coupling gives one equation between the turns of its parts about their common axis (Willis):
+    a gear pair turns opposite ways and a belt's pulleys the same way, by the ratio of the pitch radii,
+    relative to the part that holds their axes. That part is the frame for a fixed axis (gear trains)
+    and the carrier (arm) for a planet gear, so planetary trains are followed too: with the sun driven
+    and the ring held, the carrier and planets turn; with the carrier driven, the sun turns; and so on.
+    Each driven joint gives one more equation; the system is solved for every step.
+    """
+    couplings = [c for c in api.joints(asm) if api.is_active(c) and api.joint_type(c) in COUPLED_TYPES]
+    if not couplings:
+        return [], [], []
+    groups: List[Tuple[Any, List[Any]]] = []  # couplings whose axes are parallel are solved together
+    for c in couplings:
+        z = _z_axis(asm, c, 1)
+        for axis, members in groups:
+            if _parallel(axis, z):
+                members.append(c)
+                break
+        else:
+            groups.append((z, [c]))
+    extra: List[Tuple[Any, List[float], float]] = []
+    info: List[Dict[str, Any]] = []
+    idle: List[Any] = []
+    for axis, members in groups:
+        e, i, n = _follow_about(asm, axis, members, couplings, driven)
+        extra += e
+        info += i
+        idle += n
+    return extra, info, idle
+
+
+def _held(asm, driven: Sequence[str]) -> set:
+    """Names of the parts that don't move: grounded, or held to a grounded part by Fixed joints (a ring
+    gear fixed to the frame, say)."""
+    held = {p.Name for p in api.grounded(asm)}
+    fixes = [api.joint_parts(asm, j) for j in api.joints(asm)
+             if j.Name not in driven and api.is_active(j) and api.joint_type(j) == "Fixed"]
+    grew = True
+    while grew:
+        grew = False
+        for a, b in fixes:
+            if a is None or b is None:
+                continue
+            for x, y in ((a, b), (b, a)):
+                if x.Name in held and y.Name not in held:
+                    held.add(y.Name)
+                    grew = True
+    return held
+
+
+def _follow_about(asm, u0, members: List[Any], couplings: List[Any], driven: List[Tuple[Any, List[float], float]]):
+    """follow_couplings for the couplings ``members``, all turning about ``u0``."""
+    all_driven = {j.Name for j, _v, _c in driven}
+    fixed = _held(asm, all_driven)
+    drv = [(j, vals, cur) for j, vals, cur in driven
+           if api.joint_type(j) in CARRIER_TYPES and _parallel(_z_axis(asm, j, 1), u0)]
+    drv_names = {j.Name for j, _v, _c in drv}
+    steps = len(driven[0][1]) if driven else 0
+    mounts = [j for j in api.joints(asm) if j not in couplings and api.is_active(j)
+              and api.joint_type(j) in CARRIER_TYPES and _parallel(_z_axis(asm, j, 1), u0)]
+
+    # the parts that turn: the coupled parts, the parts holding their axes, and so on
+    parts: Dict[str, Any] = {}
+    order: List[str] = []
+
+    def add(p):
+        if p is not None and p.Name not in fixed and p.Name not in parts:
+            parts[p.Name] = p
+            order.append(p.Name)
+
+    sides: Dict[str, Tuple[Any, Any]] = {}
+    for c in members:
+        sides[c.Name] = (api.ref_part(asm, c.Reference1), api.ref_part(asm, c.Reference2))
+        for p in sides[c.Name]:
+            add(p)
+    mounting: Dict[str, Any] = {}  # part -> the joint it turns on
+    frame: Dict[str, Optional[str]] = {}  # part -> the moving part holding it (None: the ground)
+    used = set()
+    k = 0
+    while k < len(order):
+        name = order[k]
+        k += 1
+        best = None
+        for j in mounts:
+            if j.Name in used:
+                continue
+            a, b = api.joint_parts(asm, j)
+            if a is None or b is None or a is b or name not in (a.Name, b.Name):
+                continue
+            other = b if a.Name == name else a
+            rank = 0 if j.Name in drv_names else (1 if other.Name in fixed else 2)
+            if best is None or rank < best[0]:
+                best = (rank, j, other)
+        if best is not None:
+            _rank, j, other = best
+            used.add(j.Name)
+            mounting[name] = j
+            frame[name] = None if other.Name in fixed else other.Name
+            add(other)
+        for j, _v, _c in drv:
+            a, b = api.joint_parts(asm, j)
+            if a is not None and b is not None and name in (a.Name, b.Name):
+                add(a)
+                add(b)
+    idx = {name: n for n, name in enumerate(order)}
+    nv, nd = len(order), len(drv)
+
+    # one equation per driven joint and per coupling: coefficients of the parts' turns about u0 and of
+    # the driven joints' moves
+    rows: List[Tuple[List[float], List[float]]] = []
+    for d, (j, _vals, _cur) in enumerate(drv):
+        a, b = api.joint_parts(asm, j)
+        if not ((a is not None and a.Name in idx) or (b is not None and b.Name in idx)):
+            continue
+        coef, rhs = [0.0] * nv, [0.0] * nd
+        if b is not None and b.Name in idx:
+            coef[idx[b.Name]] += 1.0
+        if a is not None and a.Name in idx:
+            coef[idx[a.Name]] -= 1.0
+        rhs[d] = _z_axis(asm, j, 1).dot(u0)  # the joint's angle: side 2's turn about side 1's Z
+        rows.append((coef, rhs))
+    centre: Dict[str, Optional[str]] = {}
+    ratios: Dict[str, float] = {}
+    live = []
+    for c in members:
+        pa, pb = sides[c.Name]
+        if pa is None or pb is None or (pa.Name not in idx and pb.Name not in idx):
+            continue
+        da, db = api._number(c.Distance), api._number(c.Distance2)
+        if abs(da) < _EPS or abs(db) < _EPS:
+            raise ToolError("%s has no pitch radius on one side; set radius and radius_b with edit_joint" % c.Label)
+        ratio = (-1.0 if api.joint_type(c) == "Gears" else 1.0) * da / db  # B's turn per A's, relative to C
+        fa = frame.get(pa.Name) if pa.Name in idx else None
+        fb = frame.get(pb.Name) if pb.Name in idx else None
+        if fa == fb or fb is None:
+            hold = fa
+        elif fa is None:
+            hold = fb
+        else:
+            raise ToolError("%s couples %s and %s, which turn on different moving parts (%s and %s); motion "
+                            "studies follow gears on one moving carrier only" % (
+                                c.Label, pa.Label, pb.Label, parts[fa].Label, parts[fb].Label))
+        # turn(B) - turn(C) = ratio * (turn(A) - turn(C))
+        coef = [0.0] * nv
+        if pb.Name in idx:
+            coef[idx[pb.Name]] += 1.0
+        if pa.Name in idx:
+            coef[idx[pa.Name]] -= ratio
+        if hold is not None:
+            coef[idx[hold]] += ratio - 1.0
+        rows.append((coef, [0.0] * nd))
+        centre[c.Name], ratios[c.Name] = hold, ratio
+        live.append(c)
+
+    # which parts move together, and which of those groups the study drives
+    group = list(range(nv))
+
+    def root(n):
+        while group[n] != n:
+            group[n] = group[group[n]]
+            n = group[n]
+        return n
+
+    for coef, _rhs in rows:
+        nz = [n for n in range(nv) if abs(coef[n]) > _EPS]
+        for n in nz[1:]:
+            group[root(n)] = root(nz[0])
+    driven_groups = {root(n) for coef, rhs in rows if any(abs(x) > _EPS for x in rhs)
+                     for n in range(nv) if abs(coef[n]) > _EPS}
+
+    # solve (Gauss-Jordan): each part's turn as a combination of the driven joints' moves
+    mat = [(list(coef), list(rhs)) for coef, rhs in rows]
+    pivot: Dict[int, int] = {}
+    r0 = 0
+    for col in range(nv):
+        best_row = max(range(r0, len(mat)), key=lambda i: abs(mat[i][0][col]), default=None)
+        if best_row is None or abs(mat[best_row][0][col]) < _EPS:
+            continue
+        mat[r0], mat[best_row] = mat[best_row], mat[r0]
+        p = mat[r0][0][col]
+        mat[r0] = ([x / p for x in mat[r0][0]], [x / p for x in mat[r0][1]])
+        for i in range(len(mat)):
+            f = mat[i][0][col]
+            if i != r0 and abs(f) > _EPS:
+                mat[i] = ([x - f * y for x, y in zip(mat[i][0], mat[r0][0])],
+                          [x - f * y for x, y in zip(mat[i][1], mat[r0][1])])
+        pivot[col] = r0
+        r0 += 1
+    for coef, rhs in mat[r0:]:
+        clash = [drv[d][0].Label for d in range(nd) if abs(rhs[d]) > 1e-7]
+        if len(clash) > 1:
+            raise ToolError("the study drives %s, but the gears and belts (%s) couple them; drive only one of "
+                            "them and the couplings turn the rest" % (" and ".join(clash),
+                                                                      ", ".join(c.Label for c in live)))
+        if clash:
+            raise ToolError("%s can't turn: the gears and belts (%s) lock it; check which parts are grounded "
+                            "and which joints hold the gears" % (clash[0], ", ".join(c.Label for c in live)))
+    turns_with = {}  # part -> the coupling that turns it, for messages
+    for c in live:
+        pa, pb = sides[c.Name]
+        for p in (pb, pa):
+            if p.Name in idx:
+                turns_with.setdefault(p.Name, c)
+        if centre[c.Name] is not None:
+            turns_with.setdefault(centre[c.Name], c)
+    for n in range(nv):
+        if root(n) in driven_groups and n not in pivot:
+            raise ToolError("nothing holds %s, so the study can't tell how %s turns it: ground %s or drive its "
+                            "joint, or ground another part of the train" % (
+                                parts[order[n]].Label, turns_with[order[n]].Label if order[n] in turns_with
+                                else "the train", parts[order[n]].Label))
+
+    def turn(name, step):
+        if name is None or name not in idx or idx[name] not in pivot:
+            return 0.0
+        rhs = mat[pivot[idx[name]]][1]
+        return sum(rhs[d] * (drv[d][1][step] - drv[d][2]) for d in range(nd))
+
+    extra: List[Tuple[Any, List[float], float]] = []
+    for name in order:
+        if root(idx[name]) not in driven_groups:
+            continue
+        j = mounting.get(name)
+        if j is None:
+            c = turns_with.get(name)
+            raise ToolError("%s turns %s, but %s has no revolute or cylindrical joint about the %s's axis to turn "
+                            "on; add one (for example to the frame) and study again" % (
+                                c.Label if c is not None else "the study", parts[name].Label, parts[name].Label,
+                                api.joint_type(c).lower().rstrip("s") if c is not None else "gear"))
+        if j.Name in all_driven:
+            continue
+        a, b = api.joint_parts(asm, j)
+        s = _z_axis(asm, j, 1).dot(u0)
+        current = api.joint_angle(asm, j)
+        extra.append((j, [current + s * (turn(b.Name, i) - turn(a.Name, i)) for i in range(steps)], current))
+
+    # what to report: which part each coupling turns (the one farther from the driven joints)
+    near: Dict[str, int] = {}
+    todo = [n for coef, rhs in rows if any(abs(x) > _EPS for x in rhs) for n in order if abs(coef[idx[n]]) > _EPS]
+    for name in todo:
+        near.setdefault(name, 0)
+    links: Dict[str, List[str]] = {n: [] for n in order}
+    for c in live:
+        names = [p.Name for p in sides[c.Name] if p.Name in idx] + ([centre[c.Name]] if centre[c.Name] else [])
+        for x in names:
+            links[x] += [y for y in names if y != x]
+    for x, f in frame.items():
+        if f is not None:
+            links[x].append(f)
+            links[f].append(x)
+    queue = list(near)
+    while queue:
+        x = queue.pop(0)
+        for y in links[x]:
+            if y not in near:
+                near[y] = near[x] + 1
+                queue.append(y)
+    info: List[Dict[str, Any]] = []
+    idle: List[Any] = []
+    for c in members:
+        pa, pb = sides[c.Name]
+        if c not in live or root(idx[(pa if pa.Name in idx else pb).Name]) not in driven_groups:
+            idle.append(c)
+            continue
+        far = 10 ** 6
+        a_first = pb.Name in idx and (pa.Name not in idx or near.get(pa.Name, far) <= near.get(pb.Name, far))
+        dst = pb if a_first else pa
+        entry = {"coupling": c.Label, "type": api.joint_type(c).lower(), "turns": dst.Label,
+                 "on": mounting[dst.Name].Label, "ratio": r(ratios[c.Name] if a_first else 1.0 / ratios[c.Name], 4)}
+        if centre[c.Name] is not None:
+            entry["relative_to"] = parts[centre[c.Name]].Label
+        info.append(entry)
+    return extra, info, idle
 
 
 def _gear_couplings(asm, driven) -> List[Any]:

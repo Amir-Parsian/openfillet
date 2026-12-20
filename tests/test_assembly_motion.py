@@ -491,3 +491,140 @@ def test_auto_explode_follows_the_joint_axes(monkeypatch):
     a, b = sorted((z["WasherA"] - z["Bearing"], z["WasherB"] - z["Bearing"]))
     assert a > 0 and b - a >= 2
     assert how["Label"] == "radial" and disp["Label"].x > abs(disp["Label"].z) and abs(disp["Label"].y) < 1e-9
+
+
+def _fake_drive(monkeypatch, joints, fixed=("Plate",)):
+    """Joints as SimpleNamespace(Name, Label, t, r1, r2 (part names), z1 (z axis of side 1), z2, angle,
+    Distance, Distance2) for follow_couplings."""
+    import sys
+
+    monkeypatch.setitem(sys.modules, "FreeCAD", SimpleNamespace(Vector=V, Placement=P, Rotation=R))
+    parts = {}
+
+    def part(name):
+        return parts.setdefault(name, SimpleNamespace(Name=name, Label=name))
+
+    for j in joints:
+        j.Reference1, j.Reference2 = j.r1, j.r2
+    monkeypatch.setattr(api, "joints", lambda asm: joints)
+    monkeypatch.setattr(api, "is_active", lambda j: getattr(j, "on", True))
+    monkeypatch.setattr(api, "joint_type", lambda j: j.t)
+    monkeypatch.setattr(api, "grounded", lambda asm: [part(n) for n in fixed])
+    monkeypatch.setattr(api, "ref_part", lambda asm, ref: part(ref))
+    monkeypatch.setattr(api, "joint_parts", lambda asm, j: (part(j.r1), part(j.r2)))
+    monkeypatch.setattr(api, "side_of", lambda asm, j, p: 1 if p.Name == j.r1 else 2)
+    monkeypatch.setattr(api, "joint_angle", lambda asm, j: j.angle)
+
+    def jcs(asm, j, side):
+        z = getattr(j, "z%d" % side)
+        rot = R() if z == 1 else R(V(1, 0, 0), 180)  # +Z, or turned over: -Z
+        return P(V(), rot)
+
+    monkeypatch.setattr(api, "jcs_global", jcs)
+    return part
+
+
+def joint(name, t, r1, r2, z1=1, z2=1, angle=0.0, d1=0.0, d2=0.0):
+    return SimpleNamespace(Name=name, Label=name, t=t, r1=r1, r2=r2, z1=z1, z2=z2, angle=angle, Distance=d1,
+                           Distance2=d2)
+
+
+def test_a_belt_turns_the_other_pulley_the_same_way(monkeypatch):
+    from openfillet.tools.assembly_motion import follow_couplings
+
+    motor = joint("Motor", "Revolute", "Plate", "Small")
+    out = joint("Output", "Revolute", "Plate", "Large", angle=5.0)
+    belt = joint("Belt", "Belt", "Small", "Large", d1=10, d2=20)
+    _fake_drive(monkeypatch, [motor, out, belt])
+    extra, info, rest = follow_couplings(None, [(motor, [0.0, 30.0, 90.0], 0.0)])
+    assert [(j.Name, vals) for j, vals, _c in extra] == [("Output", [5.0, 20.0, 50.0])]
+    assert info == [{"coupling": "Belt", "type": "belt", "turns": "Large", "on": "Output", "ratio": 0.5}]
+    assert rest == []
+
+
+def test_gears_turn_opposite_ways_whichever_way_the_joints_point(monkeypatch):
+    from openfillet.tools.assembly_motion import follow_couplings
+
+    motor = joint("Motor", "Revolute", "Plate", "Pinion")
+    # the output joint has the gear on side 1 and its axis turned over; the gear marker points down too
+    out = joint("Output", "Revolute", "Wheel", "Plate", z1=-1, z2=-1)
+    gears = joint("Mesh", "Gears", "Pinion", "Wheel", z2=-1, d1=10, d2=30)
+    _fake_drive(monkeypatch, [motor, out, gears])
+    extra, info, _rest = follow_couplings(None, [(motor, [0.0, 90.0], 0.0)])
+    # the wheel turns -30 degrees about +Z: about the output's -Z axis that is +30, and the wheel is
+    # side 1 of the output joint, whose angle is side 2's turn: -30
+    assert extra[0][1] == [pytest.approx(0.0), pytest.approx(-30.0)]
+    assert info[0]["ratio"] == pytest.approx(-1 / 3.0, abs=1e-4)
+
+
+def test_a_gear_train_is_followed_and_problems_are_named(monkeypatch):
+    from openfillet.tools.assembly_motion import follow_couplings
+
+    motor = joint("Motor", "Revolute", "Plate", "A")
+    shafts = [joint("ShaftB", "Revolute", "Plate", "B"), joint("ShaftC", "Revolute", "Plate", "C")]
+    meshes = [joint("AB", "Gears", "A", "B", d1=10, d2=20), joint("BC", "Gears", "C", "B", d1=5, d2=20)]
+    idle = joint("Idle", "Belt", "X", "Y", d1=1, d2=1)
+    _fake_drive(monkeypatch, [motor] + shafts + meshes + [idle])
+    extra, _info, rest = follow_couplings(None, [(motor, [0.0, 80.0], 0.0)])
+    turns = {j.Name: vals[-1] for j, vals, _c in extra}
+    assert turns == {"ShaftB": pytest.approx(-40.0), "ShaftC": pytest.approx(160.0)}  # -40 x -(20/5)
+    assert rest == [idle]
+    # a coupled part with no joint to turn on, and a carrier that the study drives itself
+    _fake_drive(monkeypatch, [motor, meshes[0]])
+    with pytest.raises(ToolError, match="no revolute or cylindrical joint"):
+        follow_couplings(None, [(motor, [0.0, 10.0], 0.0)])
+    _fake_drive(monkeypatch, [motor, shafts[0], meshes[0]])
+    with pytest.raises(ToolError, match="drive only one"):
+        follow_couplings(None, [(motor, [0.0, 10.0], 0.0), (shafts[0], [0.0, 5.0], 0.0)])
+
+
+def _planetary():
+    """Sun r10 on the plate, a planet r5 on an arm (carrier) turning about the sun's axis, a ring r20
+    (grounded: the belt stands in for the internal mesh, which turns the same way)."""
+    return [joint("Input", "Revolute", "Plate", "Sun"), joint("ArmShaft", "Revolute", "Plate", "Arm"),
+            joint("PlanetPin", "Revolute", "Arm", "Planet", angle=10.0),
+            joint("SunMesh", "Gears", "Sun", "Planet", d1=10, d2=5),
+            joint("RingMesh", "Belt", "Planet", "Ring", d1=5, d2=20)]
+
+
+def test_a_planetary_train_turns_the_carrier_and_planet(monkeypatch):
+    from openfillet.tools.assembly_motion import follow_couplings
+
+    js = _planetary()
+    _fake_drive(monkeypatch, js, fixed=("Plate", "Ring"))
+    extra, info, rest = follow_couplings(None, [(js[0], [0.0, 90.0], 0.0)])
+    turns = {j.Name: vals for j, vals, _c in extra}
+    # ring held: the carrier turns sun x 10/(10+20); the planet turns -90 absolute, -120 on its pin
+    assert turns["ArmShaft"] == [pytest.approx(0.0), pytest.approx(30.0)]
+    assert turns["PlanetPin"] == [pytest.approx(10.0), pytest.approx(-110.0)]
+    assert {i["coupling"]: (i["turns"], i["on"], i.get("relative_to")) for i in info} == {
+        "SunMesh": ("Planet", "PlanetPin", "Arm"), "RingMesh": ("Planet", "PlanetPin", "Arm")}
+    assert info[0]["ratio"] == pytest.approx(-2.0)
+    assert rest == []
+
+
+def test_a_planetary_train_driven_by_its_carrier_turns_the_sun(monkeypatch):
+    from openfillet.tools.assembly_motion import follow_couplings
+
+    js = _planetary() + [joint("RingFix", "Fixed", "Plate", "Ring")]  # held by a fixed joint, not grounded
+    _fake_drive(monkeypatch, js)
+    extra, _info, _rest = follow_couplings(None, [(js[1], [0.0, 30.0], 0.0)])
+    turns = {j.Name: vals[-1] for j, vals, _c in extra}
+    assert turns == {"Input": pytest.approx(90.0), "PlanetPin": pytest.approx(-110.0)}
+
+
+def test_a_planetary_train_needs_something_held(monkeypatch):
+    from openfillet.tools.assembly_motion import follow_couplings
+
+    js = _planetary()
+    _fake_drive(monkeypatch, js)  # the ring is free: the sun turns it, the carrier, or both
+    with pytest.raises(ToolError, match="nothing holds"):
+        follow_couplings(None, [(js[0], [0.0, 90.0], 0.0)])
+    _fake_drive(monkeypatch, js, fixed=("Plate", "Ring", "Arm"))  # all held: the sun is locked
+    with pytest.raises(ToolError, match="lock"):
+        follow_couplings(None, [(js[0], [0.0, 90.0], 0.0)])
+    # two inputs to a two-degree-of-freedom train (ring free) are fine: a differential
+    _fake_drive(monkeypatch, js + [joint("RingBearing", "Revolute", "Plate", "Ring")])
+    extra, _info, _rest = follow_couplings(None, [(js[0], [0.0, 90.0], 0.0), (js[1], [0.0, 90.0], 0.0)])
+    turns = {j.Name: vals[-1] for j, vals, _c in extra}
+    assert turns == {"RingBearing": pytest.approx(90.0), "PlanetPin": pytest.approx(10.0)}  # all turn as one
