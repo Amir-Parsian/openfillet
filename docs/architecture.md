@@ -195,7 +195,12 @@ Fixed joint whose first placement is detached and set to the target value, solve
 joint and all part placements afterwards. FreeCAD's simulation object needs the GUI, so it isn't used.
 `explode_assembly` doesn't move the assembly's parts (the assembly solves on every recompute): it makes
 an `App::Part` of links with the exploded placements, marked by an `ExplodedFrom` property, which the
-assembly tools skip and drawings and screenshots use like any other object.
+assembly tools skip and drawings and screenshots use like any other object. `create_drawing` with
+`exploded` draws the copy in its isometric view and keeps the trails (in view coordinates) in the
+page's drawing settings for the built-in export.
+
+`tools/assembly_import.py` holds `import_assembly`; the matching of identical solids (principal axes of
+inertia, checked on the vertices) is plain Python in `tools/body_match.py`.
 
 ### Threading
 FreeCAD isn't thread-safe. The agent runs in a worker thread so the UI stays responsive during network

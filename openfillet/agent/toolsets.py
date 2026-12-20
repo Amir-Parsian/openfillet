@@ -26,9 +26,9 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
                  ("create_drawing", "add_dimensions", "add_section_view", "add_detail_view", "set_tolerance",
                   "update_drawing", "export_drawing", "get_drawing_info", "add_gdt")),
     "assemblies": ("assemblies of several parts: parts, joints and their limits, interference checks, bill of "
-                   "materials, motion studies, exploded views",
+                   "materials, motion studies, exploded views, multi-body STEP files as assemblies",
                    ("create_assembly", "add_part", "add_joint", "check_interference", "bill_of_materials",
-                    "edit_joint", "motion_study", "explode_assembly")),
+                    "edit_joint", "motion_study", "explode_assembly", "import_assembly")),
     "cutting_files": ("1:1 DXF/SVG outlines of a face, section or projection (export_2d)", ("export_2d",)),
     "manufacturing_checks": ("printability (FDM/SLA) and manufacturability (CNC, sheet metal, moulding) checks",
                              ("check_printability", "check_manufacturability")),

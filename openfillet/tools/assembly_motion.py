@@ -541,106 +541,115 @@ def register(reg: ToolRegistry) -> None:
         copies = exploded_copies(doc, asm)
         if a["collapse"]:
             return _collapse(doc, asm, copies)
-        parts = api.components(asm)
-        if not parts:
-            raise ToolError("%s has no parts to explode" % asm.Name)
-        shapes: Dict[str, Any] = {}
-        for p in parts:
-            try:
-                s = leaf_shape(asm, p.Name + ".")
-            except Exception:
-                s = None
-            if s is not None and not s.isNull():
-                shapes[p.Name] = s
-        App = ctx.App
-        disp: Dict[str, Any] = {p.Name: App.Vector() for p in parts}
-        how: Dict[str, str] = {}
-        use_auto = a.get("auto")
-        if use_auto is None:
-            use_auto = not a.get("steps")
-        if use_auto:
-            auto, how = auto_explode(asm, shapes, float(a["spacing"]))
-            for name, v in auto.items():
-                disp[name] = v
-        for k, step in enumerate(a.get("steps") or []):
-            d = _unit(App.Vector(*step["direction"]))
-            if d is None:
-                raise ToolError("steps[%d].direction is a zero vector" % k)
-            if not step["parts"]:
-                raise ToolError("steps[%d] names no parts" % k)
-            for name in step["parts"]:
-                p = part_in(ctx, asm, name)
-                disp[p.Name] = disp[p.Name] + d * float(step["distance"])
-                how[p.Name] = "steps" if how.get(p.Name, "").startswith("stays") or not how.get(p.Name) else (
-                    how[p.Name] + " + steps")
+        return make_exploded(ctx, asm, copies, a.get("steps") or [], a.get("auto"), float(a["spacing"]))
 
-        asm_pl = global_placement(asm)
-        inv_rot = asm_pl.Rotation.inverted()
-        copy = copies[0] if copies else None
-        existing = {getattr(o, PART_PROP, ""): o for o in (copy.Group if copy is not None else [])}
-        new_parts = [p for p in parts if p.Name not in existing]
-        with ctx.link_creation_step(doc, "explode_assembly"):
-            if copy is None:
-                copy = doc.addObject("App::Part", "Exploded")
-                _add_prop(copy, "App::PropertyString", EXPLODED_PROP, "The assembly this exploded view shows")
-                _add_prop(copy, "App::PropertyString", STEPS_PROP, "The moves of the exploded view (JSON)")
-                setattr(copy, EXPLODED_PROP, asm.Name)
-            made = {}
-            for p in new_parts:
-                link = copy.newObject("App::Link", "Exploded_" + p.Name)
-                _add_prop(link, "App::PropertyString", PART_PROP, "The assembly part this link shows")
-                setattr(link, PART_PROP, p.Name)
-                made[p.Name] = link
-        for name, link in list(existing.items()):
-            if name not in {p.Name for p in parts}:
-                copy.removeObject(link)
-                doc.removeObject(link.Name)
-        existing.update(made)
-        copy.Label = "%s (exploded)" % asm.Label
-        copy.Placement = asm_pl
-        moves = []
-        for p in parts:
-            link = existing[p.Name]
-            src = target_of(p) if is_link(p) and not getattr(p, "ElementCount", 0) else p
-            if link.LinkedObject is not src:
-                link.LinkedObject = src
-            local = inv_rot.multVec(disp[p.Name])  # the move in the assembly's coordinates
-            pl = ctx.App.Placement(p.Placement)
-            pl.Base = pl.Base + local
-            link.Placement = pl
-            link.Label = "%s (exploded)" % p.Label
-            link.Visibility = True
-            dist = disp[p.Name].Length
-            item: Dict[str, Any] = {"part": p.Name, "label": p.Label, "distance": r(dist, 3)}
-            if dist > 1e-9:
-                item["direction"] = rv(disp[p.Name] * (1.0 / dist), 3)
-            if how.get(p.Name):
-                item["by"] = how[p.Name]
-            moves.append(item)
-        setattr(copy, STEPS_PROP, json.dumps({"auto": bool(use_auto), "spacing": float(a["spacing"]),
-                                              "steps": a.get("steps") or []}))
-        asm.Visibility = False
-        copy.Visibility = True
-        doc.recompute()
 
-        out: Dict[str, Any] = {"exploded": copy.Name, "label": copy.Label, "assembly": asm.Name, "moves": moves}
-        leaves = _leaf_items(copy)
-        if 1 < len(leaves) <= MAX_CHECKED_PARTS:
-            pairs, _ = find_interferences([it[:3] for it in leaves])
-            hits = [p for p in pairs if p["status"] == "interference"]
-            if hits:
-                out["still_overlapping"] = [_pair_text(p) for p in hits[:10]]
-                out["hint"] = "increase spacing, or move these parts with explicit steps"
-        bb = None
-        for it in leaves:
-            bb = it[2].BoundBox if bb is None else bb.united(it[2].BoundBox)
-        if bb is not None:
-            out["size"] = [r(bb.XLength, 3), r(bb.YLength, 3), r(bb.ZLength, 3)]
+def make_exploded(ctx: FreeCADContext, asm, copies: List[Any], steps: List[Dict[str, Any]], auto: Optional[bool],
+                  spacing: float, show: bool = True) -> Dict[str, Any]:
+    """Make (or redo) the exploded copy of ``asm``: explode_assembly's work. ``copies`` are its existing
+    exploded copies (the first is reused). With ``show`` the copy is shown instead of the assembly."""
+    doc = asm.Document
+    parts = api.components(asm)
+    if not parts:
+        raise ToolError("%s has no parts to explode" % asm.Name)
+    shapes: Dict[str, Any] = {}
+    for p in parts:
+        try:
+            s = leaf_shape(asm, p.Name + ".")
+        except Exception:
+            s = None
+        if s is not None and not s.isNull():
+            shapes[p.Name] = s
+    App = ctx.App
+    disp: Dict[str, Any] = {p.Name: App.Vector() for p in parts}
+    how: Dict[str, str] = {}
+    use_auto = auto
+    if use_auto is None:
+        use_auto = not steps
+    if use_auto:
+        auto, how = auto_explode(asm, shapes, spacing)
+        for name, v in auto.items():
+            disp[name] = v
+    for k, step in enumerate(steps):
+        d = _unit(App.Vector(*step["direction"]))
+        if d is None:
+            raise ToolError("steps[%d].direction is a zero vector" % k)
+        if not step["parts"]:
+            raise ToolError("steps[%d] names no parts" % k)
+        for name in step["parts"]:
+            p = part_in(ctx, asm, name)
+            disp[p.Name] = disp[p.Name] + d * float(step["distance"])
+            how[p.Name] = "steps" if how.get(p.Name, "").startswith("stays") or not how.get(p.Name) else (
+                how[p.Name] + " + steps")
+
+    asm_pl = global_placement(asm)
+    inv_rot = asm_pl.Rotation.inverted()
+    copy = copies[0] if copies else None
+    existing = {getattr(o, PART_PROP, ""): o for o in (copy.Group if copy is not None else [])}
+    new_parts = [p for p in parts if p.Name not in existing]
+    with ctx.link_creation_step(doc, "explode_assembly"):
+        if copy is None:
+            copy = doc.addObject("App::Part", "Exploded")
+            _add_prop(copy, "App::PropertyString", EXPLODED_PROP, "The assembly this exploded view shows")
+            _add_prop(copy, "App::PropertyString", STEPS_PROP, "The moves of the exploded view (JSON)")
+            setattr(copy, EXPLODED_PROP, asm.Name)
+        made = {}
+        for p in new_parts:
+            link = copy.newObject("App::Link", "Exploded_" + p.Name)
+            _add_prop(link, "App::PropertyString", PART_PROP, "The assembly part this link shows")
+            setattr(link, PART_PROP, p.Name)
+            made[p.Name] = link
+    for name, link in list(existing.items()):
+        if name not in {p.Name for p in parts}:
+            copy.removeObject(link)
+            doc.removeObject(link.Name)
+    existing.update(made)
+    copy.Label = "%s (exploded)" % asm.Label
+    copy.Placement = asm_pl
+    moves = []
+    for p in parts:
+        link = existing[p.Name]
+        src = target_of(p) if is_link(p) and not getattr(p, "ElementCount", 0) else p
+        if link.LinkedObject is not src:
+            link.LinkedObject = src
+        local = inv_rot.multVec(disp[p.Name])  # the move in the assembly's coordinates
+        pl = ctx.App.Placement(p.Placement)
+        pl.Base = pl.Base + local
+        link.Placement = pl
+        link.Label = "%s (exploded)" % p.Label
+        link.Visibility = True
+        dist = disp[p.Name].Length
+        item: Dict[str, Any] = {"part": p.Name, "label": p.Label, "distance": r(dist, 3)}
+        if dist > 1e-9:
+            item["direction"] = rv(disp[p.Name] * (1.0 / dist), 3)
+        if how.get(p.Name):
+            item["by"] = how[p.Name]
+        moves.append(item)
+    setattr(copy, STEPS_PROP, json.dumps({"auto": bool(use_auto), "spacing": spacing,
+                                          "steps": steps}))
+    asm.Visibility = not show
+    copy.Visibility = show
+    doc.recompute()
+
+    out: Dict[str, Any] = {"exploded": copy.Name, "label": copy.Label, "assembly": asm.Name, "moves": moves}
+    leaves = _leaf_items(copy)
+    if 1 < len(leaves) <= MAX_CHECKED_PARTS:
+        pairs, _ = find_interferences([it[:3] for it in leaves])
+        hits = [p for p in pairs if p["status"] == "interference"]
+        if hits:
+            out["still_overlapping"] = [_pair_text(p) for p in hits[:10]]
+            out["hint"] = "increase spacing, or move these parts with explicit steps"
+    bb = None
+    for it in leaves:
+        bb = it[2].BoundBox if bb is None else bb.united(it[2].BoundBox)
+    if bb is not None:
+        out["size"] = [r(bb.XLength, 3), r(bb.YLength, 3), r(bb.ZLength, 3)]
+    if show:
         out["shown"] = "%s is shown and %s is hidden" % (copy.Name, asm.Name)
-        out["next"] = ("capture_view to look at it; create_drawing (objects=['%s'], views=['iso']) for an exploded "
-                       "drawing with a parts list and balloons; explode_assembly collapse=true to go back"
-                       % copy.Name)
-        return out
+    out["next"] = ("capture_view to look at it; create_drawing (objects=['%s'], views=['iso']) for an exploded "
+                   "drawing with a parts list and balloons; explode_assembly collapse=true to go back"
+                   % copy.Name)
+    return out
 
 
 def _explode_target(ctx: FreeCADContext, ref: Optional[str]):
