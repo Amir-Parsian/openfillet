@@ -744,7 +744,7 @@
       const meta = [fmtSize(f.size), f.source === "upload" ? "uploaded" : "made by copilot"];
       if (f.imported) meta.push("in model");
       const href = projectUrl(pid, `/files/${encodePath(f.name)}`);
-      const canImport = !f.imported && !["other", "drawing"].includes(f.kind);  // PDF sheets are not model files
+      const canImport = !f.imported && !["other", "drawing", "print"].includes(f.kind);  // PDF sheets and G-code are not model files
       list.append(h("li", { class: "file" },
         h("span", { class: `badge ${f.kind}`, text: extOf(f.name).slice(1) || "?" }),
         h("div", {}, h("div", { class: "fname", text: f.name, title: f.name }),
@@ -1311,6 +1311,7 @@
       info: () => state.info,
       treeNode, treePath,
       changed: afterCommand, viewChanged, ask: askCopilot,
+      filesChanged: () => { if (state.project) refreshMeta(state.project.id); },
     });
     state.ribbonReady = true;
   }

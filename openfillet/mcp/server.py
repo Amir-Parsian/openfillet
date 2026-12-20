@@ -62,6 +62,8 @@ CHANGES_STATE = frozenset({"manage_document", "set_appearance", "set_view", "und
 # Tools that can destroy work: deleting objects, arbitrary code, and saving over files (manage_document
 # save_as). File writers with an ``overwrite`` parameter count too: they replace files when it is true.
 DESTRUCTIVE = frozenset({"delete_objects", "run_python", "manage_document"})
+# Tools that run a program outside FreeCAD (an installed slicer), beyond the document and local files.
+RUNS_PROGRAMS = frozenset({"slice_for_print"})
 _TITLE_WORDS = {"api": "API", "python": "Python"}
 
 
@@ -184,7 +186,7 @@ class McpServer:
         annotations: Dict[str, Any] = {"title": tool_title(tool.name), "readOnlyHint": read_only}
         if not read_only:
             annotations["destructiveHint"] = tool.risky or tool.name in DESTRUCTIVE or writes_files(tool)
-        annotations["openWorldHint"] = tool.risky  # the others only touch the document and local files
+        annotations["openWorldHint"] = tool.risky or tool.name in RUNS_PROGRAMS  # others: document, local files
         return {
             "name": tool.name,
             "title": annotations["title"],

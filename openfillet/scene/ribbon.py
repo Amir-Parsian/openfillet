@@ -28,13 +28,15 @@ from ..tools import standards
 from ..tools.materials import MATERIALS
 from ..tools.registry import ToolError, ToolOutput
 
-# Tools the ribbon runs directly for the selection, without the copilot. Nothing here writes files or
-# runs code.
+# Tools the ribbon runs directly for the selection, without the copilot. Nothing here runs code; only
+# slice_for_print (the page's Slice command) writes files (G-code and 3MF in the project folder) and runs a
+# program: the slicer installed on the computer, which the user asked for with the click.
 COMMAND_TOOLS = ("fillet", "chamfer", "shell", "hole", "extrude", "pocket", "measure", "mass_properties",
                  "set_material", "set_appearance", "delete_objects", "check_printability",
                  "check_manufacturability", "mesh_to_solid", "repair_mesh")
 # ... and the web Properties panel's edits and the feature commands of the web ribbon and design tree
 COMMAND_TOOLS += ("set_property", "suppress_feature", "reorder_feature", "set_tip", "reattach_sketch")
+COMMAND_TOOLS += ("slice_for_print",)  # the web ribbon's Slice command
 # commands that change the model outside an undo step (a colour is kept on the object)
 NO_UNDO_COMMANDS = ("set_appearance",)
 

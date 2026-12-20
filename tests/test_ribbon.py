@@ -326,6 +326,9 @@ PAGE_ONLY_FIELDS = {
     ("offset", "Offset", "point"), ("rotation", "Rotation", "number"), ("reversed", "Flip to the other side", "check"),
     ("process", "Process", "select"), ("nozzle", "Nozzle", "number"), ("direction", "Up", "select"),  # checks
     ("tool", "Tool ⌀", "number"), ("pull", "Pull", "select"),
+    ("printer", "Printer", "text"), ("material", "Filament", "select"), ("layer", "Layer", "number"),  # Slice
+    ("infill", "Infill", "number"), ("supports", "Supports", "select"), ("orientation", "Up", "select"),
+    ("copies", "Copies", "number"),
 }
 
 
