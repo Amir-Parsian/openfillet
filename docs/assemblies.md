@@ -100,7 +100,13 @@ the lid open to 110 degrees without hitting the hinge?"*:
   current position with `relative`. Without them it is the joint's limits. `steps` (default 12)
   divides it evenly; a cylindrical joint turns, or slides with `motion=slide`.
 - Parts joined to the moving one follow, as they would when you drag it in FreeCAD: a lid's handle,
-  a slider-crank's rod. A screw or belt joint turns or moves its partner.
+  a slider-crank's rod. A screw joint moves its nut.
+- Gears and belt joints are followed too: the other gear or pulley turns on its own revolute (or
+  cylindrical) joint by the ratio of the pitch radii, the opposite way for gears and the same way
+  for a belt, and so on down a gear train. FreeCAD's solver fails when a joint coupled by gears or
+  a belt is held at an angle, so during the study those couplings are suppressed and the coupled
+  joints are turned by the study instead; `couplings` in the result lists them. A coupled part
+  needs a joint to turn on, and only one of two coupled joints can be driven.
 - For each step the result gives the value, the collisions (pairs with an overlap volume, and with
   `clearance` pairs closer than that), the smallest clearance between a moving part and a part that
   stays put (pairs that touch, such as a pin in its hole, are left out), and the placements of the
@@ -208,9 +214,9 @@ same for the project's model.
   forces or contact, and it doesn't stop parts at a collision: they pass through each other, and the
   result says from which step. Collisions between steps are not seen, so use enough steps for thin
   parts.
-- A motion study can't drive a mechanism through gears or belt joints yet: FreeCAD's solver fails when
-  the driven joint is held, so `motion_study` says so; suppress the coupling to study the parts
-  separately. Screw joints work.
+- Through gears and belts a motion study turns each coupled part about its own joint's axis. A gear
+  on a part that moves otherwise as well (a planetary gear on its carrier) is not followed that
+  way: its coupling is listed under `couplings_not_followed` or the study stops with an error.
 - Moving parts are not checked for clearance against each other (most move together), only for
   collisions.
 - An exploded copy is a snapshot: if you move the assembly's parts or add parts, run

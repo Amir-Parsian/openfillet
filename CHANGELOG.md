@@ -10,6 +10,10 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- `motion_study` follows gears and belt joints: the coupled gear or pulley turns on its own joint by the
+  ratio of the pitch radii (opposite ways for gears, the same way for a belt), down a gear train. Before,
+  the study refused them, because FreeCAD's solver fails when a coupled joint is held.
+
 - `generate_toolpaths` mills the bottom in a second setup (`flip`: `x` or `y`): floors facing down and holes
   drilled from below, then the outline last, in a second program, with how to turn the stock over and zero
   it again (`zero`: `corner` or `center`), and a warning when the part has little flat top to rest on.

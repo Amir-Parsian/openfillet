@@ -397,6 +397,10 @@ def register(reg: ToolRegistry) -> None:
         driver = api.JointDriver(asm, joint, quantity)
         drivers = [(driver, values, quantity)] + [(api.JointDriver(asm, e["joint"], e["quantity"]), e["values"],
                                                    e["quantity"]) for e in extra]
+        turned = [(d.joint, vals, d.start) for d, vals, q in drivers if q == "angle"]
+        coupled, coupling_info, unfollowed = follow_couplings(asm, turned)
+        drivers += [(api.JointDriver(asm, j, "angle"), vals, "angle") for j, vals, _cur in coupled]
+        suppressed = _gear_couplings(asm, None)
         out_steps: List[Dict[str, Any]] = []
         recorded: List[Dict[str, Any]] = []
         first_hit: Optional[Dict[str, Any]] = None
@@ -404,6 +408,8 @@ def register(reg: ToolRegistry) -> None:
         blocked = None
         prev = [d.start for d, _v, _q in drivers]
         try:
+            for c in suppressed:  # followed by hand (see follow_couplings): the solver fails with them
+                api.suppress(c, True)
             # 1. solve every step, recording where the parts are; every driven joint moves at once, in
             # increments small enough for the solver to follow (15 degrees)
             for i in range(len(values)):
@@ -434,14 +440,6 @@ def register(reg: ToolRegistry) -> None:
                 if blocked:
                     break
                 recorded.append({name: p.Placement for name, p in all_parts.items()})
-            if blocked and blocked["step"] == 0 and not recorded:
-                coupled = _gear_couplings(asm, joint)
-                if coupled:
-                    raise ToolError(
-                        "FreeCAD's solver fails as soon as %s is held at a fixed angle while the %s joint %s "
-                        "couples its parts, so motion studies can't drive a mechanism through gears or belt "
-                        "joints yet. Suppress %s (edit_joint suppressed=true) to study the parts separately."
-                        % (joint.Label, api.joint_type(coupled[0]).lower(), coupled[0].Label, coupled[0].Label))
             moving = {name for name in all_parts
                       if any(not rec[name].isSame(recorded[0][name], 1e-7) for rec in recorded[1:])} if recorded else set()
             others = [it[:3] for it in items_all if it[3] not in moving
@@ -493,6 +491,8 @@ def register(reg: ToolRegistry) -> None:
         finally:
             for d, _v, _q in reversed(drivers):
                 d.restore()
+            for c in suppressed:
+                api.suppress(c, False)
         restored = all(p.Placement.isSame(driver.parts[name], 1e-9) for name, p in all_parts.items())
 
         out: Dict[str, Any] = {"joint": joint.Name, "label": joint.Label, "type": ftype.lower(), "moves": quantity,
@@ -514,6 +514,11 @@ def register(reg: ToolRegistry) -> None:
                 if outside:
                     item["beyond_limits"] = "steps %s are outside its limits" % _ranges(outside)
                 out["also"].append(item)
+        if coupling_info:
+            out["couplings"] = coupling_info
+        if unfollowed:
+            out["couplings_not_followed"] = ["%s (suppressed during the study: no driven joint turns either of its "
+                                             "parts)" % c.Label for c in unfollowed]
         out["moving_parts"] = [{"part": name, "label": all_parts[name].Label} for name in sorted(moving)]
         if not moving:
             out["note"] = "no part moved: check that the joint connects a free part"
@@ -719,6 +724,108 @@ def _explode_target(ctx: FreeCADContext, ref: Optional[str]):
             if asm is not None:
                 return asm
     return find_assembly(ctx, ref)
+
+
+COUPLED_TYPES = ("Gears", "Belt")
+CARRIER_TYPES = ("Revolute", "Cylindrical")
+
+
+def _z_axis(asm, joint, side: int):
+    import FreeCAD
+
+    return api.jcs_global(asm, joint, side).Rotation.multVec(FreeCAD.Vector(0, 0, 1))
+
+
+def _carrier(asm, part, axis, skip: Sequence[Any]) -> Optional[Any]:
+    """The active revolute or cylindrical joint that ``part`` turns on about ``axis`` (parallel)."""
+    for j in api.joints(asm):
+        if j in skip or not api.is_active(j) or api.joint_type(j) not in CARRIER_TYPES:
+            continue
+        a, b = api.joint_parts(asm, j)
+        if part not in (a, b) or a is b:
+            continue
+        if abs(abs(_z_axis(asm, j, 1).dot(axis)) - 1.0) < 1e-6:
+            return j
+    return None
+
+
+def follow_couplings(asm, driven: List[Tuple[Any, List[float], float]]
+                     ) -> Tuple[List[Tuple[Any, List[float], float]], List[Dict[str, Any]], List[Any]]:
+    """Gears and belt joints, followed by hand: FreeCAD's solver fails when a joint coupled by one is
+    held, so the study suppresses the couplings and turns the coupled part on its own revolute joint
+    instead, by the coupling's ratio.
+
+    ``driven`` is (joint, values, current value) of every revolute or cylindrical joint the study turns.
+    Returns (joint, values, current) of the carrier joints to turn as well, a description of each
+    coupling followed, and the couplings that are not (none of their parts turns with the study). A
+    gear pair turns opposite ways and a belt's pulleys the same way, about a common axis; each part
+    turns by the other's angle times the ratio of the pitch radii. Chains (gear trains) are followed.
+    """
+    couplings = [c for c in api.joints(asm) if api.is_active(c) and api.joint_type(c) in COUPLED_TYPES]
+    if not couplings:
+        return [], [], []
+    fixed = {p.Name for p in api.grounded(asm)}
+    turning: Dict[str, Tuple[Any, List[float]]] = {}  # part -> (axis, its turn at each step about it)
+    used = {j.Name for j, _v, _c in driven}
+    for j, values, current in driven:
+        if api.joint_type(j) not in CARRIER_TYPES:
+            continue
+        axis = _z_axis(asm, j, 1)
+        for side, sign in ((1, -1.0), (2, 1.0)):  # the joint's angle is side 2's turn about side 1's Z
+            part = api.ref_part(asm, getattr(j, "Reference%d" % side))
+            if part is not None and part.Name not in fixed and part.Name not in turning:
+                turning[part.Name] = (axis, [sign * (v - current) for v in values])
+    extra: List[Tuple[Any, List[float], float]] = []
+    info: List[Dict[str, Any]] = []
+    pending = list(couplings)
+    progress = True
+    while progress and pending:
+        progress = False
+        for c in list(pending):
+            pi, pj = api.ref_part(asm, c.Reference1), api.ref_part(asm, c.Reference2)
+            if pi is None or pj is None:
+                pending.remove(c)
+                continue
+            if pi.Name in turning and pj.Name not in turning:
+                src, dst, ks, kd = pi, pj, 1, 2
+            elif pj.Name in turning and pi.Name not in turning:
+                src, dst, ks, kd = pj, pi, 2, 1
+            else:
+                continue
+            radii = {1: api._number(c.Distance), 2: api._number(c.Distance2)}
+            if radii[kd] <= 0 or radii[ks] <= 0:
+                raise ToolError("%s has no pitch radius on one side; set radius and radius_b with edit_joint"
+                                % c.Label)
+            zs, zd = _z_axis(asm, c, ks), _z_axis(asm, c, kd)
+            axis, turns = turning[src.Name]
+            ratio = (-1.0 if api.joint_type(c) == "Gears" else 1.0) * radii[ks] / radii[kd]
+            # the source's turn about the coupling's axis on its side; the other part turns by the
+            # ratio about the same direction (gears opposite, belt the same), here about its own axis
+            about_zd = [ratio * axis.dot(zs) * t * zd.dot(zs) for t in turns]
+            carrier = _carrier(asm, dst, zd, couplings)
+            if carrier is None:
+                raise ToolError("%s turns %s, but %s has no revolute or cylindrical joint about the %s's axis "
+                                "to turn on; add one (for example to the frame) and study again"
+                                % (c.Label, dst.Label, dst.Label, api.joint_type(c).lower().rstrip("s")))
+            if carrier.Name in used:
+                raise ToolError("%s is driven by the study and also turned by %s; drive only one of the coupled "
+                                "joints" % (carrier.Label, c.Label))
+            zr = _z_axis(asm, carrier, 1)
+            sign = 1.0 if api.side_of(asm, carrier, dst) == 2 else -1.0
+            current = api.joint_angle(asm, carrier)
+            extra.append((carrier, [current + sign * zr.dot(zd) * t for t in about_zd], current))
+            turning[dst.Name] = (zr, [zr.dot(zd) * t for t in about_zd])
+            used.add(carrier.Name)
+            info.append({"coupling": c.Label, "type": api.joint_type(c).lower(), "turns": dst.Label,
+                         "on": carrier.Label, "ratio": r(ratio, 4)})
+            pending.remove(c)
+            progress = True
+    for c in pending:
+        pi, pj = api.ref_part(asm, c.Reference1), api.ref_part(asm, c.Reference2)
+        if pi is not None and pj is not None and pi.Name in turning and pj.Name in turning:
+            raise ToolError("the study turns both %s and %s, which %s couples; drive only one of them and the "
+                            "coupling turns the other" % (pi.Label, pj.Label, c.Label))
+    return extra, info, pending
 
 
 def _gear_couplings(asm, driven) -> List[Any]:

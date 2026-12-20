@@ -1,7 +1,6 @@
 """Joint limits, edit_joint, screw and belt joints, motion studies and exploded views against a real
 FreeCAD (Assembly workbench, 1.0+)."""
 
-import json
 import math
 
 import pytest
@@ -278,10 +277,43 @@ def test_screw_joint_moves_the_nut_by_the_lead(App, doc, run, solver):
     assert study["restored"] is True
 
 
-def test_belt_joint_turns_the_driven_pulley(App, doc, run, solver):
+def pulleys(App, doc, run, kind):
+    """A plate with a motor pulley (r 10) on a revolute about Z through the origin and an output pulley
+    (r 20) on a revolute about the axis of a hole in the plate at (80, 0), coupled by a belt or gears."""
     import Part
 
-    if tuple(int(v) for v in App.Version()[:2]) < (1, 1):
+    feature(doc, "Plate", Part.makeBox(120, 40, 5, App.Vector(-20, -20, -5)).cut(
+        Part.makeCylinder(2, 5, App.Vector(80, 0, -5))))
+    feature(doc, "Small", Part.makeCylinder(10, 8))
+    feature(doc, "Large", Part.makeCylinder(20, 8), App.Placement(App.Vector(80, 0, 0), App.Rotation()))
+    doc.recompute()
+    run("create_assembly", label="Drive")
+    plate = run("add_part", source="Plate")["added"]["name"]
+    small = run("add_part", source="Small")["added"]["name"]
+    large = run("add_part", source="Large")["added"]["name"]
+    run("add_joint", type="revolute", a=plate, b=small, label="Motor")
+    hole = local_element(doc.getObject("Plate"), "Edge", lambda e: type(e.Curve).__name__ == "Circle"
+                         and abs(e.Curve.Radius - 2) < 1e-9 and e.BoundBox.ZMin > -1)
+    run("add_joint", type="revolute", a="%s:%s" % (plate, hole), b=large, orientation="aligned", label="Output")
+    assert close(bb_list(bbox(doc.getObject(large))), [60, -20, 0, 100, 20, 8])
+    out = run("add_joint", type=kind, a=small, b=large, radius=10, radius_b=20, label="Coupling")
+    assert out["type"] == kind
+    assert close(bb_list(bbox(doc.getObject(large))), [60, -20, 0, 100, 20, 8])  # nothing moved
+    return small, large
+
+
+def turned(step, part):
+    pl = {p["part"]: p for p in step["placements"]}[part]
+    return pl["rotation_angle_deg"] * (1 if pl["rotation_axis"][2] >= 0 else -1), pl["position"]
+
+
+@pytest.mark.parametrize("kind", ["belt", "gears"])
+def test_motion_study_turns_the_coupled_pulley_or_gear(App, doc, run, solver, kind):
+    import Part
+
+    from openfillet.tools import assembly_api as api
+
+    if tuple(int(v) for v in App.Version()[:2]) < (1, 1):  # FreeCAD 1.0 has no working gear or belt joints
         feature(doc, "A", Part.makeBox(1, 1, 1))
         feature(doc, "B", Part.makeBox(1, 1, 1, App.Vector(5, 0, 0)))
         doc.recompute()
@@ -289,31 +321,38 @@ def test_belt_joint_turns_the_driven_pulley(App, doc, run, solver):
         pa = run("add_part", source="A")["added"]["name"]
         pb = run("add_part", source="B")["added"]["name"]
         with pytest.raises(Exception, match="need FreeCAD 1.1"):
-            run("add_joint", type="belt", a=pa, b=pb, radius=10, radius_b=20)
+            run("add_joint", type=kind, a=pa, b=pb, radius=10, radius_b=20)
         return
+    small, large = pulleys(App, doc, run, kind)
+    before = App.Placement(doc.getObject(large).Placement)
+    study = run("motion_study", joint="Motor", end=90, relative=True, steps=6)
+    assert "blocked" not in study, study
+    ratio = 0.5 if kind == "belt" else -0.5  # a belt turns both pulleys the same way, gears opposite ways
+    assert study["couplings"] == [{"coupling": "Coupling", "type": kind, "turns": doc.getObject(large).Label,
+                                   "on": "Output", "ratio": ratio}]
+    assert {p["part"] for p in study["moving_parts"]} == {small, large}
+    for i, s in enumerate(study["steps"]):
+        a_small, _ = turned(s, small)
+        a_large, at = turned(s, large)
+        assert a_small == pytest.approx(15 * i, abs=0.05) and a_large == pytest.approx(ratio * 15 * i, abs=0.05)
+        assert close(at, [80, 0, 0], 1e-4)  # turning about its own axis
+    # everything is back, the coupling active again
+    assert study["restored"] is True and doc.getObject(large).Placement.isSame(before, 1e-9)
+    coupling = doc.getObjectsByLabel("Coupling")[0]
+    assert api.is_active(coupling) and api.joint_type(coupling) == kind.capitalize()
 
-    feature(doc, "Plate", Part.makeBox(120, 40, 5, App.Vector(-20, -20, -5)))
-    feature(doc, "Small", Part.makeCylinder(10, 8))
-    feature(doc, "Large", Part.makeCylinder(20, 8, App.Vector(80, 0, 0)))
-    doc.recompute()
-    run("create_assembly", label="Belt drive")
-    plate = run("add_part", source="Plate")["added"]["name"]
-    small = run("add_part", source="Small")["added"]["name"]
-    large = run("add_part", source="Large")["added"]["name"]
-    run("add_joint", type="revolute", a=plate, b=small, label="Motor")
-    circle = [e for e in run("get_topology", object=large, kind="edges", type_filter="Circle", at="min_z")
-              ["elements"]][0]["name"]
-    run("add_joint", type="revolute", a=plate, b="%s:%s" % (large, circle), label="Output")
-    belt = run("add_joint", type="belt", a=small, b="%s:%s" % (large, circle), radius=10, radius_b=20)
-    assert belt["type"] == "belt"
-    res = run.raw("motion_study", joint="Motor", end=90, relative=True, steps=6)
-    if res.is_error:  # FreeCAD 26.3's solver fails when the motor pulley is held: refused clearly
-        assert "through gears or belt joints" in res.text and "Suppress" in res.text, res.text
-        return
-    study = json.loads(res.text)
-    assert "blocked" not in study and study["steps"] and "placements" in study["steps"][-1], study
-    last = {p["part"]: p for p in study["steps"][-1]["placements"]}
-    assert abs(last[large]["rotation_angle_deg"]) == pytest.approx(45, abs=0.5)  # 90 deg x 10/20
+
+def test_a_coupled_part_needs_a_joint_to_turn_on(App, doc, run, solver):
+    if tuple(int(v) for v in App.Version()[:2]) < (1, 1):
+        pytest.skip("FreeCAD 1.0 has no working belt joints")
+    small, large = pulleys(App, doc, run, "belt")
+    run("edit_joint", joint="Output", suppressed=True)
+    res = run.raw("motion_study", joint="Motor", end=30, relative=True, steps=2)
+    assert res.is_error and "no revolute or cylindrical joint" in res.text
+    run("edit_joint", joint="Output", suppressed=False)
+    res = run.raw("motion_study", joint="Motor", end=30, relative=True, steps=2,
+                  also=[{"joint": "Output", "end": 10, "relative": True}])
+    assert res.is_error and "drive only one" in res.text
 
 
 # ----------------------------------------------------------------------
