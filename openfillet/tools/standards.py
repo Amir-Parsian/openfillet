@@ -925,23 +925,68 @@ def thread_class(size: str, external: bool = False) -> str:
     return "A" if fam == "G" and external else ""
 
 
-def thread_designation(size: str, external: bool = False) -> str:
+MAX_STARTS = 4
+
+
+def check_thread_options(size: str, left_hand: bool = False, starts: int = 1) -> None:
+    """ValueError unless a thread of ``size`` can be left-hand / have ``starts`` starts: multi-start threads
+    (1 to 4 starts) are metric and Unified only; any thread can be left-hand."""
+    s = normalize_size(size)
+    if isinstance(starts, bool) or int(starts) != starts or not 1 <= starts <= MAX_STARTS:
+        raise ValueError("starts must be a whole number from 1 to %d (got %r)" % (MAX_STARTS, starts))
+    if starts > 1 and thread_family(s) not in ("metric", "metric_fine", "unified"):
+        raise ValueError("%s is a pipe thread; multi-start threads are metric or Unified only" % s)
+
+
+def thread_lead(size: str, starts: int = 1) -> float:
+    """Axial advance per turn in mm: the pitch times the number of starts."""
+    return pitch(size) * starts
+
+
+def _multi_start(s: str, starts: int) -> str:
+    """The size with its lead and pitch: 'M16xPh3P1.5' (ISO 965-1), '.2500-.0500P-.1000L (2 STARTS) UNC'
+    (ASME B1.1)."""
+    P = pitch(s)
+    if thread_family(s) == "unified":
+        def dec(mm: float) -> str:
+            text = ("%.4f" % (mm / MM_PER_INCH)).rstrip("0")
+            text = text if len(text.split(".")[1]) >= 3 else "%.3f" % (mm / MM_PER_INCH)
+            return text[1:] if text.startswith("0.") else text
+        return "%s-%sP-%sL (%d STARTS) %s" % (dec(nominal_diameter(s)), dec(P), dec(P * starts), starts,
+                                              thread_series(s))
+    return "M%sxPh%sP%s" % (_num(nominal_diameter(s)), _num(P * starts), _num(P))
+
+
+def thread_designation(size: str, external: bool = False, left_hand: bool = False, starts: int = 1) -> str:
     """Designation of the thread: 'M5-6H' (ISO, the coarse pitch is not written), 'M8x1-6H',
     '1/4-20 UNC-2B' (ASME B1.1), 'G1/4' (G1/4A external), 'Rc1/2', '1/4-18 NPT'. With ``external`` the
-    class of a bolt: 'M5-6g', '1/4-20 UNC-2A'."""
+    class of a bolt: 'M5-6g', '1/4-20 UNC-2A'. Left-hand threads end in '-LH' ('M8-6H-LH',
+    '1/4-20 UNC-2B-LH', 'G1/2-LH'); multi-start threads give lead and pitch ('M16xPh3P1.5-6H',
+    '.2500-.0500P-.1000L (2 STARTS) UNC-2B')."""
     s = normalize_size(size)
+    check_thread_options(s, left_hand, starts)
     cls = thread_class(s, external)
+    base = _multi_start(s, starts) if starts > 1 else s
     if not cls:
-        return s
-    if thread_family(s) == "G":
-        return s + cls
-    return "%s-%s" % (s, cls)
+        text = base
+    elif thread_family(s) == "G":
+        text = base + cls
+    else:
+        text = "%s-%s" % (base, cls)
+    return text + "-LH" if left_hand else text
 
 
-def thread_label(size: str) -> str:
-    """The thread as a drawing names it, without the class: 'M5', 'M8×1', '1/4-20 UNC', 'G1/4'."""
+def thread_label(size: str, left_hand: bool = False, starts: int = 1) -> str:
+    """The thread as a drawing names it, without the class: 'M5', 'M8×1', '1/4-20 UNC', 'G1/4'; 'M8-LH',
+    'M16×Ph3P1.5'."""
     s = normalize_size(size)
-    return s.replace("x", "×") if s in METRIC_FINE else s
+    check_thread_options(s, left_hand, starts)
+    if starts > 1:
+        text = _multi_start(s, starts)
+        text = text.replace("x", "×", 1) if text.startswith("M") else text
+    else:
+        text = s.replace("x", "×") if s in METRIC_FINE else s
+    return text + "-LH" if left_hand else text
 
 
 def minor_diameter(size: str) -> Tuple[float, Optional[float]]:

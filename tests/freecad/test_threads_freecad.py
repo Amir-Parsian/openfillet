@@ -337,3 +337,109 @@ def test_thread_an_existing_bore(run, doc, App):
     assert shape.isValid() and len(shape.Solids) == 1
     lo, hi = _radial_extent(App, shape, (20, 20, 20), (0, 0, -1), (2, 18), 5.0)
     assert lo == pytest.approx(3.4, abs=0.01) and hi == pytest.approx(4.0, abs=0.01)
+
+
+# --------------------------------------------------------------------------
+# left-hand and multi-start threads
+# --------------------------------------------------------------------------
+
+
+def _pattern_phase(App, shape, origin, r, angle, period, z_range):
+    """Complex amplitude, at the spatial frequency 1/``period``, of the material along the segment at radius ``r``
+    and ``angle`` (deg, about +Z from +X) parallel to Z through ``origin``: the segment is intersected with the
+    solid once, and exp(2 pi i z / period) integrated over the pieces inside."""
+    import cmath
+
+    import Part
+
+    ox, oy, oz = origin
+    a = math.radians(angle)
+    x, y = ox + r * math.cos(a), oy + r * math.sin(a)
+    line = Part.makeLine(App.Vector(x, y, oz + z_range[0]), App.Vector(x, y, oz + z_range[1]))
+    k = 2j * math.pi / period
+    total = 0j
+    for e in shape.common(line).Edges:
+        z0, z1 = sorted((e.Vertexes[0].Point.z - oz, e.Vertexes[-1].Point.z - oz))
+        total += (cmath.exp(k * z1) - cmath.exp(k * z0)) / k
+    return total
+
+
+def _handedness(App, shape, origin, r, pitch, starts, z_range):
+    """'right' or 'left': which way the pattern moves along +Z when turning about +Z by a quarter of the
+    angle between starts (a right-hand thread advances +pitch/4)."""
+    import cmath
+
+    s0 = _pattern_phase(App, shape, origin, r, 0.0, pitch, z_range)
+    s1 = _pattern_phase(App, shape, origin, r, 90.0 / starts, pitch, z_range)
+    d = cmath.phase(s1 / s0)  # +pi/2: the pattern moved +pitch/4
+    assert abs(abs(d) - math.pi / 2) < 0.3, d
+    return "right" if d > 0 else "left"
+
+
+@pytest.mark.parametrize("workflow", WORKFLOWS)
+def test_left_hand_modeled_external_thread(run, doc, App, workflow):
+    obj, face = _shaft(run, workflow, radius=4, height=30)
+    top = run("get_topology", object=obj, kind="faces", at="max_z")["elements"][0]["name"]
+    out = run("thread", object=obj, face=face, size="M8", length=20, start_face=top, modeled=True, left_hand=True)
+    assert out["designation"] == "M8-6g-LH" and out["callout"] == "M8-6g-LH × 20" and out["left_hand"] is True
+    shape = _shape(doc, out)
+    assert shape.isValid() and len(shape.Solids) == 1
+    assert _handedness(App, shape, (0, 0, 0), 3.75, 1.25, 1, (14, 26)) == "left"
+
+
+@pytest.mark.parametrize("workflow", WORKFLOWS)
+def test_right_hand_is_right(run, doc, App, workflow):
+    obj, top = _block(run, workflow)
+    out = run("hole", object=obj, face=top, positions=[[30, 20, 20]], size="M8", kind="tapped", depth=15,
+              model_thread=True)
+    shape = _shape(doc, out)
+    # inside the nut thread the material is the ridge between the grooves: same handedness as the cut
+    assert _handedness(App, shape, (30, 20, 0), 3.8, 1.25, 1, (8, 18)) == "right"
+
+
+@pytest.mark.parametrize("workflow", WORKFLOWS)
+def test_two_start_left_hand_tapped_hole(run, doc, App, workflow):
+    obj, top = _block(run, workflow, height=25)
+    out = run("hole", object=obj, face=top, positions=[[30, 20, 25]], size="M10", kind="tapped", depth=20,
+              model_thread=True, left_hand=True, starts=2)
+    t = out["thread"]
+    assert t["designation"] == "M10xPh3P1.5-6H-LH" and t["starts"] == 2 and t["lead"] == 3 and t["left_hand"]
+    assert out["callout"] == "M10×Ph3P1.5-LH ↧20"
+    shape = _shape(doc, out)
+    assert shape.isValid() and len(shape.Solids) == 1
+    assert _handedness(App, shape, (30, 20, 0), 4.7, 1.5, 2, (8, 20)) == "left"
+    # two starts: the pattern repeats every pitch, not only every lead (a window of whole leads: no leakage)
+    by_pitch = abs(_pattern_phase(App, shape, (30, 20, 0), 4.7, 0.0, 1.5, (8, 20)))
+    by_lead = abs(_pattern_phase(App, shape, (30, 20, 0), 4.7, 0.0, 3.0, (8, 20)))
+    assert by_lead < 0.1 * by_pitch
+    intent = _intent(doc, out["hole_feature"] if workflow == "PartDesign" else out["created"]["name"])
+    assert intent["thread"]["starts"] == 2 and intent["thread"]["left_hand"] is True
+    if workflow == "PartDesign":
+        assert len(out["thread_features"]) == 2
+        hole = doc.getObject(out["hole_feature"])
+        if hasattr(hole, "ThreadDirection"):
+            assert hole.ThreadDirection == "Left"
+
+
+def test_three_start_external_thread_part(run, doc, App):
+    obj, face = _shaft(run, "Part", radius=6, height=40)
+    top = run("get_topology", object=obj, kind="faces", at="max_z")["elements"][0]["name"]
+    out = run("thread", object=obj, face=face, size="M12", length=25, start_face=top, modeled=True, starts=3)
+    assert out["designation"] == "M12xPh5.25P1.75-6g" and out["lead"] == 5.25
+    shape = _shape(doc, out)
+    assert shape.isValid() and len(shape.Solids) == 1
+    assert _handedness(App, shape, (0, 0, 0), 5.3, 1.75, 3, (18, 36)) == "right"
+
+
+def test_thread_option_errors(run, doc):
+    obj, face = _shaft(run, "Part", radius=4, height=30)
+    top = run("get_topology", object=obj, kind="faces", at="max_z")["elements"][0]["name"]
+    res = run.raw("thread", object=obj, face=face, size="M8", start_face=top, starts=5)
+    assert res.is_error
+    pipe, pface = _shaft(run, "Part", radius=10.4, height=30)
+    ptop = run("get_topology", object=pipe, kind="faces", at="max_z")["elements"][0]["name"]
+    res = run.raw("thread", object=pipe, face=pface, size="G1/2", start_face=ptop, starts=2)
+    assert res.is_error and "metric or Unified only" in res.text
+    block, btop = _block(run, "Part")
+    res = run.raw("hole", object=block, face=btop, positions=[[30, 20, 20]], size="M5", depth=5, left_hand=True)
+    assert res.is_error and "kind='tapped'" in res.text

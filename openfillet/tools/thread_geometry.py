@@ -109,8 +109,8 @@ def plan_sweep(points: Sequence[Point], pitch: float, start: float, end: float) 
 # --------------------------------------------------------------------------
 
 
-def _helix(Part, pitch: float, height: float, radius: float):
-    """A right-handed helix along +Z starting at (radius, 0, 0), as a wire of one edge per turn.
+def _helix(Part, pitch: float, height: float, radius: float, left_hand: bool = False):
+    """A right-handed (or left-handed) helix along +Z starting at (radius, 0, 0), as a wire of one edge per turn.
 
     Each turn is ``makeHelix`` over one pitch, copied up the axis, so the error of a single long B-spline does
     not accumulate; ``makeLongHelix`` is not used because in some FreeCAD versions its pitch drifts (a 20 mm
@@ -119,13 +119,13 @@ def _helix(Part, pitch: float, height: float, radius: float):
     rest = height - turns * pitch
     edges = []
     if turns:
-        one = Part.makeHelix(pitch, pitch, radius).Edges[0]
+        one = Part.makeHelix(pitch, pitch, radius, 0.0, left_hand).Edges[0]
         for k in range(turns):
             e = one.copy()
             e.translate(_vector(0, 0, k * pitch))
             edges.append(e)
     if rest > 1e-6 * pitch:
-        e = Part.makeHelix(pitch, rest, radius).Edges[0]
+        e = Part.makeHelix(pitch, rest, radius, 0.0, left_hand).Edges[0]
         e.translate(_vector(0, 0, turns * pitch))
         edges.append(e)
     return Part.Wire(edges)
@@ -150,9 +150,12 @@ def _solid_of(shape):
         return None
 
 
-def helical_solid(App, points: Sequence[Point], pitch: float, height: float, z0: float, origin, axis):
-    """The solid swept by the profile ``points`` (r, z relative to z0) in a right-handed screw motion of
-    ``pitch`` over ``height`` along ``axis`` (a unit vector), the profile's z = 0 at ``origin + axis * z0``.
+def helical_solid(App, points: Sequence[Point], pitch: float, height: float, z0: float, origin, axis,
+                  left_hand: bool = False, phase: float = 0.0):
+    """The solid swept by the profile ``points`` (r, z relative to z0) in a right-handed (``left_hand``: left)
+    screw motion of ``pitch`` (the lead) over ``height`` along ``axis`` (a unit vector), the profile's z = 0 at
+    ``origin + axis * z0``, turned by ``phase`` degrees about the axis (the other starts of a multi-start
+    thread). The handedness is that of the result, whichever way ``axis`` points.
 
     Tries a binormal-mode pipe shell (the profile keeps the axis direction, as FreeCAD's own helix features
     do), then a Frenet sweep; the result must be a valid solid within VOLUME_TOLERANCE of
@@ -168,7 +171,7 @@ def helical_solid(App, points: Sequence[Point], pitch: float, height: float, z0:
     attempts = []
 
     def binormal():
-        helix = Part.Wire(_helix(Part, pitch, height, radius))
+        helix = Part.Wire(_helix(Part, pitch, height, radius, left_hand))
         helix.translate(V(0, 0, z0))
         mps = Part.BRepOffsetAPI.MakePipeShell(helix)
         mps.setBiNormalMode(V(0, 0, 1))
@@ -178,7 +181,7 @@ def helical_solid(App, points: Sequence[Point], pitch: float, height: float, z0:
         return mps.shape()
 
     def frenet():
-        helix = Part.Wire(_helix(Part, pitch, height, radius))
+        helix = Part.Wire(_helix(Part, pitch, height, radius, left_hand))
         helix.translate(V(0, 0, z0))
         return helix.makePipeShell([profile], True, True)
 
@@ -205,7 +208,75 @@ def helical_solid(App, points: Sequence[Point], pitch: float, height: float, z0:
         if abs(solid.Volume - expected) > VOLUME_TOLERANCE * expected:
             errors.append("%s: volume %.4g instead of %.4g" % (name, solid.Volume, expected))
             continue
+        hand = check_handedness(App, solid, points, pitch, z0, height, V(0, 0, 0), V(0, 0, 1), V(1, 0, 0), left_hand)
+        if hand:
+            errors.append("%s: %s" % (name, hand))
+            continue
+        if phase:
+            solid.rotate(V(0, 0, 0), V(0, 0, 1), phase)
         rot = App.Rotation(V(0, 0, 1), axis)
         solid.Placement = App.Placement(origin, rot).multiply(solid.Placement)
         return solid
     raise RuntimeError("the helical sweep failed (%s)" % "; ".join(errors))
+
+
+def start_phases(starts: int) -> List[float]:
+    """Angles (degrees) of the starts of a multi-start thread about its axis: evenly spaced."""
+    return [360.0 * k / starts for k in range(starts)]
+
+
+def helical_solids(App, points: Sequence[Point], lead: float, height: float, z0: float, origin, axis,
+                   starts: int = 1, left_hand: bool = False) -> list:
+    """One :func:`helical_solid` per start of a thread with ``starts`` starts and the given ``lead`` (pitch x
+    starts), turned evenly about the axis."""
+    return [helical_solid(App, points, lead, height, z0, origin, axis, left_hand, phase)
+            for phase in start_phases(starts)]
+
+
+def handedness_probe(points: Sequence[Point]) -> Tuple[float, float]:
+    """(r, z) of a point near the narrow end of the profile, on its centre line: where the swept ridge or groove is
+    much narrower than half a pitch, so probing a quarter turn on tells right- from left-handed."""
+    r_lo = min(r for r, _z in points)
+    r_hi = max(r for r, _z in points)
+
+    def width(rr: float) -> float:
+        zs = [z for r, z in points if abs(r - rr) < 1e-9]
+        return max(zs) - min(zs) if zs else float("inf")
+
+    narrow, wide = (r_lo, r_hi) if width(r_lo) <= width(r_hi) else (r_hi, r_lo)
+    r = narrow + 0.15 * (wide - narrow)
+    zs = [z for _r, z in points]
+    return r, (min(zs) + max(zs)) / 2.0
+
+
+def handedness_points(points: Sequence[Point], lead: float, z0: float, height: float) -> Dict[str, Tuple[float, float]]:
+    """For a sweep of ``points`` over ``height`` from ``z0`` (local frame: profile in the XZ half-plane x > 0
+    at angle 0, axis +Z), the (r, z) a quarter turn (+90 degrees about +Z) on where the material is for a
+    right-handed and for a left-handed sweep, both near the middle of the sweep."""
+    r, zc = handedness_probe(points)
+    mid = z0 + height / 2.0
+    out = {}
+    for name, shift in (("right", lead / 4.0), ("left", -lead / 4.0)):
+        z = zc + z0 + shift
+        z += round((mid - z) / lead) * lead
+        out[name] = (r, z)
+    return out
+
+
+def check_handedness(App, shape, points: Sequence[Point], lead: float, z0: float, height: float, origin, axis, ref,
+                     left_hand: bool) -> Optional[str]:
+    """None if ``shape`` (a swept thread tool in document or body coordinates) has the asked handedness; else a
+    message. ``ref`` is the unit radial direction of the profile (angle 0) and ``axis`` the thread axis, both
+    unit vectors, ``origin`` the point on the axis where the profile's z is 0 (before z0)."""
+    side = axis.cross(ref)  # +90 degrees about the axis
+    found = {}
+    for name, (r, z) in handedness_points(points, lead, z0, height).items():
+        p = origin + axis * z + side * r
+        found[name] = shape.isInside(p, 1e-6, True)
+    want = "left" if left_hand else "right"
+    other = "right" if left_hand else "left"
+    if found[want] and not found[other]:
+        return None
+    if found[other] and not found[want]:
+        return "the thread came out %s-handed instead of %s-handed" % (other, want)
+    return "could not tell the thread's handedness (probes %s)" % found
