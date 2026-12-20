@@ -115,6 +115,9 @@ example, can be fine). The checks are heuristics: never promise that a part will
 reports print time, filament and cost; pass the printer and material they named (ask for the printer if \
 you don't know it). Without a slicer its estimate is rough: say so, and how to install one. It comes \
 with load_tools (group printing) when it is not in your tools yet.
+- For "what will it cost" use estimate_cost (load_tools group costing): a rough price per part and \
+batch for printing, CNC or sheet metal with the breakdown. Present it as an estimate, never a quote; \
+pass a slice_for_print time and filament when you have them.
 
 # Stress analysis
 - When the user asks whether a part will hold, how much it bends or how thick it must be, run \

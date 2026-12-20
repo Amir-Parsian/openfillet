@@ -208,6 +208,12 @@ FEATURES: Tuple[Feature, ...] = (
        "slice slicer slicing gcode g-code bgcode print printer 3d time filament weight cost estimate prusa "
        "prusaslicer orca orcaslicer bambu elegoo cura neptune ender voron 3mf plate", "slice_for_print",
        "Slice the part for my Prusa MK4 in PETG with 20% infill and tell me the print time and cost."),
+    _f("part-cost", "Manufacturing cost estimate", "Inspect",
+       "A rough price per part and per batch (1, 10, 100) for 3D printing, CNC milling or laser-cut sheet metal, "
+       "with material, machine time and setup costs; every rate can be changed.",
+       "cost price estimate quote how much budget cheap expensive manufacturing per part batch quantity "
+       "machining cnc milling setup laser cutting sheet metal bend 3d print fdm sla resin material eur euro",
+       "estimate_cost", "What would 10 of these brackets cost to mill in aluminium, and to print in PETG?"),
     _f("stress", "Stress analysis (FEA)", "Inspect",
        "Check whether a part holds under a load: stress, deflection and safety factor, coloured on the part; "
        "or its natural frequencies, to avoid resonance.",
