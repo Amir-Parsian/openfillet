@@ -110,6 +110,15 @@ def _has_profiles(folder: str, kind: str) -> bool:
     return bool(glob.glob(os.path.join(folder, "*.def.json")))
 
 
+def _named_as_on_disk(folder: str, name: str) -> bool:
+    """``name`` is spelt in ``folder`` exactly so: on the case-insensitive disks of macOS and Windows,
+    ``resources`` also opens ``Resources``, and the path reported should be the real one."""
+    try:
+        return name in os.listdir(folder)
+    except OSError:
+        return False
+
+
 def profiles_dir(program: str, fid: str) -> str:
     """The system profiles folder of an installation, found from its program: ``resources/profiles`` (Windows,
     AppImages, OrcaSlicer), ``Contents/Resources/profiles`` (macOS) or ``share/<App>/profiles`` (Linux
@@ -128,7 +137,7 @@ def profiles_dir(program: str, fid: str) -> str:
     for _ in range(4):
         for r in rel:
             cand = os.path.join(folder, *r.split("/"))
-            if _has_profiles(cand, kind):
+            if _has_profiles(cand, kind) and _named_as_on_disk(folder, r.split("/")[0]):
                 return cand
         parent = os.path.dirname(folder)
         if parent == folder:

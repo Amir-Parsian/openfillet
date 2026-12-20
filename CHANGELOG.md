@@ -184,6 +184,8 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Fixed
 
+- The slicer finder reports a macOS app's profiles folder as it is spelt on disk (`Contents/Resources`):
+  on a case-insensitive disk the lowercase `resources` folder of other layouts also matched.
 - MCP clients are told that `analyze_stress` runs other programs (Gmsh and CalculiX), as `slice_for_print`
   does, and that `recompute` can change the model; it was announced as read-only.
 - The system prompt names the modeled-thread options of `hole` (`model_thread`, `thread_clearance`) and

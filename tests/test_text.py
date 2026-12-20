@@ -2,6 +2,7 @@
 the stroke-width estimate."""
 
 import math
+import os
 import struct
 
 import pytest
@@ -97,7 +98,8 @@ def test_font_name_kinds(tmp_path):
 
 def test_system_font_dirs_cover_each_platform():
     dirs = fonts.system_font_dirs({"WINDIR": "C:\\Windows", "LOCALAPPDATA": "C:\\Users\\u\\AppData\\Local"}, "/home/u")
-    assert "/usr/share/fonts" in dirs and "/Library/Fonts" in dirs and "/home/u/.local/share/fonts" in dirs
+    assert "/usr/share/fonts" in dirs and "/Library/Fonts" in dirs
+    assert os.path.join("/home/u", ".local", "share", "fonts") in dirs  # "\\" between parts on Windows
     assert any(d.startswith("C:\\Windows") for d in dirs)
     assert any("Microsoft" in d for d in dirs)
 

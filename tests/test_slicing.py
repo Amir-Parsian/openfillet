@@ -275,6 +275,21 @@ def test_finds_macos_app_bundles(tmp_path, monkeypatch):
     assert found[0].profiles.endswith(os.path.join("Contents", "Resources", "profiles"))
 
 
+def test_profiles_path_is_spelt_as_on_disk(tmp_path, monkeypatch):
+    """On a case-insensitive disk (macOS, Windows) 'resources/profiles' also opens 'Resources': report the real name."""
+    contents = tmp_path / "OrcaSlicer.app" / "Contents"
+    exe = contents / "MacOS" / "OrcaSlicer"
+    exe.parent.mkdir(parents=True)
+    exe.write_text("", encoding="utf-8")
+    (contents / "Resources" / "profiles").mkdir(parents=True)
+
+    def insensitive(path, kind):  # as the disk would answer
+        return path.lower() == str(contents / "Resources" / "profiles").lower()
+
+    monkeypatch.setattr(finder, "_has_profiles", insensitive)
+    assert finder.profiles_dir(str(exe), "orcaslicer") == str(contents / "Resources" / "profiles")
+
+
 def test_finds_windows_installations(tmp_path):
     pf = tmp_path / "Program Files"
     exe = program(str(pf / "Prusa3D" / "PrusaSlicer" / "prusa-slicer-console.exe"))
