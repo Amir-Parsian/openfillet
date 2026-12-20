@@ -21,7 +21,8 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   through planetary trains: a planet turns relative to its carrier, so with the ring held, driving the
   sun turns the carrier and planets, and driving the carrier turns the sun. Compound trains too: stepped
   planets of gears fixed together, stages in series, and a sun turning on another stage's carrier.
-  Before, the study refused them, because FreeCAD's solver fails when a coupled joint is held.
+  Bevel gears as well: right-angle drives and bevel differentials. Before, the study refused them,
+  because FreeCAD's solver fails when a coupled joint is held.
 
 - `generate_toolpaths` mills the bottom in a second setup (`flip`: `x` or `y`): floors facing down and holes
   drilled from below, then the outline last, in a second program, with how to turn the stock over and zero

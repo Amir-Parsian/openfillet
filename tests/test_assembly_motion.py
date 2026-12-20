@@ -517,8 +517,19 @@ def _fake_drive(monkeypatch, joints, fixed=("Plate",)):
 
     def jcs(asm, j, side):
         z = getattr(j, "z%d" % side)
-        rot = R() if z == 1 else R(V(1, 0, 0), 180)  # +Z, or turned over: -Z
-        return P(V(*getattr(j, "at", (0, 0, 0))), rot)  # 'at': where the joint's axis is
+        if isinstance(z, tuple):  # a direction: turn +Z onto it
+            import math
+
+            v = V(*z)
+            cross = V(-v.y, v.x, 0.0)  # Z x v
+            if cross.Length < 1e-12:
+                rot = R() if v.z > 0 else R(V(1, 0, 0), 180)
+            else:
+                rot = R(cross, math.degrees(math.acos(max(-1.0, min(1.0, v.z / v.Length)))))
+        else:
+            rot = R() if z == 1 else R(V(1, 0, 0), 180)  # +Z, or turned over: -Z
+        at = getattr(j, "at%d" % side, None) or getattr(j, "at", (0, 0, 0))
+        return P(V(*at), rot)  # 'at' (or 'at1', 'at2' for one side): where the joint's axis is
 
     monkeypatch.setattr(api, "jcs_global", jcs)
     return part
@@ -685,3 +696,65 @@ def test_a_sun_turning_on_another_carrier(monkeypatch):
     bearing.at = (15, 0, 0)
     with pytest.raises(ToolError, match="would not stay in mesh"):
         follow_couplings(None, [(js[-1], [0.0, 30.0], 0.0), (bearing, [0.0, 0.0], 0.0)])
+
+
+X, Z = (1.0, 0.0, 0.0), (0.0, 0.0, 1.0)
+
+
+def bevel(name, r1, r2, z1, z2, at1, at2, d1, d2):
+    j = joint(name, "Gears", r1, r2, z1=z1, z2=z2, d1=d1, d2=d2)
+    j.at1, j.at2 = at1, at2
+    return j
+
+
+@pytest.mark.parametrize("wheel_at, turn", [((0, 0, 20), -45.0), ((0, 0, -20), 45.0)])
+def test_bevel_gears_at_right_angles(monkeypatch, wheel_at, turn):
+    from openfillet.tools.assembly_motion import follow_couplings
+
+    # a pinion (r 10) about X on the +X side of where the axes meet, a wheel (r 20) about Z above or below
+    motor = joint("Motor", "Revolute", "Plate", "Pinion", z1=X)
+    out = joint("Output", "Revolute", "Plate", "Wheel")
+    mesh = bevel("Mesh", "Pinion", "Wheel", X, Z, (30, 0, 0), wheel_at, 10, 20)
+    _fake_drive(monkeypatch, [motor, out, mesh])
+    extra, info, _rest = follow_couplings(None, [(motor, [0.0, 90.0], 0.0)])
+    assert [(j.Name, vals[-1]) for j, vals, _c in extra] == [("Output", pytest.approx(turn))]
+    assert info == [{"coupling": "Mesh", "type": "gears", "turns": "Wheel", "on": "Output", "ratio": -0.5}]
+
+
+def test_a_bevel_differential(monkeypatch):
+    from openfillet.tools.assembly_motion import follow_couplings
+
+    # side gears on the X axis left and right, a spider gear on a pin in the carrier, above
+    left = joint("LeftAxle", "Revolute", "Housing", "Left", z1=X)
+    right = joint("RightAxle", "Revolute", "Housing", "Right", z1=X)
+    carrier = joint("CarrierShaft", "Revolute", "Housing", "Carrier", z1=X)
+    pin = joint("SpiderPin", "Revolute", "Carrier", "Spider")
+    js = [left, right, carrier, pin, bevel("LeftMesh", "Left", "Spider", X, Z, (-20, 0, 0), (0, 0, 20), 10, 10),
+          bevel("RightMesh", "Right", "Spider", X, Z, (20, 0, 0), (0, 0, 20), 10, 10)]
+    _fake_drive(monkeypatch, js, fixed=("Housing",))
+    # one wheel held, the carrier turned: the other wheel turns twice as far, the spider on its pin
+    extra, info, _rest = follow_couplings(None, [(carrier, [0.0, 90.0], 0.0), (left, [0.0, 0.0], 0.0)])
+    turns = {j.Name: vals[-1] for j, vals, _c in extra}
+    assert turns == {"RightAxle": pytest.approx(180.0), "SpiderPin": pytest.approx(-90.0)}
+    assert all(i["relative_to"] == "Carrier" for i in info)
+    # going straight: both wheels with the carrier, the spider still
+    extra, _info, _rest = follow_couplings(None, [(carrier, [0.0, 90.0], 0.0), (left, [0.0, 90.0], 0.0)])
+    assert {j.Name: vals[-1] for j, vals, _c in extra} == {"RightAxle": pytest.approx(90.0),
+                                                           "SpiderPin": pytest.approx(0.0)}
+    # with nothing held the carrier alone can't say how the wheels share its turn
+    with pytest.raises(ToolError, match="nothing holds"):
+        follow_couplings(None, [(carrier, [0.0, 90.0], 0.0)])
+
+
+def test_crossed_axes_and_bevel_belts_are_refused(monkeypatch):
+    from openfillet.tools.assembly_motion import follow_couplings
+
+    motor = joint("Motor", "Revolute", "Plate", "Pinion", z1=X)
+    out = joint("Output", "Revolute", "Plate", "Wheel")
+    mesh = bevel("Mesh", "Pinion", "Wheel", X, Z, (30, 0, 0), (0, 5, 20), 10, 20)  # the Z axis is 5 mm off
+    _fake_drive(monkeypatch, [motor, out, mesh])
+    with pytest.raises(ToolError, match="don't meet"):
+        follow_couplings(None, [(motor, [0.0, 90.0], 0.0)])
+    mesh.at2, mesh.t = (0, 0, 20), "Belt"
+    with pytest.raises(ToolError, match="belts on parallel axes"):
+        follow_couplings(None, [(motor, [0.0, 90.0], 0.0)])
