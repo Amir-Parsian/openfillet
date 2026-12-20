@@ -134,6 +134,10 @@ def export_objects(ctx: FreeCADContext, objs: List[Any], path: str, linear_defle
 
         shapes = [export_shape(o) for o in objs]
         (shapes[0] if len(shapes) == 1 else Part.makeCompound(shapes)).exportBrep(path)
+    elif ext == ".3mf":  # objects with names, colours and materials; assemblies as multi-part objects
+        from .print_tools import write_print_3mf
+
+        write_print_3mf(ctx, objs, path, linear_deflection, angular_deflection)
     else:
         import MeshPart  # type: ignore
 
@@ -311,7 +315,8 @@ def register(reg: ToolRegistry) -> None:
         "export_file",
         """
         Export objects to a file. The format follows the extension: STEP (.step/.stp), IGES, BREP for
-        CAD exchange; STL, OBJ, 3MF, PLY, OFF for meshes / 3D printing. Without 'objects' all visible
+        CAD exchange; STL, OBJ, 3MF, PLY, OFF for meshes / 3D printing (3MF keeps each object's name,
+        colour and material, an assembly as one multi-part object). Without 'objects' all visible
         solids are exported. Relative paths are relative to the document's folder (or home).
         """,
         {
