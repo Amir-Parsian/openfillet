@@ -111,14 +111,18 @@ the lid open to 110 degrees without hitting the hinge?"*:
 - `frames` renders that many steps (the first collision included) with the server's renderer and
   returns them as one picture, left to right and top to bottom; `path` writes them as an animated
   GIF (12 frames unless you say otherwise). In the web app the GIF appears in the project's files.
-- Afterwards everything is as it was: the joint, the parts' placements and the joint's limits.
+- `also` drives more joints together with the first one, over the same steps: each from its own
+  `start` to its `end` (`relative` per joint). An XY stage moves diagonally; a two-joint arm's
+  shoulder and elbow turn at once. Each step lists the other joints' values under `also`.
+- Afterwards everything is as it was: the joints, the parts' placements and the joints' limits.
 
 How it works: FreeCAD 1.1 has a Simulation (Assembly_CreateSimulation), but it needs its task panel
 in the GUI and FreeCAD 1.0 doesn't have it, so the study solves step by step instead. While it runs,
 the driven joint is a Fixed joint whose first coordinate system is detached (`Detach1`) and turned
 about, or moved along, its Z axis to each value. Large turns are solved in steps of at most 15
 degrees, so the solver follows the motion instead of jumping to another solution. The joint's
-type, label and placement are put back at the end.
+type, label and placement are put back at the end. With `also`, every driven joint is held that
+way and the assembly is solved once per increment, so the joints move together.
 
 ## Exploded views
 
@@ -200,7 +204,7 @@ same for the project's model.
 
 - Limits are on FreeCAD's scale (see `position` above), not "from where the part is now". Angles are
   -180 to 180 degrees, so a range that crosses 180 can't be expressed with one pair of limits.
-- A motion study drives one joint at a time, at evenly spaced values; it doesn't simulate time,
+- A motion study drives its joints at evenly spaced values; it doesn't simulate time,
   forces or contact, and it doesn't stop parts at a collision: they pass through each other, and the
   result says from which step. Collisions between steps are not seen, so use enough steps for thin
   parts.

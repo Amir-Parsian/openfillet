@@ -49,7 +49,8 @@ place. Contacts are normal; an overlap volume means the parts collide, so fix th
 bill_of_materials lists the parts.
 - Change a joint with edit_joint (references, offset, limits) instead of deleting it. To check a \
 mechanism through its range (a lid opening, a slider's travel), use motion_study on the joint: it \
-reports the first colliding step. explode_assembly shows the parts apart for screenshots and \
+reports the first colliding step ('also' moves more joints together). explode_assembly shows the \
+parts apart for screenshots and \
 exploded drawings without touching the joints; collapse it afterwards. create_drawing \
 exploded=true adds an exploded isometric view with balloons. A multi-body STEP from another CAD \
 system becomes an assembly with import_assembly.

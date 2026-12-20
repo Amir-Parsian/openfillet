@@ -465,3 +465,69 @@ def test_exploded_drawing_reuses_the_exploded_view(App, doc, run, spindle):
     assert {v["role"] for v in page["views"]} == {"front", "iso"}  # the exploded view is added
     res = run.raw("create_drawing", objects=[spindle["shaft"]], exploded=True)
     assert res.is_error and "needs an assembly" in res.text
+
+
+# ----------------------------------------------------------------------
+# two joints driven together
+# ----------------------------------------------------------------------
+
+@pytest.fixture
+def two_link_arm(App, doc, run, solver):
+    """Post (grounded) at the origin; Upper (x 6..50, z 5..10, with a pin r 3 up to z 12 at x 50) on a
+    revolute 'Shoulder' about Z through the origin; Fore (x 50..90, z 12..17, its origin on the pin) on a
+    revolute 'Elbow' about the pin."""
+    import Part
+
+    feature(doc, "Post", Part.makeCylinder(5, 20, App.Vector(0, 0, -20)))
+    upper = Part.makeBox(44, 6, 5, App.Vector(6, -3, 5)).fuse(Part.makeCylinder(3, 7, App.Vector(50, 0, 5)))
+    feature(doc, "Upper", upper.removeSplitter())
+    feature(doc, "Fore", Part.makeBox(40, 6, 5, App.Vector(0, -3, 0)),
+            App.Placement(App.Vector(50, 0, 12), App.Rotation()))
+    doc.recompute()
+    run("create_assembly", label="Arm")
+    post = run("add_part", source="Post")["added"]["name"]
+    up = run("add_part", source="Upper")["added"]["name"]
+    fore = run("add_part", source="Fore")["added"]["name"]
+    run("add_joint", type="revolute", a=post, b=up, label="Shoulder")
+    pin = local_element(doc.getObject("Upper"), "Edge",
+                        lambda e: type(e.Curve).__name__ == "Circle" and abs(e.Curve.Radius - 3) < 1e-9
+                        and e.BoundBox.ZMin > 11)
+    run("add_joint", type="revolute", a="%s:%s" % (up, pin), b=fore, orientation="aligned", label="Elbow")
+    assert close(bb_list(bbox(doc.getObject(fore))), [50, -3, 12, 90, 3, 17])
+    return {"post": post, "upper": up, "fore": fore}
+
+
+def test_two_joints_driven_together(App, doc, run, two_link_arm):
+    fore = doc.getObject(two_link_arm["fore"])
+    before = App.Placement(fore.Placement)
+    out = run("motion_study", joint="Shoulder", end=90, relative=True, steps=6,
+              also=[{"joint": "Elbow", "end": -90, "relative": True}])
+    assert "blocked" not in out, out
+    assert out["also"][0]["label"] == "Elbow" and out["also"][0]["moves"] == "angle"
+    assert [s["also"] for s in out["steps"]] == [[pytest.approx(out["also"][0]["current"] - 15 * i, abs=1e-3)]
+                                                 for i in range(7)]
+    assert {p["part"] for p in out["moving_parts"]} == {two_link_arm["upper"], two_link_arm["fore"]}
+    for i, s in enumerate(out["steps"]):
+        pl = {p["part"]: p for p in s["placements"]}[two_link_arm["fore"]]
+        t = math.radians(15 * i)
+        # the elbow follows the shoulder round: the forearm's origin is on the pin, 50 mm from the axis
+        assert close(pl["position"], [50 * math.cos(t), 50 * math.sin(t), 12], 1e-3), (i, pl)
+        # and the elbow turns back as much as the shoulder turned: the forearm keeps pointing along +X
+        # (or, if FreeCAD put the elbow's references the other way round, turns twice as far)
+        angle = pl["rotation_angle_deg"] * (1 if pl["rotation_axis"][2] >= 0 else -1)
+        assert min(abs(angle), abs(abs(angle) - 30 * i)) < 0.05, (i, pl)
+    assert out["restored"] is True and fore.Placement.isSame(before, 1e-9)
+    assert {api_type(doc, n) for n in ("Shoulder", "Elbow")} == {"Revolute"}
+
+
+def api_type(doc, label):
+    from openfillet.tools import assembly_api as api
+
+    return api.joint_type(doc.getObjectsByLabel(label)[0])
+
+
+def test_driving_more_joints_is_checked(App, doc, run, two_link_arm):
+    res = run.raw("motion_study", joint="Shoulder", end=10, relative=True, also=[{"joint": "Shoulder", "end": 5}])
+    assert res.is_error and "driven twice" in res.text
+    res = run.raw("motion_study", joint="Shoulder", end=10, relative=True, also=[{"joint": "Nope", "end": 5}])
+    assert res.is_error
