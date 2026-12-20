@@ -15,6 +15,7 @@ _MODULES = (
     "standard_parts",
     "text_tools",
     "sheet_metal_tools",
+    "variant_tools",
     "inspect_tools",
     "dfm_tools",
     "material_tools",

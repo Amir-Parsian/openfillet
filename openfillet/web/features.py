@@ -162,6 +162,11 @@ FEATURES: Tuple[Feature, ...] = (
        "Drive dimensions from named parameters in a spreadsheet, or from formulas.",
        "parametric spreadsheet variable formula expression driven design table", "set_parameters set_expression",
        "Put the length, width and thickness in a parameter spreadsheet so I can change them later."),
+    _f("variants", "Design variants", "Modify",
+       "Run a table of sizes or a sweep of one parameter: check, measure and export every variant.",
+       "variant variants configuration configurations family sizes design table sweep range s m l "
+       "batch export each size", "run_variants",
+       "Make variants S, M and L with width 20, 30 and 40 mm, and export a STEP file of each."),
     # -- inspect -----------------------------------------------------------------------------------
     _f("overview", "Describe the model", "Inspect",
        "What the model is made of: its objects, their sizes and how they were built.",

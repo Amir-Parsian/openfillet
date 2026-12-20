@@ -88,6 +88,9 @@ height; for 3D printing or CNC pass min_feature (nozzle or bit diameter) and act
 hems and jogs, with holes as its cutouts so the flat pattern stays exact. Sizes are outside sizes. \
 Change the part with sheet_metal and object rather than recreating it; export_flat_pattern writes \
 the cutting DXF. Both come with load_tools (group sheet_metal).
+- Sizes or configurations of one parametric part (S/M/L, a range of lengths): put the dimensions in \
+set_parameters, then run_variants (load_tools group variants) checks, measures and exports each \
+variant and stores the table in the document.
 - Imported STL, OBJ, 3MF and PLY files are meshes: measure and check_geometry report their size, \
 volume and defects. repair_mesh fixes holes and flipped triangles; mesh_to_solid turns a watertight \
 mesh into an editable solid (needed for holes, fillets, booleans and STEP); edit_mesh scales and \

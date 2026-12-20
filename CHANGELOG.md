@@ -44,6 +44,12 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   seated on the counterbore floor, in the countersink or on the face, with the shortest preferred length that
   clamps the part and holds; checks the result for collisions.
 - The bill of materials lists the designation of standard parts.
+- `run_variants`: design variants (configurations). A table of variants (name and parameter values) or a
+  sweep of one parameter; each variant is set in the parameter spreadsheet, recomputed, checked, measured
+  (size, volume, mass when a material is set) and optionally exported to STEP/STL/3MF/DXF files named
+  after it, then the original values are restored (or one variant is left applied). The table is stored
+  in the document as a "Variants" spreadsheet, so a later request can re-run or extend it. Loaded on
+  request (tool group `variants`). See [docs/variants.md](docs/variants.md).
 - `add_text`: engrave or emboss text and logos on a face. Text in a font file (FreeCAD's osifont by
   default, a family name looked up in the system's font folders, or a .ttf/.otf file) stays editable as a
   ShapeString with a Pocket/Pad or Extrusion and Cut/Fuse; a built-in single-stroke font (Hershey Simplex)

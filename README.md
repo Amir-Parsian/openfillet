@@ -85,7 +85,7 @@ installing anything else.
 - **Streaming chat.** Replies stream in. Each tool call shows as a line you can click to expand, and
   Stop cancels mid-reply. The copilot's screenshots show under their step (click to enlarge), every
   message and code block has a copy button, and **Retry** and **Edit** run a request again.
-- **77 CAD tools**:
+- **78 CAD tools**:
   - inspect: document overview, object details, topology with geometric filters (for example "top
     edges"), selection, measure, geometry check, mass properties (mass, centre of mass, inertia)
   - materials: a built-in table of common metals, plastics and woods, plus FreeCAD's own material
@@ -112,7 +112,9 @@ installing anything else.
     close, holes on any face, and the flat pattern from the K-factor (or your bend table) as a DXF with
     bend lines and bend notes; changing the thickness or a flange rebuilds both
     ([guide](docs/sheet-metal.md))
-  - parametric: parameter spreadsheets and expressions
+  - parametric: parameter spreadsheets and expressions; design variants run a table of sizes or a
+    sweep of one parameter, check, measure and export each, and keep the table in the document
+    ([docs/variants.md](docs/variants.md))
   - assemblies: add parts as links, mate them with joints (FreeCAD's Assembly workbench) with limits,
     screw, gear, belt and rack-and-pinion couplings, edit joints in place, check for collisions and
     clearances, motion studies that find the first colliding step (with an animated GIF), exploded
@@ -185,7 +187,7 @@ installing anything else.
 OpenFillet is at 0.1, its first public release. This is what to expect; each guide in [docs](docs/) lists
 its own limits in more detail.
 
-**Tested.** CI builds parts with the 77 tools in FreeCAD 1.0 and the latest FreeCAD release, on Linux: each
+**Tested.** CI builds parts with the 78 tools in FreeCAD 1.0 and the latest FreeCAD release, on Linux: each
 of the 47 benchmark tasks has a reference solution that must pass its geometric checks, and the README demo
 runs there as a test. The unit tests and the installers also run on macOS and Windows. FreeCAD 0.21 is
 supported on a best-effort basis.
@@ -214,6 +216,8 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
   ([sheet metal](docs/sheet-metal.md#limits)).
 - Assemblies: motion studies of more than one driven joint, time- or force-based simulation, and
   FreeCAD's own exploded-view objects ([assemblies](docs/assemblies.md#limits)).
+- Design variants: features switched on or off per variant; variants change parameter values only
+  ([variants](docs/variants.md#limits)).
 - Standard parts: modelled threads, inch fasteners, helical and bevel gears; bearings and T-slot profiles
   are simplified inside ([standard parts](docs/standard-parts.md#limits)).
 - The add-on's panel has no version history; its **Undo turn** goes back one request at a time

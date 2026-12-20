@@ -289,6 +289,16 @@ coordinates), so the tool's placement is set after `addObjects` from where it en
 are found by comparing each character's outline with the font's "missing glyph" box, because FreeType
 draws that box instead of failing.
 
+### Design variants
+`tools/variant_tools.py` registers `run_variants`; the user guide is [variants.md](variants.md). The
+variant table is a `Spreadsheet::Sheet` labelled `Variants` (names in column A, parameters in row 1,
+values stored as text with a leading `'`). A run writes each variant's values into the aliased cells of
+the parameter spreadsheet, recomputes, checks (`Shape.check` plus features newly in error) and measures
+(the `mass_properties` tool's function, when every part has a material), exports with
+`io_tools.export_objects` or `io2d.export_profile`, and puts the original cell contents back in a
+`finally` block. All of it is one undo transaction; the tool is in the `variants` group, loaded on
+request, and is marked destructive for MCP clients because it replaces its export files.
+
 ### Materials and mass
 `tools/materials.py` holds the curated material table (with sources), name lookup, unit helpers and
 the code that reads and writes an object's material. `tools/material_tools.py` registers
