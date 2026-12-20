@@ -5,9 +5,9 @@ Pure data plus small lookup helpers: no FreeCAD, standard library only, so the t
 tested and shared (the ``hole`` tool, drawing callouts and the page's Hole dialog).
 
 The lookup functions return millimetres (FreeCAD's unit) for every size, angles in degrees. Metric
-sizes are ISO coarse threads M1.6 to M24 (ISO 261 first and second choice); inch sizes are Unified
-threads #0 to 1 in, UNC, UNF and UNEF (ASME B1.1), whose tables below are kept in inches as
-published. Fine metric threads are not covered yet.
+sizes are ISO coarse threads M1.6 to M24 (ISO 261 first and second choice) and ISO fine threads M3x0.35
+to M24x2; inch sizes are Unified threads #0 to 2 in, UNC, UNF, UNEF and 8-UN (ASME B1.1), whose tables
+below are kept in inches as published. Pipe threads (BSP G, Rp, Rc and R; NPT) have their own section.
 
 Metric sources:
 
@@ -34,6 +34,11 @@ import re
 from typing import Dict, List, Optional, Tuple
 
 from .units import MM_PER_INCH
+
+
+def _fmt_tpi(tpi: float) -> str:
+    return "%g" % tpi
+
 
 # size: (nominal diameter d, coarse pitch P) - ISO 261 / ISO 262
 METRIC_COARSE: Dict[str, Tuple[float, float]] = {
@@ -179,6 +184,54 @@ INTERNAL_THREAD_CLASS = "6H"  # ISO 965-1 default tolerance class for nuts and t
 
 DRILL_POINT_ANGLE = 118.0  # standard twist drill point angle
 
+# --------------------------------------------------------------------------
+# ISO metric fine threads.
+#
+# Sources:
+#
+# * Fine pitches: ISO 261 (the general plan), M3 to M24 with the fine pitches ISO 261 lists for the
+#   first- and second-choice diameters of the coarse table (M8x1, M10x1.25, M12x1.5 ... are also the
+#   ISO 262 selection for screws and nuts).
+# * Tap drills: ISO 2306 for the 6H class, about d - P rounded to a stock drill (M10x1.25 -> 8.8,
+#   M6x0.75 -> 5.2). Every tap drill lies within the 6H minor diameter tolerance below.
+# * Minor diameter of the internal thread: ISO 965-1 / ISO 724, D1 = D - 1.082532 P (basic, the 6H
+#   minimum) plus the tolerance TD1 of grade 6 (ISO 965-1, Table 3, by pitch). External threads (bolts)
+#   have the minor diameter d3 = d - 1.226869 P (ISO 965-1, root of the basic profile with H/6 rounding).
+# * Clearance holes and screw heads do not depend on the pitch: an M8x1 screw uses the M8 values.
+# --------------------------------------------------------------------------
+
+# size: (nominal diameter d, fine pitch P) - ISO 261
+METRIC_FINE: Dict[str, Tuple[float, float]] = {
+    "M3x0.35": (3.0, 0.35), "M4x0.5": (4.0, 0.5), "M5x0.5": (5.0, 0.5), "M6x0.75": (6.0, 0.75),
+    "M8x0.75": (8.0, 0.75), "M8x1": (8.0, 1.0), "M10x0.75": (10.0, 0.75), "M10x1": (10.0, 1.0),
+    "M10x1.25": (10.0, 1.25), "M12x1": (12.0, 1.0), "M12x1.25": (12.0, 1.25), "M12x1.5": (12.0, 1.5),
+    "M14x1": (14.0, 1.0), "M14x1.25": (14.0, 1.25), "M14x1.5": (14.0, 1.5), "M16x1": (16.0, 1.0),
+    "M16x1.5": (16.0, 1.5), "M18x1": (18.0, 1.0), "M18x1.5": (18.0, 1.5), "M18x2": (18.0, 2.0),
+    "M20x1": (20.0, 1.0), "M20x1.5": (20.0, 1.5), "M20x2": (20.0, 2.0), "M22x1": (22.0, 1.0),
+    "M22x1.5": (22.0, 1.5), "M22x2": (22.0, 2.0), "M24x1": (24.0, 1.0), "M24x1.5": (24.0, 1.5),
+    "M24x2": (24.0, 2.0),
+}
+
+FINE_SIZES: List[str] = list(METRIC_FINE)
+
+# size: tap drill diameter - ISO 2306 (6H)
+FINE_TAP_DRILL: Dict[str, float] = {
+    "M3x0.35": 2.65, "M4x0.5": 3.5, "M5x0.5": 4.5, "M6x0.75": 5.2, "M8x0.75": 7.2, "M8x1": 7.0,
+    "M10x0.75": 9.2, "M10x1": 9.0, "M10x1.25": 8.8, "M12x1": 11.0, "M12x1.25": 10.8, "M12x1.5": 10.5,
+    "M14x1": 13.0, "M14x1.25": 12.8, "M14x1.5": 12.5, "M16x1": 15.0, "M16x1.5": 14.5, "M18x1": 17.0,
+    "M18x1.5": 16.5, "M18x2": 16.0, "M20x1": 19.0, "M20x1.5": 18.5, "M20x2": 18.0, "M22x1": 21.0,
+    "M22x1.5": 20.5, "M22x2": 20.0, "M24x1": 23.0, "M24x1.5": 22.5, "M24x2": 22.0,
+}
+
+# pitch: tolerance TD1 of the internal minor diameter, grade 6 (6H), in mm - ISO 965-1
+METRIC_TD1_6: Dict[float, float] = {
+    0.35: 0.100, 0.4: 0.112, 0.45: 0.125, 0.5: 0.140, 0.6: 0.160, 0.7: 0.180, 0.75: 0.190, 0.8: 0.200,
+    1.0: 0.236, 1.25: 0.265, 1.5: 0.300, 1.75: 0.335, 2.0: 0.375, 2.5: 0.450, 3.0: 0.500,
+}
+
+EXTERNAL_THREAD_CLASS = "6g"  # ISO 965-1 default tolerance class for bolts and screws
+INCH_EXTERNAL_THREAD_CLASS = "2A"
+
 
 # --------------------------------------------------------------------------
 # Inch (Unified) screws. Values in inches, as published; the lookups below return millimetres.
@@ -186,12 +239,13 @@ DRILL_POINT_ANGLE = 118.0  # standard twist drill point angle
 # Sources:
 #
 # * Threads: ASME B1.1 (Unified Inch Screw Threads), coarse UNC, fine UNF and extra-fine UNEF series,
-#   #0 to 1 in. Internal threads get class 2B (the general-purpose class). The 8-UN series starts at
-#   1 in, where 1-8 UN is the same thread as 1-8 UNC.
+#   #0 to 2 in, and the 8-thread series 8-UN from 1 1/8 to 2 in (at 1 in, 1-8 UN is the same thread as
+#   1-8 UNC). Internal threads get class 2B (the general-purpose class). 2-4.5 UNC is the only thread
+#   with a fractional pitch.
 # * Tap drills: the stock drill for about 75 % thread engagement, as tabulated in Machinery's
 #   Handbook ("Tap drill sizes for Unified threads"); about major diameter minus 1/TPI.
 # * Clearance holes: ASME B18.2.8-1999 (R2017), Table 1, close / normal / loose fit (the drill sizes
-#   the table names). ASME B18.2.8 has no #12.
+#   the table names). ASME B18.2.8 has no #12; sizes over 1 in have no clearance or head data here.
 # * Counterbores: for hexagon socket head cap screws, ASME B18.3 (head diameter A max, head height
 #   H max). Counterbore diameter from the drill and counterbore table for socket head cap screws in
 #   Machinery's Handbook; depth is H max plus an allowance so the head sits just below the surface
@@ -202,24 +256,28 @@ DRILL_POINT_ANGLE = 118.0  # standard twist drill point angle
 
 INCH_STANDARD_THREADS = "ASME B1.1"
 INCH_THREAD_CLASS = "2B"
-INCH_SERIES: List[str] = ["UNC", "UNF", "UNEF"]
+INCH_SERIES: List[str] = ["UNC", "UNF", "UNEF", "UN"]  # "UN": the 8-UN series
 
 # size: nominal (major) diameter in inches
 INCH_NOMINAL: Dict[str, float] = {
     "#0": 0.060, "#1": 0.073, "#2": 0.086, "#3": 0.099, "#4": 0.112, "#5": 0.125, "#6": 0.138, "#8": 0.164,
     "#10": 0.190, "#12": 0.216, "1/4": 0.250, "5/16": 0.3125, "3/8": 0.375, "7/16": 0.4375, "1/2": 0.500,
     "9/16": 0.5625, "5/8": 0.625, "3/4": 0.750, "7/8": 0.875, "1": 1.000,
+    "1 1/8": 1.125, "1 1/4": 1.250, "1 3/8": 1.375, "1 1/2": 1.500, "1 5/8": 1.625, "1 3/4": 1.750,
+    "1 7/8": 1.875, "2": 2.000,
 }
 
-# series: {size: threads per inch} - ASME B1.1
-INCH_TPI: Dict[str, Dict[str, int]] = {
+# series: {size: threads per inch} - ASME B1.1 (2-4.5 UNC has 4.5 threads per inch)
+INCH_TPI: Dict[str, Dict[str, float]] = {
     "UNC": {"#1": 64, "#2": 56, "#3": 48, "#4": 40, "#5": 40, "#6": 32, "#8": 32, "#10": 24, "#12": 24, "1/4": 20,
-            "5/16": 18, "3/8": 16, "7/16": 14, "1/2": 13, "9/16": 12, "5/8": 11, "3/4": 10, "7/8": 9, "1": 8},
+            "5/16": 18, "3/8": 16, "7/16": 14, "1/2": 13, "9/16": 12, "5/8": 11, "3/4": 10, "7/8": 9, "1": 8,
+            "1 1/8": 7, "1 1/4": 7, "1 3/8": 6, "1 1/2": 6, "1 3/4": 5, "2": 4.5},
     "UNF": {"#0": 80, "#1": 72, "#2": 64, "#3": 56, "#4": 48, "#5": 44, "#6": 40, "#8": 36, "#10": 32, "#12": 28,
             "1/4": 28, "5/16": 24, "3/8": 24, "7/16": 20, "1/2": 20, "9/16": 18, "5/8": 18, "3/4": 16, "7/8": 14,
-            "1": 12},
+            "1": 12, "1 1/8": 12, "1 1/4": 12, "1 3/8": 12, "1 1/2": 12},
     "UNEF": {"#12": 32, "1/4": 32, "5/16": 32, "3/8": 32, "7/16": 28, "1/2": 28, "9/16": 24, "5/8": 24, "3/4": 20,
-             "7/8": 20, "1": 20},
+             "7/8": 20, "1": 20, "1 1/8": 18, "1 1/4": 18, "1 3/8": 18, "1 1/2": 18, "1 5/8": 18},
+    "UN": {"1 1/8": 8, "1 1/4": 8, "1 3/8": 8, "1 1/2": 8, "1 5/8": 8, "1 3/4": 8, "1 7/8": 8, "2": 8},
 }
 
 # designation: (drill, diameter in inches) - 75 % thread tap drills (Machinery's Handbook)
@@ -242,6 +300,15 @@ INCH_TAP_DRILL: Dict[str, Tuple[str, float]] = {
     "3/8-32 UNEF": ("11/32", 0.3438), "7/16-28 UNEF": ("13/32", 0.4062), "1/2-28 UNEF": ("15/32", 0.4688),
     "9/16-24 UNEF": ("33/64", 0.5156), "5/8-24 UNEF": ("37/64", 0.5781), "3/4-20 UNEF": ("45/64", 0.7031),
     "7/8-20 UNEF": ("53/64", 0.8281), "1-20 UNEF": ("61/64", 0.9531),
+    "1 1/8-7 UNC": ("63/64", 0.9844), "1 1/4-7 UNC": ("1-7/64", 1.1094), "1 3/8-6 UNC": ("1-7/32", 1.2188),
+    "1 1/2-6 UNC": ("1-11/32", 1.3438), "1 3/4-5 UNC": ("1-9/16", 1.5625), "2-4.5 UNC": ("1-25/32", 1.7812),
+    "1 1/8-12 UNF": ("1-3/64", 1.0469), "1 1/4-12 UNF": ("1-11/64", 1.1719), "1 3/8-12 UNF": ("1-19/64", 1.2969),
+    "1 1/2-12 UNF": ("1-27/64", 1.4219),
+    "1 1/8-18 UNEF": ("1-5/64", 1.0781), "1 1/4-18 UNEF": ("1-3/16", 1.1875), "1 3/8-18 UNEF": ("1-5/16", 1.3125),
+    "1 1/2-18 UNEF": ("1-7/16", 1.4375), "1 5/8-18 UNEF": ("1-9/16", 1.5625),
+    "1 1/8-8 UN": ("1", 1.0000), "1 1/4-8 UN": ("1-1/8", 1.1250), "1 3/8-8 UN": ("1-1/4", 1.2500),
+    "1 1/2-8 UN": ("1-3/8", 1.3750), "1 5/8-8 UN": ("1-1/2", 1.5000), "1 3/4-8 UN": ("1-5/8", 1.6250),
+    "1 7/8-8 UN": ("1-3/4", 1.7500), "2-8 UN": ("1-7/8", 1.8750),
 }
 
 # size: ((drill, dia) close, normal, loose) in inches - ASME B18.2.8 Table 1
@@ -296,16 +363,109 @@ INCH_FLAT_HEAD: Dict[str, float] = {
 # size: countersink diameter at the surface in inches (D max + .010)
 INCH_COUNTERSINK: Dict[str, float] = {s: round(d + 0.010, 3) for s, d in INCH_FLAT_HEAD.items()}
 
-# every inch designation, by diameter, then UNC, UNF, UNEF: "#0-80 UNF", "#1-64 UNC", ..., "1-20 UNEF"
-INCH_SIZES: List[str] = ["%s-%d %s" % (size, INCH_TPI[series][size], series)
-                         for size in INCH_NOMINAL for series in INCH_SERIES if size in INCH_TPI[series]]
-ALL_SIZES: List[str] = SIZES + INCH_SIZES
+# --------------------------------------------------------------------------
+# Pipe threads, 1/16 to 2 in.
+#
+# Sources:
+#
+# * BSP (Whitworth form, 55 degrees): ISO 228-1 (G, parallel, not pressure-tight on the threads) and
+#   ISO 7-1 (Rp parallel internal, Rc taper internal, R taper external; pressure-tight). Both share the
+#   basic sizes: threads per inch, major and minor diameter (at the gauge plane for taper threads). The
+#   minor diameter is D - 1.280654 P. ISO 228-1 also has 5/8, 7/8, 1 1/8 and 1 3/4, which ISO 7-1 does
+#   not.
+# * Minor diameter tolerance of G internal threads (ISO 228-1, Table 1): 0.282 mm (28 TPI), 0.445 (19),
+#   0.541 (14), 0.640 (11), above the basic minor diameter.
+# * Gauge length (ISO 7-1, Table 1, basic): the distance from the gauge plane to the small end of an R
+#   thread. Internal taper threads have their gauge plane at the face of the part.
+# * Taper: 1 in 16 on the diameter (half angle 1.7899 degrees) for Rc, R and NPT.
+# * Tap drills: G and Rp, workshop values inside the ISO 228-1 minor diameter tolerance; Rc, the drill
+#   for taper tapping without a taper reamer, between the minor diameter at the face and at the end of
+#   the useful thread length.
+# * NPT: ASME B1.20.1. Values in inches: pipe outside diameter D, pitch diameter E0 at the small end
+#   of the external thread (E0 = D - (0.05 D + 1.1) / n), hand-tight engagement L1, effective thread
+#   length L2 (= (0.8 D + 6.8) / n). The gauge plane is L1 from the small end; internal threads have
+#   it at the face. Thread height h = 0.8 / n. Tap drills: Machinery's Handbook, "Tap drill sizes for
+#   pipe threads", without reaming.
+# --------------------------------------------------------------------------
 
-_INCH_DESIGNATION = re.compile(r"^(#\d+|\d+/\d+|\d+)-(\d+) (UNC|UNF|UNEF)$")
+BSP_STANDARD = "ISO 228-1"
+BSP_TAPER_STANDARD = "ISO 7-1"
+NPT_STANDARD = "ASME B1.20.1"
+PIPE_TAPER = 1.0 / 16.0  # change of diameter per unit of length
+
+# size: (threads per inch, major diameter mm, minor diameter mm) - ISO 228-1 / ISO 7-1 basic sizes
+BSP: Dict[str, Tuple[int, float, float]] = {
+    "1/16": (28, 7.723, 6.561), "1/8": (28, 9.728, 8.566), "1/4": (19, 13.157, 11.445),
+    "3/8": (19, 16.662, 14.950), "1/2": (14, 20.955, 18.631), "5/8": (14, 22.911, 20.587),
+    "3/4": (14, 26.441, 24.117), "7/8": (14, 30.201, 27.877), "1": (11, 33.249, 30.291),
+    "1 1/8": (11, 37.897, 34.939), "1 1/4": (11, 41.910, 38.952), "1 1/2": (11, 47.803, 44.845),
+    "1 3/4": (11, 53.746, 50.788), "2": (11, 59.614, 56.656),
+}
+
+# threads per inch: TD1 of G internal threads (mm) - ISO 228-1
+BSP_TD1: Dict[int, float] = {28: 0.282, 19: 0.445, 14: 0.541, 11: 0.640}
+
+# size: (gauge length mm, useful thread length of R external threads mm) - ISO 7-1 (only these sizes)
+BSP_TAPER: Dict[str, Tuple[float, float]] = {
+    "1/16": (4.0, 6.5), "1/8": (4.0, 6.5), "1/4": (6.0, 9.7), "3/8": (6.4, 10.1), "1/2": (8.2, 13.2),
+    "3/4": (9.5, 14.5), "1": (10.4, 16.8), "1 1/4": (12.7, 19.1), "1 1/2": (12.7, 19.1), "2": (15.9, 23.4),
+}
+
+# size: tap drill mm for G and Rp (parallel internal) threads
+BSP_TAP_DRILL: Dict[str, float] = {
+    "1/16": 6.8, "1/8": 8.8, "1/4": 11.8, "3/8": 15.25, "1/2": 19.0, "5/8": 21.0, "3/4": 24.5, "7/8": 28.25,
+    "1": 30.75, "1 1/8": 35.25, "1 1/4": 39.25, "1 1/2": 45.25, "1 3/4": 51.0, "2": 57.0,
+}
+
+# size: tap drill mm for Rc (taper internal) threads, without a taper reamer
+BSPT_TAP_DRILL: Dict[str, float] = {
+    "1/16": 6.4, "1/8": 8.4, "1/4": 11.2, "3/8": 14.75, "1/2": 18.25, "3/4": 23.75, "1": 30.0, "1 1/4": 38.5,
+    "1 1/2": 44.5, "2": 56.0,
+}
+
+# size: (threads per inch, pipe OD D, E0, L1, L2), inches - ASME B1.20.1 Table 2
+NPT: Dict[str, Tuple[float, float, float, float, float]] = {
+    "1/16": (27, 0.3125, 0.27118, 0.160, 0.2611), "1/8": (27, 0.405, 0.36351, 0.1615, 0.2639),
+    "1/4": (18, 0.540, 0.47739, 0.2278, 0.4018), "3/8": (18, 0.675, 0.61201, 0.240, 0.4078),
+    "1/2": (14, 0.840, 0.75843, 0.320, 0.5337), "3/4": (14, 1.050, 0.96768, 0.339, 0.5457),
+    "1": (11.5, 1.315, 1.21363, 0.400, 0.6828), "1 1/4": (11.5, 1.660, 1.55713, 0.420, 0.7068),
+    "1 1/2": (11.5, 1.900, 1.79609, 0.420, 0.7235), "2": (11.5, 2.375, 2.26902, 0.436, 0.7565),
+}
+
+# size: (drill, diameter in inches) - NPT tap drills without reaming (Machinery's Handbook)
+NPT_TAP_DRILL: Dict[str, Tuple[str, float]] = {
+    "1/16": ("D", 0.246), "1/8": ("R", 0.339), "1/4": ("7/16", 0.4375), "3/8": ("37/64", 0.5781),
+    "1/2": ("23/32", 0.7188), "3/4": ("59/64", 0.9219), "1": ("1-5/32", 1.1562), "1 1/4": ("1-1/2", 1.5000),
+    "1 1/2": ("1-47/64", 1.7344), "2": ("2-7/32", 2.2188),
+}
+
+PIPE_FAMILIES: List[str] = ["G", "Rp", "Rc", "R", "NPT"]
+PIPE_SIZES: List[str] = (["G" + s for s in BSP] + ["Rp" + s for s in BSP_TAPER] + ["Rc" + s for s in BSP_TAPER]
+                         + ["R" + s for s in BSP_TAPER]
+                         + ["%s-%s NPT" % (s, _fmt_tpi(row[0])) for s, row in NPT.items()])
+# threads a hole can have (R is external only)
+PIPE_HOLE_SIZES: List[str] = [s for s in PIPE_SIZES if not (s.startswith("R") and not s[1:2].isalpha())]
+
+
+# every inch designation, by diameter, then UNC, UNF, UNEF, UN: "#0-80 UNF", "#1-64 UNC", ..., "2-8 UN"
+INCH_SIZES: List[str] = ["%s-%s %s" % (size, _fmt_tpi(INCH_TPI[series][size]), series)
+                         for size in INCH_NOMINAL for series in INCH_SERIES if size in INCH_TPI[series]]
+
+ALL_SIZES: List[str] = SIZES + INCH_SIZES + FINE_SIZES + PIPE_SIZES
+
+_INCH_DESIGNATION = re.compile(r"^(#\d+|\d+ \d+/\d+|\d+/\d+|\d+)-(\d+(?:\.\d+)?) (UNC|UNF|UNEF|UN)$")
 
 
 def _format_number(value: float) -> str:
     return ("%.3f" % value).rstrip("0").rstrip(".")
+
+
+def _num(value: float):
+    """4.0 -> 4, 4.5 -> 4.5 (for JSON results)."""
+    return int(value) if float(value).is_integer() else value
+
+
+METRIC_SIZE_HELP = "a metric size (M1.6 to M24, or a fine pitch such as M8x1 or M12x1.5)"
 
 
 def _normalize_metric(raw: str) -> str:
@@ -316,57 +476,89 @@ def _normalize_metric(raw: str) -> str:
         try:
             pitch = float(p)
         except ValueError:
-            raise ValueError("bad thread size %r; use a metric size like M3 or M3x0.5" % raw)
+            raise ValueError("bad thread size %r; use a metric size like M3, M3x0.5 or M8x1" % raw)
     try:
         size = "M" + _format_number(float(s[1:]))
     except ValueError:
-        raise ValueError("unknown size %r; use one of %s" % (raw, ", ".join(SIZES)))
+        raise ValueError("unknown size %r; use %s" % (raw, METRIC_SIZE_HELP))
     if size not in METRIC_COARSE:
-        raise ValueError("unknown size %r; use one of %s" % (raw, ", ".join(SIZES)))
+        raise ValueError("unknown size %r; use one of %s, or a fine pitch such as M8x1" % (raw, ", ".join(SIZES)))
     coarse = METRIC_COARSE[size][1]
-    if pitch is not None and abs(pitch - coarse) > 1e-9:
-        raise ValueError(
-            "%s has a %s mm pitch; only coarse threads are supported (%sx%s)"
-            % (raw, _format_number(pitch), size, _format_number(coarse))
-        )
-    return size
+    if pitch is None or abs(pitch - coarse) < 1e-9:
+        return size
+    fine = "%sx%s" % (size, _format_number(pitch))
+    if fine in METRIC_FINE:
+        return fine
+    pitches = [_format_number(METRIC_FINE[f][1]) for f in FINE_SIZES if METRIC_FINE[f][0] == METRIC_COARSE[size][0]]
+    raise ValueError(
+        "%s has no %s mm pitch in the ISO 261 tables; %s comes with %s mm (coarse)%s"
+        % (raw, _format_number(pitch), size, _format_number(coarse),
+           (" or the fine pitches %s mm" % ", ".join(pitches)) if pitches else ", and no fine pitch here")
+    )
 
 
-# '#10', 'No. 10', '10', '1/4', '1 1/4', '0.25', '.190' then optional '-20' TPI, series, class
+# '#10', 'No. 10', '10', '1/4', '1 1/4', '1-1/4', '0.25', '.190' then optional '-20' TPI, series, class
 _INCH_INPUT = re.compile(
-    r"^(?P<size>#\s*\d+|NO\.?\s*\d+|\d+\s*/\s*\d+|\d*\.\d+|\d+)\s*(?P<unit>\"|INCH|IN)?"
-    r"(?:\s*-\s*(?P<tpi>\d+))?"
+    r"^(?P<size>#\s*\d+|NO\.?\s*\d+|\d+(?:\s+|-)\d+\s*/\s*\d+|\d+\s*/\s*\d+|\d*\.\d+|\d+)\s*(?P<unit>\"|INCH|IN)?"
+    r"(?:\s*-\s*(?P<tpi>\d+(?:\.\d+)?))?"
     r"(?:\s*-?\s*(?P<series>UNEF|UNC|UNF|UN))?"
     r"(?:\s*-?\s*(?P<cls>[123][AB]))?$"
 )
 
-INCH_SIZE_HELP = "inch sizes #0 to 1 in, such as #4-40, #10-32 UNF, 1/4-20 UNC or 1/2-13"
+INCH_SIZE_HELP = "inch sizes #0 to 2 in, such as #4-40, #10-32 UNF, 1/4-20 UNC, 1/2-13 or 1 1/4-7"
+PIPE_SIZE_HELP = "pipe threads G1/4, Rp1/2, Rc3/8 or 1/4 NPT (1/16 to 2 in)"
+
+_MIXED = re.compile(r"^(\d+)(?:\s+|-)(\d+)\s*/\s*(\d+)$")
 
 
-def _inch_size_key(text: str, tpi: Optional[int]) -> Optional[str]:
-    """The INCH_NOMINAL key for '#10', 'NO.10', '10', '1/4', '.25' (None if not a size)."""
-    t = text.replace(" ", "")
+def _fraction_value(text: str) -> Optional[float]:
+    """'1/4' -> 0.25, '1 1/4' or '1-1/4' -> 1.25, '.25' -> 0.25, '2' -> 2.0 (None if not a number)."""
+    t = text.strip()
+    m = _MIXED.match(t)
+    if m:
+        den = int(m.group(3))
+        return int(m.group(1)) + int(m.group(2)) / float(den) if den else None
+    t = t.replace(" ", "")
+    try:
+        if "/" in t:
+            num, den = t.split("/")
+            return int(num) / float(int(den)) if int(den) else None
+        return float(t)
+    except ValueError:
+        return None
+
+
+def _inch_size_key(text: str, tpi: Optional[float], whole_inch: bool = False) -> Optional[str]:
+    """The INCH_NOMINAL key for '#10', 'NO.10', '10', '1/4', '1 1/4', '.25' (None if not a size).
+    ``whole_inch``: a bare integer is inches ('2 in'), not a screw number."""
+    t = text.strip()
     if t.startswith("NO"):
-        t = "#" + t[2:].lstrip(".")
+        t = "#" + t[2:].lstrip(".").strip()
     if t.startswith("#"):
-        key = "#" + str(int(t[1:]))
+        key = "#" + str(int(t[1:].strip()))
         return key if key in INCH_NOMINAL else None
-    if "/" in t:
-        num, den = t.split("/")
-        value = int(num) / float(int(den)) if int(den) else -1.0
-    elif "." in t:
-        value = float(t)
-    else:
+    if re.match(r"^\d+$", t) and not whole_inch:
         n = int(t)
-        # a bare integer is a screw number (#0..#12), except 1 inch: '1-8', '1-12', '1-20' (but #1-64, #1-72)
+        # a bare integer is a screw number (#0..#12), except 1 and 2 inch with their coarse pitches:
+        # '1-8', '1-12', '1-20', '2-4.5', '2-8' (but #1-64, #1-72, #2-56, #2-64)
         if n == 1 and (tpi is None or tpi < 32):
             return "1"
+        if n == 2 and tpi is not None and tpi <= 8:
+            return "2"
         key = "#%d" % n
         return key if key in INCH_NOMINAL else None
+    value = _fraction_value(t)
+    if value is None:
+        return None
     for key, d in INCH_NOMINAL.items():
         if abs(d - value) < 0.0006:
             return key
     return None
+
+
+def _offered(size: str) -> str:
+    return ", ".join("%s (%s)" % (_fmt_tpi(INCH_TPI[sr][size]), "8-UN" if sr == "UN" else sr)
+                     for sr in INCH_SERIES if size in INCH_TPI[sr])
 
 
 def _normalize_inch(raw: str) -> str:
@@ -374,108 +566,274 @@ def _normalize_inch(raw: str) -> str:
     s = re.sub(r"\s+", " ", s).strip()
     m = _INCH_INPUT.match(s)
     if not m:
-        raise ValueError("unknown size %r; use a metric size (M1.6 to M24) or %s" % (raw, INCH_SIZE_HELP))
-    tpi = int(m.group("tpi")) if m.group("tpi") else None
+        raise ValueError("unknown size %r; use %s, %s or %s" % (raw, METRIC_SIZE_HELP, INCH_SIZE_HELP, PIPE_SIZE_HELP))
+    tpi = float(m.group("tpi")) if m.group("tpi") else None
     if re.match(r"^\d+$", m.group("size")) and tpi is None and not m.group("series") \
             and not m.group("unit"):
         n = m.group("size")
         raise ValueError("ambiguous size %r; write M%s for metric, #%s for a numbered inch screw (with its "
                          "threads per inch, e.g. #10-32) or %s in" % (raw, n, n, n))
-    size = _inch_size_key(m.group("size"), tpi)
+    size = _inch_size_key(m.group("size"), tpi, whole_inch=bool(m.group("unit")))
     if size is None:
-        raise ValueError("unknown size %r; use a metric size (M1.6 to M24) or %s" % (raw, INCH_SIZE_HELP))
+        raise ValueError("unknown size %r; use %s or %s" % (raw, METRIC_SIZE_HELP, INCH_SIZE_HELP))
     series = m.group("series")
-    offered = ", ".join("%d (%s)" % (INCH_TPI[sr][size], sr) for sr in INCH_SERIES if size in INCH_TPI[sr])
-    if series in INCH_TPI:
+    offered = _offered(size)
+    if series in ("UNC", "UNF", "UNEF"):
         if size not in INCH_TPI[series]:
             raise ValueError("there is no %s %s thread; %s comes with %s threads per inch" % (size, series, size, offered))
-        if tpi is not None and tpi != INCH_TPI[series][size]:
-            raise ValueError("%s %s has %d threads per inch, not %d; %s comes with %s"
-                             % (size, series, INCH_TPI[series][size], tpi, size, offered))
+        if tpi is not None and abs(tpi - INCH_TPI[series][size]) > 1e-9:
+            raise ValueError("%s %s has %s threads per inch, not %s; %s comes with %s"
+                             % (size, series, _fmt_tpi(INCH_TPI[series][size]), _fmt_tpi(tpi), size, offered))
     elif tpi is not None:  # find the series from the pitch ('UN' too: 1-8 UN is 1-8 UNC)
-        found = [sr for sr in INCH_SERIES if INCH_TPI[sr].get(size) == tpi]
+        found = [sr for sr in INCH_SERIES if size in INCH_TPI[sr] and abs(INCH_TPI[sr][size] - tpi) < 1e-9]
         if not found:
-            raise ValueError("%s-%d is not a UNC, UNF or UNEF thread; %s comes with %s threads per inch"
-                             % (size, tpi, size, offered))
+            raise ValueError("%s-%s is not a UNC, UNF, UNEF or 8-UN thread; %s comes with %s threads per inch"
+                             % (size, _fmt_tpi(tpi), size, offered))
         series = found[0]
-    else:  # coarse by default, as for metric sizes
-        series = "UNC" if size in INCH_TPI["UNC"] else "UNF"
-    return "%s-%d %s" % (size, INCH_TPI[series][size], series)
+    elif series == "UN":  # 8-UN; at 1 in that is 1-8 UNC
+        if size in INCH_TPI["UN"]:
+            series = "UN"
+        elif INCH_TPI["UNC"].get(size) == 8:
+            series = "UNC"
+        else:
+            raise ValueError("there is no %s 8-UN thread; %s comes with %s threads per inch" % (size, size, offered))
+    else:  # coarse by default, as for metric sizes; 8-UN where there is no UNC or UNF
+        series = next(sr for sr in ("UNC", "UNF", "UN", "UNEF") if size in INCH_TPI[sr])
+    return "%s-%s %s" % (size, _fmt_tpi(INCH_TPI[series][size]), series)
+
+
+# ---- pipe threads ----
+
+_PIPE_SIZE = r"(?P<size>\d+(?:\s+|-)\d+\s*/\s*\d+|\d+\s*/\s*\d+|\d+)"
+_PIPE_UNIT = r"(?:\s*(?:\"|INCH|IN))?"
+_PIPE_INPUTS = [
+    re.compile(r"^(?P<fam>RP|RC|R|G)\s*" + _PIPE_SIZE + _PIPE_UNIT + r"\s*(?P<cls>[AB])?$"),
+    re.compile(r"^(?P<fam>BSPP|BSPT|BSP|NPT)\s*" + _PIPE_SIZE + _PIPE_UNIT + r"$"),
+    re.compile(r"^" + _PIPE_SIZE + _PIPE_UNIT + r"(?:\s*-\s*(?P<tpi>\d+(?:\.\d+)?))?\s*-?\s*(?P<fam>BSPP|BSPT|BSP|NPT)$"),
+]
+_PIPE_FAMILY = {"G": "G", "RP": "Rp", "RC": "Rc", "R": "R", "BSPP": "G", "BSP": "G", "BSPT": "Rc", "NPT": "NPT"}
+_PIPE_DESIGNATION = re.compile(r"^(G|Rp|Rc|R)(\d+ \d+/\d+|\d+/\d+|\d+)$|^(\d+ \d+/\d+|\d+/\d+|\d+)-([\d.]+) NPT$")
+
+
+def _pipe_size_key(text: str) -> Optional[str]:
+    """'1/4' -> '1/4', '1-1/4' or '1 1/4' -> '1 1/4', '2' -> '2' (the key of the pipe tables)."""
+    m = _MIXED.match(text.strip())
+    if m:
+        return "%s %s/%s" % (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    t = text.replace(" ", "")
+    if "/" in t:
+        num, den = t.split("/")
+        return "%d/%d" % (int(num), int(den))
+    return str(int(t))
+
+
+def _normalize_pipe(raw: str) -> Optional[str]:
+    """The canonical pipe thread ('G1/4', 'Rc1/2', '1/4-18 NPT'), None if ``raw`` is not written as one."""
+    s = raw.upper().replace("”", '"').replace("″", '"')
+    s = re.sub(r"\s+", " ", s).strip()
+    for rx in _PIPE_INPUTS:
+        m = rx.match(s)
+        if m:
+            break
+    else:
+        return None
+    fam = _PIPE_FAMILY[m.group("fam")]
+    size = _pipe_size_key(m.group("size"))
+    if fam == "NPT":
+        if size not in NPT:
+            raise ValueError("there is no %s NPT thread here; NPT sizes are %s" % (size, ", ".join(NPT)))
+        tpi = (m.groupdict().get("tpi") or "")
+        if tpi and abs(float(tpi) - NPT[size][0]) > 1e-9:
+            raise ValueError("%s NPT has %s threads per inch, not %s" % (size, _fmt_tpi(NPT[size][0]), tpi))
+        return "%s-%s NPT" % (size, _fmt_tpi(NPT[size][0]))
+    table = BSP if fam == "G" else BSP_TAPER
+    if size not in table:
+        std = BSP_STANDARD if fam == "G" else BSP_TAPER_STANDARD
+        raise ValueError("there is no %s%s thread in %s; its sizes are %s" % (fam, size, std, ", ".join(table)))
+    return fam + size
+
+
+def _pipe_parts(size: str) -> Tuple[str, str]:
+    """'G1/4' -> ('G', '1/4'); '1/4-18 NPT' -> ('NPT', '1/4')."""
+    m = _PIPE_DESIGNATION.match(size)
+    if not m:
+        raise ValueError("%s is not a pipe thread" % size)
+    return (m.group(1), m.group(2)) if m.group(1) else ("NPT", m.group(3))
 
 
 def normalize_size(text: str) -> str:
-    """Canonical size: 'm3', 'M3x0.5' -> 'M3'; '1/4-20', '1/4-20 UNC-2B', '1/4 UNC', '.25-20' -> '1/4-20 UNC';
-    '#10-32', '10-32 UNF', 'No. 10-32' -> '#10-32 UNF'; '1/4' -> '1/4-20 UNC' (coarse by default).
-    Raises ValueError for unknown sizes and non-standard pitches."""
+    """Canonical size: 'm3', 'M3x0.5' -> 'M3'; 'M8x1.0' -> 'M8x1' (fine); '1/4-20', '1/4-20 UNC-2B', '1/4 UNC',
+    '.25-20' -> '1/4-20 UNC'; '#10-32', '10-32 UNF', 'No. 10-32' -> '#10-32 UNF'; '1/4' -> '1/4-20 UNC'
+    (coarse by default); '1-1/4-7' -> '1 1/4-7 UNC'; 'G 1/4', '1/4 BSPP' -> 'G1/4'; '1/2 BSPT' -> 'Rc1/2';
+    '1/4 NPT' -> '1/4-18 NPT'. Raises ValueError for unknown sizes and non-standard pitches."""
     raw = str(text or "").strip()
-    if raw in INCH_SIZES or raw in METRIC_COARSE:
+    if raw in METRIC_COARSE or raw in METRIC_FINE or raw in INCH_SIZES or raw in PIPE_SIZES:
         return raw
+    if not raw:
+        raise ValueError("unknown size %r; use %s, %s or %s" % (raw, METRIC_SIZE_HELP, INCH_SIZE_HELP, PIPE_SIZE_HELP))
     if raw.upper().startswith("M"):
         return _normalize_metric(raw)
-    if not raw:
-        raise ValueError("unknown size %r; use a metric size (M1.6 to M24) or %s" % (raw, INCH_SIZE_HELP))
+    pipe = _normalize_pipe(raw)
+    if pipe is not None:
+        return pipe
     return _normalize_inch(raw)
 
 
+def thread_family(size: str) -> str:
+    """'metric' (coarse), 'metric_fine', 'unified' (UNC, UNF, UNEF, 8-UN), or the pipe thread 'G', 'Rp', 'Rc',
+    'R' or 'NPT'."""
+    s = normalize_size(size)
+    if s in METRIC_COARSE:
+        return "metric"
+    if s in METRIC_FINE:
+        return "metric_fine"
+    if _INCH_DESIGNATION.match(s):
+        return "unified"
+    return _pipe_parts(s)[0]
+
+
+def is_metric(size: str) -> bool:
+    return thread_family(size) in ("metric", "metric_fine")
+
+
+def is_pipe(size: str) -> bool:
+    return thread_family(size) in PIPE_FAMILIES
+
+
+def is_taper(size: str) -> bool:
+    """Taper pipe threads (Rc, R, NPT): 1 in 16 on the diameter."""
+    return thread_family(size) in ("Rc", "R", "NPT")
+
+
 def is_inch(size: str) -> bool:
-    return not normalize_size(size).startswith("M")
+    """Sizes whose holes are dimensioned in inches: Unified threads and NPT (BSP pipe threads are metric
+    standards, dimensioned in mm)."""
+    return thread_family(size) in ("unified", "NPT")
 
 
-def _inch_parts(size: str) -> Tuple[str, int, str]:
-    """'1/4-20 UNC' -> ('1/4', 20, 'UNC')."""
+def _inch_parts(size: str) -> Tuple[str, float, str]:
+    """'1/4-20 UNC' -> ('1/4', 20, 'UNC'); '2-4.5 UNC' -> ('2', 4.5, 'UNC')."""
     m = _INCH_DESIGNATION.match(normalize_size(size))
     if not m:
         raise ValueError("%s is not an inch size" % size)
-    return m.group(1), int(m.group(2)), m.group(3)
+    return m.group(1), _num(float(m.group(2))), m.group(3)
+
+
+def _metric_base(s: str) -> str:
+    """'M8x1' -> 'M8' (the coarse key that clearance and head tables use)."""
+    return s.split("x")[0] if s in METRIC_FINE else s
 
 
 def nominal_size(size: str) -> str:
-    """The screw size without the thread: 'M5' -> 'M5'; '#10-32 UNF' -> '#10'."""
+    """The screw size without the thread: 'M5' -> 'M5'; 'M8x1' -> 'M8'; '#10-32 UNF' -> '#10'; pipe threads
+    keep their designation ('G1/4')."""
     s = normalize_size(size)
-    return s if s.startswith("M") else _inch_parts(s)[0]
+    fam = thread_family(s)
+    if fam in ("metric", "metric_fine"):
+        return _metric_base(s)
+    if fam == "unified":
+        return _inch_parts(s)[0]
+    return s
 
 
 def thread_series(size: str) -> str:
-    """'ISO metric coarse', 'UNC', 'UNF' or 'UNEF'."""
+    """'ISO metric coarse', 'ISO metric fine', 'UNC', 'UNF', 'UNEF', 'UN' (8-UN), or the pipe thread 'G',
+    'Rp', 'Rc', 'R', 'NPT'."""
     s = normalize_size(size)
-    return "ISO metric coarse" if s.startswith("M") else _inch_parts(s)[2]
+    fam = thread_family(s)
+    if fam == "metric":
+        return "ISO metric coarse"
+    if fam == "metric_fine":
+        return "ISO metric fine"
+    if fam == "unified":
+        return _inch_parts(s)[2]
+    return fam
 
 
-def threads_per_inch(size: str) -> Optional[int]:
+def threads_per_inch(size: str):
+    """Threads per inch of inch and pipe threads (an int, or 4.5 / 11.5); None for metric threads."""
     s = normalize_size(size)
-    return None if s.startswith("M") else _inch_parts(s)[1]
+    fam = thread_family(s)
+    if fam in ("metric", "metric_fine"):
+        return None
+    if fam == "unified":
+        return _inch_parts(s)[1]
+    key = _pipe_parts(s)[1]
+    return _num(NPT[key][0] if fam == "NPT" else BSP[key][0])
+
+
+def _npt_e1(key: str) -> float:
+    """Pitch diameter at the gauge plane, inches (E1 = E0 + L1 / 16)."""
+    _n, _d, e0, l1, _l2 = NPT[key]
+    return e0 + PIPE_TAPER * l1
 
 
 def nominal_diameter(size: str) -> float:
+    """Major diameter in mm (of taper threads: at the gauge plane)."""
     s = normalize_size(size)
-    if s.startswith("M"):
-        return METRIC_COARSE[s][0]
-    return INCH_NOMINAL[_inch_parts(s)[0]] * MM_PER_INCH
+    fam = thread_family(s)
+    if fam in ("metric", "metric_fine"):
+        return (METRIC_COARSE.get(s) or METRIC_FINE[s])[0]
+    if fam == "unified":
+        return INCH_NOMINAL[_inch_parts(s)[0]] * MM_PER_INCH
+    key = _pipe_parts(s)[1]
+    if fam == "NPT":
+        n = NPT[key][0]
+        return (_npt_e1(key) + 0.8 / n) * MM_PER_INCH
+    return BSP[key][1]
 
 
 def pitch(size: str) -> float:
-    """Thread pitch in mm (25.4 / TPI for inch threads)."""
+    """Thread pitch in mm (25.4 / TPI for inch and pipe threads)."""
     s = normalize_size(size)
-    if s.startswith("M"):
+    fam = thread_family(s)
+    if fam == "metric":
         return METRIC_COARSE[s][1]
-    return MM_PER_INCH / _inch_parts(s)[1]
+    if fam == "metric_fine":
+        return METRIC_FINE[s][1]
+    return MM_PER_INCH / threads_per_inch(s)
+
+
+def can_tap(size: str) -> bool:
+    """False for R, the external taper pipe thread (holes take Rc or Rp)."""
+    return thread_family(size) != "R"
 
 
 def tap_drill(size: str) -> float:
     s = normalize_size(size)
-    if s.startswith("M"):
+    fam = thread_family(s)
+    if fam == "metric":
         return TAP_DRILL[s]
-    return INCH_TAP_DRILL[s][1] * MM_PER_INCH
+    if fam == "metric_fine":
+        return FINE_TAP_DRILL[s]
+    if fam == "unified":
+        return INCH_TAP_DRILL[s][1] * MM_PER_INCH
+    key = _pipe_parts(s)[1]
+    if fam in ("G", "Rp"):
+        return BSP_TAP_DRILL[key]
+    if fam == "Rc":
+        return BSPT_TAP_DRILL[key]
+    if fam == "NPT":
+        return NPT_TAP_DRILL[key][1] * MM_PER_INCH
+    raise ValueError("%s is an external taper thread; a hole for it is Rc%s (taper) or Rp%s (parallel)" % (s, key, key))
 
 
 def tap_drill_name(size: str) -> Optional[str]:
-    """The stock drill for an inch tap drill, e.g. '#7' for 1/4-20 UNC (None for metric sizes)."""
+    """The stock drill for an inch or NPT tap drill, e.g. '#7' for 1/4-20 UNC (None for metric and BSP)."""
     s = normalize_size(size)
-    return None if s.startswith("M") else INCH_TAP_DRILL[s][0]
+    fam = thread_family(s)
+    if fam == "unified":
+        return INCH_TAP_DRILL[s][0]
+    if fam == "NPT":
+        return NPT_TAP_DRILL[_pipe_parts(s)[1]][0]
+    return None
 
 
 def tap_drill_standard(size: str) -> str:
-    return "ISO 2306 tap drill" if not is_inch(size) else "75% thread tap drill"
+    fam = thread_family(size)
+    return {"metric": "ISO 2306 tap drill", "metric_fine": "ISO 2306 tap drill", "unified": "75% thread tap drill",
+            "G": "ISO 228-1 tap drill", "Rp": "ISO 228-1 tap drill", "Rc": "ISO 7-1 taper tap drill",
+            "NPT": "NPT tap drill"}.get(fam, "")
 
 
 def _check_fit(fit: str) -> str:
@@ -489,8 +847,12 @@ def clearance(size: str, fit: str = "normal") -> float:
     """Clearance hole diameter (mm) for ``fit`` in close / normal / loose: ISO 273 or ASME B18.2.8."""
     f = _check_fit(fit)
     s = normalize_size(size)
-    if s.startswith("M"):
-        return CLEARANCE[s][FITS.index(f)]
+    fam = thread_family(s)
+    if fam in ("metric", "metric_fine"):
+        return CLEARANCE[_metric_base(s)][FITS.index(f)]
+    if fam != "unified":
+        raise ValueError("%s is a pipe thread; pipe threads have no clearance hole (use kind='tapped', or "
+                         "kind='plain' with a diameter)" % s)
     row = INCH_CLEARANCE.get(_inch_parts(s)[0])
     if row is None:
         raise ValueError("ASME B18.2.8 has no clearance hole for %s; use kind='plain' with a diameter" % s)
@@ -499,7 +861,7 @@ def clearance(size: str, fit: str = "normal") -> float:
 
 def clearance_drill_name(size: str, fit: str = "normal") -> Optional[str]:
     s = normalize_size(size)
-    if s.startswith("M"):
+    if thread_family(s) != "unified":
         return None
     row = INCH_CLEARANCE.get(_inch_parts(s)[0])
     return None if row is None else row[FITS.index(_check_fit(fit))][0]
@@ -507,50 +869,168 @@ def clearance_drill_name(size: str, fit: str = "normal") -> Optional[str]:
 
 def has_clearance(size: str) -> bool:
     s = normalize_size(size)
-    return s.startswith("M") or _inch_parts(s)[0] in INCH_CLEARANCE
+    fam = thread_family(s)
+    if fam in ("metric", "metric_fine"):
+        return True
+    return fam == "unified" and _inch_parts(s)[0] in INCH_CLEARANCE
 
 
 def clearance_standard(size: str, fit: str = "normal") -> str:
-    return ("ISO 273 %s" if not is_inch(size) else "ASME B18.2.8 %s") % _check_fit(fit)
+    return ("ISO 273 %s" if is_metric(size) else "ASME B18.2.8 %s") % _check_fit(fit)
 
 
 def counterbore(size: str) -> Optional[Tuple[float, float]]:
     """(diameter, depth) in mm of the counterbore for a socket head cap screw (ISO 4762 or ASME B18.3),
     or None if the size has none."""
     s = normalize_size(size)
-    if s.startswith("M"):
-        return COUNTERBORE.get(s)
+    fam = thread_family(s)
+    if fam in ("metric", "metric_fine"):
+        return COUNTERBORE.get(_metric_base(s))
+    if fam != "unified":
+        return None
     row = INCH_COUNTERBORE.get(_inch_parts(s)[0])
     return None if row is None else (row[0] * MM_PER_INCH, row[1] * MM_PER_INCH)
 
 
 def counterbore_standard(size: str) -> str:
-    return COUNTERBORE_STANDARD if not is_inch(size) else INCH_COUNTERBORE_STANDARD
+    return COUNTERBORE_STANDARD if is_metric(size) else INCH_COUNTERBORE_STANDARD
 
 
 def countersink(size: str) -> Optional[Tuple[float, float]]:
     """(diameter in mm, angle) of the countersink for a countersunk socket head screw (ISO 10642, 90 deg;
     ASME B18.3 flat head, 82 deg), or None if the size has none."""
     s = normalize_size(size)
-    if s.startswith("M"):
-        d = COUNTERSINK.get(s)
+    fam = thread_family(s)
+    if fam in ("metric", "metric_fine"):
+        d = COUNTERSINK.get(_metric_base(s))
         return None if d is None else (d, COUNTERSINK_ANGLE)
+    if fam != "unified":
+        return None
     d = INCH_COUNTERSINK.get(_inch_parts(s)[0])
     return None if d is None else (d * MM_PER_INCH, INCH_COUNTERSINK_ANGLE)
 
 
 def countersink_standard(size: str) -> str:
-    return COUNTERSINK_STANDARD if not is_inch(size) else INCH_COUNTERSINK_STANDARD
+    return COUNTERSINK_STANDARD if is_metric(size) else INCH_COUNTERSINK_STANDARD
 
 
-def thread_class(size: str) -> str:
-    return INTERNAL_THREAD_CLASS if not is_inch(size) else INCH_THREAD_CLASS
+def thread_class(size: str, external: bool = False) -> str:
+    """Default tolerance class: 6H / 6g (ISO 965-1), 2B / 2A (ASME B1.1), A for external G threads
+    (ISO 228-1); '' for the other pipe threads, which have none."""
+    fam = thread_family(size)
+    if fam in ("metric", "metric_fine"):
+        return EXTERNAL_THREAD_CLASS if external else INTERNAL_THREAD_CLASS
+    if fam == "unified":
+        return INCH_EXTERNAL_THREAD_CLASS if external else INCH_THREAD_CLASS
+    return "A" if fam == "G" and external else ""
 
 
-def thread_designation(size: str) -> str:
-    """Designation of the internal thread: 'M5-6H' (ISO, the coarse pitch is not written),
-    '1/4-20 UNC-2B' (ASME B1.1)."""
-    return "%s-%s" % (normalize_size(size), thread_class(size))
+def thread_designation(size: str, external: bool = False) -> str:
+    """Designation of the thread: 'M5-6H' (ISO, the coarse pitch is not written), 'M8x1-6H',
+    '1/4-20 UNC-2B' (ASME B1.1), 'G1/4' (G1/4A external), 'Rc1/2', '1/4-18 NPT'. With ``external`` the
+    class of a bolt: 'M5-6g', '1/4-20 UNC-2A'."""
+    s = normalize_size(size)
+    cls = thread_class(s, external)
+    if not cls:
+        return s
+    if thread_family(s) == "G":
+        return s + cls
+    return "%s-%s" % (s, cls)
+
+
+def thread_label(size: str) -> str:
+    """The thread as a drawing names it, without the class: 'M5', 'M8×1', '1/4-20 UNC', 'G1/4'."""
+    s = normalize_size(size)
+    return s.replace("x", "×") if s in METRIC_FINE else s
+
+
+def minor_diameter(size: str) -> Tuple[float, Optional[float]]:
+    """(min, max) minor diameter in mm of the internal thread (tapped hole): ISO 965-1 6H, ISO 228-1 for G
+    and Rp; for Unified threads the basic minor diameter and None (the 2B maximum is not tabulated here).
+    Taper threads: at the gauge plane (the face), and None."""
+    s = normalize_size(size)
+    fam = thread_family(s)
+    P = pitch(s)
+    if fam in ("metric", "metric_fine"):
+        d1 = nominal_diameter(s) - 1.082532 * P
+        return round(d1, 3), round(d1 + METRIC_TD1_6[P], 3)
+    if fam == "unified":
+        return round(nominal_diameter(s) - 1.082532 * P, 3), None
+    key = _pipe_parts(s)[1]
+    if fam == "NPT":
+        return round((_npt_e1(key) - 0.8 / NPT[key][0]) * MM_PER_INCH, 3), None
+    tpi, _major, minor = BSP[key]
+    if fam in ("G", "Rp"):
+        return minor, round(minor + BSP_TD1[tpi], 3)
+    return minor, None
+
+
+def taper_bore_diameter(size: str) -> float:
+    """Diameter in mm at the face of a taper pipe thread's bore (Rc, NPT): the minor diameter at the gauge
+    plane. The bore narrows by 1/16 of its depth."""
+    s = normalize_size(size)
+    if thread_family(s) not in ("Rc", "NPT"):
+        raise ValueError("%s is not an internal taper thread" % s)
+    return minor_diameter(s)[0]
+
+
+def gauge_length(size: str) -> Optional[float]:
+    """Taper pipe threads: the basic gauge length in mm (ISO 7-1) or the hand-tight engagement L1 (NPT)."""
+    s = normalize_size(size)
+    fam = thread_family(s)
+    if fam in ("Rc", "R"):
+        return BSP_TAPER[_pipe_parts(s)[1]][0]
+    if fam == "NPT":
+        return round(NPT[_pipe_parts(s)[1]][3] * MM_PER_INCH, 3)
+    return None
+
+
+def thread_length(size: str) -> Optional[float]:
+    """Taper pipe threads: the standard length of a full thread in mm, useful as the depth of a tapped
+    hole (ISO 7-1 useful thread length; NPT effective thread length L2)."""
+    s = normalize_size(size)
+    fam = thread_family(s)
+    if fam in ("Rc", "R"):
+        return BSP_TAPER[_pipe_parts(s)[1]][1]
+    if fam == "NPT":
+        return round(NPT[_pipe_parts(s)[1]][4] * MM_PER_INCH, 3)
+    return None
+
+
+def pipe_outside_diameter(size: str) -> Optional[float]:
+    """The outside diameter in mm of the pipe an external pipe thread is cut on (NPT: D; BSP: the major
+    diameter); None for screw threads."""
+    s = normalize_size(size)
+    fam = thread_family(s)
+    if fam not in PIPE_FAMILIES:
+        return None
+    key = _pipe_parts(s)[1]
+    return round(NPT[key][1] * MM_PER_INCH, 3) if fam == "NPT" else BSP[key][1]
+
+
+def thread_profile(size: str) -> Dict[str, float]:
+    """The basic profile in mm, for modelling threads: major diameter D, pitch P, pitch diameter D2, minor
+    diameter of the internal thread D1 and of the external thread d3, flank angle (60 or 55 degrees) and
+    taper (0, or 1/16 on the diameter). Taper threads give the profile at the gauge plane.
+
+    ISO 68-1 / ASME B1.1: D2 = D - 0.649519 P, D1 = D - 1.082532 P, d3 = D - 1.226869 P (ISO 965-1 root).
+    Whitworth (ISO 228-1, ISO 7-1): D2 = D - 0.640327 P, D1 = d3 = D - 1.280654 P (the tabulated minor)."""
+    s = normalize_size(size)
+    fam = thread_family(s)
+    P = pitch(s)
+    D = nominal_diameter(s)
+    if fam in ("metric", "metric_fine", "unified"):
+        return {"major": D, "pitch": P, "pitch_diameter": D - 0.649519 * P, "minor_internal": D - 1.082532 * P,
+                "minor_external": D - 1.226869 * P, "angle": 60.0, "taper": 0.0}
+    if fam == "NPT":
+        n = NPT[_pipe_parts(s)[1]][0]
+        e1 = _npt_e1(_pipe_parts(s)[1]) * MM_PER_INCH
+        h = 0.8 / n * MM_PER_INCH
+        return {"major": e1 + h, "pitch": P, "pitch_diameter": e1, "minor_internal": e1 - h, "minor_external": e1 - h,
+                "angle": 60.0, "taper": PIPE_TAPER}
+    minor = BSP[_pipe_parts(s)[1]][2]
+    return {"major": D, "pitch": P, "pitch_diameter": D - 0.640327 * P, "minor_internal": minor,
+            "minor_external": minor, "angle": 55.0, "taper": PIPE_TAPER if fam in ("Rc", "R") else 0.0}
 
 
 # Stock twist drills (the metric jobber series of DIN 338 / ISO 235 as commonly stocked): 0.1 mm steps
@@ -589,14 +1069,31 @@ def nearest_drills(diameter: float) -> List[float]:
     return ([below[-1]] if below else []) + ([above[0]] if above else [])
 
 
+def freecad_thread_candidates(size: str) -> Tuple[List[str], List[str], bool]:
+    """PartDesign::Hole ThreadType and ThreadSize values to try for a size, and whether ThreadSize matches
+    by prefix ('M3' matches FreeCAD's 'M3x0.5'). FreeCAD's tables and names differ between releases; the
+    hole tool sets the first values this FreeCAD offers and falls back to a plain hole otherwise."""
+    s = normalize_size(size)
+    fam = thread_family(s)
+    if fam == "metric":
+        return ["ISOMetricProfile"], [s], True
+    if fam == "metric_fine":
+        base, p = s.split("x")
+        return ["ISOMetricFineProfile"], [s, "%sx%.1f" % (base, float(p)), "%sx%.2f" % (base, float(p))], False
+    if fam == "unified":
+        base, _tpi, series = _inch_parts(s)
+        return [series], [base, base.replace(" ", "-")], False
+    key = _pipe_parts(s)[1]
+    sizes = [key, key.replace(" ", "-"), fam + key]
+    types = {"G": ["BSP", "BSPP", "G"], "Rp": ["BSP", "BSPP", "Rp"], "Rc": ["BSPT", "Rc"], "NPT": ["NPT"]}.get(fam, [])
+    return types, sizes, False
+
+
 def freecad_thread(size: str) -> Tuple[str, str]:
     """(ThreadType, ThreadSize) of FreeCAD's PartDesign::Hole: ('ISOMetricProfile', 'M5'), ('UNC', '1/4'),
     ('UNF', '#10'). FreeCAD's metric sizes carry the pitch ('M5x0.8'): match them by prefix."""
-    s = normalize_size(size)
-    if s.startswith("M"):
-        return "ISOMetricProfile", s
-    base, _tpi, series = _inch_parts(s)
-    return series, base
+    types, sizes, _prefix = freecad_thread_candidates(size)
+    return (types[0] if types else "None"), sizes[0]
 
 
 def from_freecad_thread(thread_type: str, thread_size: str) -> Optional[str]:

@@ -82,11 +82,19 @@ FEATURES: Tuple[Feature, ...] = (
        "bevel bevelled edge break corner", "chamfer",
        "Chamfer the top edges by 1 mm."),
     _f("holes", "Holes for screws", "Modify",
-       "Clearance, tapped, counterbored and countersunk holes for metric screws M1.6 to M24 and inch screws "
-       "#0 to 1\" (UNC, UNF, UNEF).",
+       "Clearance, tapped, counterbored and countersunk holes for metric screws M1.6 to M24 (coarse and fine), "
+       "inch screws #0 to 2\" (UNC, UNF, UNEF, 8-UN) and pipe threads (G, Rp, Rc, NPT); also cross holes in "
+       "shafts and tubes.",
        "hole drill drilled thread threaded tap tapped metric bolt screw counterbore counterbored countersink "
-       "countersunk cbore csk m3 m4 m5 m6 m8 iso inch imperial unc unf unef 1/4-20 #10-32 asme", "hole",
+       "countersunk cbore csk m3 m4 m5 m6 m8 iso inch imperial unc unf unef 1/4-20 #10-32 asme fine m8x1 pipe "
+       "bsp bspp bspt npt port cross radial shaft", "hole",
        "Add four M5 through holes, 8 mm from each corner of the top face."),
+    _f("thread", "Thread a shaft or bore", "Modify",
+       "Put a metric, inch or pipe thread on a shaft end or into an existing bore: cosmetic for drawings, or "
+       "modeled for 3D printing.",
+       "thread threaded external male bolt stud rod shaft pin pipe nipple tap tapped bore helix helical modeled "
+       "printed print clearance m8 m10 1/4-20 g1/2 npt", "thread",
+       "Thread the end of the selected shaft M8, 15 mm long."),
     _f("text", "Engrave or emboss text", "Modify",
        "Cut text into a face or raise it: part numbers, labels, version marks, also around a knob or a pipe.",
        "text engrave engraving emboss embossed raised lettering letters label part number serial font marking "

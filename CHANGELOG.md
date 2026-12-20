@@ -10,6 +10,19 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- Fine metric threads (ISO 261/262, `M3x0.35` to `M24x2`) with ISO 2306 tap drills and the ISO 965-1 6H minor
+  diameter range, for `hole` and drawings (`M8×1`).
+- Inch threads over 1 in to 2 in (ASME B1.1): UNC to 2-4 1/2, UNF to 1 1/2, UNEF to 1 5/8 and the 8-UN series,
+  with tap drills; mixed numbers such as `1 1/4-7` and `1-1/2-12 UNF`.
+- Pipe threads 1/16 to 2 in: BSP G (ISO 228-1), Rp, Rc and R (ISO 7-1) and NPT (ASME B1.20.1), with tap drills.
+  Rc and NPT ports are drilled as a 1:16 tapered bore; in a Body the `PartDesign::Hole` uses FreeCAD's own pipe
+  thread where it has one.
+- `hole` drills radially into the outside of a shaft or tube: `radial_positions` gives each hole's axial
+  position and angle; through (cross) holes and blind holes, one feature per direction.
+- Modeled threads in the Part workflow, and `thread_clearance` for modeled threads (for example 0.15 mm for FDM
+  printing). Modeled threads are checked for a valid solid and their swept volume.
+- A `thread` tool: cosmetic or modeled threads on a shaft, a pipe end or an existing bore, recorded in
+  a `CopilotThreads` property; threaded bores show on drawings like tapped holes. Like the standard-parts tools, the model loads it with `load_tools` when needed.
 - `add_standard_part`: screws (ISO 4762, 4017, 4014, 10642, 7380; M2 to M24 in the standards' preferred
   lengths), ISO 4032 nuts, ISO 7089 / 7090 washers, ISO 8734 dowel pins, deep groove ball bearings, involute
   spur gears and racks (`mesh_with` places one in mesh with another) and T-slot profiles, sized from tables
@@ -60,6 +73,12 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Changed
 
+- Modeled threads in a Body are a `PartDesign::SubtractiveHelix` after the hole (drilled at the tap drill)
+  instead of FreeCAD's `ModelThread`, so both workflows build the same thread.
+- `hole` no longer requires `positions` (radial holes use `radial_positions`); a hole's `CopilotHoles` record
+  gains keys for taper ports, modeled threads and radial holes, existing keys are unchanged.
+- An inch size that isn't in the tables names the UNC, UNF, UNEF and 8-UN series; a metric pitch that isn't
+  standard lists the fine pitches of that diameter.
 - Specialised tool groups can wait for `load_tools` with the full tool set too, not only with the lean one,
   so new tools do not make every request longer. The drawing and standard-parts tools are such groups.
 - `check_manufacturability` with `process: sheet_metal` reads a sheet metal part's description: it takes

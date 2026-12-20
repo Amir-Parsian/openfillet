@@ -203,9 +203,13 @@ def thread_label(size: str, thread_type: str = "") -> str:
         return from_freecad_thread(thread_type, s) or s
     m = re.match(r"^(M[\d.]+)\s*[x×]\s*([\d.]+)$", s)
     if m:
-        if thread_type in ("", "ISOMetricProfile"):
+        from .standards import METRIC_COARSE
+
+        coarse = METRIC_COARSE.get(m.group(1))
+        if thread_type == "ISOMetricProfile" or (thread_type == "" and (
+                coarse is None or abs(coarse[1] - float(m.group(2))) < 1e-9)):
             return m.group(1)
-        return "%s×%s" % m.groups()
+        return "%s×%g" % (m.group(1), float(m.group(2)))  # a fine pitch is written: 'M8x1' -> 'M8×1'
     return s
 
 
@@ -847,10 +851,12 @@ def hole_metadata(ctx: FreeCADContext, objs: Sequence[Any]) -> List[Dict[str, An
         if o.Name in seen:
             continue
         seen.add(o.Name)
-        text = getattr(o, "CopilotHoles", None)
-        if text:
-            for entry in parse_copilot_holes(text):
+        for prop in ("CopilotHoles", "CopilotThreads"):  # CopilotThreads: the thread tool (internal ones only)
+            text = getattr(o, prop, None)
+            for entry in parse_copilot_holes(text) if text else []:
                 kind = str(entry.get("kind") or "")
+                if prop == "CopilotThreads" and kind != "tapped":
+                    continue
                 size = str(entry.get("size") or "")
                 inch = _is_inch_size(size)
                 thread = ""

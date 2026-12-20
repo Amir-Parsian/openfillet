@@ -67,6 +67,10 @@ it takes the standard sizes (ISO 273 clearance fits, tap drills, ISO 4762 counte
 countersinks) from built-in tables and records the design intent. Give a metric size such as M4 \
 rather than a diameter whenever a screw is meant; inch screws work the same way ('1/4-20 UNC', \
 '#10-32'). Lengths the user gives in inches can be passed with their unit ("0.5 in", "1/4 in").
+- Fine and pipe threads work the same way ('M8x1', 'G1/4', '1/4 NPT'). For a cross hole in a shaft, \
+give hole the cylindrical face and radial_positions [axial, angle]. Use thread (load_tools group \
+threads) for a thread on a shaft end or in an existing bore; set model_thread / modeled (with a \
+clearance) only for 3D printing.
 - For screws, nuts, washers, dowel pins, ball bearings, spur gears, racks and T-slot profiles use \
 add_standard_part (ISO sizes from tables, labelled with the designation) instead of modelling them. \
 To put screws into holes made with hole, call fasten: it picks the size, seat and length from the \
