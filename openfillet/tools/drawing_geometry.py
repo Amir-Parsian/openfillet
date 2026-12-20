@@ -15,6 +15,7 @@ import time
 from collections import Counter
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
+from . import drawing_breaks as brk
 from . import drawing_sheet as sheet
 from .fc import FreeCADContext, center_of, document_shape, global_placement
 from .registry import ToolError
@@ -996,7 +997,39 @@ def dimension_geometry(geom: ViewGeom, refs: Sequence[str], dtype: str) -> Dict[
         value = abs(p2[1] - p1[1])
     else:
         value = math.hypot(p2[0] - p1[0], p2[1] - p1[1])
-    return {"p1": p1, "p2": p2, "value": value}
+    out = {"p1": p1, "p2": p2, "value": value}
+    broken = _break_of(geom)
+    if broken is not None:  # a broken view: the dimension shows the true length across the gaps
+        info, a2, c = broken
+        out["value"], out["spans_break"] = brk.true_measure(p1, p2, dtype, info, a2, c)
+    return out
+
+
+def _break_of(geom: ViewGeom) -> Optional[Tuple[Dict[str, Any], P2, float]]:
+    """(break info, axis direction in the view, offset) if the view shows a broken part lengthwise."""
+    view = geom.view
+    info = brk.read_view_info(view)
+    if info is None:
+        return None
+    try:
+        x, y, _d = view_axes(as_vec(view.Direction), as_vec(view.XDirection))
+    except Exception:
+        return None
+    a2 = brk.axis_in_view(info, x, y)
+    if a2 is None:
+        return None
+    return info, a2, brk.view_offset(geom.bounds, a2, info["umin"])
+
+
+def break_marked(d: Any) -> bool:
+    """Whether the dimension's text was set by OpenFillet to show a true length across a break."""
+    mark = str(getattr(d, BREAK_TEXT_PROP, "") or "")
+    return bool(mark) and str(getattr(d, "FormatSpec", "") or "") == mark
+
+
+def user_arbitrary(d: Any) -> bool:
+    """Whether the dimension shows text of the user's own instead of its measured value."""
+    return bool(getattr(d, "Arbitrary", False)) and not break_marked(d)
 
 
 def _foot(p: P2, a: P2, b: P2) -> P2:
@@ -1008,8 +1041,11 @@ def _foot(p: P2, a: P2, b: P2) -> P2:
     return (a[0] + t * d[0], a[1] + t * d[1])
 
 
+BREAK_TEXT_PROP = "CopilotBreakText"
+
+
 def dim_text(d: Any, value: float) -> str:
-    if getattr(d, "Arbitrary", False) and d.FormatSpec:
+    if user_arbitrary(d) and d.FormatSpec:
         return str(d.FormatSpec)
     prefix = {"Radius": "R", "Diameter": "Ø"}.get(d.Type, "")
     return prefix + sheet.fmt_num(value) + ("°" if d.Type in ("Angle", "Angle3Pt") else "")

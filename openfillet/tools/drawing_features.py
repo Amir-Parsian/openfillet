@@ -16,7 +16,7 @@ from . import drawing_annotations as annot
 from . import drawing_sheet as sheet
 from .drawing_geometry import (
     P2, Projector, ViewGeom, add_string_property, as_float, as_vec, canonical_axis, dot, edge_info, kept_piece,
-    normalized, scaled, source_shape, sub,
+    normalized, scaled, source_shape, sub, user_arbitrary,
 )
 from .fc import FreeCADContext, center_of
 
@@ -351,7 +351,7 @@ def set_tolerance(d: Any, spec: Optional[Dict[str, Any]]) -> None:
     fmt = str(getattr(d, "FormatSpec", "") or "")
     base_fmt = getattr(d, "CopilotFormatSpec", "") or fmt
     if spec and spec["kind"] == "fit":
-        if not getattr(d, "Arbitrary", False):
+        if not user_arbitrary(d):
             add_string_property(d, "CopilotFormatSpec", base_fmt, "FormatSpec before OpenFillet added a fit")
             put("FormatSpec", "%s %s" % (base_fmt, spec["fit"]))
     elif getattr(d, "CopilotFormatSpec", ""):

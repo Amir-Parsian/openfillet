@@ -44,8 +44,8 @@ from .drawing_geometry import (
 from .drawing_pages import (
     ROLE_PROP, SECTION_MARGIN, add_dimension, arrange, default_projection, describe_dimension, describe_view,
     find_view, foreign_objects, get_page, gui_export, layout_problems, load_meta, managed_balloons, model_size,
-    page_dimensions, page_summary, pages_in, part_views, plan_auto, refresh_sections, relayout, render_page,
-    save_meta,
+    page_dimensions, page_summary, pages_in, part_views, plan_auto, refresh_break, refresh_sections, relayout,
+    render_page, save_meta,
     sync_sheet_objects, template_file, title_defaults,
 )
 from .fc import FreeCADContext
@@ -883,7 +883,7 @@ def register(reg: ToolRegistry) -> None:
         if not views:
             raise ToolError("%s has no views; create the drawing with create_drawing" % page.Label)
         meta = load_meta(page)
-        if refresh_sections(ctx, page, meta):  # the part changed since the offset / aligned section was cut
+        if refresh_sections(ctx, page, meta) | refresh_break(ctx, page, meta):  # the part changed
             save_meta(page, meta)
             ctx.active_doc().recompute()
             settle(ctx, views)

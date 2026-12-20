@@ -632,6 +632,8 @@ is the same page the web app serves, so there is one UI to maintain.
 | `drawing_pages.py` | page settings, layout of a page's views, dimension placement, automatic dimensions, built-in page renderer | inside functions |
 | `drawing_tools.py` | the tools | inside functions |
 | `drawing_sections.py` | offset and aligned sections: plans the cutting path, draws the cutting line (pure); builds the cut solid and finds its cut faces (FreeCAD, lazily) | inside functions |
+| `drawing_breaks.py` | broken views: plans the breaks, maps shortened to true lengths, draws break lines (pure); checks the cross-section and builds the shortened part (FreeCAD, lazily) | inside functions |
+| `drawing_break_tools.py` | `break_view` | inside functions |
 | `drawing_gdt_tools.py` | `add_gdt`: finds the view line that shows a face edge-on, or the dimension | inside functions |
 
 Design decisions, and the TechDraw behaviour behind them (checked on FreeCAD 1.0 and 26.3):
@@ -698,6 +700,13 @@ Design decisions, and the TechDraw behaviour behind them (checked on FreeCAD 1.0
   `DrawViewPart` projects, so the hatching comes from the solid's faces on the cutting planes. The
   path is kept in the page's settings (`sections`) with a signature of the part, and `arrange()` and
   `export_drawing` cut again when it changes. The writer leaves out the view edges on the steps.
+- **Broken views.** As for offset sections, OpenFillet shortens the part itself (the pieces between the
+  breaks, moved together leaving a gap) into a hidden helper that the projection group and its views
+  project; TechDraw's `DrawBrokenView` would leave the writer to reproduce its gap placement. Each view
+  carries its break as JSON (`CopilotBreak`), so `dimension_geometry` maps a length measured in the
+  shortened view back to the true one wherever it is computed (layout, writer, tool results). FreeCAD's
+  own dimensions still measure the shortened view, so those spanning a gap get the true value as text,
+  marked (`CopilotBreakText`) so that they are not mistaken for text the user wrote.
 - **Context.** Pages appear in `<freecad_context>` and `get_document_info` as one line each
   ("A3 sheet, 1:1, 4 views, 12 dimensions"); their views, dimensions and templates are left out.
 
