@@ -160,15 +160,18 @@ def test_fasten_the_source_of_an_assembly_part_joins_the_screws(App, run, doc, f
     assert out["object"] == part and out["fastened"] == 4 and out["joints"].startswith("4 Fixed joints")
     held = [j for j in api.joints(asm) if j.Label.startswith("Fastened")]
     assert len(held) == 4 and all(api.joint_type(j) == "Fixed" for j in held)
+    plate = doc.getObject(part)
     before = {n: bb_list(Part.getShape(asm, n + ".").BoundBox) for n in out["created"]}
     assert all(b[0] > 100 - 1e-6 for b in before.values())  # where the link is, not the source
-    # the screws move with the plate
-    plate = doc.getObject(part)
-    plate.Placement = App.Placement(plate.Placement.Base + App.Vector(0, 25, 0), plate.Placement.Rotation)
+    # the joints hold the screws to the plate: one pushed away goes back when the assembly is solved
+    name = out["created"][0]
+    screw = doc.getObject(name)
+    screw.Placement = App.Placement(screw.Placement.Base + App.Vector(0, 25, 0), screw.Placement.Rotation)
+    assert bb_list(Part.getShape(asm, name + ".").BoundBox)[1] == pytest.approx(before[name][1] + 25, abs=1e-6)
     api.solve(asm)
     for n, b in before.items():
-        after = bb_list(Part.getShape(asm, n + ".").BoundBox)
-        assert close(after, [b[0], b[1] + 25, b[2], b[3], b[4] + 25, b[5]], 1e-4), (n, b, after)
+        assert close(bb_list(Part.getShape(asm, n + ".").BoundBox), b, 1e-4), n
+    assert plate.Placement.Base.x == pytest.approx(100)
     bom = {row["label"]: row for row in run("bill_of_materials", assembly=asm.Name)["rows"]}
     assert bom["ISO 4762 M5x16"]["quantity"] == 4
 

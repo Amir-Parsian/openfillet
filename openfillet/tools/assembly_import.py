@@ -36,9 +36,17 @@ def collect_solids(App, roots: List[Any], stem: str) -> List[Dict[str, Any]]:
     out: List[Dict[str, Any]] = []
     seen = set()
 
+    generic: Dict[str, str] = {}
+
     def label_of(o) -> str:
+        """The object's label; files written by OpenCascade-based tools name every part after the
+        translator, so those parts are numbered after the file instead ('fixture_1', 'fixture_2')."""
         text = o.Label or o.Name
-        return stem if text.startswith(GENERIC_STEP_LABEL) else text
+        if not text.startswith(GENERIC_STEP_LABEL):
+            return text
+        if o.Name not in generic:
+            generic[o.Name] = "%s_%d" % (stem, len(generic) + 1)
+        return generic[o.Name]
 
     def leaf(o, pl, label: str) -> None:
         shape = getattr(o, "Shape", None)
@@ -185,6 +193,7 @@ def register(reg: ToolRegistry) -> None:
                                 % os.path.basename(path))
             parts = plan_parts(App, items, bool(a["merge_identical"]))
             _remove_new(doc, before)  # the imported objects: replaced by the sources below
+            asm = api.create(doc, a.get("label") or stem, ctx.gui_available)  # first: it gets the plain label
             sources = []
             for p in parts:
                 src = doc.addObject("Part::Feature", _object_name(p["label"]))
@@ -193,7 +202,6 @@ def register(reg: ToolRegistry) -> None:
                 src.Label = p["label"]
                 src.Visibility = False
                 sources.append(src)
-            asm = api.create(doc, a.get("label") or stem, ctx.gui_available)
             order = sorted((i, k, pl) for k, p in enumerate(parts) for i, pl in p["instances"])
             links = []
             for i, k, pl in order:

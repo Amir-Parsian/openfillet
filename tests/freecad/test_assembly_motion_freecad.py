@@ -436,28 +436,32 @@ def test_drawing_with_an_exploded_isometric_view(App, doc, run, spindle, tmp_pat
     assert [o.Name for o in iso.Source] == [copy.Name]
     roles = {v["role"] for v in page["views"]}
     assert {"front", "top", "right", "iso"} <= roles
-    others = [v for v in doc.Objects if v.TypeId == "TechDraw::DrawViewPart" and v.Name != iso.Name]
+    others = [v for v in doc.Objects if v.isDerivedFrom("TechDraw::DrawViewPart") and v.Name != iso.Name]
     assert others and all([o.Name for o in v.Source] == [asm.Name] for v in others)
     # parts list and balloons: the assembly's items, balloons on the exploded view
     assert [(r["label"], r["quantity"]) for r in page["parts_list"]] == [("Housing", "1"), ("Bearing", "1"),
                                                                          ("Shaft", "1")]
     assert sorted(b["item"] for b in page["balloons"]) == ["1", "2", "3"] and "balloons_missing" not in page
     assert {b["view"] for b in page["balloons"]} == {iso.Name}
-    # trails: one per moved part (the housing stays), drawn as chain lines in the export
+    # trails: one per moved part (the housing stays), drawn as chain lines in the export; the same
+    # drawing without them has exactly that many chain lines fewer (the sheet has some of its own)
     assert ex["trails"] == 2
-    run("export_drawing", path=str(tmp_path / "exploded.svg"))
-    svg = (tmp_path / "exploded.svg").read_text()
-    assert svg.count('stroke-dasharray="6,1,1,1"') >= 2
+    plain = run("create_drawing", exploded=True, trails=False, centerlines=False)
+    assert plain["exploded"]["copy"] == copy.Name and plain["exploded"]["trails"] == 0
+    chain = 'stroke-dasharray="6,1,1,1"'
+    counts = []
+    for name, out in (("with", page), ("without", plain)):
+        path = tmp_path / ("%s.svg" % name)
+        run("export_drawing", page=out["page"], path=str(path))
+        counts.append(path.read_text().count(chain))
+    assert counts[0] - counts[1] == 2, counts
 
 
-def test_exploded_drawing_reuses_the_exploded_view_and_trails_can_be_off(App, doc, run, spindle, tmp_path):
+def test_exploded_drawing_reuses_the_exploded_view(App, doc, run, spindle):
     made = run("explode_assembly", steps=[{"parts": [spindle["shaft"]], "direction": [0, 0, -1], "distance": 60}],
                auto=False)
     page = run("create_drawing", views=["front"], exploded=True, trails=False, centerlines=False)
     assert page["exploded"]["copy"] == made["exploded"] and page["exploded"]["trails"] == 0
     assert {v["role"] for v in page["views"]} == {"front", "iso"}  # the exploded view is added
-    run("export_drawing", path=str(tmp_path / "no_trails.svg"))
-    svg = (tmp_path / "no_trails.svg").read_text()
-    assert 'stroke-dasharray="6,1,1,1"' not in svg
     res = run.raw("create_drawing", objects=[spindle["shaft"]], exploded=True)
     assert res.is_error and "needs an assembly" in res.text
