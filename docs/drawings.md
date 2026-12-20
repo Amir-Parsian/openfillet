@@ -133,6 +133,11 @@ parts list and balloons, and lays the views out again.
 A tapped hole modelled without one of the first two shows its drill diameter, because nothing in the
 geometry says it is threaded.
 
+External threads made with the [thread tool](holes.md#threads-on-shafts-and-in-bores) come from its
+`CopilotThreads` record: `add_dimensions` puts their callout (`M8-6g × 20`, `M8-6g-LH × 20`) on a dimension across
+the shaft in a view that sees it from the side, and the built-in writer draws them the ISO 6410-1 way (thin
+lines at the minor diameter, a thick line where the thread ends, a three-quarter thin circle seen end-on).
+
 ## GD&T and surface finish
 
 `add_gdt` puts three kinds of symbols on a drawing, any number of each in one call:

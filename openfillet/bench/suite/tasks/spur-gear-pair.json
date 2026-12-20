@@ -1,0 +1,21 @@
+{
+  "id": "spur-gear-pair",
+  "category": "gears",
+  "tier": "advanced",
+  "difficulty": 3,
+  "description": "Tooth profile approximations within 3 % of the volume pass; teeth are counted on each gear's pitch circle and the gears must not overlap.",
+  "start": null,
+  "turns": [
+    "Make a pair of meshing spur gears, module 2, 20° pressure angle, both 10 mm wide from z = 0 to 10 with their axes along Z: a 20-tooth pinion centred on the origin with an 8 mm bore, and a 40-tooth gear with a 12 mm bore on the +X side at the correct centre distance, its teeth meshing with the pinion's without overlapping."
+  ],
+  "checks": [
+    {"type": "solids", "equals": 2},
+    {"type": "valid"},
+    {"type": "bbox", "min": [-22, -42, 0], "max": [102, 42, 10], "tol": 0.5},
+    {"type": "volume", "value": 60456.38, "rel": 0.03},
+    {"type": "cyl_faces", "label": "8 mm and 12 mm bores", "radius": 4, "count": 1, "through": true},
+    {"type": "cyl_faces", "label": "12 mm bore", "radius": 6, "count": 1, "through": true},
+    {"type": "python", "label": "20 and 40 teeth, 60 mm apart", "function": "gear_pair", "args": {"teeth": [20, 40], "pitch_radii": [20, 40], "center_distance": 60, "z": 5}},
+    {"type": "python", "label": "the teeth do not overlap", "function": "clearance", "args": {"min_gap": 0, "max_gap": 0.5}}
+  ]
+}

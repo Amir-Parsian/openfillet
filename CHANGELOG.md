@@ -14,6 +14,17 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   two-joint arm).
 - `estimate_cost` takes `machining_time_min`, the cutting time from `generate_toolpaths`, in place of its rough
   removal-rate time for CNC milling. See [docs/part-cost.md](docs/part-cost.md).
+- Left-hand and multi-start threads: `left_hand` and `starts` (1 to 4, metric and Unified) on `hole` and
+  `thread`, designated per ISO 965-1 (`M16xPh3P1.5-6H-LH`) and ASME B1.1 (`1/4-20 UNC-2B-LH`,
+  `.250-.050P-.100L (2 STARTS) UNC-2B`), modeled with one helix per start, with the handedness checked.
+- Drawings call out external threads made with the `thread` tool (a dimension across the shaft in a side view)
+  and draw them the ISO 6410-1 way in exported SVG, PDF and DXF (thin root lines, thick thread limit,
+  three-quarter circle end-on).
+- Benchmark: five advanced tasks with reference solutions and checks: a plate fastened with ISO 4762 screws,
+  a shaft with an M10 thread and a cross hole, an engraved part number, a U-shaped sheet-metal bracket with its
+  flat-pattern DXF, and a meshing spur gear pair. Reference solutions can call the copilot's tools
+  (`openfillet.bench.solution_tools`); new suite checks `parts_at`, `thread_record`, `engraved`,
+  `flat_pattern_dxf`, `gear_pair` and `points_inside`.
 - `import_assembly`: a multi-body STEP (IGES, BREP) file becomes an assembly with one part per solid where
   the file puts it, grounded at the first; identical solids (found by their inertia and vertices, also at
   other orientations) become links to one part, so the bill of materials counts them.

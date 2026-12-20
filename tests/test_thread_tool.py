@@ -183,3 +183,65 @@ def test_core_band_opens_bores_and_turns_shafts_down():
     assert _core_band(plain, 4.0, False) is None
     assert _core_band(loose, 4.0, False) == (pytest.approx(3.9), pytest.approx(4.1))
     assert _core_band(plain, 4.05, False) == (pytest.approx(4.0), pytest.approx(4.15))
+
+
+# ----------------------------------------------------------------------
+# left-hand and multi-start threads
+# ----------------------------------------------------------------------
+
+@pytest.mark.parametrize("size,external,lh,starts,want,label", [
+    ("M8", False, True, 1, "M8-6H-LH", "M8-LH"),
+    ("M8x1", True, True, 1, "M8x1-6g-LH", "M8×1-LH"),
+    ("M16", False, False, 2, "M16xPh4P2-6H", "M16×Ph4P2"),
+    ("M16x1.5", True, True, 2, "M16xPh3P1.5-6g-LH", "M16×Ph3P1.5-LH"),
+    ("1/4-20", False, True, 1, "1/4-20 UNC-2B-LH", "1/4-20 UNC-LH"),
+    ("1/4-20", True, False, 2, ".250-.050P-.100L (2 STARTS) UNC-2A", ".250-.050P-.100L (2 STARTS) UNC"),
+    ("G1/2", True, True, 1, "G1/2A-LH", "G1/2-LH"),
+    ("1/4 NPT", False, True, 1, "1/4-18 NPT-LH", "1/4-18 NPT-LH"),
+])
+def test_left_hand_and_multi_start_designations(size, external, lh, starts, want, label):
+    assert st.thread_designation(size, external=external, left_hand=lh, starts=starts) == want
+    assert st.thread_label(size, left_hand=lh, starts=starts) == label
+
+
+def test_thread_options_are_validated():
+    for size, starts, msg in [("G1/2", 2, "metric or Unified only"), ("M8", 5, "from 1 to 4"),
+                              ("M8", 0, "from 1 to 4"), ("M8", 1.5, "whole number")]:
+        with pytest.raises(ValueError) as exc:
+            st.check_thread_options(size, False, starts)
+        assert msg in str(exc.value)
+    assert st.thread_lead("M16x1.5", 2) == 3.0
+    with pytest.raises(ToolError) as exc:
+        resolve_thread({"size": "G1/2", "starts": 2})
+    assert "metric or Unified only" in str(exc.value)
+    s = resolve_thread({"size": "M16x1.5", "starts": 2, "left_hand": True, "modeled": True})
+    assert (s.lead, s.left_hand, s.starts) == (3.0, True, 2)
+    assert callout(s, False, 30, False) == "M16×Ph3P1.5-6g-LH × 30"
+
+
+def test_hole_left_hand_and_starts():
+    spec = resolve_spec({"size": "M10", "kind": "tapped", "depth": 20, "left_hand": True, "starts": 2})
+    t = spec.summary()["thread"]
+    assert t["designation"] == "M10xPh3P1.5-6H-LH" and t["starts"] == 2 and t["lead"] == 3 and t["left_hand"]
+    assert spec.callout() == "M10×Ph3P1.5-LH ↧20"
+    plain = resolve_spec({"size": "M10", "kind": "tapped", "depth": 20}).summary()["thread"]
+    assert "left_hand" not in plain and "starts" not in plain  # records of ordinary threads are unchanged
+    inch = resolve_spec({"size": "1/4-20", "kind": "tapped", "depth": 0.5, "units": "in", "left_hand": True})
+    assert "1/4-20 UNC-2B-LH" in inch.callout()
+    for args, msg in [({"size": "M5", "depth": 5, "left_hand": True}, "kind='tapped'"),
+                      ({"size": "G1/4", "kind": "tapped", "depth": 5, "starts": 3}, "metric or Unified only")]:
+        with pytest.raises(ToolError) as exc:
+            resolve_spec(args)
+        assert msg in str(exc.value)
+
+
+def test_handedness_probe_points():
+    prof = st.thread_profile("M8")
+    pts = tg.external_cutter_profile(prof, 0.0, outer_radius=4.0)
+    r, zc = tg.handedness_probe(pts)
+    assert min(p[0] for p in pts) < r < max(p[0] for p in pts) and abs(zc) < 1e-9
+    probes = tg.handedness_points(pts, 1.25, -1.25, 20)
+    (r1, z1), (r2, z2) = probes["right"], probes["left"]
+    assert r1 == r2 and abs(abs(z1 - z2) % 1.25 - 0.625) < 1e-9  # half a pitch apart
+    assert abs(z1 - (-1.25 + 10)) <= 0.625 + 1e-9  # near the middle of the sweep
+    assert tg.start_phases(3) == [0.0, 120.0, 240.0]

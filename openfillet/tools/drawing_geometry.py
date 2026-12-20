@@ -864,7 +864,7 @@ def hole_metadata(ctx: FreeCADContext, objs: Sequence[Any]) -> List[Dict[str, An
                 if kind == "tapped":
                     info = entry.get("thread")
                     designation = info.get("designation") if inch and isinstance(info, dict) else None
-                    thread = str(designation or thread_label(size))
+                    thread = str(designation or _label_with_options(size, info))
                 td = entry.get("thread_depth")
                 out.append({"positions": entry["positions"], "thread": thread or None, "kind": kind,
                             "thread_depth": float(td) if isinstance(td, (int, float)) else None, "inch": inch})
@@ -891,6 +891,19 @@ def hole_metadata(ctx: FreeCADContext, objs: Sequence[Any]) -> List[Dict[str, An
             except Exception:
                 continue
     return out
+
+
+def _label_with_options(size: str, info: Any) -> str:
+    """The thread's drawing label, with '-LH' and the lead of a multi-start thread when the record has them."""
+    label = thread_label(size)
+    if not isinstance(info, dict) or not (info.get("left_hand") or (info.get("starts") or 1) > 1):
+        return label
+    from . import standards
+
+    try:
+        return standards.thread_label(size, left_hand=bool(info.get("left_hand")), starts=int(info.get("starts") or 1))
+    except ValueError:
+        return label
 
 
 def _is_inch_size(size: str) -> bool:

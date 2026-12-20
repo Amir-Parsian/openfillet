@@ -19,9 +19,9 @@ from typing import Any, Dict, List, Optional, Tuple
 from . import standards
 from . import thread_geometry as tg
 from .fc import FreeCADContext, add_to_frame, feature_frame, frame_placement, parse_subelements, r, rv
-from .hole_tools import _check_helix, _cylinder_info, _mm, _pd_profile_sketch, _pick_enum
-from .modeling_tools import _input_in, _label, _set_if, is_partdesign_feature, pd_base_feature
-from .registry import Measured, ToolError, ToolRegistry, boolean, enum, num, string
+from .hole_tools import _cylinder_info, _mm, _pd_profile_sketch, pd_helices
+from .modeling_tools import _input_in, _label, is_partdesign_feature, pd_base_feature
+from .registry import Measured, ToolError, ToolRegistry, boolean, enum, integer, num, string
 from .units import MM_PER_INCH, fmt_inch_auto
 
 INTENT_PROPERTY = "CopilotThreads"
@@ -38,6 +38,12 @@ class ThreadSpec:
     clearance: float
     length: Optional[float]  # None: the whole face
     units: str
+    left_hand: bool = False
+    starts: int = 1
+
+    @property
+    def lead(self) -> float:
+        return self.pitch * self.starts
 
     @property
     def inch(self) -> bool:
@@ -81,8 +87,15 @@ def resolve_thread(a: Dict[str, Any]) -> ThreadSpec:
     if modeled and standards.is_taper(size):
         raise ToolError("%s is a taper pipe thread; modeled threads are parallel threads only (metric, Unified, G, Rp). "
                         "Leave modeled false: the thread is recorded as cosmetic" % size)
+    left_hand = bool(a.get("left_hand"))
+    starts = a.get("starts") if a.get("starts") is not None else 1
+    try:
+        standards.check_thread_options(size, left_hand, starts)
+    except ValueError as exc:
+        raise ToolError(str(exc))
     return ThreadSpec(size=size, family=standards.thread_family(size), pitch=P, modeled=modeled,
-                      clearance=float(clearance or 0.0), length=length, units=units)
+                      clearance=float(clearance or 0.0), length=length, units=units, left_hand=left_hand,
+                      starts=int(starts))
 
 
 def diameter_window(spec: ThreadSpec, internal: bool) -> Tuple[float, float]:
@@ -127,13 +140,15 @@ def check_diameter(spec: ThreadSpec, diameter: float, internal: bool, face: str 
 
 
 def designation(spec: ThreadSpec, internal: bool) -> str:
-    return standards.thread_designation(spec.size, external=not internal)
+    return standards.thread_designation(spec.size, external=not internal, left_hand=spec.left_hand,
+                                        starts=spec.starts)
 
 
 def callout(spec: ThreadSpec, internal: bool, length: float, full: bool) -> str:
-    """'M8-6g × 20', '1/4-20 UNC-2A × .75', 'G1/2A × 15'; '... THRU' for an internal thread over the whole bore."""
+    """'M8-6g × 20', '1/4-20 UNC-2A × .75', 'G1/2A × 15', 'M8-6g-LH × 20', 'M16×Ph3P1.5-6g × 30'; '... THRU' for an
+    internal thread over the whole bore."""
     text = designation(spec, internal)
-    if standards.thread_family(spec.size) == "metric_fine":
+    if text.startswith("M"):
         text = text.replace("x", "×", 1)
     if internal and full:
         return text + " THRU"
@@ -235,6 +250,9 @@ def register(reg: ToolRegistry) -> None:
                                default=False),
             "clearance": num("Modeled threads: radial clearance, e.g. 0.15 mm for FDM printing (default 0).",
                              minimum=0),
+            "left_hand": boolean("Left-hand thread.", default=False),
+            "starts": integer("Number of starts, 1 to 4 (metric and Unified); the lead is starts x pitch.", minimum=1,
+                              maximum=4, default=1),
             "units": enum("Units of length and clearance: mm (default) or in.", UNITS, default="mm"),
             "label": string("Label for the new feature (modeled threads)."),
         },
@@ -305,8 +323,16 @@ def register(reg: ToolRegistry) -> None:
             record["clearance"] = r(c)
         if spec.taper:
             record["taper"] = "1:16"
+        if spec.left_hand:
+            record["left_hand"] = True
+        if spec.starts > 1:
+            record["starts"] = spec.starts
+            record["lead"] = r(spec.lead)
         if internal:  # the keys of a CopilotHoles entry, so drawings read it like a tapped hole
             record["thread"] = {"designation": record["designation"], "pitch": record["pitch"], "modeled": spec.modeled}
+            for key in ("left_hand", "starts", "lead"):
+                if key in record:
+                    record["thread"][key] = record[key]
             record["drill_diameter"] = r(2 * R)
             if is_full and all(k == "open" for k in (_end_kind(shape, face, cyl, cyl["t0"]),
                                                      _end_kind(shape, face, cyl, cyl["t1"]))):
@@ -366,7 +392,7 @@ def _cutter_plan(spec: ThreadSpec, R: float, length: float, internal: bool):
         pts = tg.internal_cutter_profile(prof, spec.clearance)
     else:
         pts = tg.external_cutter_profile(prof, spec.clearance, outer_radius=R)
-    z0, height = tg.plan_sweep(pts, spec.pitch, 0.0, length)
+    z0, height = tg.plan_sweep(pts, spec.lead, 0.0, length)
     if height < spec.pitch:
         raise ToolError("a %s mm thread is too short to model at pitch %s mm" % (_mm(length), _mm(spec.pitch)))
     return pts, z0, height
@@ -393,7 +419,8 @@ def _part_thread(ctx: FreeCADContext, a, spec: ThreadSpec, target, cyl, start, w
     R = cyl["radius"]
     pts, z0, height = _cutter_plan(spec, R, length, internal)
     try:
-        tool = tg.helical_solid(App, pts, spec.pitch, height, z0, start, w)
+        parts = tg.helical_solids(App, pts, spec.lead, height, z0, start, w, spec.starts, spec.left_hand)
+        tool = parts[0] if len(parts) == 1 else parts[0].fuse(parts[1:])
     except RuntimeError as exc:
         raise ToolError("could not model the %s thread: %s. Try a cosmetic thread" % (spec.size, exc))
     band = _core_band(spec, R, internal)
@@ -435,19 +462,10 @@ def _partdesign_thread(ctx: FreeCADContext, a, spec: ThreadSpec, body, cyl, star
         doc.recompute()
         out["core_feature"] = groove.Name
     pts, z0, height = _cutter_plan(spec, R, length, internal)
-    sk = _pd_profile_sketch(ctx, body, start, w, pts, z0, "ThreadSketch")
-    helix = body.newObject("PartDesign::SubtractiveHelix", "Thread")
-    helix.Profile = sk
-    helix.ReferenceAxis = (sk, ["V_Axis"])
-    _pick_enum(helix, "Mode", ["pitch-height-angle"])
-    helix.Pitch = spec.pitch
-    helix.Height = height
-    _set_if(helix, "Angle", 0.0)
-    _set_if(helix, "LeftHanded", False)
-    _set_if(helix, "Reversed", False)
-    ctx.hide(sk)
-    _label(helix, a.get("label"))
-    doc.recompute()
-    _check_helix(ctx, body, helix, start, w, z0, height, tg.sweep_volume(pts, spec.pitch, height))
+    helices = pd_helices(ctx, body, start, w, pts, spec.lead, z0, height, spec.starts, spec.left_hand, a.get("label"))
+    helix = helices[-1]
+    sk = helix.Profile[0] if isinstance(helix.Profile, (tuple, list)) else helix.Profile
+    if len(helices) > 1:
+        out["thread_features"] = [h.Name for h in helices]
     out.update({"sketch": sk.Name, "_feature": helix, "_before": before})
     return out

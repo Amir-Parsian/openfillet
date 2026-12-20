@@ -24,7 +24,7 @@ from typing import Any, Dict, List, Optional, Sequence
 from . import standards
 from .fc import FreeCADContext, add_to_frame, feature_frame, frame_placement, parse_subelements, r, rv
 from .modeling_tools import _input_in, _label, _set_if, is_partdesign_feature, pd_base_feature
-from .registry import Measured, ToolError, ToolRegistry, array, boolean, enum, num, string
+from .registry import Measured, ToolError, ToolRegistry, array, boolean, enum, integer, num, string
 from .sketch_tools import _support_prop
 from .units import MM_PER_INCH, fmt_inch
 
@@ -68,6 +68,8 @@ class HoleSpec:
     taper: bool = False  # taper pipe thread (Rc, NPT): the bore narrows 1 in 16 from bore_diameter at the face
     bore_diameter: Optional[float] = None  # taper threads: bore diameter at the face (minor dia at the gauge plane)
     thread_clearance: float = 0.0  # modeled threads: radial clearance added to the thread (3D printing)
+    left_hand: bool = False  # tapped holes: a left-hand thread
+    thread_starts: int = 1  # tapped holes: number of starts (lead = starts x pitch)
 
     @property
     def inch(self) -> bool:
@@ -119,10 +121,16 @@ class HoleSpec:
             out["drill"] = self.drill_name
         if self.threaded and self.size:
             out["thread"] = {
-                "designation": standards.thread_designation(self.size),
+                "designation": standards.thread_designation(self.size, left_hand=self.left_hand,
+                                                            starts=self.thread_starts),
                 "pitch": r(standards.pitch(self.size)),
                 "modeled": self.model_thread,
             }
+            if self.left_hand:
+                out["thread"]["left_hand"] = True
+            if self.thread_starts > 1:
+                out["thread"]["starts"] = self.thread_starts
+                out["thread"]["lead"] = r(standards.thread_lead(self.size, self.thread_starts))
             tpi = standards.threads_per_inch(self.size)
             if tpi:
                 out["thread"]["tpi"] = tpi
@@ -192,7 +200,9 @@ class HoleSpec:
                     "angle": self.countersink_angle}
         thread = None
         if self.threaded and self.size:
-            thread = standards.thread_designation(self.size) if self.inch else standards.thread_label(self.size)
+            opts = {"left_hand": self.left_hand, "starts": self.thread_starts}
+            thread = (standards.thread_designation(self.size, **opts) if self.inch
+                      else standards.thread_label(self.size, **opts))
         return hole_callout(1, self.drill, thread, self.through_all, self.depth, head, self.thread_depth, self.inch)
 
 
@@ -292,6 +302,16 @@ def resolve_spec(a: Dict[str, Any]) -> HoleSpec:
             raise ToolError("thread_clearance must be between 0 and %s (0.4 x the %s pitch); 0.1 to 0.2 mm suits most "
                             "FDM printers" % (_both(0.4 * P, inch or units == "in"), size))
 
+    left_hand = bool(a.get("left_hand"))
+    starts = a.get("starts", 1) if a.get("starts") is not None else 1
+    if (left_hand or starts != 1) and kind != "tapped":
+        raise ToolError("left_hand and starts only apply to kind='tapped'")
+    if kind == "tapped" and size is not None:
+        try:
+            standards.check_thread_options(size, left_hand, starts)
+        except ValueError as exc:
+            raise ToolError(str(exc))
+
     through_all = bool(a.get("through_all"))
     depth: Optional[float] = None
     if not through_all:
@@ -322,7 +342,8 @@ def resolve_spec(a: Dict[str, Any]) -> HoleSpec:
     spec = HoleSpec(kind=kind, size=size, fit=fit, drill=drill, drill_standard=drill_standard, head="none",
                     through_all=through_all, depth=depth, drill_point=drill_point,
                     model_thread=bool(a.get("model_thread")), thread_depth=thread_depth, units=units,
-                    drill_name=drill_name, thread_clearance=float(clearance or 0.0))
+                    drill_name=drill_name, thread_clearance=float(clearance or 0.0), left_hand=left_hand,
+                    thread_starts=int(starts))
     if taper:
         spec.taper = True
         spec.bore_diameter = standards.taper_bore_diameter(size)
@@ -500,17 +521,19 @@ def _thread_span(spec: HoleSpec, length: float):
 
 
 def _internal_thread_plan(spec: HoleSpec, length: float):
-    """(profile points, pitch, z0, height) of the helical ridge that cuts a modeled internal thread."""
+    """(profile points, lead, z0, height) of the helical ridge (one per start) that cuts a modeled internal
+    thread."""
     from . import thread_geometry as tg
 
     prof = standards.thread_profile(spec.size)
     pts = tg.internal_cutter_profile(prof, spec.thread_clearance)
     start, end = _thread_span(spec, length)
-    z0, height = tg.plan_sweep(pts, prof["pitch"], start, end)
+    lead = prof["pitch"] * spec.thread_starts
+    z0, height = tg.plan_sweep(pts, lead, start, end)
     if height < prof["pitch"]:
         raise ToolError("the thread is too short to model (%s deep, pitch %s); give a deeper hole or thread_depth"
                         % (_both(end, spec.inch), _both(prof["pitch"], spec.inch)))
-    return pts, prof["pitch"], z0, height
+    return pts, lead, z0, height
 
 
 def register(reg: ToolRegistry) -> None:
@@ -578,6 +601,9 @@ def register(reg: ToolRegistry) -> None:
                                     "for 3D printing). Parallel threads only.", default=False),
             "thread_clearance": num("Modeled threads: radial clearance added to the thread, e.g. 0.15 mm for FDM "
                                     "printing (default 0).", minimum=0),
+            "left_hand": boolean("Tapped holes: left-hand thread.", default=False),
+            "starts": integer("Tapped holes: thread starts, 1 to 4 (metric and Unified).", minimum=1, maximum=4,
+                              default=1),
             "drill_point": enum("Bottom of blind holes: flat, or angled (118 deg drill point).", DRILL_POINTS,
                                 default="flat"),
             "label": string("Label for the new feature."),
@@ -986,8 +1012,9 @@ def _partdesign_hole(ctx: FreeCADContext, a, spec: HoleSpec, obj, body, base, fa
     if spec.model_thread:
         length = (feat.BaseFeature.Shape.BoundBox.DiagonalLength + 1.0) if spec.through_all else None
         for p in points:
-            last = _pd_thread_helix(ctx, body, spec, p, normal * -1.0, length)
-            features.append(last)
+            helices = _pd_thread_helices(ctx, body, spec, p, normal * -1.0, length)
+            features.extend(helices)
+            last = helices[-1]
     _label(last, a.get("label"))
     doc.recompute()
     out = {"created": ctx.describe(last, detail=True), "workflow": "PartDesign", "sketch": sk.Name, "_feature": last,
@@ -1033,33 +1060,45 @@ def _make_taper(ctx: FreeCADContext, feat, pd_spec: HoleSpec, spec: HoleSpec, n:
                     "Part solid instead" % spec.size)
 
 
-def _pd_thread_helix(ctx: FreeCADContext, body, spec: HoleSpec, point, w, through_length: Optional[float]):
-    """A PartDesign::SubtractiveHelix that cuts the modeled internal thread of the hole at ``point`` (document
-    coordinates), drilled along ``w``."""
+def _pd_thread_helices(ctx: FreeCADContext, body, spec: HoleSpec, point, w, through_length: Optional[float]):
+    """PartDesign::SubtractiveHelix features (one per start) that cut the modeled internal thread of the hole at
+    ``point`` (document coordinates), drilled along ``w``."""
+    length = through_length if through_length is not None else spec.depth
+    pts, lead, z0, height = _internal_thread_plan(spec, length)
+    return pd_helices(ctx, body, point, w, pts, lead, z0, height, spec.thread_starts, spec.left_hand)
+
+
+def pd_helices(ctx: FreeCADContext, body, point, w, pts, lead: float, z0: float, height: float, starts: int = 1,
+               left_hand: bool = False, label: Optional[str] = None) -> List[Any]:
+    """One PartDesign::SubtractiveHelix of the profile ``pts`` per start, each in a sketch through the axis turned
+    by 360/starts degrees; every one is checked (:func:`_check_helix`)."""
     from . import thread_geometry as tg
 
     doc = ctx.active_doc()
-    length = through_length if through_length is not None else spec.depth
-    pts, P, z0, height = _internal_thread_plan(spec, length)
-    sk = _pd_profile_sketch(ctx, body, point, w, pts, z0, "ThreadSketch")
-    helix = body.newObject("PartDesign::SubtractiveHelix", "Thread")
-    helix.Profile = sk
-    helix.ReferenceAxis = (sk, ["V_Axis"])
-    _pick_enum(helix, "Mode", ["pitch-height-angle"])
-    helix.Pitch = P
-    helix.Height = height
-    _set_if(helix, "Angle", 0.0)
-    _set_if(helix, "LeftHanded", False)
-    _set_if(helix, "Reversed", False)
-    ctx.hide(sk)
-    doc.recompute()
-    _check_helix(ctx, body, helix, point, w, z0, height, tg.sweep_volume(pts, P, height))
-    return helix
+    out = []
+    for k, phase in enumerate(tg.start_phases(starts)):
+        sk = _pd_profile_sketch(ctx, body, point, w, pts, z0, "ThreadSketch", phase)
+        helix = body.newObject("PartDesign::SubtractiveHelix", "Thread")
+        helix.Profile = sk
+        helix.ReferenceAxis = (sk, ["V_Axis"])
+        _pick_enum(helix, "Mode", ["pitch-height-angle"])
+        helix.Pitch = lead
+        helix.Height = height
+        _set_if(helix, "Angle", 0.0)
+        _set_if(helix, "LeftHanded", bool(left_hand))
+        _set_if(helix, "Reversed", False)
+        ctx.hide(sk)
+        if label:
+            helix.Label = label if starts == 1 else "%s start %d" % (label, k + 1)
+        doc.recompute()
+        _check_helix(ctx, body, helix, point, w, z0, height, tg.sweep_volume(pts, lead, height), pts, lead, left_hand)
+        out.append(helix)
+    return out
 
 
-def _pd_profile_sketch(ctx: FreeCADContext, body, point, w, pts, z0: float, name: str):
+def _pd_profile_sketch(ctx: FreeCADContext, body, point, w, pts, z0: float, name: str, phase: float = 0.0):
     """A sketch in the plane through the thread axis: sketch X radial, sketch Y (V_Axis) along ``w`` from ``point``,
-    holding the closed profile ``pts`` (r, z) shifted by z0."""
+    holding the closed profile ``pts`` (r, z) shifted by z0; ``phase`` turns the plane about the axis (degrees)."""
     import Part  # type: ignore
 
     App = ctx.App
@@ -1068,6 +1107,8 @@ def _pd_profile_sketch(ctx: FreeCADContext, body, point, w, pts, z0: float, name
     wb = to_body.Rotation.multVec(w)
     wb.normalize()
     ub = _perpendicular(App, wb)
+    if phase:
+        ub = App.Rotation(wb, phase).multVec(ub)
     sk = body.newObject("Sketcher::SketchObject", name)
     _pick_enum(sk, "MapMode", ["Deactivated"])
     sk.Placement = _placement_from_axes(App, to_body.multVec(point), ub, wb)
@@ -1078,9 +1119,13 @@ def _pd_profile_sketch(ctx: FreeCADContext, body, point, w, pts, z0: float, name
     return sk
 
 
-def _check_helix(ctx: FreeCADContext, body, helix, point, w, z0: float, height: float, expected: float) -> None:
+def _check_helix(ctx: FreeCADContext, body, helix, point, w, z0: float, height: float, expected: float,
+                 pts=None, lead: Optional[float] = None, left_hand: bool = False) -> None:
     """Check the helix feature's tool shape (AddSubShape): the expected swept volume, running from the face into
-    the material. FreeCAD's helix direction convention has changed between releases: flip it if needed."""
+    the material, and (given the profile ``pts`` and ``lead``) the handedness. FreeCAD's helix direction
+    convention has changed between releases: flip it if needed."""
+    from . import thread_geometry as tg
+
     doc = ctx.active_doc()
     to_body = frame_placement(body).inverse()
     o = to_body.multVec(point)
@@ -1102,6 +1147,12 @@ def _check_helix(ctx: FreeCADContext, body, helix, point, w, z0: float, height: 
     if abs(sh.Volume - expected) > 0.01 * expected or abs((sh.CenterOfMass - o).dot(wb) - want) > height / 4.0:
         raise ToolError("the PartDesign Helix for the thread came out wrong (volume %s instead of %s mm^3); try a "
                         "cosmetic thread or the Part workflow" % (_mm(sh.Volume), _mm(expected)))
+    if pts is not None and lead:
+        sk = helix.Profile[0] if isinstance(helix.Profile, (tuple, list)) else helix.Profile
+        ref = sk.Placement.Rotation.multVec(ctx.App.Vector(1, 0, 0))
+        hand = tg.check_handedness(ctx.App, sh, pts, lead, z0, height, o, wb, ref, left_hand)
+        if hand:
+            raise ToolError("the PartDesign Helix %s: %s; try the Part workflow" % (helix.Name, hand))
 
 
 def _configure_pd_hole(feat, spec: HoleSpec, notes: List[str]) -> bool:
@@ -1119,6 +1170,13 @@ def _configure_pd_hole(feat, spec: HoleSpec, notes: List[str]) -> bool:
         _set_if(feat, "Threaded", spec.threaded)
         if spec.threaded:
             _pick_enum(feat, "ThreadClass", [standards.thread_class(spec.size)])
+            if spec.left_hand and not _pick_enum(feat, "ThreadDirection", ["Left"]):
+                notes.append("this FreeCAD's hole has no thread direction; the left-hand thread is recorded in %s"
+                             % INTENT_PROPERTY)
+            if spec.thread_starts > 1:
+                notes.append("FreeCAD's hole has no multi-start threads; the %d starts are recorded in %s%s"
+                             % (spec.thread_starts, INTENT_PROPERTY,
+                                " and modeled by the helix features" if spec.model_thread else ""))
             # modeled threads are cut by a helix feature of their own; the hole keeps a cosmetic thread record
             _set_if(feat, "ModelThread", False) or _set_if(feat, "ModelActualThread", False)
             _set_if(feat, "CosmeticThread", not spec.model_thread)
@@ -1181,7 +1239,7 @@ def _part_hole(ctx: FreeCADContext, a, spec: HoleSpec, target, points, axis, war
         pts, P, z0, height = _internal_thread_plan(spec, length)
         for p in points:
             try:
-                solids.append(tg.helical_solid(App, pts, P, height, z0, p, axis))
+                solids.extend(tg.helical_solids(App, pts, P, height, z0, p, axis, spec.thread_starts, spec.left_hand))
             except RuntimeError as exc:
                 raise ToolError("could not model the %s thread: %s. Try a cosmetic thread (model_thread false)"
                                 % (spec.size, exc))
