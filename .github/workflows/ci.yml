@@ -58,10 +58,18 @@ jobs:
             -c conda-forge
             ${{ matrix.spec }}
             pytest
+            calculix
+            gmsh
           init-shell: bash
       - name: FreeCAD version
         run: freecadcmd --version || true
+      - name: FEM solver and mesher (analyze_stress)
+        run: |
+          which ccx gmsh
+          gmsh --version
       - name: Headless integration tests
+        env:
+          OPENFILLET_REQUIRE_FEM: "1"  # the stress analysis tests must run, not skip
         run: python -m pytest -v tests/freecad
       - name: Desktop app finds FreeCAD and starts it as its engine
         if: ${{ !cancelled() }}

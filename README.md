@@ -85,7 +85,7 @@ installing anything else.
 - **Streaming chat.** Replies stream in. Each tool call shows as a line you can click to expand, and
   Stop cancels mid-reply. The copilot's screenshots show under their step (click to enlarge), every
   message and code block has a copy button, and **Retry** and **Edit** run a request again.
-- **71 CAD tools**:
+- **73 CAD tools**:
   - inspect: document overview, object details, topology with geometric filters (for example "top
     edges"), selection, measure, geometry check, mass properties (mass, centre of mass, inertia)
   - materials: a built-in table of common metals, plastics and woods, plus FreeCAD's own material
@@ -132,6 +132,10 @@ installing anything else.
     profile for your printer, with print time, filament and cost, and a bed-size check for common printers;
     a rough estimate when no slicer is installed. 3MF exports keep names, colours, materials and
     assemblies as multi-part objects. See [docs/printing.md](docs/printing.md).
+  - stress analysis (FEA): will the part hold? Fixed faces, forces, pressures and its own weight;
+    peak von Mises stress and deflection with where they are, the safety factor against yield and a
+    colour stress plot, solved with Gmsh and CalculiX like FreeCAD's FEM workbench. See
+    [docs/fem.md](docs/fem.md).
   - view: screenshots for vision models (rendered on the server when FreeCAD runs without its GUI)
   - escape hatch: `run_python` (asks for your approval) and `inspect_api` for FreeCAD API lookup
 - **Works with both FreeCAD workflows.** Tools detect Part (CSG) versus PartDesign (Body and feature
@@ -177,7 +181,7 @@ installing anything else.
 OpenFillet is at 0.1, its first public release. This is what to expect; each guide in [docs](docs/) lists
 its own limits in more detail.
 
-**Tested.** CI builds parts with the 71 tools in FreeCAD 1.0 and the latest FreeCAD release, on Linux: each
+**Tested.** CI builds parts with the 73 tools in FreeCAD 1.0 and the latest FreeCAD release, on Linux: each
 of the 47 benchmark tasks has a reference solution that must pass its geometric checks, and the README demo
 runs there as a test. The unit tests and the installers also run on macOS and Windows. FreeCAD 0.21 is
 supported on a best-effort basis.
@@ -210,10 +214,13 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
 - The add-on's panel has no version history; its **Undo turn** goes back one request at a time
   ([history](docs/history.md)).
 - FreeCAD from Flatpak or snap cannot be the engine (see [Install and start](#install-and-start)).
+- Stress analysis: one solid at a time, fixed supports only, no contact, plasticity, buckling or fatigue
+  ([stress analysis](docs/fem.md#limits)).
 
 **Check before you make a part.** The manufacturing checks are heuristics that catch common mistakes; they
 don't promise that a part will print or machine ([docs/dfm.md](docs/dfm.md)). Mass assumes a uniform, solid
-material. Check dimensions yourself.
+material. The stress analysis is linear and elastic, a design check rather than a certification, and needs
+Gmsh and CalculiX ([docs/fem.md](docs/fem.md)). Check dimensions yourself.
 
 **Still changing.** Settings, tool names and the MCP surface may change before 1.0; the
 [changelog](CHANGELOG.md) will say when they do.
@@ -369,6 +376,8 @@ Some examples:
   bearing. Then check for collisions and write a bill of materials to bom.csv."* (see
   [Assemblies](docs/assemblies.md))
 - *"Check the bracket for FDM printing and fix what would fail."* (see [manufacturing checks](docs/dfm.md))
+- *"Fix the two bolt holes and hang 200 N from the end of the arm: will it hold in PLA? Thicken it until the
+  safety factor is 2."* (see [stress analysis](docs/fem.md))
 - *"Export the body as STEP and STL to ~/exports."*
 - *"Import outline.dxf, pad it 3 mm and add the holes."* / *"Export the top face as DXF for laser cutting."*
 - *"Make an A3 drawing with front, top, right and iso views, dimensions and hole callouts, and export

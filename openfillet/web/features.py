@@ -195,6 +195,11 @@ FEATURES: Tuple[Feature, ...] = (
        "slice slicer slicing gcode g-code bgcode print printer 3d time filament weight cost estimate prusa "
        "prusaslicer orca orcaslicer bambu elegoo cura neptune ender voron 3mf plate", "slice_for_print",
        "Slice the part for my Prusa MK4 in PETG with 20% infill and tell me the print time and cost."),
+    _f("stress", "Stress analysis (FEA)", "Inspect",
+       "Check whether a part holds under a load: stress, deflection and safety factor, with a colour plot.",
+       "fea fem finite element stress strain strength load force pressure deflection displacement safety factor "
+       "yield break hold calculix simulation", "analyze_stress stress_results",
+       "Fix the bottom face, put 500 N down on the top face and check the safety factor."),
     # -- meshes (STL, OBJ, 3MF) -----------------------------------------------------------------------
     _f("mesh-repair", "Repair a mesh (STL, OBJ, 3MF)", "Meshes",
        "Fix an imported mesh: holes, flipped or duplicate triangles, non-manifold parts, self-intersections.",

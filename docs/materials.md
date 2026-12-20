@@ -100,7 +100,7 @@ not certified minimums.
 | Polycarbonate (PC) | 1200 | 2.4 | 0.37 | 65 | 65 | PC, polycarbonate, Makrolon, Lexan |
 | Acetal POM-C (copolymer) | 1410 | 2.8 | 0.35 | 65 | 110 | POM, POM-C, Hostaform, Ultraform |
 | PEEK | 1300 | 3.7 | 0.4 | 100 | 45 | PEEK |
-| Oak (white) | 755 | 12.3 ⁵ | | | | white oak |
+| Oak (white) | 755 | 12.3 ⁵ | 0.369 ⁵ | | | white oak |
 | Pine (Scots) | 550 | 10.1 ⁵ | | | | Scots pine, European redwood |
 | MDF | 750 | | | | | MDF, medium-density fibreboard |
 
@@ -109,6 +109,10 @@ point; tensile strength 250 MPa · ⁵ along the grain, at 12 % moisture
 
 Plastics are solid material: 3D-printed parts with infill weigh less, and SLS-printed PA12 is about
 930 kg/m³. Wood varies by about 10 %. The tools repeat these caveats when they apply.
+
+The stress analysis ([fem.md](fem.md)) takes E, ν and the yield strength from this table (or from FreeCAD's
+library for its materials). Where ν is missing it assumes a typical value and says so; materials without
+a yield strength get no safety factor, and MDF, which has no E here, needs `youngs_modulus_gpa`.
 
 Sources (also cited in `openfillet/tools/materials.py`): ASM Aerospace Specification Metals / MatWeb
 data sheets; Aalco and EN 755-2 (6082); EN 1993-1-1 and EN 10025-2 (structural steel); AZoM and ASTM

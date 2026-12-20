@@ -25,6 +25,7 @@ _MODULES = (
     "assembly_tools",
     "python_tools",
     "print_tools",
+    "fem_tools",
 )
 
 

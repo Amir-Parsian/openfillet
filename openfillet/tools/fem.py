@@ -1,0 +1,895 @@
+"""Linear static stress analysis (FEA) without FreeCAD: meshing input, solver input, results.
+
+The ``analyze_stress`` tool (:mod:`openfillet.tools.fem_tools`) exports the part as BREP and
+everything else happens here, in plain Python, so it can be tested without FreeCAD:
+
+1. **Mesh** with the Gmsh executable: :func:`gmsh_script` writes a ``.geo`` file that merges the
+   BREP, puts every face in a physical surface whose number is the FreeCAD face number (Gmsh and
+   FreeCAD both number faces in Open CASCADE's map order, which is how FreeCAD's own FEM workbench
+   names faces for Gmsh) and asks for second-order tetrahedra. :func:`read_msh` reads the ASCII
+   ``.msh`` (format 2.2) file into a :class:`Mesh`: nodes, 10-node tetrahedra in CalculiX order,
+   and 6-node boundary triangles with their face number and outward normal.
+2. **Loads** become nodal forces (:func:`nodal_loads`): a uniform traction on a 6-node triangle is
+   carried by its mid-side nodes only, a third each (the consistent load vector), so a force spread
+   over faces is statically exact. Supports fix every node of the chosen faces.
+3. **Solve** with CalculiX (``ccx``): :func:`ccx_input` writes the ``.inp`` file (C3D10 elements,
+   linear elastic material, optional gravity, nodal stress and displacement output, reaction totals).
+4. **Results**: :func:`read_frd` reads displacements and nodal stresses from the ``.frd`` file,
+   :func:`read_reaction_totals` the support reaction from the ``.dat`` file, and :func:`summarize`
+   turns them into what the model reports: peak von Mises stress and displacement with their
+   location and nearest face, the safety factor against yield, and an equilibrium check.
+
+Units throughout: mm, N, MPa (N/mm^2), tonne/mm^3 for density (what CalculiX expects with mm and N).
+"""
+
+from __future__ import annotations
+
+import math
+import os
+import re
+import shutil
+import subprocess
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+
+from .registry import ToolError
+
+Vec = Tuple[float, float, float]
+
+GRAVITY_MM_S2 = 9810.0
+KG_M3_TO_T_MM3 = 1e-12  # 1 kg/m^3 = 1e-12 tonne/mm^3
+
+# Mesh fineness: target element size as a fraction of the bounding-box diagonal, a cap relative to
+# the part's typical wall thickness (2 * volume / area), the most nodes allowed, and time limits.
+@dataclass(frozen=True)
+class Fineness:
+    name: str
+    diagonal_divisions: float  # element size <= diagonal / this
+    per_thickness: float  # element size <= typical wall thickness / this (elements through a wall)
+    max_nodes: int
+    mesh_timeout: float  # seconds
+    solve_timeout: float  # seconds
+
+
+FINENESS: Dict[str, Fineness] = {
+    "coarse": Fineness("coarse", 12.0, 1.0, 20000, 60.0, 120.0),
+    "medium": Fineness("medium", 25.0, 1.5, 80000, 180.0, 300.0),
+    "fine": Fineness("fine", 50.0, 2.5, 200000, 420.0, 900.0),
+}
+DEFAULT_FINENESS = "medium"
+CURVATURE_ELEMENTS = 12  # elements per full circle on curved faces
+
+
+# ----------------------------------------------------------------------
+# finding the programs
+# ----------------------------------------------------------------------
+
+INSTALL_HELP = {
+    "ccx": (
+        "CalculiX (ccx), the solver FreeCAD's FEM workbench uses, was not found. Install it, then run the "
+        "analysis again: with conda (FreeCAD from conda-forge) 'conda install -c conda-forge calculix' in "
+        "FreeCAD's environment; the FreeCAD AppImage and the Windows and macOS FreeCAD downloads include it; "
+        "on Debian/Ubuntu 'sudo apt install calculix-ccx', Fedora 'sudo dnf install calculix-ccx', Arch "
+        "'calculix' (AUR), Homebrew 'brew install calculix-ccx'. If it is installed somewhere else, set its "
+        "path in FreeCAD (Preferences > FEM > CalculiX) or in the OPENFILLET_CCX environment variable."),
+    "gmsh": (
+        "Gmsh, the mesher FreeCAD's FEM workbench uses, was not found. Install it, then run the analysis "
+        "again: with conda 'conda install -c conda-forge gmsh' in FreeCAD's environment; the FreeCAD "
+        "AppImage and the Windows and macOS FreeCAD downloads include it; on Debian/Ubuntu "
+        "'sudo apt install gmsh', Fedora 'sudo dnf install gmsh', Homebrew 'brew install gmsh'. If it is "
+        "installed somewhere else, set its path in FreeCAD (Preferences > FEM > Gmsh) or in the "
+        "OPENFILLET_GMSH environment variable."),
+}
+ENV_VARS = {"ccx": "OPENFILLET_CCX", "gmsh": "OPENFILLET_GMSH"}
+
+
+def executable_names(program: str, windows: Optional[bool] = None) -> List[str]:
+    windows = (os.name == "nt") if windows is None else windows
+    names = [program + ".exe", program] if windows else [program]
+    if program == "ccx":
+        # some packages install only a versioned name (ccx_2.21) or the static build
+        names += [n.replace("ccx", "ccx_static") for n in names]
+    return names
+
+
+def _usable(path: str) -> bool:
+    return bool(path) and os.path.isfile(path) and os.access(path, os.X_OK)
+
+
+def find_program(program: str, preferred: Optional[str] = None, search_dirs: Sequence[str] = (),
+                 environ: Optional[Dict[str, str]] = None, which: Callable[[str], Optional[str]] = shutil.which,
+                 windows: Optional[bool] = None) -> Optional[str]:
+    """Where ``program`` ("ccx" or "gmsh") is, like FreeCAD looks for it, or None.
+
+    Order: the OPENFILLET_CCX / OPENFILLET_GMSH environment variable, ``preferred`` (FreeCAD's FEM
+    preference, when the user set a path there), next to FreeCAD (``search_dirs``: its ``bin``
+    folder, the folder of its Python; the AppImage and the Windows and conda builds keep ccx and
+    gmsh there), then PATH. In each folder versioned names such as ``ccx_2.21`` are accepted too."""
+    environ = os.environ if environ is None else environ
+    names = executable_names(program, windows)
+    candidates: List[str] = []
+    env_path = (environ.get(ENV_VARS[program]) or "").strip()
+    if env_path:
+        candidates.append(env_path)
+    if preferred:
+        candidates.append(preferred)
+    for path in candidates:
+        if _usable(path):
+            return path
+    for d in search_dirs:
+        if not d or not os.path.isdir(d):
+            continue
+        for n in names:
+            p = os.path.join(d, n)
+            if _usable(p):
+                return p
+        versioned = sorted(f for f in os.listdir(d) if re.match(r"^%s_\d+(\.\d+)*(\.exe)?$" % program, f))
+        for f in reversed(versioned):
+            p = os.path.join(d, f)
+            if _usable(p):
+                return p
+    for n in names:
+        p = which(n)
+        if p:
+            return p
+    return None
+
+
+def require_program(program: str, **kw: Any) -> str:
+    path = find_program(program, **kw)
+    if not path:
+        raise ToolError(INSTALL_HELP[program])
+    return path
+
+
+# ----------------------------------------------------------------------
+# meshing
+# ----------------------------------------------------------------------
+
+def element_size(fineness: Fineness, diagonal: float, volume: float, area: float) -> float:
+    """Target element size in mm for a part with this bounding-box diagonal, volume and surface area."""
+    size = diagonal / fineness.diagonal_divisions
+    if volume > 0 and area > 0:
+        thickness = 2.0 * volume / area  # a plate's thickness, a third of a cube's side
+        size = min(size, thickness / fineness.per_thickness)
+    return max(size, diagonal * 1e-4, 1e-6)
+
+
+def gmsh_script(brep_path: str, faces: int, size: float, size_min: Optional[float] = None,
+                threads: int = 1) -> str:
+    """A Gmsh ``.geo`` script that meshes the BREP in second-order tetrahedra.
+
+    Every face is its own physical surface numbered like FreeCAD's ``FaceN``; the healing options are
+    off so that Gmsh keeps Open CASCADE's face order (as FreeCAD's FEM workbench does)."""
+    size_min = size / 20.0 if size_min is None else size_min
+    lines = [
+        "// written by OpenFillet (analyze_stress)",
+        "Geometry.OCCFixDegenerated = 0;",
+        "Geometry.OCCFixSmallEdges = 0;",
+        "Geometry.OCCFixSmallFaces = 0;",
+        "Geometry.OCCSewFaces = 0;",
+        "Geometry.OCCMakeSolids = 0;",
+        "Merge \"%s\";" % brep_path.replace("\\", "/").replace('"', '\\"'),
+        "Mesh.CharacteristicLengthMax = %.6g;" % size,
+        "Mesh.CharacteristicLengthMin = %.6g;" % size_min,
+        "Mesh.MeshSizeFromCurvature = %d;" % CURVATURE_ELEMENTS,
+        "Mesh.CharacteristicLengthExtendFromBoundary = 1;",
+        "Mesh.ElementOrder = 2;",
+        "Mesh.SecondOrderLinear = 0;",
+        "Mesh.HighOrderOptimize = 0;",
+        "Mesh.Algorithm = 6;",
+        "Mesh.Algorithm3D = 1;",
+        "Mesh.Optimize = 1;",
+        "Mesh.OptimizeNetgen = 0;",
+        "Mesh.MaxNumThreads3D = %d;" % max(1, int(threads)),
+        "Mesh.MshFileVersion = 2.2;",
+        "Mesh.Binary = 0;",
+        "Mesh.SaveAll = 0;",
+        "Physical Volume(1) = Volume{:};",
+    ]
+    for i in range(1, faces + 1):
+        lines.append("Physical Surface(%d) = {%d};" % (i, i))
+    return "\n".join(lines) + "\n"
+
+
+@dataclass
+class Mesh:
+    """A second-order tetrahedral mesh and its boundary.
+
+    ``tets`` hold 10 node ids in CalculiX (Abaqus C3D10) order: 4 corners, then the mid-side nodes of
+    edges 1-2, 2-3, 3-1, 1-4, 2-4, 3-4. ``tris`` hold 6 node ids (3 corners, then mid-sides of 1-2,
+    2-3, 3-1), oriented with an outward normal, and ``tri_face`` the FreeCAD face number (1-based)
+    each boundary triangle lies on."""
+
+    nodes: Dict[int, Vec] = field(default_factory=dict)
+    tets: List[Tuple[int, ...]] = field(default_factory=list)
+    tris: List[Tuple[int, ...]] = field(default_factory=list)
+    tri_face: List[int] = field(default_factory=list)
+    volumes: int = 0
+
+    def face_nodes(self, faces: Iterable[int]) -> List[int]:
+        wanted = set(faces)
+        out = set()
+        for t, f in zip(self.tris, self.tri_face):
+            if f in wanted:
+                out.update(t)
+        return sorted(out)
+
+    def used_nodes(self) -> List[int]:
+        used = set()
+        for t in self.tets:
+            used.update(t)
+        return sorted(used)
+
+    def faces(self) -> List[int]:
+        return sorted(set(self.tri_face))
+
+
+# Gmsh element types
+_GMSH_TRI6, _GMSH_TET10 = 9, 11
+_TET_EDGES = ((0, 1), (1, 2), (2, 0), (0, 3), (1, 3), (2, 3))  # CalculiX mid-side order
+_TET_FACES = ((0, 1, 2), (0, 1, 3), (1, 2, 3), (0, 2, 3))
+
+
+def _sub(a: Sequence[float], b: Sequence[float]) -> Vec:
+    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+
+def _cross(a: Sequence[float], b: Sequence[float]) -> Vec:
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
+def _dot(a: Sequence[float], b: Sequence[float]) -> float:
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def norm(a: Sequence[float]) -> float:
+    return math.sqrt(_dot(a, a))
+
+
+def _dist2(a: Sequence[float], b: Sequence[float]) -> float:
+    d = _sub(a, b)
+    return _dot(d, d)
+
+
+def _midside_order(nodes: Dict[int, Vec], elem: Sequence[int]) -> Tuple[int, ...]:
+    """Positions in ``elem`` of the mid-side nodes of the CalculiX edges, matched by position."""
+    order = []
+    mids = list(range(4, 10))
+    for a, b in _TET_EDGES:
+        pa, pb = nodes[elem[a]], nodes[elem[b]]
+        m = ((pa[0] + pb[0]) / 2.0, (pa[1] + pb[1]) / 2.0, (pa[2] + pb[2]) / 2.0)
+        best = min(mids, key=lambda k: _dist2(nodes[elem[k]], m))
+        mids.remove(best)
+        order.append(best)
+    return tuple(order)
+
+
+def read_msh(text: str) -> Mesh:
+    """Parse a Gmsh ASCII mesh (format 2.2) with 10-node tetrahedra and 6-node surface triangles."""
+    lines = text.splitlines()
+    mesh = Mesh()
+    raw_tets: List[List[int]] = []
+    raw_tris: List[Tuple[List[int], int]] = []
+    volumes = set()
+    i = 0
+    n = len(lines)
+    while i < n:
+        line = lines[i].strip()
+        if line == "$MeshFormat":
+            version = lines[i + 1].split()
+            if not version or not version[0].startswith("2") or (len(version) > 1 and version[1] != "0"):
+                raise ToolError("Gmsh wrote a mesh format this reader does not understand (%s); "
+                                "an ASCII format 2.2 file was expected" % lines[i + 1].strip())
+            i += 2
+        elif line == "$Nodes":
+            count = int(lines[i + 1])
+            for k in range(count):
+                parts = lines[i + 2 + k].split()
+                mesh.nodes[int(parts[0])] = (float(parts[1]), float(parts[2]), float(parts[3]))
+            i += 2 + count
+        elif line == "$Elements":
+            count = int(lines[i + 1])
+            for k in range(count):
+                parts = [int(p) for p in lines[i + 2 + k].split()]
+                etype, ntags = parts[1], parts[2]
+                tags = parts[3:3 + ntags]
+                conn = parts[3 + ntags:]
+                if etype == _GMSH_TET10:
+                    raw_tets.append(conn)
+                    if len(tags) > 1:
+                        volumes.add(tags[1])
+                elif etype == _GMSH_TRI6:
+                    raw_tris.append((conn, tags[0] if tags else 0))
+            i += 2 + count
+        else:
+            i += 1
+    if not raw_tets:
+        raise ToolError("the mesher produced no volume elements: the shape is probably not a closed solid "
+                        "(check_geometry shows why)")
+    order = _midside_order(mesh.nodes, raw_tets[0])
+    for k in (len(raw_tets) // 2, len(raw_tets) - 1):  # the same convention for every element
+        if _midside_order(mesh.nodes, raw_tets[k]) != order:
+            order = ()
+            break
+    for conn in raw_tets:
+        o = order or _midside_order(mesh.nodes, conn)
+        mesh.tets.append(tuple(conn[:4]) + tuple(conn[j] for j in o))
+    mesh.volumes = len(volumes) or 1
+    _boundary(mesh, raw_tris)
+    return mesh
+
+
+def _boundary(mesh: Mesh, raw_tris: List[Tuple[List[int], int]]) -> None:
+    """Orient the boundary triangles outwards (away from their tetrahedron) and keep their face numbers."""
+    owner: Dict[Tuple[int, int, int], Tuple[int, int]] = {}
+    for ti, t in enumerate(mesh.tets):
+        for fi, (a, b, c) in enumerate(_TET_FACES):
+            key = tuple(sorted((t[a], t[b], t[c])))
+            owner[key] = (ti, fi)  # type: ignore[index]
+    nodes = mesh.nodes
+    for conn, face in raw_tris:
+        a, b, c = conn[0], conn[1], conn[2]
+        ab, bc, ca = conn[3], conn[4], conn[5]
+        hit = owner.get(tuple(sorted((a, b, c))))  # type: ignore[arg-type]
+        if hit is not None:
+            t = mesh.tets[hit[0]]
+            other = [x for x in t[:4] if x not in (a, b, c)][0]
+            n = _cross(_sub(nodes[b], nodes[a]), _sub(nodes[c], nodes[a]))
+            if _dot(n, _sub(nodes[other], nodes[a])) > 0:  # points into the solid: flip
+                a, b, c, ab, bc, ca = a, c, b, ca, bc, ab
+        mesh.tris.append((a, b, c, ab, bc, ca))
+        mesh.tri_face.append(face)
+
+
+def face_stats(mesh: Mesh) -> Dict[int, Tuple[float, Vec]]:
+    """Area and centroid of every face's boundary triangles."""
+    acc: Dict[int, List[float]] = {}
+    p = mesh.nodes
+    for t, f in zip(mesh.tris, mesh.tri_face):
+        a, _ = tri_area_normal(mesh, t)
+        c = [(p[t[0]][k] + p[t[1]][k] + p[t[2]][k]) / 3.0 for k in range(3)]
+        s = acc.setdefault(f, [0.0, 0.0, 0.0, 0.0])
+        s[0] += a
+        for k in range(3):
+            s[k + 1] += a * c[k]
+    return {f: (s[0], (s[1] / s[0], s[2] / s[0], s[3] / s[0]) if s[0] > 0 else (0.0, 0.0, 0.0))
+            for f, s in acc.items()}
+
+
+def check_face_numbers(mesh: Mesh, faces: Sequence[Tuple[float, Sequence[float]]], diagonal: float) -> None:
+    """Make sure the mesh's face numbers are the CAD part's (``faces``: (area, centre of mass) of
+    Face1, Face2, ...): the mesh and the CAD face must have about the same area and centre. A
+    mismatch would put loads and supports on the wrong faces, so it stops the analysis."""
+    stats = face_stats(mesh)
+    for i, (area, center) in enumerate(faces, 1):
+        got = stats.get(i)
+        if got is None:
+            continue  # checked by the caller for the faces it uses
+        marea, mcenter = got
+        tol_area = 0.05 * max(area, marea) + 1e-9
+        tol_center = 0.02 * diagonal + math.sqrt(max(area, 0.0)) * 0.1
+        if abs(marea - area) > tol_area or math.sqrt(_dist2(mcenter, center)) > tol_center:
+            raise ToolError("the mesher numbered the faces differently from FreeCAD (Face%d: area %.4g mm^2 in the "
+                            "mesh, %.4g mm^2 in the part), so loads could land on the wrong faces. This is not "
+                            "expected: recompute the part and try again, and report it if it persists" % (i, marea, area))
+
+
+def tri_area_normal(mesh: Mesh, tri: Sequence[int]) -> Tuple[float, Vec]:
+    """Area and outward unit normal of a boundary triangle (from its corners)."""
+    p = mesh.nodes
+    n = _cross(_sub(p[tri[1]], p[tri[0]]), _sub(p[tri[2]], p[tri[0]]))
+    length = norm(n)
+    if length <= 0:
+        return 0.0, (0.0, 0.0, 0.0)
+    return length / 2.0, (n[0] / length, n[1] / length, n[2] / length)
+
+
+# ----------------------------------------------------------------------
+# loads and supports
+# ----------------------------------------------------------------------
+
+@dataclass
+class Load:
+    """A load on faces: ``force`` N in total (along ``direction``, or pushing into the faces when
+    ``direction`` is None) or ``pressure`` MPa pushing into the faces."""
+
+    faces: List[int]
+    force: Optional[float] = None
+    direction: Optional[Vec] = None
+    pressure: Optional[float] = None
+
+    def describe(self) -> str:
+        names = ", ".join("Face%d" % f for f in self.faces)
+        if self.pressure is not None:
+            return "%g MPa pressure on %s" % (self.pressure, names)
+        if self.direction is None:
+            return "%g N pushing into %s" % (self.force or 0.0, names)
+        return "%g N along [%s] on %s" % (self.force or 0.0, ", ".join("%g" % c for c in self.direction), names)
+
+
+def face_area(mesh: Mesh, faces: Iterable[int]) -> float:
+    wanted = set(faces)
+    return sum(tri_area_normal(mesh, t)[0] for t, f in zip(mesh.tris, mesh.tri_face) if f in wanted)
+
+
+def nodal_loads(mesh: Mesh, loads: Sequence[Load]) -> Tuple[Dict[int, List[float]], List[float]]:
+    """Consistent nodal forces for the loads, and their resultant [Fx, Fy, Fz] in N.
+
+    A uniform traction t on a 6-node triangle of area A gives its mid-side nodes A*t/3 each and its
+    corners nothing. A force is spread uniformly over the total area of its faces; without a
+    direction it pushes into each face along the local normal (a pressure of force / area)."""
+    forces: Dict[int, List[float]] = {}
+    total = [0.0, 0.0, 0.0]
+    for load in loads:
+        wanted = set(load.faces)
+        tris = [t for t, f in zip(mesh.tris, mesh.tri_face) if f in wanted]
+        if not tris:
+            raise ToolError("the mesh has no elements on %s" % ", ".join("Face%d" % f for f in load.faces))
+        if load.pressure is not None:
+            pressure: Optional[float] = load.pressure
+            traction: Optional[Vec] = None
+        else:
+            area = sum(tri_area_normal(mesh, t)[0] for t in tris)
+            if area <= 0:
+                raise ToolError("the loaded faces have no area")
+            if load.direction is None:
+                pressure, traction = (load.force or 0.0) / area, None
+            else:
+                d = load.direction
+                length = norm(d)
+                if length <= 0:
+                    raise ToolError("a load direction must not be [0, 0, 0]")
+                s = (load.force or 0.0) / area / length
+                pressure, traction = None, (d[0] * s, d[1] * s, d[2] * s)
+        for t in tris:
+            a, n = tri_area_normal(mesh, t)
+            if traction is not None:
+                tv = traction
+            else:
+                tv = (-n[0] * pressure, -n[1] * pressure, -n[2] * pressure)  # type: ignore[operator]
+            share = a / 3.0
+            for node in t[3:]:
+                f = forces.setdefault(node, [0.0, 0.0, 0.0])
+                for k in range(3):
+                    f[k] += tv[k] * share
+            for k in range(3):
+                total[k] += tv[k] * a
+    return forces, total
+
+
+def tet_volume(mesh: Mesh, tet: Sequence[int]) -> float:
+    p = mesh.nodes
+    a = p[tet[0]]
+    return abs(_dot(_sub(p[tet[1]], a), _cross(_sub(p[tet[2]], a), _sub(p[tet[3]], a)))) / 6.0
+
+
+def body_loads(mesh: Mesh, density_kg_m3: float, acceleration: Sequence[float],
+               forces: Optional[Dict[int, List[float]]] = None) -> Tuple[Dict[int, List[float]], List[float]]:
+    """Consistent nodal forces of a uniform body force (gravity: density x acceleration, mm/s^2), added
+    to ``forces``. A 10-node tetrahedron's corners carry -1/20 of its weight each and its mid-side
+    nodes 1/5 each. Returns (forces, resultant in N)."""
+    forces = {} if forces is None else forces
+    rho = density_kg_m3 * KG_M3_TO_T_MM3
+    total = [0.0, 0.0, 0.0]
+    for t in mesh.tets:
+        w = [rho * tet_volume(mesh, t) * a for a in acceleration]  # N
+        for k, node in enumerate(t):
+            share = -0.05 if k < 4 else 0.2
+            f = forces.setdefault(node, [0.0, 0.0, 0.0])
+            for i in range(3):
+                f[i] += w[i] * share
+        for i in range(3):
+            total[i] += w[i]
+    return forces, total
+
+
+# ----------------------------------------------------------------------
+# solver input
+# ----------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class ElasticMaterial:
+    name: str
+    youngs_modulus_mpa: float
+    poisson_ratio: float
+    density_kg_m3: Optional[float] = None
+    yield_strength_mpa: Optional[float] = None
+
+
+def _fmt(x: float) -> str:
+    return "%.9g" % x
+
+
+def ccx_input(mesh: Mesh, material: ElasticMaterial, fixed_nodes: Sequence[int],
+              forces: Dict[int, List[float]]) -> str:
+    """A CalculiX input deck for a linear static analysis (C3D10 elements, loads as nodal forces)."""
+    out: List[str] = ["** written by OpenFillet (analyze_stress); units mm, N, MPa", "*NODE, NSET=Nall"]
+    nodes = mesh.nodes
+    for nid in mesh.used_nodes():
+        p = nodes[nid]
+        out.append("%d,%s,%s,%s" % (nid, _fmt(p[0]), _fmt(p[1]), _fmt(p[2])))
+    out.append("*ELEMENT, TYPE=C3D10, ELSET=Eall")
+    for i, t in enumerate(mesh.tets, 1):
+        out.append("%d,%s" % (i, ",".join(str(n) for n in t)))
+    out.append("*NSET, NSET=Nfixed")
+    fixed = list(fixed_nodes)
+    for k in range(0, len(fixed), 12):
+        out.append(",".join(str(n) for n in fixed[k:k + 12]) + ",")
+    out += ["*MATERIAL, NAME=MAT", "*ELASTIC", "%s,%s" % (_fmt(material.youngs_modulus_mpa),
+                                                          _fmt(material.poisson_ratio))]
+    out += ["*SOLID SECTION, ELSET=Eall, MATERIAL=MAT", "*STEP", "*STATIC", "*BOUNDARY", "Nfixed,1,3,0."]
+    loaded = [(n, f) for n, f in sorted(forces.items()) if any(abs(c) > 0 for c in f)]
+    if loaded:
+        out.append("*CLOAD")
+        for n, f in loaded:
+            for k in range(3):
+                if f[k] != 0:
+                    out.append("%d,%d,%s" % (n, k + 1, _fmt(f[k])))
+    out += ["*NODE FILE", "U", "*EL FILE", "S", "*NODE PRINT, NSET=Nfixed, TOTALS=ONLY", "RF", "*END STEP"]
+    return "\n".join(out) + "\n"
+
+
+# ----------------------------------------------------------------------
+# running the programs
+# ----------------------------------------------------------------------
+
+class ProgramError(ToolError):
+    pass
+
+
+def run_program(args: List[str], cwd: str, timeout: float, what: str,
+                env: Optional[Dict[str, str]] = None) -> Tuple[str, float]:
+    """Run a program; (its output, seconds taken). ToolError on timeouts and failures to start."""
+    started = time.monotonic()
+    kw: Dict[str, Any] = {}
+    if os.name == "nt":  # no console window from the Windows app
+        kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        proc = subprocess.run(args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              stdin=subprocess.DEVNULL, timeout=timeout, env=env, **kw)
+    except subprocess.TimeoutExpired:
+        raise ProgramError("%s took longer than %d seconds and was stopped. Use a coarser mesh (mesh='coarse'), "
+                           "or simplify the part (small fillets, holes and text make many elements)"
+                           % (what, int(timeout)))
+    except OSError as exc:
+        raise ProgramError("could not start %s (%s): %s" % (what, args[0], exc))
+    output = proc.stdout.decode("utf-8", "replace") if proc.stdout else ""
+    if proc.returncode != 0 and what != "CalculiX":  # ccx's exit code is not reliable; its output is checked
+        tail = "\n".join(output.strip().splitlines()[-6:])
+        raise ProgramError("%s failed (exit code %d): %s" % (what, proc.returncode, tail[-800:]))
+    return output, time.monotonic() - started
+
+
+def solver_env(threads: int, base: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+    """The environment for ccx. Its SPOOLES equation solver runs on one thread: with several it now and
+    then returns a wrong solution (seen with CalculiX 2.21), which the equilibrium check would catch
+    only after the fact. Stresses are computed from the solution on ``threads`` threads."""
+    env = dict(os.environ if base is None else base)
+    env.setdefault("OMP_NUM_THREADS", "1")
+    env.setdefault("CCX_NPROC_EQUATION_SOLVER", "1")
+    env.setdefault("CCX_NPROC_RESULTS", str(max(1, int(threads))))
+    return env
+
+
+def default_threads() -> int:
+    try:
+        return max(1, min(8, os.cpu_count() or 1))
+    except Exception:  # pragma: no cover
+        return 1
+
+
+def check_gmsh_output(output: str) -> None:
+    errors = [ln.strip() for ln in output.splitlines() if ln.strip().startswith("Error")]
+    if errors:
+        raise ProgramError("Gmsh could not mesh the part: %s. Check the part with check_geometry; very small "
+                           "edges or faces, and self-intersections, stop the mesher" % "; ".join(errors[:3])[:600])
+
+
+def check_ccx_output(output: str) -> None:
+    """Raise a ToolError the model can act on when CalculiX reports an error."""
+    low = output.lower()
+    if "singular" in low or "zero pivot" in low or "numerically singular" in low or "too small pivot" in low:
+        raise ProgramError("the solver found the part free to move (singular stiffness matrix): the supports "
+                           "do not hold it in every direction. Fix at least one face that stops all movement, "
+                           "and if the part is made of separate solids, fuse them so they act as one")
+    errors = [ln.strip() for ln in output.splitlines() if "*ERROR" in ln.upper()]
+    if errors:
+        raise ProgramError("CalculiX reported: %s" % "; ".join(errors[:3])[:600])
+    if "job finished" not in low:
+        tail = "\n".join(output.strip().splitlines()[-6:])
+        raise ProgramError("CalculiX did not finish: %s" % tail[-800:])
+
+
+# ----------------------------------------------------------------------
+# results
+# ----------------------------------------------------------------------
+
+def read_frd(text: str) -> Dict[str, Dict[int, List[float]]]:
+    """Nodal result blocks of an ASCII ``.frd`` file: {"DISP": {node: [ux, uy, uz]}, "STRESS": {node:
+    [sxx, syy, szz, sxy, syz, szx]}}. The last block of each name wins (one step)."""
+    out: Dict[str, Dict[int, List[float]]] = {}
+    lines = text.splitlines()
+    i, n = 0, len(lines)
+    while i < n:
+        line = lines[i]
+        if line.startswith(" -4"):
+            name = line.split()[1]
+            i += 1
+            ncols = 0
+            while i < n and lines[i].startswith(" -5"):
+                # 'ALL' (a vector's length) is listed as a component but has no column
+                if lines[i].split()[1] != "ALL":
+                    ncols += 1
+                i += 1
+            data: Dict[int, List[float]] = {}
+            while i < n and not lines[i].startswith(" -3"):
+                row = lines[i]
+                if row.startswith(" -1"):
+                    body = row.rstrip()
+                    width = len(body) - 3 - 12 * ncols
+                    if width <= 0:  # fall back to whitespace splitting
+                        parts = body.split()
+                        data[int(parts[1])] = [float(x) for x in parts[2:2 + ncols]]
+                    else:
+                        nid = int(body[3:3 + width])
+                        vals = body[3 + width:]
+                        data[nid] = [float(vals[12 * k:12 * k + 12]) for k in range(ncols)]
+                i += 1
+            out[name] = data
+        i += 1
+    return out
+
+
+def read_reaction_totals(text: str) -> Optional[List[float]]:
+    """The total reaction force [Fx, Fy, Fz] (N) of the support node set from a ``.dat`` file."""
+    lines = text.splitlines()
+    found = None
+    for k, line in enumerate(lines):
+        if "total force" in line.lower():
+            for nxt in lines[k + 1:k + 4]:
+                vals = nxt.split()
+                if len(vals) >= 3:
+                    try:
+                        found = [float(v) for v in vals[:3]]
+                        break
+                    except ValueError:
+                        continue
+    return found
+
+
+def von_mises(s: Sequence[float]) -> float:
+    sxx, syy, szz, sxy, syz, szx = s[:6]
+    return math.sqrt(max(0.0, 0.5 * ((sxx - syy) ** 2 + (syy - szz) ** 2 + (szz - sxx) ** 2)
+                         + 3.0 * (sxy * sxy + syz * syz + szx * szx)))
+
+
+def principal_stresses(s: Sequence[float]) -> List[float]:
+    """Principal stresses (descending) of a symmetric stress tensor."""
+    sxx, syy, szz, sxy, syz, szx = s[:6]
+    i1 = sxx + syy + szz
+    i2 = sxx * syy + syy * szz + szz * sxx - sxy * sxy - syz * syz - szx * szx
+    i3 = sxx * syy * szz + 2 * sxy * syz * szx - sxx * syz * syz - syy * szx * szx - szz * sxy * sxy
+    p = i1 / 3.0
+    q = (i1 * i1 - 3.0 * i2) / 9.0
+    if q <= 1e-30:
+        return [p, p, p]
+    rr = (2 * i1 ** 3 - 9 * i1 * i2 + 27 * i3) / 54.0
+    c = max(-1.0, min(1.0, rr / (q ** 1.5)))
+    th = math.acos(c)
+    sq = 2.0 * math.sqrt(q)
+    vals = [p + sq * math.cos(th / 3.0), p + sq * math.cos((th + 2 * math.pi) / 3.0),
+            p + sq * math.cos((th - 2 * math.pi) / 3.0)]
+    return sorted(vals, reverse=True)
+
+
+class NodeGrid:
+    """Points hashed into cubes, for nearest-point and within-distance queries."""
+
+    def __init__(self, points: Dict[int, Vec], cell: float) -> None:
+        self.cell = max(cell, 1e-9)
+        self.points = points
+        self.cells: Dict[Tuple[int, int, int], List[int]] = {}
+        for nid, p in points.items():
+            self.cells.setdefault(self._key(p), []).append(nid)
+
+    def _key(self, p: Sequence[float]) -> Tuple[int, int, int]:
+        c = self.cell
+        return (int(math.floor(p[0] / c)), int(math.floor(p[1] / c)), int(math.floor(p[2] / c)))
+
+    def within(self, p: Sequence[float], radius: float) -> bool:
+        r = int(math.ceil(radius / self.cell))
+        k = self._key(p)
+        r2 = radius * radius
+        for i in range(k[0] - r, k[0] + r + 1):
+            for j in range(k[1] - r, k[1] + r + 1):
+                for m in range(k[2] - r, k[2] + r + 1):
+                    for nid in self.cells.get((i, j, m), ()):
+                        if _dist2(self.points[nid], p) <= r2:
+                            return True
+        return False
+
+    def nearest(self, p: Sequence[float], max_rings: int = 64) -> Optional[int]:
+        if not self.points:
+            return None
+        k = self._key(p)
+        best, best_d = None, math.inf
+        for ring in range(max_rings + 1):
+            for i in range(k[0] - ring, k[0] + ring + 1):
+                for j in range(k[1] - ring, k[1] + ring + 1):
+                    for m in range(k[2] - ring, k[2] + ring + 1):
+                        if max(abs(i - k[0]), abs(j - k[1]), abs(m - k[2])) != ring:
+                            continue
+                        for nid in self.cells.get((i, j, m), ()):
+                            d = _dist2(self.points[nid], p)
+                            if d < best_d:
+                                best, best_d = nid, d
+            if best is not None and math.sqrt(best_d) <= ring * self.cell:
+                return best
+        if best is None:  # very far from every cell: brute force
+            best = min(self.points, key=lambda nid: _dist2(self.points[nid], p))
+        return best
+
+
+def node_faces(mesh: Mesh) -> Dict[int, List[int]]:
+    """Boundary node -> the faces it lies on."""
+    out: Dict[int, List[int]] = {}
+    for t, f in zip(mesh.tris, mesh.tri_face):
+        for nid in t:
+            fl = out.setdefault(nid, [])
+            if f not in fl:
+                fl.append(f)
+    return out
+
+
+def sig(x: float, digits: int = 4) -> float:
+    """Round to significant figures (and avoid -0.0)."""
+    x = float(x)
+    if x == 0 or not math.isfinite(x):
+        return 0.0 if x == 0 else x
+    v = round(x, digits - 1 - int(math.floor(math.log10(abs(x)))))
+    return 0.0 if v == 0 else v
+
+
+def _where(mesh: Mesh, nid: int, faces_of: Dict[int, List[int]], grid: Optional[NodeGrid]) -> Dict[str, Any]:
+    p = mesh.nodes[nid]
+    out: Dict[str, Any] = {"location_mm": [round(c, 3) for c in p]}
+    faces = faces_of.get(nid)
+    if faces:
+        out["faces"] = ["Face%d" % f for f in sorted(faces)]
+    elif grid is not None:
+        near = grid.nearest(p)
+        if near is not None:
+            out["inside"] = True
+            out["nearest_faces"] = ["Face%d" % f for f in sorted(faces_of.get(near, []))]
+            out["depth_mm"] = sig(math.sqrt(_dist2(mesh.nodes[near], p)), 3)
+    return out
+
+
+@dataclass
+class Solution:
+    mesh: Mesh
+    displacement: Dict[int, List[float]]
+    stress: Dict[int, List[float]]
+    von_mises: Dict[int, float]
+    reaction: Optional[List[float]]
+
+
+def support_reaction(rf_total: Optional[List[float]], forces: Dict[int, List[float]],
+                     fixed_nodes: Iterable[int]) -> Optional[List[float]]:
+    """The total force the supports take: CalculiX's reaction (RF, from the elements) plus the loads
+    applied to the fixed nodes themselves, which go straight into the support."""
+    if rf_total is None:
+        return None
+    out = list(rf_total)
+    for n in fixed_nodes:
+        f = forces.get(n)
+        if f:
+            for k in range(3):
+                out[k] -= f[k]
+    return out
+
+
+def balanced(reaction: Optional[List[float]], applied: Sequence[float], tolerance: float = 0.01) -> bool:
+    """True when the support reaction balances the applied loads (or there is nothing to compare)."""
+    total = norm(applied)
+    if reaction is None or total <= 0:
+        return True
+    return norm([reaction[k] + applied[k] for k in range(3)]) <= tolerance * total
+
+
+def solution(mesh: Mesh, frd: Dict[str, Dict[int, List[float]]], reaction: Optional[List[float]]) -> Solution:
+    disp = frd.get("DISP") or {}
+    stress = frd.get("STRESS") or {}
+    if not disp or not stress:
+        raise ToolError("CalculiX wrote no displacement or stress results")
+    vm = {nid: von_mises(s) for nid, s in stress.items()}
+    return Solution(mesh, disp, stress, vm, reaction)
+
+
+def summarize(sol: Solution, material: ElasticMaterial, fixed_faces: Sequence[int], applied: Sequence[float],
+              size: float, diagonal: float, min_dimension: float) -> Dict[str, Any]:
+    """What the model needs: peaks with locations, safety factor, equilibrium and warnings."""
+    mesh = sol.mesh
+    faces_of = node_faces(mesh)
+    surface = {nid: mesh.nodes[nid] for nid in faces_of}
+    grid = NodeGrid(surface, max(size, diagonal / 200.0))
+    fixed_nodes = set(mesh.face_nodes(fixed_faces))
+    fixed_grid = NodeGrid({n: mesh.nodes[n] for n in fixed_nodes}, max(size, diagonal / 200.0))
+
+    vm = sol.von_mises
+    peak = max(vm, key=lambda n: vm[n])
+    peak_vm = vm[peak]
+    stress: Dict[str, Any] = {"max_von_mises_mpa": sig(peak_vm)}
+    stress.update(_where(mesh, peak, faces_of, grid))
+    principal = principal_stresses(sol.stress[peak])
+    stress["principal_at_max_mpa"] = [sig(x) for x in principal]
+    stress["mostly"] = "tension" if principal[0] >= -principal[2] else "compression"
+    warnings: List[str] = []
+
+    # Peaks at a fixed face are often an artefact of the ideal clamp (it stops the Poisson contraction
+    # and makes a sharp corner): give the peak away from the supports too.
+    near = 1.5 * size
+    at_support = peak in fixed_nodes or fixed_grid.within(mesh.nodes[peak], near)
+    away = [n for n in vm if n not in fixed_nodes and not fixed_grid.within(mesh.nodes[n], near)]
+    peak_away = max(away, key=lambda n: vm[n]) if away else None
+    if at_support:
+        stress["at_support"] = True
+        if peak_away is not None:
+            away_rep = {"max_von_mises_mpa": sig(vm[peak_away])}
+            away_rep.update(_where(mesh, peak_away, faces_of, grid))
+            stress["away_from_supports"] = away_rep
+        warnings.append("The highest stress is at a fixed face. An ideal clamp is stiffer than any real support "
+                        "and makes stress peaks at its edges that grow as the mesh gets finer; the peak away "
+                        "from the supports (away_from_supports) is usually the better estimate there, unless "
+                        "the real part has a sharp corner at that place.")
+
+    dmag = {nid: norm(u[:3]) for nid, u in sol.displacement.items()}
+    dpeak = max(dmag, key=lambda n: dmag[n])
+    disp: Dict[str, Any] = {"max_displacement_mm": sig(dmag[dpeak])}
+    disp.update(_where(mesh, dpeak, faces_of, grid))
+    disp["vector_mm"] = [sig(c) for c in sol.displacement[dpeak][:3]]
+
+    out: Dict[str, Any] = {"stress": stress, "displacement": disp}
+
+    sf: Dict[str, Any] = {}
+    if material.yield_strength_mpa:
+        sf["yield_strength_mpa"] = sig(material.yield_strength_mpa)
+        sf["safety_factor"] = sig(material.yield_strength_mpa / peak_vm, 3) if peak_vm > 0 else None
+        if at_support and peak_away is not None and vm[peak_away] > 0:
+            sf["safety_factor_away_from_supports"] = sig(material.yield_strength_mpa / vm[peak_away], 3)
+        if peak_vm > material.yield_strength_mpa:
+            warnings.append("The stress exceeds the yield strength: the part would deform permanently there. "
+                            "Linear results above yield are not accurate; strengthen the part and run again.")
+    else:
+        sf["safety_factor"] = None
+        sf["note"] = "the material has no yield strength (brittle or unknown), so no safety factor"
+    out["safety"] = sf
+
+    if sol.reaction is not None:
+        total_applied = norm(applied)
+        residual = [sol.reaction[k] + applied[k] for k in range(3)]
+        out["reaction_force_n"] = [sig(c) for c in sol.reaction]
+        out["applied_force_n"] = [sig(c) for c in applied]
+        if total_applied > 0:
+            err = norm(residual) / total_applied * 100.0
+            out["equilibrium_error_percent"] = sig(err, 2)
+            if err > 1.0:
+                warnings.append("The support reaction does not balance the applied loads (%.1f %% off)." % err)
+
+    if dmag[dpeak] > 0.05 * diagonal or (min_dimension > 0 and dmag[dpeak] > 0.5 * min_dimension):
+        warnings.append("The part deflects a lot (%.3g mm): a linear small-deformation analysis is only "
+                        "approximate here (thin walls stiffen or buckle as they bend)." % dmag[dpeak])
+    if warnings:
+        out["warnings"] = warnings
+    return out
+
+
+def material_check(e_mpa: Optional[float], nu: Optional[float]) -> None:
+    if not e_mpa or e_mpa <= 0:
+        raise ToolError("the material has no Young's modulus. Pass youngs_modulus_gpa (and poisson_ratio), or "
+                        "assign a material that has one with set_material")
+    if nu is None or not (-1.0 < nu < 0.5):
+        raise ToolError("Poisson's ratio must be between -1 and 0.5 (typical: 0.3 for metals, 0.35-0.4 for "
+                        "plastics)")
