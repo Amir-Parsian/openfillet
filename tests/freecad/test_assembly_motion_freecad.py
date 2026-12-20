@@ -655,8 +655,13 @@ def test_motion_study_follows_a_stepped_planet(App, doc, run, solver):
         orientation="aligned", label="PlanetPin")
     run("add_joint", type="fixed", a=n["Planet"], b=n["Planet2"], label="Step")
     run("add_joint", type="fixed", a=n["Plate"], b=n["Ring"], label="RingFix")
-    run("add_joint", type="gears", a=n["Sun"], b=n["Planet"], radius=10, radius_b=20, label="SunMesh")
-    run("add_joint", type="belt", a=n["Planet2"], b=n["Ring"], radius=10, radius_b=40, label="RingMesh")
+    # the planet parts' origins are on the sun's axis: the couplings take their axes from circle edges
+    step = local_element(doc.getObject("Planet2"), "Edge", lambda e: type(e.Curve).__name__ == "Circle"
+                         and abs(e.BoundBox.ZMax - 10) < 1e-9)
+    run("add_joint", type="gears", a=n["Sun"], b="%s:%s" % (n["Planet"], bore), radius=10, radius_b=20,
+        label="SunMesh")
+    run("add_joint", type="belt", a="%s:%s" % (n["Planet2"], step), b=n["Ring"], radius=10, radius_b=40,
+        label="RingMesh")
     assert close(bb_list(bbox(doc.getObject(n["Planet2"]))), [20, -10, 10, 40, 10, 18])  # nothing moved
     assert close(bb_list(bbox(doc.getObject(n["Ring"]))), [-45, -45, 10, 45, 45, 18])
     study = run("motion_study", joint="Input", end=90, relative=True, steps=6)
