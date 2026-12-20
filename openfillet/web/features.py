@@ -95,6 +95,15 @@ FEATURES: Tuple[Feature, ...] = (
        "thread threaded external male bolt stud rod shaft pin pipe nipple tap tapped bore helix helical modeled "
        "printed print clearance m8 m10 1/4-20 g1/2 npt", "thread",
        "Thread the end of the selected shaft M8, 15 mm long."),
+    _f("text", "Engrave or emboss text", "Modify",
+       "Cut text into a face or raise it: part numbers, labels, version marks, also around a knob or a pipe.",
+       "text engrave engraving emboss embossed raised lettering letters label part number serial font marking "
+       "deboss stamp cnc v-bit single-stroke hershey", "add_text",
+       "Engrave the part number PN-1042 1 mm deep in the middle of the top face."),
+    _f("logo", "Engrave or emboss a logo", "Modify",
+       "Put a logo from an SVG or DXF file on a face, engraved or raised, scaled to a size.",
+       "logo emblem brand badge svg dxf engrave emboss raised marking", "add_text",
+       "Emboss the uploaded logo.svg 30 mm wide and 1 mm high on the lid."),
     _f("pocket", "Pocket (cut a sketch)", "Modify",
        "Cut a sketch into the part: recesses, slots, windows.",
        "cut recess slot cavity window depression subtract", "pocket",
@@ -278,6 +287,19 @@ FEATURES: Tuple[Feature, ...] = (
        "List an assembly's parts with quantities, materials and masses.",
        "bom parts list quantity quantities count", "bill_of_materials",
        "Make a bill of materials for the assembly."),
+    # -- standard parts ----------------------------------------------------------------------------
+    _f("standard-parts", "Screws, nuts, bearings, gears and other standard parts", "Standard parts",
+       "Catalogue parts from ISO tables: socket head, hex, countersunk and button head screws, nuts, washers, "
+       "dowel pins, ball bearings, involute spur gears and racks, T-slot aluminium profiles.",
+       "standard part parts library catalogue catalog fastener screw bolt nut washer dowel pin bearing 608 6204 "
+       "gear spur involute rack pinion module teeth extrusion profile t-slot tslot 2020 4040 iso 4762 4017 4032 "
+       "7089 8734 din 912 933 m3 m4 m5 m6 m8 mcmaster", "add_standard_part",
+       "Add a 6204 ball bearing and a 20-tooth module 2 spur gear meshing with a 31-tooth one."),
+    _f("fasten", "Put screws in the holes", "Standard parts",
+       "Fill drilled holes with matching screws (and washers and nuts): size, seat and length from the holes.",
+       "fasten fastener fasteners screws bolts bolt up mounting holes counterbore countersink nut washer length "
+       "grip insert populate", "fasten",
+       "Put M4 screws in all the mounting holes of the plate, with nuts underneath."),
     # -- advanced ----------------------------------------------------------------------------------
     _f("python", "Run Python in FreeCAD", "Advanced",
        "For anything the other tools cannot do; asks you before it runs.",
