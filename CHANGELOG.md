@@ -8,6 +8,20 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ## [Unreleased]
 
+### Added
+
+- Assemblies: joint limits (`min_angle`, `max_angle`, `min_length`, `max_length`) on revolute, slider
+  and cylindrical joints, and screw and belt joints next to gears and rack-and-pinion. `add_joint`
+  reports the joint's position on FreeCAD's scale.
+- `edit_joint`: change a joint's references, type, offset, angle, coupling values, limits, label or
+  suppression in place.
+- `motion_study`: drive a revolute or slider joint through a range in steps, check each step for
+  collisions and the minimum clearance, report the first colliding step, and optionally render frames
+  and an animated GIF (pure-Python encoder in `scene/gif.py`).
+- `explode_assembly`: an exploded copy of an assembly along automatic or chosen directions, for
+  screenshots and exploded drawings with balloons; `collapse=true` removes it. The original assembly
+  and its joints are not changed.
+
 ## [0.1.1] - 2026-12-20
 
 ### Added
