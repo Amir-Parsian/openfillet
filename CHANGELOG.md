@@ -10,6 +10,12 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- `estimate_assembly_cost`: a rough cost of a whole assembly per unit and per batch of assemblies, from its bill
+  of materials: made parts estimated like `estimate_cost` (process per part settable), standard parts (screws,
+  nuts, washers, pins, inserts, magnets, bearings, gears, racks, T-slot profiles) bought at a unit price from
+  size rules or the price given, plus fitting labour; with each part's cost and the largest costs.
+- `estimate_cost` process `compare`: ranks the processes that suit the part's material by the price per part at
+  each quantity, with each one's breakdown and the processes left out and why.
 - `generate_toolpaths` mills the bottom in a second setup (`flip`: `x` or `y`): floors facing down and holes
   drilled from below, then the outline last, in a second program, with how to turn the stock over and zero
   it again (`zero`: `corner` or `center`), and a warning when the part has little flat top to rest on.
@@ -188,6 +194,8 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Fixed
 
+- `estimate_cost` with process `sla` named the part's assigned material (e.g. PETG) though it prices resin; it
+  now says standard resin.
 - The slicer finder reports a macOS app's profiles folder as it is spelt on disk (`Contents/Resources`):
   on a case-insensitive disk the lowercase `resources` folder of other layouts also matched.
 - `generate_toolpaths` no longer cuts through the mouth of a pocket from below as if it were a cut-out, and no

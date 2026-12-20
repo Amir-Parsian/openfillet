@@ -389,7 +389,9 @@ registers `estimate_cost` and measures the part: volume, area and tight bounding
 from `dfm.reachability` and `dfm.greedy_cover` (the ray-cast reach of `check_manufacturability`, without the
 raw block's faces); for sheet metal the flat pattern of `sheet_metal` or `unfold_sheet_metal`
 (`sheet_metal_tools.flat_source`), its edge lengths, contours and recorded bends. FDM reuses
-`slicing.results.rough_estimate`. The user guide is [part-cost.md](part-cost.md).
+`slicing.results.rough_estimate`. `estimate_assembly_cost` walks `assembly_tools.bom_rows` (which also hands
+back each row's part object), estimates the made parts at quantity x batch and prices the standard parts
+from their `CopilotStandardPart` data (`costing.bought_price`). The user guide is [part-cost.md](part-cost.md).
 
 ## Desktop app
 
