@@ -746,18 +746,68 @@ def test_a_bevel_differential(monkeypatch):
         follow_couplings(None, [(carrier, [0.0, 90.0], 0.0)])
 
 
-def test_crossed_axes_and_bevel_belts_are_refused(monkeypatch):
+def test_crossed_helical_axes_and_bevel_belts_are_refused(monkeypatch):
     from openfillet.tools.assembly_motion import follow_couplings
 
-    motor = joint("Motor", "Revolute", "Plate", "Pinion", z1=X)
+    motor = joint("Motor", "Revolute", "Plate", "Pinion", z1=(1.0, 0.0, 1.0))
     out = joint("Output", "Revolute", "Plate", "Wheel")
-    mesh = bevel("Mesh", "Pinion", "Wheel", X, Z, (30, 0, 0), (0, 5, 20), 10, 20)  # the Z axis is 5 mm off
+    # the axes pass 5 mm apart at 45 degrees: crossed helical gears
+    mesh = bevel("Mesh", "Pinion", "Wheel", (1.0, 0.0, 1.0), Z, (30, 0, 30), (0, 5, 20), 10, 20)
     _fake_drive(monkeypatch, [motor, out, mesh])
-    with pytest.raises(ToolError, match="don't meet"):
+    with pytest.raises(ToolError, match="not at right angles"):
         follow_couplings(None, [(motor, [0.0, 90.0], 0.0)])
     mesh.at2, mesh.t = (0, 0, 20), "Belt"
     with pytest.raises(ToolError, match="belts on parallel axes"):
         follow_couplings(None, [(motor, [0.0, 90.0], 0.0)])
+
+
+def _worm_drive(hand=None, swap=False, side=25):
+    """A worm (1 start) about X on the line y = side, z = 12, and a wheel (30 teeth) about Z."""
+    motor = joint("Motor", "Revolute", "Plate", "Worm", z1=X)
+    out = joint("Output", "Revolute", "Plate", "Wheel")
+    refs = [("Worm", X, (-15, side, 12), 1), ("Wheel", Z, (0, 0, 24), 30)]
+    if swap:
+        refs.reverse()
+    (p1, z1, at1, d1), (p2, z2, at2, d2) = refs
+    mesh = bevel("Mesh", p1, p2, z1, z2, at1, at2, d1, d2)
+    if hand:
+        mesh.WormHand = hand
+    return [motor, out, mesh]
+
+
+@pytest.mark.parametrize("hand, swap, side, turn", [
+    (None, False, 25, 3.0),  # a right-hand worm on the +Y side: the wheel turns +1/30 of the worm about +Z
+    ("right", True, 25, 3.0),  # the references the other way round
+    ("left", False, 25, -3.0),
+    (None, False, -25, -3.0),  # the worm on the other side of the wheel
+])
+def test_a_worm_drive(monkeypatch, hand, swap, side, turn):
+    from openfillet.tools.assembly_motion import follow_couplings
+
+    js = _worm_drive(hand, swap, side)
+    _fake_drive(monkeypatch, js)
+    extra, info, _rest = follow_couplings(None, [(js[0], [0.0, 90.0], 0.0)])
+    assert [(j.Name, vals[-1]) for j, vals, _c in extra] == [("Output", pytest.approx(turn))]
+    assert info[0]["turns"] == "Wheel" and abs(info[0]["ratio"]) == pytest.approx(round(1 / 30.0, 4))
+
+
+def test_a_worm_drive_needs_the_ratio_of_starts_to_teeth(monkeypatch):
+    from openfillet.tools.assembly_motion import follow_couplings
+
+    js = _worm_drive()
+    js[2].Distance = js[2].Distance2 = 10
+    _fake_drive(monkeypatch, js)
+    with pytest.raises(ToolError, match="starts : teeth"):
+        follow_couplings(None, [(js[0], [0.0, 90.0], 0.0)])
+
+
+def test_hand_is_only_for_gears():
+    from openfillet.tools.assembly_tools import _check_hand
+
+    _check_hand("gears", {"hand": "left"})
+    _check_hand("belt", {})
+    with pytest.raises(ToolError, match="thread hand of a worm"):
+        _check_hand("belt", {"hand": "left"})
 
 
 def test_placements_report_the_short_way_round():

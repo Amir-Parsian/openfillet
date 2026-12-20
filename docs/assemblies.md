@@ -50,7 +50,10 @@ assembly: you can open it, drag parts, edit joints and add your own in the Assem
      radii (`radius`, `radius_b`; gears turn opposite ways, a belt's pulleys the same way); `screw`
      takes the `pitch` (lead: how far the nut moves per turn). A screw or rack-and-pinion joint
      couples a turning part with a sliding one, and FreeCAD ignores it unless one of the two parts
-     has a slider joint, so the copilot refuses it until that slider exists.
+     has a slider joint, so the copilot refuses it until that slider exists. A worm drive is a
+     `gears` joint between the worm and its wheel with `radius` and `radius_b` in the ratio
+     starts : teeth (1 and 30 for a single-start worm and a 30-tooth wheel; the smaller one is the
+     worm) and `hand`, the worm's thread hand (`right`, the default, or `left`).
    - Limits: revolute and cylindrical joints take `min_angle` / `max_angle` (degrees), slider and
      cylindrical joints `min_length` / `max_length` (mm). They are on FreeCAD's own scale, which the
      result reports as `position`: the angle of the second part's joint coordinate system about the
@@ -128,6 +131,10 @@ the lid open to 110 degrees without hitting the hinge?"*:
   references, sets which way. A differential's spider gears turn on pins in the carrier: hold one
   wheel (drive its joint with `also`) or drive both, and the study turns the other wheel and the
   spiders.
+- Worm drives too: a `gears` joint between a worm and its wheel, whose axes cross at right angles
+  without meeting. The wheel turns starts/teeth of the worm's turn; which way follows from the
+  worm's `hand` and the side of the wheel it is on. The study can also turn the worm from the wheel,
+  which a real self-locking worm would not allow.
 - For each step the result gives the value, the collisions (pairs with an overlap volume, and with
   `clearance` pairs closer than that), the smallest clearance between a moving part and a part that
   stays put (pairs that touch, such as a pin in its hole, are left out), and the placements of the
@@ -235,9 +242,10 @@ same for the project's model.
   forces or contact, and it doesn't stop parts at a collision: they pass through each other, and the
   result says from which step. Collisions between steps are not seen, so use enough steps for thin
   parts.
-- Through gears and belts a motion study follows coupled parts whose axes are parallel, and bevel
-  gears whose axes meet; crossed and hypoid gears (axes that pass each other) and belts between
-  axes at an angle stop the study with an error. When the two gears of a pair turn on different
+- Through gears and belts a motion study follows coupled parts whose axes are parallel, bevel
+  gears whose axes meet, and worm drives whose axes cross at right angles; crossed helical and
+  hypoid gears (axes that pass each other at another angle) and belts between axes at an angle stop
+  the study with an error. When the two gears of a pair turn on different
   moving parts and neither gear's axis is the other part's axis of rotation, the gears could not
   stay in mesh, and the study stops with an error. Couplings that nothing driven turns are listed
   under `couplings_not_followed`.

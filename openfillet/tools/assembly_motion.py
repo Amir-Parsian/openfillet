@@ -801,15 +801,45 @@ def _coaxial(asm, j1, j2, u0) -> bool:
     return d.dot(d) - along * along < 1e-6
 
 
-def _apex(p1, d1, p2, d2):
-    """Where two lines (point, direction) come closest: (the midpoint, the gap between them)."""
+def _closest(p1, d1, p2, d2):
+    """Where two lines (point, direction) come closest: the point on each, and the gap between them."""
     w = p1.sub(p2)
     a, b, c, d, e = d1.dot(d1), d1.dot(d2), d2.dot(d2), d1.dot(w), d2.dot(w)
     den = a * c - b * b
     t, s = (b * e - c * d) / den, (a * e - b * d) / den
     q1, q2 = p1 + d1 * t, p2 + d2 * s
     gap = q1.sub(q2)
-    return (q1 + q2) * 0.5, gap.dot(gap) ** 0.5
+    return q1, q2, gap.dot(gap) ** 0.5
+
+
+def _cross(u, v):
+    return type(u)(u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x)
+
+
+def _worm(c, za, zb, qa, qb, ta, tb, da, db, gap) -> Tuple[float, List[float]]:
+    """A gears joint whose axes cross without meeting: a worm drive, the worm on the side with the
+    smaller radius (radius : radius_b is starts : teeth). Turning a right-hand worm by an angle about its
+    axis moves its thread back along the axis by that fraction of its lead, which turns the wheel where
+    they mesh. Returns B's turn per A's (about each one's coupling axis) and the equation's coefficients."""
+    if abs(za.dot(zb)) > 0.1:
+        raise ToolError("the axes of %s's gears pass each other %.3g mm apart but not at right angles: motion "
+                        "studies follow worm drives (axes crossing at right angles) and bevel gears (axes that "
+                        "meet), not crossed helical or hypoid gears" % (c.Label, gap))
+    if abs(abs(da) - abs(db)) < _EPS:
+        raise ToolError("%s looks like a worm drive (its axes cross without meeting), but its radii are equal, so "
+                        "the study can't tell the worm from the wheel; give radius and radius_b in the ratio "
+                        "starts : teeth (edit_joint)" % c.Label)
+    worm_a = abs(da) < abs(db)
+    k = abs(da / db) if worm_a else abs(db / da)  # the wheel's turns per turn of the worm
+    hand = 1.0 if api.worm_hand(c) == "right" else -1.0
+    a, b = (za, zb) if worm_a else (zb, za)  # the worm's axis, the wheel's
+    q_worm, q_wheel = (qa, qb) if worm_a else (qb, qa)
+    n = q_worm.sub(q_wheel) * (1.0 / gap)  # from the wheel's axis toward the worm's
+    s = a.dot(_cross(b, n))
+    f = -hand * k / s  # wheel's turn about b per worm's turn about a
+    t_worm, t_wheel = (ta, tb) if worm_a else (tb, ta)
+    coef = [y - f * x for x, y in zip(t_worm, t_wheel)]
+    return (f if worm_a else 1.0 / f), coef
 
 
 def _follow(asm, members: List[Any], driven: List[Tuple[Any, List[float], float]]):
@@ -967,15 +997,19 @@ def _follow(asm, members: List[Any], driven: List[Tuple[Any, List[float], float]
             ratio = (-1.0 if api.joint_type(c) == "Gears" else 1.0) * da / db
             coef = [zb.dot(za) * y - ratio * x for x, y in zip(ta, tb)]
         else:
-            # bevel gears: about axes pointing away from where the axes meet, B turns -rA/rB times A
             if api.joint_type(c) != "Gears":
                 raise ToolError("%s is a belt between parts whose axes are not parallel; motion studies follow "
                                 "belts on parallel axes only" % c.Label)
             pa_at, pb_at = api.jcs_global(asm, c, 1).Base, api.jcs_global(asm, c, 2).Base
-            apex, gap = _apex(pa_at, za, pb_at, zb)
+            qa, qb, gap = _closest(pa_at, za, pb_at, zb)
             if gap > 1e-3:
-                raise ToolError("the axes of %s's gears don't meet (they pass %.3g mm apart): motion studies "
-                                "follow bevel gears, not crossed or hypoid gears" % (c.Label, gap))
+                ratio, coef = _worm(c, za, zb, qa, qb, ta, tb, da, db, gap)
+                rows.append((coef, [0.0] * nd))
+                centre[c.Name], ratios[c.Name] = hold, ratio
+                live.append(c)
+                continue
+            # bevel gears: about axes pointing away from where the axes meet, B turns -rA/rB times A
+            apex = (qa + qb) * 0.5
             oa, ob = pa_at.sub(apex).dot(za), pb_at.sub(apex).dot(zb)
             if abs(oa) < 1e-6 or abs(ob) < 1e-6:
                 raise ToolError("%s's references sit where the gears' axes meet, so the study can't tell which "

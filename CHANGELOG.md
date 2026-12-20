@@ -14,6 +14,9 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   differentials with spider gears on pins in the carrier) turns each gear about its own joint's axis by the
   ratio of the pitch radii. Crossed or hypoid axes, and belts between axes at an angle, are refused with an
   explanation.
+- Worm drives: `add_joint` and `edit_joint` take `hand` (the worm's thread hand) for a gears joint between a
+  worm and its wheel, with the radii in the ratio starts : teeth, and `motion_study` turns the wheel by that
+  ratio, the way the hand and the worm's side of the wheel say.
 
 ### Changed
 
