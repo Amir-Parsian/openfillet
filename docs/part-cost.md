@@ -39,6 +39,10 @@ surface is sampled as in `check_manufacturability`, a ray from each point along 
 of the six directions reach it, faces of the raw block are left out, and the fewest directions that
 reach every point are the setups. When more than 2 % of the surface is reached along no axis, one
 angled setup (4/5-axis or a fixture) is added. Per batch: `programming` plus `setup_cost` per setup.
+When the part has toolpaths, pass `generate_toolpaths`' time as `machining_time_min` (its `time_s` / 60):
+it replaces the rough cutting time (handling per setup is still added). It covers only the setups that
+have toolpaths (`generate_toolpaths` mills from the top) and leaves out acceleration, so the machine
+takes somewhat longer.
 
 **Sheet metal.** From the flat pattern: laser time = cut length (every edge of the flat pattern,
 outline and cutouts) / the cutting speed for the thickness and material, plus `pierce_seconds` per
@@ -152,7 +156,8 @@ result reminds you when you did not.
 - Prices and rates are defaults for a small European shop; change them for yours.
 - Printing assumes the part is printed as modelled (height along Z) and, for SLA, one part per build.
   FDM numbers without a slicer are rough.
-- `slice_for_print` does not store its result on the part: pass its print time and filament.
+- `slice_for_print` and `generate_toolpaths` do not store their results on the part: pass the print
+  time and filament, or the machining time.
 - Milling assumes a block of stock and 3-axis setups; turned parts, castings, plate and profile stock
   are not modelled. Holes, threads, small tools and deep pockets take longer than the average rates
   assume. Setups are counted from up to 1200 surface samples, so a tiny feature on another side can be

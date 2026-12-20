@@ -176,7 +176,7 @@ def estimate(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]:
             raise ToolError("%s is a mesh; convert it to a solid (mesh_to_solid) to estimate milling" % obj.Label)
         mclass = costing.machining_class(category, name)
         out = costing.cnc(g["volume"], g["area"], g["bbox"], density, float(price), mclass, _setups(ctx, obj), used,
-                          qs, currency)
+                          qs, currency, a.get("machining_time_min"))
     else:
         found = _flat(ctx, obj)
         if found is None:
@@ -232,6 +232,8 @@ def register(reg: ToolRegistry) -> None:
             "currency": string("Currency label for the numbers (default EUR; no conversion)."),
             "print_time_h": num("FDM: print time in hours from slice_for_print.", minimum=0),
             "filament_g": num("FDM: filament in grams from slice_for_print.", minimum=0),
+            "machining_time_min": num("CNC: cutting time in minutes from generate_toolpaths (time_s / 60), "
+                                      "replacing the rough removal-rate time.", minimum=0),
             "rates": {"type": "object", "description": "Rates to change (see the result's rates, docs/part-cost.md).",
                       "properties": {k: {"type": "number", "minimum": 0} for k in costing.RATES}},
         },

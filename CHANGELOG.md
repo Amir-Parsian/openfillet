@@ -10,6 +10,8 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- `estimate_cost` takes `machining_time_min`, the cutting time from `generate_toolpaths`, in place of its rough
+  removal-rate time for CNC milling. See [docs/part-cost.md](docs/part-cost.md).
 - `import_assembly`: a multi-body STEP (IGES, BREP) file becomes an assembly with one part per solid where
   the file puts it, grounded at the first; identical solids (found by their inertia and vertices, also at
   other orientations) become links to one part, so the bill of materials counts them.

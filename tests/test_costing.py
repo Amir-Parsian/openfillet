@@ -114,6 +114,14 @@ def test_cnc():
     angled = costing.cnc(40000.0, 8000.0, [60, 40, 20], 2700.0, 7.0, "aluminium",
                          costing.setup_summary(["+Z"], 0.2), r, [1])
     assert angled["details"]["setups"] == 2 and any("4/5-axis" in n for n in angled["notes"])
+    timed = costing.cnc(40000.0, 8000.0, [60, 40, 20], 2700.0, 7.0, "aluminium", setups, r, [1, 10],
+                        machining_time_min=12.0)
+    assert timed["details"]["cutting_minutes"] == 12.0 and timed["details"]["cutting_basis"] == "toolpaths"
+    assert timed["per_part_costs"]["machine_time"] == pytest.approx((12 + 2 * 2) / 60 * 60.0, abs=0.01)
+    assert timed["per_part_costs"]["material"] == out["per_part_costs"]["material"]
+    assert any("from the toolpaths" in n for n in timed["notes"])
+    assert d["cutting_basis"] == "removal and finishing rates"
+    _sum_check(timed)
 
 
 def test_laser_speed():
