@@ -253,14 +253,30 @@ def _check_polygon(points: List[Vec2], what: str) -> None:
                 raise ToolError("%s crosses itself (edges E%d and E%d)" % (what, i + 1, j + 1))
 
 
-def normalize(desc: Dict[str, Any]) -> Dict[str, Any]:
-    """A validated copy of a description. Values the user did not give stay unset, so that defaults
-    that depend on others (the bend radius on the thickness, for example) follow later edits."""
-    out: Dict[str, Any] = {"version": VERSION}
-    t = _number(desc.get("thickness"), "thickness", positive=True)
-    out["thickness"] = t
-    if desc.get("bend_radius") is not None:
-        out["bend_radius"] = _number(desc["bend_radius"], "bend_radius", positive=True)
+
+def lookup_k_factor(desc: Dict[str, Any], t: float, radius: float, cls: str,
+                    notes: Optional[List[str]] = None) -> Tuple[float, str]:
+    """The K-factor for a bend of inside ``radius`` in sheet ``t``, and where it came from: ``desc``'s
+    k_factor, a matching row of its bend_table, else the chart for material class ``cls``."""
+    if desc.get("k_factor") is not None:
+        return float(desc["k_factor"]), "given"
+    for row in desc.get("bend_table") or []:
+        if abs(row["thickness"] - t) <= 1e-6 and abs(row["radius"] - radius) <= 1e-6:
+            if "k_factor" in row:
+                return float(row["k_factor"]), "bend table"
+            k = k_from_bend_deduction(row["bend_deduction"], radius, t)
+            return k, "bend table (90 deg bend deduction %s)" % _fmt(row["bend_deduction"])
+    if desc.get("bend_table") and notes is not None:
+        note = ("the bend table has no row for thickness %s and radius %s; the K-factor comes from the generic "
+                "chart" % (_fmt(t), _fmt(radius)))
+        if note not in notes:
+            notes.append(note)
+    return chart_k_factor(cls, radius, t), "chart (%s material, R/t %s)" % (cls, _fmt(radius / t))
+
+
+def normalize_bending(desc: Dict[str, Any]) -> Dict[str, Any]:
+    """The validated k_factor, material, material_class and bend_table of ``desc`` (those given)."""
+    out: Dict[str, Any] = {}
     if desc.get("k_factor") is not None:
         k = _number(desc["k_factor"], "k_factor")
         if not 0.0 <= k <= 1.0:
@@ -289,6 +305,18 @@ def normalize(desc: Dict[str, Any]) -> Dict[str, Any]:
         rows.append(r)
     if rows:
         out["bend_table"] = rows
+    return out
+
+
+def normalize(desc: Dict[str, Any]) -> Dict[str, Any]:
+    """A validated copy of a description. Values the user did not give stay unset, so that defaults
+    that depend on others (the bend radius on the thickness, for example) follow later edits."""
+    out: Dict[str, Any] = {"version": VERSION}
+    t = _number(desc.get("thickness"), "thickness", positive=True)
+    out["thickness"] = t
+    if desc.get("bend_radius") is not None:
+        out["bend_radius"] = _number(desc["bend_radius"], "bend_radius", positive=True)
+    out.update(normalize_bending(desc))
     corners = desc.get("corners") or "overlap"
     if corners not in CORNERS:
         raise ToolError("corners must be one of %s" % ", ".join(CORNERS))
@@ -658,21 +686,7 @@ class Plan:
 
     # -- K-factor --------------------------------------------------------------------------------
     def k_factor(self, radius: float) -> Tuple[float, str]:
-        if self.desc.get("k_factor") is not None:
-            return float(self.desc["k_factor"]), "given"
-        for row in self.desc.get("bend_table") or []:
-            if abs(row["thickness"] - self.t) <= 1e-6 and abs(row["radius"] - radius) <= 1e-6:
-                if "k_factor" in row:
-                    return float(row["k_factor"]), "bend table"
-                k = k_from_bend_deduction(row["bend_deduction"], radius, self.t)
-                return k, "bend table (90 deg bend deduction %s)" % _fmt(row["bend_deduction"])
-        if self.desc.get("bend_table"):
-            note = ("the bend table has no row for thickness %s and radius %s; the K-factor comes from the generic "
-                    "chart" % (_fmt(self.t), _fmt(radius)))
-            if note not in self.notes:
-                self.notes.append(note)
-        return chart_k_factor(self.material_class, radius, self.t), "chart (%s material, R/t %s)" % (
-            self.material_class, _fmt(radius / self.t))
+        return lookup_k_factor(self.desc, self.t, radius, self.material_class, self.notes)
 
     # -- volumes and areas -------------------------------------------------------------------------
     def bend_volume(self, b: Bend) -> float:

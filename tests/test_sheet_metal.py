@@ -250,9 +250,11 @@ def test_tools_are_registered_and_offered():
     assert tool.mutates and not tool.risky and "required" not in tool.parameters
     export = reg.get("export_flat_pattern")
     assert not export.mutates and export.parameters["required"] == ["object", "path"]
-    assert GROUPS["sheet_metal"][1] == ("sheet_metal", "export_flat_pattern")
+    assert GROUPS["sheet_metal"][1] == ("sheet_metal", "unfold_sheet_metal", "export_flat_pattern")
+    unfold = reg.get("unfold_sheet_metal")
+    assert unfold.mutates and unfold.parameters["required"] == ["object"]
     named = {t for f in FEATURES for t in f.tools}
-    assert {"sheet_metal", "export_flat_pattern"} <= named
+    assert {"sheet_metal", "unfold_sheet_metal", "export_flat_pattern"} <= named
     args = validate(tool.parameters, {"thickness": "2", "width": 50, "length": "40", "material": "aluminium",
                                       "flanges": '[{"edge": "left", "height": 30}]',
                                       "bend_table": [[2, 2, 0.4]]}, "")
@@ -271,3 +273,22 @@ def test_dxf_bend_notes_are_valid_text_entities():
     assert "F1 UP 90%%d R2" in note and note.startswith("  0\nTEXT\n  8\nBEND_NOTES\n")
     drawing = read_dxf((text[:-len(marker)] + note + marker).encode("ascii"))
     assert drawing.layers == {"BEND": 1} and drawing.skipped == {"text (TEXT)": 1}
+
+
+def test_unfold_helpers_without_freecad():
+    from openfillet.tools.sheet_metal_unfold import _Bend, _snap_u
+
+    assert _snap_u(-0.1, 0.0, math.pi) == 0.0
+    assert _snap_u(2 * math.pi + 0.5, 0.0, 1.0) == pytest.approx(0.5)
+    assert _snap_u(-math.pi / 2, math.pi, 2 * math.pi) == pytest.approx(1.5 * math.pi)
+    b = _Bend()
+    b.id, b.angle, b.radius, b.up, b.k, b.k_source = "B1", 90.0, 2.0, False, 0.4, "given"
+    b.allowance, b.line = sm.bend_allowance(90, 2, 0.4, 2), [(0, 4.2), (50, 4.2)]
+    row = b.row(2.0)
+    assert row["note"] == "B1 DOWN 90\u00b0 R2" and row["direction"] == "down"
+    assert row["bend_deduction"] == pytest.approx(sm.bend_deduction("flange", 90, 2, 0.4, 2), abs=1e-4)
+    b.angle, b.up = 180.0, True
+    assert b.row(2.0)["bend_deduction"] == pytest.approx(2 * 4 - b.allowance, abs=1e-4)
+    k = sm.lookup_k_factor(sm.normalize_bending({"bend_table": [[2, 2, 0.41]]}), 2.0, 2.0, "hard")
+    assert k == (0.41, "bend table")
+    assert sm.lookup_k_factor({}, 2.0, 2.0, "hard") == (0.40, "chart (hard material, R/t 1)")

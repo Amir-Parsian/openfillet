@@ -35,8 +35,9 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
                        ("add_standard_part", "fasten")),
     "text_and_logos": ("engraved or embossed text (part numbers, labels; flat faces and cylinders) and logos "
                        "from SVG/DXF files", ("add_text",)),
-    "sheet_metal": ("bent sheet metal parts (brackets, enclosures, covers) with flanges, hems and jogs, and their "
-                    "flat pattern DXF with bend lines", ("sheet_metal", "export_flat_pattern")),
+    "sheet_metal": ("bent sheet metal parts (brackets, enclosures, covers) with flanges, hems and jogs, their flat "
+                    "pattern DXF with bend lines, and unfolding imported bent parts",
+                    ("sheet_metal", "unfold_sheet_metal", "export_flat_pattern")),
     "printing": ("slice for a 3D printer with the installed slicer: G-code, print time, filament and cost",
                  ("slice_for_print",)),
     "simulation": ("structural FEA: will a part hold under loads (stress, deflection, safety factor)",
