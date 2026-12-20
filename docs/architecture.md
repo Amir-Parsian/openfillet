@@ -341,8 +341,12 @@ input deck written by `tools/fem.py`, which also reads the `.msh`, `.frd` and `.
 but the two programs is unit-tested without FreeCAD. Loads are consistent nodal forces; the support
 reaction must balance them or the solve is repeated once and then refused. The summary is stored as JSON
 in a hidden `CopilotStress` property with a fingerprint of the shape (volume, area, faces, size) to detect
-stale results. The plot is a `Scene` with per-triangle colour bands (`scene/fem_plot.py`) drawn by the
-software renderer, with the legend and markers drawn on the image.
+stale results (`CopilotModes` for a modal analysis, a `*FREQUENCY` step read from the `.dat` eigenvalue
+and effective-mass tables and one `.frd` block per mode). The plot is a `Scene` with per-triangle colour
+bands (`scene/fem_plot.py`) drawn by the software renderer, with the legend and markers drawn on the
+image. In the web app the tool also keeps the mesh boundary with a value per vertex in `ctx.state`
+(`fem_view`, with the object's `geometry_key`); `GET /results` serves it while the key still matches, and
+the viewer draws it with a banded shader in place of the part's surface, with a legend and a marker.
 
 ## Desktop app
 

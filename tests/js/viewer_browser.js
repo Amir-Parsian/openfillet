@@ -29,6 +29,7 @@ async function main() {
   const r = { errors: [] };
   try {
     if (scenario === "freecad") await freecad(browser, base, pid, out, r);
+    else if (scenario === "results") await results(browser, base, pid, out, r);
     else await fake(browser, base, pid, out, r);
   } catch (err) {
     r.errors.push(`script: ${err.stack || err}`);
@@ -299,6 +300,46 @@ async function fake(browser, base, pid, out, r) {
     await o.page.screenshot({ path: path.join(out, `${w}.png`) });
     await o.ctx.close();
   }
+}
+
+/** An analysis result on the block (ResultsBackend in tests/test_web_viewer.py): colours, legend, marker,
+ *  and turning them off and on. */
+async function results(browser, base, pid, out, r) {
+  const { page, ctx } = await open(browser, base, pid, r);
+  const { V } = helpers(page);
+  await page.waitForFunction(() => document.querySelector("#viewer").copilotViewer.result, null, { timeout: 15000 })
+    .catch(() => {});
+  await V("v.setView('top', true)");
+  await page.waitForTimeout(500);
+  r.result = await V("return v.result ? { object: v.result.object, on: v.resultOn } : null");
+  r.legend = await page.evaluate(() => document.querySelector(".result-panel").innerText);
+  r.peak = await page.evaluate(() => { const p = document.querySelector(".viewer-peak"); return p.hidden ? null : p.textContent; });
+  const canvas = page.locator("#viewer canvas");
+  const spot = async (p) => V("return v.project(arg)", p);
+  const hotAt = await spot([35, 15, 10]);
+  const coldAt = await spot([2, 15, 10]);
+  await V("v.setView('iso', true)");
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: path.join(out, "results-page.png") });
+  await V("v.setView('top', true)");
+  await page.waitForTimeout(500);
+  let shot = await canvas.screenshot({ path: path.join(out, "results-on.png") });
+  r.colors = { hot: await pixel(page, shot, ...hotAt), cold: await pixel(page, shot, ...coldAt) };
+  await page.click(".result-panel .vp-icon");
+  await page.waitForTimeout(300);
+  shot = await canvas.screenshot({ path: path.join(out, "results-off.png") });
+  r.colors.off = await pixel(page, shot, ...hotAt);
+  r.off = await page.evaluate(() => ({
+    panel: !document.querySelector(".result-panel").hidden,
+    show: document.querySelector(".result-show").hidden ? null : document.querySelector(".result-show").textContent,
+    peak: !document.querySelector(".viewer-peak").hidden,
+  }));
+  await page.click(".result-show");
+  await page.waitForTimeout(300);
+  shot = await canvas.screenshot({ path: path.join(out, "results-again.png") });
+  r.colors.again = await pixel(page, shot, ...hotAt);
+  r.again = await V("return v.resultOn && !document.querySelector('.result-panel').hidden");
+  await ctx.close();
 }
 
 async function freecad(browser, base, pid, out, r) {

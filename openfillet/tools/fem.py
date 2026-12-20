@@ -503,9 +503,10 @@ def _fmt(x: float) -> str:
 
 
 def ccx_input(mesh: Mesh, material: ElasticMaterial, fixed_nodes: Sequence[int],
-              forces: Dict[int, List[float]]) -> str:
-    """A CalculiX input deck for a linear static analysis (C3D10 elements, loads as nodal forces)."""
-    out: List[str] = ["** written by OpenFillet (analyze_stress); units mm, N, MPa", "*NODE, NSET=Nall"]
+              forces: Dict[int, List[float]], modes: int = 0) -> str:
+    """A CalculiX input deck (C3D10 elements): a linear static step with the loads as nodal forces, or
+    with ``modes`` > 0 a frequency step for the lowest natural frequencies and their mode shapes."""
+    out: List[str] = ["** written by OpenFillet (analyze_stress); units mm, N, MPa, t/mm^3", "*NODE, NSET=Nall"]
     nodes = mesh.nodes
     for nid in mesh.used_nodes():
         p = nodes[nid]
@@ -519,6 +520,13 @@ def ccx_input(mesh: Mesh, material: ElasticMaterial, fixed_nodes: Sequence[int],
         out.append(",".join(str(n) for n in fixed[k:k + 12]) + ",")
     out += ["*MATERIAL, NAME=MAT", "*ELASTIC", "%s,%s" % (_fmt(material.youngs_modulus_mpa),
                                                           _fmt(material.poisson_ratio))]
+    if modes > 0:
+        if not material.density_kg_m3:
+            raise ToolError("a modal analysis needs the material's density")
+        out += ["*DENSITY", _fmt(material.density_kg_m3 * KG_M3_TO_T_MM3)]
+        out += ["*SOLID SECTION, ELSET=Eall, MATERIAL=MAT", "*BOUNDARY", "Nfixed,1,3,0.", "*STEP", "*FREQUENCY",
+                "%d" % modes, "*NODE FILE", "U", "*END STEP"]
+        return "\n".join(out) + "\n"
     out += ["*SOLID SECTION, ELSET=Eall, MATERIAL=MAT", "*STEP", "*STATIC", "*BOUNDARY", "Nfixed,1,3,0."]
     loaded = [(n, f) for n, f in sorted(forces.items()) if any(abs(c) > 0 for c in f)]
     if loaded:
@@ -606,15 +614,22 @@ def check_ccx_output(output: str) -> None:
 # results
 # ----------------------------------------------------------------------
 
-def read_frd(text: str) -> Dict[str, Dict[int, List[float]]]:
-    """Nodal result blocks of an ASCII ``.frd`` file: {"DISP": {node: [ux, uy, uz]}, "STRESS": {node:
-    [sxx, syy, szz, sxy, syz, szx]}}. The last block of each name wins (one step)."""
-    out: Dict[str, Dict[int, List[float]]] = {}
+def read_frd_blocks(text: str) -> List[Tuple[str, float, Dict[int, List[float]]]]:
+    """Every nodal result block of an ASCII ``.frd`` file, in order: (name, value, {node: components}).
+    ``value`` is the block's step value: the time of a static step, the frequency (Hz) of a mode."""
+    out: List[Tuple[str, float, Dict[int, List[float]]]] = []
     lines = text.splitlines()
     i, n = 0, len(lines)
+    value = 0.0
     while i < n:
         line = lines[i]
-        if line.startswith(" -4"):
+        if line.startswith("  100C"):  # "  100CL  101 833.357  6602  2  1MODAL  1": the step value
+            try:
+                value = float(line[12:24])
+            except ValueError:
+                parts = line.split()
+                value = float(parts[2]) if len(parts) > 2 else 0.0
+        elif line.startswith(" -4"):
             name = line.split()[1]
             i += 1
             ncols = 0
@@ -637,9 +652,15 @@ def read_frd(text: str) -> Dict[str, Dict[int, List[float]]]:
                         vals = body[3 + width:]
                         data[nid] = [float(vals[12 * k:12 * k + 12]) for k in range(ncols)]
                 i += 1
-            out[name] = data
+            out.append((name, value, data))
         i += 1
     return out
+
+
+def read_frd(text: str) -> Dict[str, Dict[int, List[float]]]:
+    """Nodal result blocks of an ASCII ``.frd`` file: {"DISP": {node: [ux, uy, uz]}, "STRESS": {node:
+    [sxx, syy, szz, sxy, syz, szx]}}. The last block of each name wins (one step)."""
+    return {name: data for name, _value, data in read_frd_blocks(text)}
 
 
 def read_reaction_totals(text: str) -> Optional[List[float]]:
@@ -893,3 +914,135 @@ def material_check(e_mpa: Optional[float], nu: Optional[float]) -> None:
     if nu is None or not (-1.0 < nu < 0.5):
         raise ToolError("Poisson's ratio must be between -1 and 0.5 (typical: 0.3 for metals, 0.35-0.4 for "
                         "plastics)")
+
+
+# ----------------------------------------------------------------------
+# modal analysis
+# ----------------------------------------------------------------------
+
+MAX_MODES = 20
+DEFAULT_MODES = 6
+# a natural frequency within 20 % of an excitation frequency (or its first harmonic) is a resonance risk
+RESONANCE_BAND = 0.2
+RIGID_HZ = 0.5  # a "mode" below this is the part moving as a whole: the supports do not hold it
+
+
+def _table_rows(lines: List[str], start: int, columns: int) -> List[List[float]]:
+    """Numeric rows under a table heading in a CalculiX ``.dat`` file (blank lines and text skipped)."""
+    rows: List[List[float]] = []
+    for line in lines[start:]:
+        parts = line.split()
+        if not parts:
+            if rows:
+                break
+            continue
+        try:
+            vals = [float(x) for x in parts]
+        except ValueError:
+            if rows:
+                break
+            continue
+        if len(vals) >= columns:
+            rows.append(vals)
+    return rows
+
+
+def read_eigen(text: str) -> Tuple[List[Tuple[int, float]], Dict[int, List[float]]]:
+    """From a frequency step's ``.dat`` file: [(mode, frequency in Hz)] and the effective modal mass
+    {mode: [mx, my, mz]} (tonnes, when it was written)."""
+    lines = text.splitlines()
+    freqs: List[Tuple[int, float]] = []
+    masses: Dict[int, List[float]] = {}
+    for k, line in enumerate(lines):
+        flat = line.replace(" ", "").upper()
+        if flat == "EIGENVALUEOUTPUT" and not freqs:
+            # MODE NO, EIGENVALUE, OMEGA (rad/time), FREQUENCY (cycles/time), imaginary part
+            freqs = [(int(r[0]), r[3]) for r in _table_rows(lines, k + 1, 4)]
+        elif flat == "EFFECTIVEMODALMASS" and not masses:
+            masses = {int(r[0]): r[1:4] for r in _table_rows(lines, k + 1, 4)}
+    return freqs, masses
+
+
+def mode_shapes(blocks: List[Tuple[str, float, Dict[int, List[float]]]]) -> List[Dict[int, List[float]]]:
+    """The DISP blocks of a frequency step, one per mode in order."""
+    return [data for name, _value, data in blocks if name == "DISP"]
+
+
+def total_mass_t(mesh: Mesh, density_kg_m3: float) -> float:
+    return sum(tet_volume(mesh, t) for t in mesh.tets) * density_kg_m3 * KG_M3_TO_T_MM3
+
+
+def resonance(freqs: Sequence[float], excitation_hz: float) -> Dict[str, Any]:
+    """How the natural frequencies sit against an excitation (and its first harmonic, 2x)."""
+    out: Dict[str, Any] = {"frequency_hz": sig(excitation_hz)}
+    if not freqs:
+        return out
+    k = min(range(len(freqs)), key=lambda i: abs(freqs[i] - excitation_hz))
+    out["nearest_mode"] = k + 1
+    out["nearest_frequency_hz"] = sig(freqs[k])
+    out["ratio"] = sig(freqs[k] / excitation_hz, 3)
+    risky = []
+    for i, f in enumerate(freqs):
+        for mult in (1, 2):
+            fe = excitation_hz * mult
+            if abs(f / fe - 1.0) < RESONANCE_BAND:
+                risky.append("mode %d (%g Hz) is within %d %% of %s%g Hz" % (
+                    i + 1, sig(f), int(RESONANCE_BAND * 100), "2 x " if mult == 2 else "", sig(excitation_hz, 3)))
+    if risky:
+        out["verdict"] = "resonance risk"
+        out["close_modes"] = risky
+    elif freqs[0] > excitation_hz * 2 * (1 + RESONANCE_BAND):
+        out["verdict"] = "clear: the first natural frequency is well above the excitation and its first harmonic"
+    else:
+        out["verdict"] = ("clear of the computed modes, but the part runs above its first natural frequency: it "
+                          "passes through resonance when the excitation speeds up or slows down")
+    return out
+
+
+def modal_summary(mesh: Mesh, freqs: List[Tuple[int, float]], shapes: List[Dict[int, List[float]]],
+                  masses: Dict[int, List[float]], total_mass: float, size: float, diagonal: float,
+                  excitation_hz: Optional[float] = None) -> Dict[str, Any]:
+    """Natural frequencies with where and in which direction each mode moves most, the share of the
+    mass each moves in x, y and z, and the resonance check against ``excitation_hz``."""
+    if not freqs or not shapes:
+        raise ToolError("CalculiX wrote no natural frequencies")
+    faces_of = node_faces(mesh)
+    grid = NodeGrid({nid: mesh.nodes[nid] for nid in faces_of}, max(size, diagonal / 200.0))
+    modes: List[Dict[str, Any]] = []
+    cumulative = [0.0, 0.0, 0.0]
+    warnings: List[str] = []
+    for (mode, f), shape in zip(freqs, shapes):
+        mag = {nid: norm(u[:3]) for nid, u in shape.items()}
+        peak = max(mag, key=lambda n: mag[n])
+        u = shape[peak]
+        axis = max(range(3), key=lambda k: abs(u[k]))
+        m: Dict[str, Any] = {"mode": mode, "frequency_hz": sig(f)}
+        m["moves_most_along"] = "XYZ"[axis]
+        where = _where(mesh, peak, faces_of, grid)
+        m["moves_most_at"] = where.get("faces") or where.get("nearest_faces") or []
+        if mode in masses and total_mass > 0:
+            share = [100.0 * abs(x) / total_mass for x in masses[mode]]
+            cumulative = [cumulative[k] + share[k] for k in range(3)]
+            m["mass_percent_xyz"] = [round(x, 1) for x in share]
+        modes.append(m)
+    out: Dict[str, Any] = {"frequencies_hz": [m["frequency_hz"] for m in modes], "modes": modes}
+    if masses and total_mass > 0:
+        out["mass_captured_percent_xyz"] = [round(min(x, 100.0), 1) for x in cumulative]
+    notes = ["Modes %d and %d have the same frequency (a symmetric part): any mix of the two is a mode too, so "
+             "their directions are one choice among many." % (a["mode"], b["mode"])
+             for a, b in zip(modes, modes[1:]) if b["frequency_hz"] <= a["frequency_hz"] * 1.01]
+    if notes:
+        out["notes"] = notes
+    rigid = [m["mode"] for m in modes if m["frequency_hz"] < RIGID_HZ]
+    if rigid:
+        warnings.append("Mode %s is at about 0 Hz: the part (or a piece of it) can move without bending, so the "
+                        "supports do not hold it. Fix more faces." % ", ".join(str(r) for r in rigid))
+    if excitation_hz:
+        out["excitation"] = resonance([m["frequency_hz"] for m in modes], excitation_hz)
+        top = modes[-1]["frequency_hz"]
+        if excitation_hz * 2 > top * (1 - RESONANCE_BAND):
+            warnings.append("The excitation (or its first harmonic) reaches above the highest computed mode "
+                            "(%s Hz): ask for more modes to check what lies above." % sig(top, 3))
+    if warnings:
+        out["warnings"] = warnings
+    return out

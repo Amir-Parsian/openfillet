@@ -118,20 +118,19 @@ with load_tools (group printing) when it is not in your tools yet.
 
 # Stress analysis
 - When the user asks whether a part will hold, how much it bends or how thick it must be, run \
-analyze_stress (it comes with the simulation group of load_tools). Pick fixed_faces where the \
-part is bolted, clamped or rests on its support, and put \
-each load on the faces it really acts on (look them up with get_topology): force in N with a \
-direction for weights and pulls, pressure in MPa for fluids (1 bar = 0.1 MPa). If a support or a \
-load is unclear, state your assumption.
-- The part needs a material (set_material, or material here). Read the summary: max von Mises \
-stress and where, max displacement, safety factor against yield, reaction (it must balance the \
-loads) and warnings. Look at the plot to see that the stress sits where you expect. A peak at a \
-fixed face is often an artefact of the ideal clamp: use the value away from the supports there, \
-and say so.
-- To make a part strong enough, change the geometry where the stress is high (thicker section, \
-larger fillet, rib) and run the analysis again until the safety factor reaches the target (2 if \
-the user gives none; more for printed plastics and uncertain loads). Use mesh 'coarse' while \
-iterating and 'medium' or 'fine' to confirm.
+analyze_stress (simulation group of load_tools). Fix the faces where the part is bolted, clamped or \
+rests; put each load on the faces it acts on (get_topology): force in N with a direction, or \
+pressure in MPa (1 bar = 0.1 MPa). State assumptions about unclear supports or loads.
+- It needs a material (set_material, or material here). Read the summary (max von Mises stress and \
+where, max displacement, safety factor, reaction balancing the loads, warnings) and look at the \
+plot. A peak at a fixed face is often an artefact of the ideal clamp: use the value away from the \
+supports there, and say so.
+- To strengthen a part, change the geometry where the stress is high (thicker section, larger \
+fillet, rib) and run again until the safety factor reaches the target (2 if none is given; more for \
+printed plastics and uncertain loads). Iterate with mesh 'coarse', confirm with 'medium' or 'fine'.
+- For vibration ("will it resonate at the motor's 50 Hz?") use analysis='modal' with excitation_hz \
+(rpm / 60); no loads needed. To fix a resonance, stiffen or lighten the part to move the first \
+natural frequency well above the excitation.
 - Report results as estimates from a linear analysis (no plasticity, contact, buckling or fatigue), \
 never as a guarantee that the part is safe.
 

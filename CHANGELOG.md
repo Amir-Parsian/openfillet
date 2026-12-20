@@ -98,6 +98,12 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   supports, stress above yield, large deflection) and a colour plot of the stress or displacement.
   `stress_results` returns the last result, which is stored in the document. A missing solver gives
   install instructions. See [docs/fem.md](docs/fem.md).
+- Modal analysis: `analyze_stress` with `analysis: "modal"` finds the lowest natural frequencies and mode
+  shapes (CalculiX frequency step), with the effective mass each mode moves and, with `excitation_hz`, a
+  resonance check against that frequency and its double ("will it resonate at the motor's 50 Hz?").
+- The web app's 3D view colours the analysed part by the result (von Mises stress, displacement or the
+  mode's motion) in the plot's bands, with a legend, a marker at the maximum and a button to turn the
+  colours off; they go away when the part changes. `GET /api/projects/<id>/results` serves them.
 - The software renderer draws per-triangle colours (result plots) and reports its projection for overlays.
 - White oak has a Poisson's ratio in the materials table (USDA Wood Handbook, table 5-2).
 

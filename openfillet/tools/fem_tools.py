@@ -1,13 +1,16 @@
 """Structural analysis tools: analyze_stress and stress_results.
 
-``analyze_stress`` runs a linear static finite element analysis of one solid: the part is exported
+``analyze_stress`` runs a linear static (or, with analysis='modal', a natural frequency) finite
+element analysis of one solid: the part is exported
 as BREP, meshed in 10-node tetrahedra by Gmsh and solved by CalculiX (``ccx``), the mesher and
 solver of FreeCAD's FEM workbench, run directly so that no analysis objects are added to the
 document. Everything between the programs (mesh reading, loads, solver input, results) lives in
 :mod:`openfillet.tools.fem` without FreeCAD; the plot in :mod:`openfillet.scene.fem_plot`.
 
-The result summary is stored on the analysed object (``CopilotStress``, a hidden JSON string) so
-``stress_results`` can report it later, and says when the part has changed since. See docs/fem.md.
+The result summary is stored on the analysed object (``CopilotStress``, or ``CopilotModes`` for a
+modal analysis: hidden JSON strings) so ``stress_results`` can report it later, and says when the
+part has changed since. In the web app the coloured result is also kept for the 3D view
+(:func:`view_result`). See docs/fem.md.
 """
 
 from __future__ import annotations
@@ -25,9 +28,10 @@ from typing import Any, Dict, List, Optional, Tuple
 from . import fem
 from . import materials as mat
 from .fc import FreeCADContext, document_shape, element_index, parse_subelements
-from .registry import ToolError, ToolOutput, ToolRegistry, array, boolean, enum, num, string, vec3
+from .registry import ToolError, ToolOutput, ToolRegistry, array, boolean, enum, integer, num, string, vec3
 
 PROP_RESULT = "CopilotStress"
+PROP_MODAL = "CopilotModes"
 VIEWS = ["iso", "front", "back", "top", "bottom", "left", "right"]
 PLOT_SIZE = (960, 640)
 PLOT_TIME_LIMIT = 90.0
@@ -318,38 +322,77 @@ def _mesh(gmsh: str, workdir: str, brep: str, faces: int, size: float, fineness:
                     % fineness.max_nodes)
 
 
-def _plot(sol: fem.Solution, kind: str, view: str, summary: Dict[str, Any], material: fem.ElasticMaterial,
-          fixed: List[int], loads: List[fem.Load]) -> Tuple[Optional[str], Optional[str]]:
-    """(base64 PNG, note): the stress or displacement plot."""
+def _peak(mesh: fem.Mesh, values: Dict[int, float]) -> Tuple[float, Optional[int]]:
+    """The largest value on the boundary and its node."""
+    surface = {n for t in mesh.tris for n in t if n in values}
+    if not surface:
+        return 0.0, None
+    node = max(surface, key=lambda n: values[n])
+    return values[node], node
+
+
+def _render(mesh: fem.Mesh, values: Dict[int, float], view: str, title: str, unit: str, peak_text: str,
+            lines: List[str], displacement: Optional[Dict[int, List[float]]] = None,
+            scale: float = 0.0) -> Tuple[Optional[str], Optional[str]]:
+    """(base64 PNG, note): ``values`` on the mesh boundary, optionally on the deformed shape."""
     from ..scene.fem_plot import plot_scene, render_plot
     from ..scene.raster import Camera, RenderTimeout
 
-    mesh = sol.mesh
+    hi, peak_node = _peak(mesh, values)
+    scene = plot_scene(mesh.nodes, mesh.tris, mesh.tri_face, values, 0.0, hi, displacement, scale)
+    peak = None
+    if peak_node is not None:
+        p, u = mesh.nodes[peak_node], (displacement or {}).get(peak_node) or (0.0, 0.0, 0.0)
+        peak = tuple(p[k] + scale * u[k] for k in range(3))
+    try:
+        png = render_plot(scene, Camera.standard(view), PLOT_SIZE[0], PLOT_SIZE[1], title, unit, 0.0, hi,
+                          peak, peak_text, lines, time_limit=PLOT_TIME_LIMIT)
+    except RenderTimeout:
+        return None, "the plot took too long to draw and was left out"
+    return base64.b64encode(png).decode("ascii"), None
+
+
+def _plot_values(sol: fem.Solution, kind: str) -> Tuple[Dict[int, float], str, str]:
+    """(nodal values, title, unit) of a static result plot."""
     if kind == "displacement":
-        values = {n: fem.norm(u[:3]) for n, u in sol.displacement.items()}
-        title, unit = "DISPLACEMENT", "mm"
+        return {n: fem.norm(u[:3]) for n, u in sol.displacement.items()}, "DISPLACEMENT", "mm"
+    return dict(sol.von_mises), "VON MISES STRESS", "MPa"
+
+
+def _plot(sol: fem.Solution, kind: str, view: str, summary: Dict[str, Any], material: fem.ElasticMaterial,
+          fixed: List[int], loads: List[fem.Load]) -> Tuple[Optional[str], Optional[str]]:
+    """(base64 PNG, note): the stress or displacement plot."""
+    values, title, unit = _plot_values(sol, kind)
+    if kind == "displacement":
         peak_text = "MAX %s mm" % fem_label(summary["displacement"]["max_displacement_mm"])
     else:
-        values = dict(sol.von_mises)
-        title, unit = "VON MISES STRESS", "MPa"
         peak_text = "MAX %s MPa" % fem_label(summary["stress"]["max_von_mises_mpa"])
-    surface = {n for t in mesh.tris for n in t}
-    shown = [values[n] for n in surface if n in values]
-    hi = max(shown) if shown else 0.0
-    peak_node = max((n for n in surface if n in values), key=lambda n: values[n]) if shown else None
     lines = ["FIXED: %s" % " ".join("FACE%d" % f for f in fixed)[:70],
              "LOADS: %s" % " ".join("FACE%d" % f for ld in loads for f in ld.faces)[:70]]
     sf = summary.get("safety", {}).get("safety_factor")
     if sf is not None and kind != "displacement":
         lines.append("YIELD %s MPa  SAFETY FACTOR %s" % (fem_label(material.yield_strength_mpa or 0), fem_label(sf)))
-    scene = plot_scene(mesh.nodes, mesh.tris, mesh.tri_face, values, 0.0, hi)
-    try:
-        png = render_plot(scene, Camera.standard(view), PLOT_SIZE[0], PLOT_SIZE[1], title, unit, 0.0, hi,
-                          mesh.nodes[peak_node] if peak_node is not None else None, peak_text, lines,
-                          time_limit=PLOT_TIME_LIMIT)
-    except RenderTimeout:
-        return None, "the plot took too long to draw and was left out"
-    return base64.b64encode(png).decode("ascii"), None
+    return _render(sol.mesh, values, view, title, unit, peak_text, lines)
+
+
+def mode_values(shape: Dict[int, List[float]]) -> Dict[int, float]:
+    """A mode shape's motion at each node as a share of its largest (0 to 1): a mode has no amplitude
+    of its own, only a shape."""
+    mag = {n: fem.norm(u[:3]) for n, u in shape.items()}
+    top = max(mag.values()) if mag else 0.0
+    return {n: (v / top if top > 0 else 0.0) for n, v in mag.items()}
+
+
+def _plot_mode(mesh: fem.Mesh, shape: Dict[int, List[float]], mode: int, freq: float, view: str,
+               diagonal: float, fixed: List[int]) -> Tuple[Optional[str], Optional[str]]:
+    """(base64 PNG, note): a mode shape, drawn deformed (largest motion 8 % of the part's size)."""
+    values = mode_values(shape)
+    top = max((fem.norm(u[:3]) for u in shape.values()), default=0.0)
+    scale = 0.08 * diagonal / top if top > 0 else 0.0
+    lines = ["FIXED: %s" % " ".join("FACE%d" % f for f in fixed)[:70],
+             "SHAPE EXAGGERATED; NO REAL AMPLITUDE"]
+    return _render(mesh, values, view, "MODE %d  %s HZ" % (mode, fem_label(freq)), "OF MAX", "MOVES MOST",
+                   lines, shape, scale)
 
 
 def fem_label(x: float) -> str:
@@ -374,19 +417,54 @@ def _summary_line(label: str, out: Dict[str, Any]) -> str:
     return text + "."
 
 
+def _modal_line(label: str, out: Dict[str, Any]) -> str:
+    first = out["modes"][0]
+    text = "%s: natural frequencies %s Hz; the first, %g Hz, moves most along %s%s" % (
+        label, ", ".join("%g" % f for f in out["frequencies_hz"]), first["frequency_hz"],
+        first["moves_most_along"], " at %s" % ", ".join(first["moves_most_at"]) if first["moves_most_at"] else "")
+    exc = out.get("excitation")
+    if exc and "nearest_mode" in exc:
+        text += ". Against %g Hz: %s (nearest mode %d at %g Hz, %gx)" % (
+            exc["frequency_hz"], exc["verdict"], exc["nearest_mode"], exc["nearest_frequency_hz"], exc["ratio"])
+    return text + "."
+
+
+def _solve(ccx: str, workdir: str, deck: str, fineness: fem.Fineness, deadline: float,
+           threads: int) -> Tuple[str, float]:
+    """Run CalculiX on ``deck``; (its output, seconds)."""
+    with open(os.path.join(workdir, "job.inp"), "w") as fh:
+        fh.write(deck)
+    timeout = max(10.0, min(fineness.solve_timeout, deadline - time.monotonic() + 30.0))
+    out, took = fem.run_program([ccx, "-i", "job"], workdir, timeout, "CalculiX", env=fem.solver_env(threads))
+    fem.check_ccx_output(out)
+    return out, took
+
+
+def _read(workdir: str, name: str) -> str:
+    path = os.path.join(workdir, name)
+    if not os.path.isfile(path):
+        return ""
+    with open(path) as fh:
+        return fh.read()
+
+
 def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
     started = time.monotonic()
+    modal = a.get("analysis") == "modal"
     obj = ctx.get(a["object"])
     shape = solid_of(obj)
     nfaces = len(shape.Faces)
     fixed = face_numbers(a.get("fixed_faces") or [], nfaces, "fixed_faces")
-    loads = parse_loads(a.get("loads") or [], nfaces, fixed)
-    gravity = (0.0, 0.0, -fem.GRAVITY_MM_S2) if a.get("gravity") else None
-    if not loads and gravity is None:
+    loads = [] if modal else parse_loads(a.get("loads") or [], nfaces, fixed)
+    gravity = (0.0, 0.0, -fem.GRAVITY_MM_S2) if a.get("gravity") and not modal else None
+    if not modal and not loads and gravity is None:
         raise ToolError("no loads: give loads (force in N or pressure in MPa on faces) or gravity=true")
+    modes = int(a.get("modes") or fem.DEFAULT_MODES)
+    excitation = a.get("excitation_hz")
     material, mat_info = elastic_material(ctx, obj, a)
-    if gravity is not None and not material.density_kg_m3:
-        raise ToolError("gravity needs a density: assign a material with set_material or pass material")
+    if (gravity is not None or modal) and not material.density_kg_m3:
+        raise ToolError("%s needs a density: assign a material with set_material or pass material"
+                        % ("a modal analysis" if modal else "gravity"))
     fineness = fem.FINENESS[a.get("mesh") or fem.DEFAULT_FINENESS]
     gmsh, ccx = find_programs(ctx.App)
 
@@ -406,106 +484,191 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
         if missing:
             raise ToolError("the mesh has no elements on Face%d (a face too small for the mesh?). Pick a larger "
                             "face, or use a finer mesh" % missing[0])
-        forces, applied = fem.nodal_loads(mesh, loads)
-        if gravity is not None:
-            forces, weight = fem.body_loads(mesh, material.density_kg_m3 or 0.0, gravity, forces)
-            applied = [applied[k] + weight[k] for k in range(3)]
         fixed_nodes = mesh.face_nodes(fixed)
-        with open(os.path.join(workdir, "job.inp"), "w") as fh:
-            fh.write(fem.ccx_input(mesh, material, fixed_nodes, forces))
         solve_time = 0.0
-        for attempt in range(2):
-            timeout = max(10.0, min(fineness.solve_timeout, deadline - time.monotonic() + 30.0))
-            out, took = fem.run_program([ccx, "-i", "job"], workdir, timeout, "CalculiX",
-                                        env=fem.solver_env(threads))
-            solve_time += took
-            fem.check_ccx_output(out)
-            with open(os.path.join(workdir, "job.frd")) as fh:
-                frd = fem.read_frd(fh.read())
-            reaction = None
-            dat = os.path.join(workdir, "job.dat")
-            if os.path.isfile(dat):
-                with open(dat) as fh:
-                    reaction = fem.support_reaction(fem.read_reaction_totals(fh.read()), forces, fixed_nodes)
-            if fem.balanced(reaction, applied):
-                break
-            if attempt == 1:
-                raise ToolError("the solver's result does not balance the loads (support reaction %s N for loads "
-                                "of %s N), so it cannot be trusted. Try mesh='coarse' or 'fine' (another mesh), "
-                                "and check that the part is one valid solid (check_geometry)"
-                                % ([fem.sig(c) for c in reaction or []], [fem.sig(c) for c in applied]))
+        if modal:
+            _out, solve_time = _solve(ccx, workdir, fem.ccx_input(mesh, material, fixed_nodes, {}, modes),
+                                      fineness, deadline, threads)
+            freqs, masses = fem.read_eigen(_read(workdir, "job.dat"))
+            shapes = fem.mode_shapes(fem.read_frd_blocks(_read(workdir, "job.frd")))
+        else:
+            forces, applied = fem.nodal_loads(mesh, loads)
+            if gravity is not None:
+                forces, weight = fem.body_loads(mesh, material.density_kg_m3 or 0.0, gravity, forces)
+                applied = [applied[k] + weight[k] for k in range(3)]
+            deck = fem.ccx_input(mesh, material, fixed_nodes, forces)
+            for attempt in range(2):
+                _out, took = _solve(ccx, workdir, deck, fineness, deadline, threads)
+                solve_time += took
+                frd = fem.read_frd(_read(workdir, "job.frd"))
+                dat = _read(workdir, "job.dat")
+                reaction = fem.support_reaction(fem.read_reaction_totals(dat), forces, fixed_nodes) if dat else None
+                if fem.balanced(reaction, applied):
+                    break
+                if attempt == 1:
+                    raise ToolError("the solver's result does not balance the loads (support reaction %s N for "
+                                    "loads of %s N), so it cannot be trusted. Try mesh='coarse' or 'fine' "
+                                    "(another mesh), and check that the part is one valid solid (check_geometry)"
+                                    % ([fem.sig(c) for c in reaction or []], [fem.sig(c) for c in applied]))
     finally:
         if not keep:
             shutil.rmtree(workdir, ignore_errors=True)
 
-    sol = fem.solution(mesh, frd, reaction)
-    min_dim = min(bb.XLength, bb.YLength, bb.ZLength)
-    summary = fem.summarize(sol, material, fixed, applied, size, diagonal, min_dim)
     result: Dict[str, Any] = {"object": obj.Name}
     if obj.Label != obj.Name:
         result["label"] = obj.Label
-    result["summary"] = _summary_line(obj.Label, summary)
-    result.update(summary)
+    view = a.get("view") or "iso"
+    plot = a.get("plot") or "stress"
+    if modal:
+        summary = fem.modal_summary(mesh, freqs, shapes, masses, fem.total_mass_t(mesh, material.density_kg_m3 or 0),
+                                    size, diagonal, excitation)
+        result["analysis"] = "modal"
+        result["summary"] = _modal_line(obj.Label, summary)
+        result.update(summary)
+        exc = summary.get("excitation") or {}
+        shown = int(exc.get("nearest_mode") or 1)  # the mode the plot and the 3D view show
+        freq = summary["frequencies_hz"][shown - 1]
+        view_values = mode_values(shapes[shown - 1])
+        view_info = ("Mode %d: %s Hz (relative motion)" % (shown, fem_label(freq)), "of max", "moves most")
+    else:
+        sol = fem.solution(mesh, frd, reaction)
+        min_dim = min(bb.XLength, bb.YLength, bb.ZLength)
+        summary = fem.summarize(sol, material, fixed, applied, size, diagonal, min_dim)
+        result["summary"] = _summary_line(obj.Label, summary)
+        result.update(summary)
+        kind = "displacement" if plot == "displacement" else "stress"
+        view_values = _plot_values(sol, kind)[0]
+        view_info = (("Displacement", "mm", "max %s mm" % fem_label(summary["displacement"]["max_displacement_mm"]))
+                     if kind == "displacement" else
+                     ("Von Mises stress", "MPa", "max %s MPa" % fem_label(summary["stress"]["max_von_mises_mpa"])))
     result["material"] = mat_info
     result["supports"] = ["Face%d (fixed)" % f for f in fixed]
-    result["loads"] = [ld.describe() for ld in loads] + (["gravity (self-weight), -Z"] if gravity else [])
+    if modal:
+        if a.get("loads") or a.get("gravity"):
+            result["note"] = "loads and gravity do not change the natural frequencies of a linear analysis; ignored"
+    else:
+        result["loads"] = [ld.describe() for ld in loads] + (["gravity (self-weight), -Z"] if gravity else [])
     result["mesh"] = {"fineness": fineness.name, "element_size_mm": fem.sig(size, 3),
                       "nodes": len(mesh.used_nodes()), "elements": len(mesh.tets),
                       "element_type": "10-node tetrahedra (C3D10)"}
     result["time_s"] = {"mesh": round(mesh_time, 2), "solve": round(solve_time, 2)}
 
     images = []
-    plot = a.get("plot") or "stress"
     if plot != "none":
         t0 = time.monotonic()
-        data, note = _plot(sol, plot, a.get("view") or "iso", summary, material, fixed, loads)
+        if modal:
+            data, note = _plot_mode(mesh, shapes[shown - 1], shown, freq, view, diagonal, fixed)
+            what = "mode %d shape" % shown
+        else:
+            data, note = _plot(sol, kind, view, summary, material, fixed, loads)
+            what = "%s plot" % kind
         result["time_s"]["plot"] = round(time.monotonic() - t0, 2)
         if data:
             from ..llm.types import ImageBlock
 
             images.append(ImageBlock(data, "image/png"))
-            result["plot"] = "%s plot, %s view, in the attached image" % (plot, a.get("view") or "iso")
+            result["plot"] = "%s, %s view, in the attached image" % (what, view)
         elif note:
             result["plot"] = note
+    if ctx.state.get("browser_view"):
+        keep_for_view(ctx, obj, mesh, view_values, *view_info)
     result["time_s"]["total"] = round(time.monotonic() - started, 2)
     store_result(obj, shape, result)
     return ToolOutput(result, images)
 
 
+# ----------------------------------------------------------------------
+# the result in the web app's 3D view
+# ----------------------------------------------------------------------
+
+VIEW_STATE = "fem_view"
+
+
+def keep_for_view(ctx: FreeCADContext, obj: Any, mesh: fem.Mesh, values: Dict[int, float], title: str, unit: str,
+                  peak_label: str) -> None:
+    """Keep the result coloured on the mesh boundary for the browser's 3D view (see view_result)."""
+    from ..scene.fem_plot import view_payload
+    from ..scene.tessellate import geometry_key
+
+    hi, peak = _peak(mesh, values)
+    payload = view_payload(mesh.nodes, mesh.tris, mesh.tri_face, values, 0.0, hi)
+    previous = ctx.state.get(VIEW_STATE) or {}
+    # a new id for every result (and after a restart of the app): the browser shows it again when it changes
+    rid = max(int(time.time() * 1000), int(previous.get("payload", {}).get("id", 0)) + 1)
+    payload.update({"id": rid, "object": obj.Name,
+                    "label": obj.Label, "title": title, "unit": unit, "peak_label": peak_label,
+                    "peak": [round(c, 4) for c in mesh.nodes[peak][:3]] if peak is not None else None})
+    ctx.state[VIEW_STATE] = {"object": obj.Name, "geometry_key": geometry_key(obj), "payload": payload}
+
+
+def view_result(ctx: FreeCADContext) -> Optional[Dict[str, Any]]:
+    """The last analysis result for the 3D view, or None when there is none or its part has changed."""
+    from ..scene.tessellate import geometry_key
+
+    kept = ctx.state.get(VIEW_STATE)
+    if not kept:
+        return None
+    doc = ctx.App.ActiveDocument
+    obj = doc.getObject(kept["object"]) if doc is not None else None
+    if obj is None or geometry_key(obj) != kept["geometry_key"]:
+        return None
+    return kept["payload"]
+
+
+def _prop(result: Dict[str, Any]) -> str:
+    return PROP_MODAL if result.get("analysis") == "modal" else PROP_RESULT
+
+
 def store_result(obj: Any, shape: Any, result: Dict[str, Any]) -> None:
-    """Keep the summary on the object (a hidden property, saved in the file) for stress_results."""
+    """Keep the summary on the object (a hidden property, saved in the file) for stress_results: the
+    last static analysis in CopilotStress, the last modal one in CopilotModes."""
+    prop = _prop(result)
     stored = dict(result)
     stored.pop("time_s", None)
     stored.pop("plot", None)
     stored["analysed_at"] = datetime.datetime.now().replace(microsecond=0).isoformat()
     stored["fingerprint"] = fingerprint(shape)
-    if PROP_RESULT not in obj.PropertiesList:
-        obj.addProperty("App::PropertyString", PROP_RESULT, mat.PROP_GROUP,
-                        "Last stress analysis (JSON, set by OpenFillet)")
+    if prop not in obj.PropertiesList:
+        obj.addProperty("App::PropertyString", prop, mat.PROP_GROUP,
+                        "Last %s analysis (JSON, set by OpenFillet)" % ("modal" if prop == PROP_MODAL else "stress"))
         try:
-            obj.setPropertyStatus(PROP_RESULT, ["Hidden"])
+            obj.setPropertyStatus(prop, ["Hidden"])
         except Exception:  # pragma: no cover - older FreeCAD
             pass
-    setattr(obj, PROP_RESULT, json.dumps(stored, sort_keys=True))
+    setattr(obj, prop, json.dumps(stored, sort_keys=True))
 
 
-def stored_result(ctx: FreeCADContext, obj: Any) -> Dict[str, Any]:
-    if PROP_RESULT not in obj.PropertiesList or not getattr(obj, PROP_RESULT):
-        raise ToolError("%s has no stress analysis yet; run analyze_stress" % obj.Label)
+def _stored(obj: Any, prop: str, now: Optional[List[float]]) -> Optional[Dict[str, Any]]:
+    if prop not in obj.PropertiesList or not getattr(obj, prop):
+        return None
     try:
-        data = json.loads(getattr(obj, PROP_RESULT))
+        data = json.loads(getattr(obj, prop))
     except ValueError:
-        raise ToolError("the stored stress analysis of %s cannot be read; run analyze_stress again" % obj.Label)
+        return {"error": "the stored analysis cannot be read; run analyze_stress again"}
     old = data.pop("fingerprint", None)
-    try:
-        now = fingerprint(document_shape(obj))
-    except Exception:
-        now = None
     data["stale"] = bool(old is not None and now is not None and old != now)
     if data["stale"]:
         data["note"] = ("the part has changed since this analysis (%s); run analyze_stress again for current "
                         "results" % data.get("analysed_at", "earlier"))
     return data
+
+
+def stored_result(ctx: FreeCADContext, obj: Any) -> Dict[str, Any]:
+    """The last static analysis, with the last modal one under "modal" (or the modal one alone)."""
+    try:
+        now: Optional[List[float]] = fingerprint(document_shape(obj))
+    except Exception:
+        now = None
+    static, modal = _stored(obj, PROP_RESULT, now), _stored(obj, PROP_MODAL, now)
+    if static is None and modal is None:
+        raise ToolError("%s has no stress or modal analysis yet; run analyze_stress" % obj.Label)
+    if static is None:
+        return modal  # type: ignore[return-value]
+    if "error" in static and modal is None:
+        raise ToolError("the stored stress analysis of %s cannot be read; run analyze_stress again" % obj.Label)
+    if modal is not None:
+        static["modal"] = modal
+    return static
 
 
 def register(reg: ToolRegistry) -> None:
@@ -530,8 +693,10 @@ def register(reg: ToolRegistry) -> None:
         assigned material (set_material) or the one given. Returns the maximum von Mises stress and the
         maximum displacement with their location and faces, the safety factor against yield, the
         support reaction (should balance the loads), mesh size and time, warnings, and a colour plot
-        of the stress (or displacement) to look at. Linear elastic, small deformation, no contact:
-        a design check, not a certification.
+        of the stress (or displacement) to look at. analysis='modal' instead finds the lowest natural
+        frequencies and mode shapes (no loads needed) and, with excitation_hz, whether a mode is near
+        that frequency or its double (will it resonate at the motor's speed?). Linear elastic, small
+        deformation, no contact: a design check, not a certification.
         """,
         {
             "object": string("Object name or label of the solid to analyse."),
@@ -548,6 +713,12 @@ def register(reg: ToolRegistry) -> None:
             "plot": enum("Picture to return: von Mises stress (default), displacement, or none.",
                          ["stress", "displacement", "none"], default="stress"),
             "view": enum("Camera direction of the plot.", VIEWS, default="iso"),
+            "analysis": enum("static (stresses under the loads, default) or modal (natural frequencies).",
+                             ["static", "modal"], default="static"),
+            "modes": integer("Modal: how many natural frequencies, lowest first.", minimum=1, maximum=fem.MAX_MODES,
+                             default=fem.DEFAULT_MODES),
+            "excitation_hz": num("Modal: a frequency the part is shaken at (motor speed in rev/s, mains 50 or "
+                                 "60 Hz), to check for resonance.", minimum=0.001),
         },
         required=["object", "fixed_faces"],
         mutates=True,
@@ -560,8 +731,8 @@ def register(reg: ToolRegistry) -> None:
         "stress_results",
         """
         The last analyze_stress result stored on an object (saved in the document): stresses,
-        displacement, safety factor, supports, loads, material and mesh, with stale=true when the part
-        has changed since. Use it to answer follow-up questions without solving again.
+        displacement, safety factor, supports, loads, material and mesh (and the last modal analysis
+        under "modal"), with stale=true when the part has changed since. Use it to answer follow-up questions without solving again.
         """,
         {"object": string("Object name or label.")},
         required=["object"],

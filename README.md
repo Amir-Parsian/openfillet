@@ -142,8 +142,9 @@ installing anything else.
     assemblies as multi-part objects. See [docs/printing.md](docs/printing.md).
   - stress analysis (FEA): will the part hold? Fixed faces, forces, pressures and its own weight;
     peak von Mises stress and deflection with where they are, the safety factor against yield and a
-    colour stress plot, solved with Gmsh and CalculiX like FreeCAD's FEM workbench. See
-    [docs/fem.md](docs/fem.md).
+    colour stress plot (also on the part in the web app's 3D view), solved with Gmsh and CalculiX like
+    FreeCAD's FEM workbench; natural frequencies and mode shapes with a resonance check against a motor's
+    speed. See [docs/fem.md](docs/fem.md).
   - view: screenshots for vision models (rendered on the server when FreeCAD runs without its GUI)
   - escape hatch: `run_python` (asks for your approval) and `inspect_api` for FreeCAD API lookup
 - **Works with both FreeCAD workflows.** Tools detect Part (CSG) versus PartDesign (Body and feature
@@ -225,8 +226,8 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
 - The add-on's panel has no version history; its **Undo turn** goes back one request at a time
   ([history](docs/history.md)).
 - FreeCAD from Flatpak or snap cannot be the engine (see [Install and start](#install-and-start)).
-- Stress analysis: one solid at a time, fixed supports only, no contact, plasticity, buckling or fatigue
-  ([stress analysis](docs/fem.md#limits)).
+- Stress analysis: one solid at a time, fixed supports only, no contact, plasticity, buckling or fatigue;
+  modal analysis without damping or amplitudes ([stress analysis](docs/fem.md#limits)).
 
 **Check before you make a part.** The manufacturing checks are heuristics that catch common mistakes; they
 don't promise that a part will print or machine ([docs/dfm.md](docs/dfm.md)). Mass assumes a uniform, solid
