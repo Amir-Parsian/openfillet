@@ -18,6 +18,13 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   explode directions (`trails`).
 - `fasten` on a part in an assembly joins each fastener to the part with a Fixed joint, so the screws move
   with it; naming the part's source fastens its instance in the assembly.
+- `generate_toolpaths`: CNC toolpaths for 2.5D milling and routing of a part from the top with FreeCAD's CAM
+  workbench (1.0 and later): facing, pockets (offset or adaptive clearing), drilling of the holes the hole tool
+  recorded, cut-outs and the outline with holding tabs. Feeds and speeds come from a small table by stock
+  material and tool (Machinery's Handbook and tool makers' chip-load charts, low end of their ranges). Writes
+  G-code for Grbl, LinuxCNC, Mach3/4 or Marlin and returns the machining time per operation, the tools and
+  warnings (corners the tool cannot reach, from check_manufacturability). Loaded on request (group `cam`).
+  See docs/cam.md.
 - Fine metric threads (ISO 261/262, `M3x0.35` to `M24x2`) with ISO 2306 tap drills and the ISO 965-1 6H minor
   diameter range, for `hole` and drawings (`M8×1`).
 - Inch threads over 1 in to 2 in (ASME B1.1): UNC to 2-4 1/2, UNF to 1 1/2, UNEF to 1 5/8 and the 8-UN series,
@@ -129,8 +136,8 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   standard lists the fine pitches of that diameter.
 - Specialised tool groups can wait for `load_tools` with the full tool set too, not only with the lean one,
   so new tools do not make every request longer. These groups are: drawings, assemblies, standard parts
-  (with the 3D printing hardware), sheet metal, printing (slicing), simulation (stress analysis), threads
-  and variants.
+  (with the 3D printing hardware), sheet metal, printing (slicing), simulation (stress analysis), threads,
+  variants and CNC toolpaths (cam).
 - `check_manufacturability` with `process: sheet_metal` reads a sheet metal part's description: it takes
   the thickness from it and checks flange lengths, bend reliefs and cutouts near bends.
 - 3MF export keeps each object's name, colour and material, and writes an assembly as one object with

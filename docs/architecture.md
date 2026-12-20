@@ -244,6 +244,9 @@ the web app, and the whole format layer is unit-tested without FreeCAD.
 - `slice_for_print` runs an installed slicer (`openfillet/slicing/`): only by absolute path, never from
   the projects or document folder, without a shell, with a fixed argument list and a time limit, and with
   every profile's `post_process` emptied. User text only picks a profile. See docs/printing.md.
+- `generate_toolpaths` runs no program: FreeCAD's CAM workbench computes the toolpaths in a hidden scratch
+  document that is closed afterwards, and `openfillet/cam/gcode.py` writes the G-code. The file goes
+  through `resolve_path` and replaces a file only with `overwrite`. See docs/cam.md.
 
 ### Holes and standard sizes
 - `tools/standards.py` holds the size tables as plain data, with their sources: coarse pitch, tap drills,

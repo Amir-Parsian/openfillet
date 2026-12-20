@@ -85,7 +85,7 @@ installing anything else.
 - **Streaming chat.** Replies stream in. Each tool call shows as a line you can click to expand, and
   Stop cancels mid-reply. The copilot's screenshots show under their step (click to enlarge), every
   message and code block has a copy button, and **Retry** and **Edit** run a request again.
-- **81 CAD tools**:
+- **82 CAD tools**:
   - inspect: document overview, object details, topology with geometric filters (for example "top
     edges"), selection, measure, geometry check, mass properties (mass, centre of mass, inertia)
   - materials: a built-in table of common metals, plastics and woods, plus FreeCAD's own material
@@ -135,6 +135,10 @@ installing anything else.
   - manufacturing checks: 3D printing (FDM/SLA overhangs, bridges, thin walls, small holes, build volume,
     print orientation) and CNC milling, sheet metal and injection moulding (corner radii, undercuts, drill
     sizes, draft); the web app highlights each issue's faces. See [docs/dfm.md](docs/dfm.md).
+  - CNC toolpaths: facing, pockets (offset or adaptive), drilling of the holes the hole tool made, and
+    cut-outs and the outline with holding tabs, milled from the top with FreeCAD's CAM workbench; feeds
+    and speeds from the stock material and the end mill; G-code for Grbl, LinuxCNC, Mach3/4 or Marlin
+    with the machining time. See [docs/cam.md](docs/cam.md).
   - slicing for 3D printing: G-code (or Prusa binary G-code, or a Bambu .gcode.3mf) from the slicer you
     have installed (PrusaSlicer, OrcaSlicer, Bambu Studio, ElegooSlicer; CuraEngine experimental) with its
     profile for your printer, with print time, filament and cost, and a bed-size check for common printers;
@@ -190,7 +194,7 @@ installing anything else.
 OpenFillet is at 0.1, its first public release. This is what to expect; each guide in [docs](docs/) lists
 its own limits in more detail.
 
-**Tested.** CI builds parts with the 81 tools in FreeCAD 1.0 and the latest FreeCAD release, on Linux: each
+**Tested.** CI builds parts with the 82 tools in FreeCAD 1.0 and the latest FreeCAD release, on Linux: each
 of the 47 benchmark tasks has a reference solution that must pass its geometric checks, and the README demo
 runs there as a test. The unit tests and the installers also run on macOS and Windows. FreeCAD 0.21 is
 supported on a best-effort basis.
@@ -220,10 +224,12 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
   force-based simulation, and FreeCAD's own exploded-view objects ([assemblies](docs/assemblies.md#limits)).
 - Design variants: features switched on or off per variant; variants change parameter values only
   ([variants](docs/variants.md#limits)).
-- Standard parts: threads on screws and nuts (plain shanks and bores), inch hex and button head screws, helical and bevel gears; bearings and T-slot
-  profiles are simplified inside ([standard parts](docs/standard-parts.md#limits)).
+- Standard parts: threads on screws and nuts (plain shanks and bores), inch hex and button head screws,
+  helical and bevel gears; bearings and T-slot profiles are simplified inside ([standard parts](docs/standard-parts.md#limits)).
 - Stress analysis: one solid at a time, fixed supports only, no contact, plasticity, buckling or fatigue;
   modal analysis without damping or amplitudes ([stress analysis](docs/fem.md#limits)).
+- CNC: more than one setup, 3D surfaces (only flat floors and vertical walls), more than one end mill per
+  program ([CAM](docs/cam.md#limits)).
 - The add-on's panel has no version history; its **Undo turn** goes back one request at a time
   ([history](docs/history.md)).
 - FreeCAD from Flatpak or snap cannot be the engine (see [Install and start](#install-and-start)).

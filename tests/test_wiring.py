@@ -26,6 +26,7 @@ READ_ONLY = {
 NOT_UNDONE_WRITERS = {
     "manage_document", "set_appearance", "set_view", "undo", "recompute", "export_file", "export_2d",
     "export_drawing", "export_flat_pattern", "bill_of_materials", "motion_study", "slice_for_print",
+    "generate_toolpaths",
 }
 # Tools that reach beyond the document and local files (run code or another program).
 OPEN_WORLD = {"run_python", "slice_for_print", "analyze_stress"}
