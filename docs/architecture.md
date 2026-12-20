@@ -585,6 +585,7 @@ is the same page the web app serves, so there is one UI to maintain.
 | `drawing_features.py` | centre lines and bolt circles of a view, detail scales, balloon anchors, parts-list rows, tolerances on dimensions | inside functions |
 | `drawing_pages.py` | page settings, layout of a page's views, dimension placement, automatic dimensions, built-in page renderer | inside functions |
 | `drawing_tools.py` | the tools | inside functions |
+| `drawing_sections.py` | offset and aligned sections: plans the cutting path, draws the cutting line (pure); builds the cut solid and finds its cut faces (FreeCAD, lazily) | inside functions |
 | `drawing_gdt_tools.py` | `add_gdt`: finds the view line that shows a face edge-on, or the dimension | inside functions |
 
 Design decisions, and the TechDraw behaviour behind them (checked on FreeCAD 1.0 and 26.3):
@@ -643,6 +644,14 @@ Design decisions, and the TechDraw behaviour behind them (checked on FreeCAD 1.0
   `DrawViewSymbol` with the same drawing, as the parts list is. TechDraw's `DrawLeaderLine` and
   `DrawRichAnno` were not used: their look depends on the GUI's rendering and fonts, and the built-in
   writer would have to interpret them anyway.
+- **Offset and aligned sections.** TechDraw's `DrawComplexSection` was not used: where it puts the
+  revolved pieces of an aligned section, and the coordinates of its result, would have to be matched
+  by the writer's hatching without a way to check them. OpenFillet cuts the part itself instead
+  (boxes removed behind each leg; for an aligned section the two slabs behind the legs, the inclined
+  one revolved about the bend) and keeps the solid in a hidden `Part::Feature` that an ordinary
+  `DrawViewPart` projects, so the hatching comes from the solid's faces on the cutting planes. The
+  path is kept in the page's settings (`sections`) with a signature of the part, and `arrange()` and
+  `export_drawing` cut again when it changes. The writer leaves out the view edges on the steps.
 - **Context.** Pages appear in `<freecad_context>` and `get_document_info` as one line each
   ("A3 sheet, 1:1, 4 views, 12 dimensions"); their views, dimensions and templates are left out.
 

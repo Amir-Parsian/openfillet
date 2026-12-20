@@ -26,6 +26,10 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   cylinders with a uniform depth; logos come from SVG or DXF files. Text that does not fit the face is
   refused with the height that would fit, and strokes thinner than `min_feature` are flagged. See
   [docs/text.md](docs/text.md).
+- Offset (stepped) and aligned section views: `add_section_view` takes the cutting line's corners as `points`;
+  the base view shows the chain line with its steps or bend, the section shows each leg's cut (an aligned
+  section's inclined leg revolved into the plane) hatched, in the PDF, SVG and DXF writer and in FreeCAD's page.
+  See [docs/drawings.md](docs/drawings.md).
 - GD&T on drawings: `add_gdt` puts datum feature symbols (ISO 5459 / ASME Y14.5), feature control frames
   (all fourteen characteristics, Ø zones, Ⓜ / Ⓛ modifiers, up to three datum references) and surface
   texture symbols (ISO 21920-1: material removal required or prohibited, Ra/Rz value, lay, method) on a

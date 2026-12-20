@@ -26,11 +26,13 @@ waits for the projections, giving a headless FreeCAD the Qt event loop it needs.
 
 from __future__ import annotations
 
+import math
 import os
 from typing import Any, Dict, List, Optional, Sequence
 
 from . import drawing_annotations as annot
 from . import drawing_features as feat
+from . import drawing_sections as sect
 from . import drawing_sheet as sheet
 from .drawing_budget import DEFAULT_TIME_BUDGET, DrawingBudget, iso_estimate
 from .drawing_dxf import to_dxf
@@ -42,7 +44,8 @@ from .drawing_geometry import (
 from .drawing_pages import (
     ROLE_PROP, SECTION_MARGIN, add_dimension, arrange, default_projection, describe_dimension, describe_view,
     find_view, foreign_objects, get_page, gui_export, layout_problems, load_meta, managed_balloons, model_size,
-    page_dimensions, page_summary, pages_in, part_views, plan_auto, relayout, render_page, save_meta,
+    page_dimensions, page_summary, pages_in, part_views, plan_auto, refresh_sections, relayout, render_page,
+    save_meta,
     sync_sheet_objects, template_file, title_defaults,
 )
 from .fc import FreeCADContext
@@ -89,7 +92,66 @@ def _letters_used(page: Any) -> set:
     for v in part_views(page):
         used.add(str(getattr(v, "SectionSymbol", "") or ""))
         used.add(str(getattr(v, "Reference", "") or ""))
+    names = {v.Name for v in part_views(page)}
+    for name, rec in (load_meta(page).get("sections") or {}).items():
+        if name in names:
+            used.add(rec.get("letter", ""))
     return used - {""}
+
+
+def _complex_section(ctx: FreeCADContext, page: Any, meta: Dict[str, Any], base: Any, shape: Any,
+                     normal: Any, axes: Any, direction: str, xdir: Any, a: Dict[str, Any]) -> Dict[str, Any]:
+    """An offset or aligned section: the cut solid in a hidden helper, projected by an ordinary view."""
+    _bx, _by, bd = axes
+    fr = sect.frame(normal, bd)
+    points = [tuple(float(c) for c in p) for p in a["points"]]
+    if any(len(p) != 3 for p in points):
+        raise ToolError("each of 'points' is a model point [x, y, z]")
+    plan = sect.plan_path([sect.to_plane(p, fr) for p in points])
+    used = _letters_used(page)
+    letter = (a.get("label") or next(c for c in LETTERS if c not in used)).strip()[:3]
+    solid = sect.cut_solid(ctx, shape, plan, fr)
+    doc = ctx.active_doc()
+    helper = doc.addObject("Part::Feature", "SectionCut")
+    helper.Shape = solid
+    helper.Label = "Section %s-%s cut (drawing helper)" % (letter, letter)
+    add_string_property(helper, ROLE_PROP, "section_cut", "The solid OpenFillet's section view shows")
+    try:
+        helper.Visibility = False
+    except Exception:
+        pass
+    sec = doc.addObject("TechDraw::DrawViewPart", "Section")
+    page.addView(sec)
+    sec.Source = [helper]
+    sec.Direction = ctx.App.Vector(*normal)
+    sec.XDirection = ctx.App.Vector(*xdir)
+    set_if_present(sec, "HardHidden", False)  # a section shows no hidden lines
+    sec.Label = "Section %s-%s" % (letter, letter)
+    meta["views"][sec.Name] = "section"
+    meta["margins"][sec.Name] = [sheet.DEFAULT_MARGIN, sheet.DEFAULT_MARGIN, SECTION_MARGIN, sheet.DEFAULT_MARGIN]
+    meta.setdefault("sections", {})[sec.Name] = sect.record(plan, points, normal, bd, base.Name, helper.Name,
+                                                           letter, sect.signature(shape))
+    x0, x1, y0, y1 = projected_bounds(ctx, solid, view_axes(normal, xdir))
+    others = {v.Name: ViewGeom(v).size for v in part_views(page) if v.Name != sec.Name}
+    relayout(ctx, page, meta, dict(others, **{sec.Name: (x1 - x0, y1 - y0)}))
+    doc.recompute()
+    res = arrange(ctx, page, meta)
+    save_meta(page, meta)
+    doc.recompute()
+    settle(ctx, part_views(page))
+    out = {"created": describe_view(sec, meta), "base_view": base.Name, "symbol": letter, "kind": plan["kind"],
+           "points": [[round(c, 3) for c in p] for p in points], "normal": [round(c, 4) for c in normal],
+           "scale": sheet.format_scale(res.get("scale", 1.0))}
+    if plan["kind"] == "offset":
+        out["note"] = "%d cutting planes joined by %d steps; the steps are not drawn in the section" % (
+            len(plan["legs"]), len(plan["steps"]))
+    else:
+        out["note"] = "the inclined leg is revolved %.1f° about the bend into the plane of the other" % abs(
+            math.degrees(plan["alpha"]))
+    problems = layout_problems(page, meta)
+    if problems:
+        out["layout_problems"] = problems
+    return out
 
 
 def _apply_title_block(ctx: FreeCADContext, page: Any, meta: Dict[str, Any], values: Dict[str, Any]) -> None:
@@ -474,13 +536,18 @@ def register(reg: ToolRegistry) -> None:
         the side the normal points to (that side is removed). The plane must be seen edge-on in the
         base view, so 'normal' runs along the base view's horizontal or vertical direction (e.g.
         [1,0,0] or [0,0,1] for the front view). The cutting line with arrows and the label (A-A)
-        appear on the base view; the cut face is hatched.
+        appear on the base view; the cut face is hatched. Give 'points' instead of 'point' for an
+        offset section (legs perpendicular to 'normal' joined by right-angled steps) or an aligned one
+        (3 points: two legs meeting at a bend, one perpendicular to 'normal'; the other is revolved
+        into its plane).
         """,
         {
             "page": string("Drawing page (default: the only page)."),
             "base_view": string("View to cut: name, label or role (front, top ...)."),
             "point": vec3("A point on the cutting plane in model coordinates (default: the part's centre)"),
             "normal": vec3("Cutting plane normal, pointing towards the viewer of the section"),
+            "points": array(array({"type": "number"}, "[x, y, z]", minItems=3, maxItems=3),
+                            "Corners of a stepped or bent cutting line in model coordinates, in order"),
             "label": string("Section letter (default: the next free letter A, B, ...)."),
         },
         required=["base_view", "normal"],
@@ -491,7 +558,7 @@ def register(reg: ToolRegistry) -> None:
         page = get_page(ctx, a.get("page"))
         meta = load_meta(page)
         base = find_view(page, a["base_view"], meta)
-        if base.TypeId == "TechDraw::DrawViewSection":
+        if base.TypeId == "TechDraw::DrawViewSection" or base.Name in (meta.get("sections") or {}):
             raise ToolError("cut an ordinary view, not another section")
         settle(ctx, part_views(page))
         normal = normalized(tuple(float(c) for c in a["normal"]))  # type: ignore[arg-type]
@@ -507,6 +574,9 @@ def register(reg: ToolRegistry) -> None:
             raise ToolError("the normal must run along the horizontal %s or vertical %s direction of %s "
                             "(aligned sections are not supported)" % (fmt_vec(bx), fmt_vec(by), base.Label))
         shape = source_shape(ctx, list(base.Source))
+        if a.get("points"):
+            return _complex_section(ctx, page, meta, base, shape, normal, (bx, by, bd), direction,
+                                    xdirs[direction], a)
         bb = shape.BoundBox
         point = tuple(float(c) for c in a["point"]) if a.get("point") is not None else \
             (bb.Center.x, bb.Center.y, bb.Center.z)
@@ -812,6 +882,12 @@ def register(reg: ToolRegistry) -> None:
         views = part_views(page)
         if not views:
             raise ToolError("%s has no views; create the drawing with create_drawing" % page.Label)
+        meta = load_meta(page)
+        if refresh_sections(ctx, page, meta):  # the part changed since the offset / aligned section was cut
+            save_meta(page, meta)
+            ctx.active_doc().recompute()
+            settle(ctx, views)
+            sync_sheet_objects(ctx, page, meta)
         ctx.active_doc().recompute()
         settle(ctx, views)
         folder = os.path.dirname(path)

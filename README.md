@@ -183,7 +183,6 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
 
 **Not supported yet:**
 
-- Drawings: aligned and offset sections ([drawings](docs/drawings.md#limits)).
 - Holes: fine metric and pipe threads (NPT, BSP), inch sizes over 1 in, holes on curved faces
   ([holes](docs/holes.md#not-yet-supported)).
 - Text: several lines in one call, text inside bores or on cones and spheres, logos on curved faces
