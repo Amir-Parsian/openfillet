@@ -315,9 +315,8 @@ def register(reg: ToolRegistry) -> None:
         their width, deep holes, hole diameters that are not standard drill sizes, walls thinner than
         min_wall, and faces a straight tool cannot reach from the allowed setup directions (undercuts),
         with the setups needed. sheet_metal: uniform thickness, bend radius against thickness, holes
-        smaller than the thickness or too close to edges and bends, and for parts made with
-        create_sheet_metal flange lengths, bend reliefs and cutouts near bends from their description.
-        injection_molding: faces without enough draft along the pull direction, undercuts for a two-part
+        smaller than the thickness or too close to edges and bends, and for sheet_metal parts flange
+        lengths, bend reliefs and cutouts near bends. injection_molding: faces without enough draft along the pull direction, undercuts for a two-part
         mould, thin and uneven walls.
         Returns the same structure as check_printability (verdict, summary, issues with faces and edges,
         checks). Heuristics on the geometry, not a CAM simulation.
@@ -363,7 +362,7 @@ def register(reg: ToolRegistry) -> None:
             params = _clean(args, ["sheet_thickness", "min_bend_radius_ratio"], defaults)
             from .sheet_metal_tools import dfm_context
 
-            described = dfm_context(obj)  # a part made with create_sheet_metal: read its parameters too
+            described = dfm_context(obj)  # a sheet_metal part: read its parameters too
             if described is not None and params.get("sheet_thickness") is None:
                 params["sheet_thickness"] = described[1]["thickness"]
             shape = document_shape(obj)

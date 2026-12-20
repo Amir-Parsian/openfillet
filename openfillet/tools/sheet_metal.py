@@ -274,6 +274,8 @@ def normalize(desc: Dict[str, Any]) -> Dict[str, Any]:
     rows = []
     for i, row in enumerate(desc.get("bend_table") or []):
         what = "bend_table[%d]" % i
+        if isinstance(row, (list, tuple)) and len(row) == 3:
+            row = {"thickness": row[0], "radius": row[1], "k_factor": row[2]}
         if not isinstance(row, dict):
             raise ToolError("%s must be an object {thickness, radius, k_factor or bend_deduction}" % what)
         r = {"thickness": _number(row.get("thickness"), what + ".thickness", positive=True),
@@ -808,6 +810,15 @@ def _neighbors(p: Plan, base: Segment, spans: Dict[str, Dict[str, Any]]) -> Dict
     return out
 
 
+def _edge_at_vertex(base: Segment, edge: Edge, end: str) -> Optional[Edge]:
+    """The other base edge at ``edge``'s ``end``."""
+    vid = edge.vertex[end]
+    for other in base.edges.values():
+        if other is not edge and vid in (other.vertex["lo"], other.vertex["hi"]):
+            return other
+    return None
+
+
 def _inner_corner_trim(edge: Edge, end: str, sb: float, other: Edge, other_sb: float) -> float:
     """How far from the corner, along ``edge``, the two flanges' bend strips meet (convex corners)."""
     v = edge.at(edge.lo if end == "lo" else edge.hi)
@@ -893,7 +904,7 @@ def plan(desc: Dict[str, Any]) -> Plan:
         make_span(f)
     nb = _neighbors(p, base, spans)
     ears: Dict[Tuple[str, str], float] = {}
-    corner_ext: Dict[Tuple[str, str], bool] = {}
+    corner_ext: Dict[Tuple[str, str], List[Vec2]] = {}
     ids = [x["id"] for x in flanges]
     for f in base_flanges:
         fid = f["id"]
@@ -911,7 +922,14 @@ def plan(desc: Dict[str, Any]) -> Plan:
                     info["a"] = max(info["a"], edge.lo + trim)
                 else:
                     info["b"] = min(info["b"], edge.hi - trim)
-                corner_ext[(fid, end)] = True
+                # The corner outside both bends goes: from where the bends' inner lines meet, out past the
+                # corner.
+                ext = t + 1.0
+                x = edge.at(edge.lo + trim if end == "lo" else edge.hi - trim, -params[fid]["setback"])
+                v = edge.at(edge.lo if end == "lo" else edge.hi)
+                corner_ext[(fid, end)] = [edge.at(edge.lo + trim if end == "lo" else edge.hi - trim, ext), x,
+                                          _add2(x, _mul2(oedge.n, params[ofid]["setback"] + ext)),
+                                          _add2(v, _mul2(_add2(edge.n, oedge.n), ext))]
                 state = "corner"
                 # A closed corner: the flat parts reach over the corner when both flanges are plain
                 # 90 deg flanges bent the same way at a square corner. One runs out to the corner (flush
@@ -929,6 +947,16 @@ def plan(desc: Dict[str, Any]) -> Plan:
                 p.ends[fid][end] = state
             elif convex and info["auto"][end]:
                 p.ends[fid][end] = "free"
+                if edge.corner_angle[end] < 90.0 - 1e-6:
+                    # An acute corner: stop the bend where its inner line meets the other edge, so that it
+                    # stays inside the outline.
+                    oedge = _edge_at_vertex(base, edge, end)
+                    if oedge is not None:
+                        trim = _inner_corner_trim(edge, end, params[fid]["setback"], oedge, 0.0)
+                        if end == "lo":
+                            info["a"] = max(info["a"], edge.lo + trim)
+                        else:
+                            info["b"] = min(info["b"], edge.hi - trim)
             else:
                 p.ends[fid][end] = "interior"
 
@@ -974,7 +1002,8 @@ def _parent_of(f: Dict[str, Any], flanges: Dict[str, Dict[str, Any]]) -> str:
 
 
 def _add_flange(p: Plan, f: Dict[str, Any], prm: Dict[str, Any], parent: Segment, edge: Edge,
-                info: Dict[str, Any], ears: Dict[Tuple[str, str], float], corner_ext: Dict[Tuple[str, str], bool]) -> None:
+                info: Dict[str, Any], ears: Dict[Tuple[str, str], float],
+                corner_ext: Dict[Tuple[str, str], List[Vec2]]) -> None:
     t = p.t
     fid = f["id"]
     a, b = info["a"], info["b"]
@@ -1042,14 +1071,22 @@ def _add_flange(p: Plan, f: Dict[str, Any], prm: Dict[str, Any], parent: Segment
     # What the flange takes from its parent: the bend strip, reliefs where the parent goes on beside
     # the bend, and the corner square where two flanges meet.
     ext = t + 1.0
-    # Past a corner shared with another flange, or past a free end at a convex corner, the strip runs on
-    # beyond the corner (outside the part) so that no sliver is left; at an end inside the edge it stops
-    # at the bend and a relief separates the bend from the material beside it.
+    # Past a free end at a corner of 90 deg or less the strip runs on beyond the corner (outside the part)
+    # so that no sliver is left; elsewhere it stops at the bend: at a corner shared with another flange the
+    # corner polygon goes too, at an end inside the edge a relief separates the bend from the material
+    # beside it.
     ends = p.ends.get(fid, {})
-    s_lo = edge.lo - ext if ends.get("lo") in ("corner", "overlap", "butt", "free") else a
-    s_hi = edge.hi + ext if ends.get("hi") in ("corner", "overlap", "butt", "free") else b
+
+    def past(end: str) -> bool:
+        return ends.get(end) == "free" and edge.corner_angle[end] <= 90.0 + 1e-6
+
+    s_lo = min(a, edge.lo) - ext if past("lo") else a
+    s_hi = max(b, edge.hi) + ext if past("hi") else b
     rect = [edge.at(s_lo, -sb), edge.at(s_hi, -sb), edge.at(s_hi, ext), edge.at(s_lo, ext)]
     parent.removals.append(("bend %s" % fid, [("poly", rect)]))
+    for end in ("lo", "hi"):
+        if (fid, end) in corner_ext:
+            parent.removals.append(("corner of %s" % fid, [("poly", corner_ext[(fid, end)])]))
     parent.forbidden.append(("bend %s" % fid, [edge.at(a, -sb), edge.at(b, -sb), edge.at(b, ext), edge.at(a, ext)]))
 
     relief = f.get("relief") or "rect"
@@ -1106,8 +1143,8 @@ def _finish_segments(p: Plan) -> None:
                                         sid, _fmt(step), _fmt(seg.bend.angle), _fmt(seg.bend.radius), _fmt(p.t)))
             need = seg.v_flat[0] + end_sb
             what = "hem" if f["type"] == "hem" else "flange"
-            raise ToolError("%s %s: height %s mm is shorter than its bend%s need (%s mm: setback %s mm%s)" % (
-                what, sid, _fmt(seg.height), "s" if end_sb else "", _fmt(need), _fmt(seg.v_flat[0]),
+            raise ToolError("%s %s: height %s mm is shorter than its bend%s (%s mm: setback %s mm%s)" % (
+                what, sid, _fmt(seg.height), "s need" if end_sb else " needs", _fmt(need), _fmt(seg.v_flat[0]),
                 " plus %s mm for the next bend" % _fmt(end_sb) if end_sb else ""))
 
 
@@ -1186,7 +1223,7 @@ def analytic_volume(p: Plan, flat_areas: Dict[str, float]) -> float:
 # ----------------------------------------------------------------------------------------------
 
 def apply_edit(desc: Dict[str, Any], a: Dict[str, Any]) -> Tuple[Dict[str, Any], List[str]]:
-    """A new description from ``desc`` and the edit_sheet_metal arguments, and what changed."""
+    """A new description from ``desc`` and the sheet_metal tool's arguments for a change, and what changed."""
     new = dict(desc)
     changed: List[str] = []
     for key in ("thickness", "bend_radius", "k_factor", "material", "corner_gap", "corners"):

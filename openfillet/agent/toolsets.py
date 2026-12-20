@@ -30,8 +30,7 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
     "manufacturing_checks": ("printability (FDM/SLA) and manufacturability (CNC, sheet metal, moulding) checks",
                              ("check_printability", "check_manufacturability")),
     "sheet_metal": ("bent sheet metal parts (brackets, enclosures, covers) with flanges, hems and jogs, and their "
-                    "flat pattern DXF with bend lines", ("create_sheet_metal", "edit_sheet_metal",
-                                                         "export_flat_pattern")),
+                    "flat pattern DXF with bend lines", ("sheet_metal", "export_flat_pattern")),
 }
 
 

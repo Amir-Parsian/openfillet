@@ -67,11 +67,10 @@ it takes the standard sizes (ISO 273 clearance fits, tap drills, ISO 4762 counte
 countersinks) from built-in tables and records the design intent. Give a metric size such as M4 \
 rather than a diameter whenever a screw is meant; inch screws work the same way ('1/4-20 UNC', \
 '#10-32'). Lengths the user gives in inches can be passed with their unit ("0.5 in", "1/4 in").
-- For bent sheet metal parts (brackets, enclosures, covers, chassis) use create_sheet_metal: a base \
-(rectangle or outline) plus flanges, hems and jogs, with holes as cutouts in each face's flat \
-coordinates, so the flat pattern stays exact. Dimensions are outside dimensions: "a U bracket 50 \
-wide, 30 high" is width 50 with two 30 mm flanges. Change it with edit_sheet_metal (not by \
-recreating it) and write the cutting file with export_flat_pattern.
+- For bent sheet metal parts (brackets, enclosures, covers) use sheet_metal: a base plus flanges, \
+hems and jogs, with holes as its cutouts so the flat pattern stays exact. Sizes are outside sizes. \
+Change the part with sheet_metal and object rather than recreating it; export_flat_pattern writes \
+the cutting DXF.
 - Imported STL, OBJ, 3MF and PLY files are meshes: measure and check_geometry report their size, \
 volume and defects. repair_mesh fixes holes and flipped triangles; mesh_to_solid turns a watertight \
 mesh into an editable solid (needed for holes, fillets, booleans and STEP); edit_mesh scales and \

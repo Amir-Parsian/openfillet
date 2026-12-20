@@ -227,11 +227,11 @@ FEATURES: Tuple[Feature, ...] = (
     _f("sheet-metal", "Sheet metal part (bent bracket, enclosure)", "Create",
        "A bent sheet metal part from a base and flanges, hems and jogs, with holes on any face.",
        "sheet metal bend bent bracket enclosure cover chassis box flange hem jog brake k-factor u channel "
-       "l bracket", "create_sheet_metal",
+       "l bracket", "sheet_metal",
        "Make a U bracket 50 wide and 30 high from 2 mm aluminium, 40 deep, with an M5 hole in each side."),
     _f("sheet-metal-edit", "Change a sheet metal part", "Modify",
        "Change the thickness, bend radius, a flange's height or angle, and add flanges or holes.",
-       "sheet metal thickness gauge bend radius flange height angle k-factor regenerate", "edit_sheet_metal",
+       "sheet metal thickness gauge bend radius flange height angle k-factor regenerate", "sheet_metal",
        "Make the sheet metal part from 1.5 mm steel and the flanges 25 mm high."),
     _f("flat-pattern", "Flat pattern DXF with bend lines", "Files",
        "Unfold a sheet metal part into a DXF blank for laser cutting, with bend lines and bend notes.",

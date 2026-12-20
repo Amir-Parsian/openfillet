@@ -1,4 +1,4 @@
-"""Sheet metal tools: create_sheet_metal, edit_sheet_metal and export_flat_pattern.
+"""Sheet metal tools: sheet_metal (make or change a part) and export_flat_pattern.
 
 :mod:`sheet_metal` plans the part without FreeCAD; this module builds it. Every flat segment (the
 base and each flange) is a face in its own (u, v) coordinates: its outline minus bend strips, reliefs,
@@ -219,7 +219,7 @@ def stored_description(obj) -> Optional[Dict[str, Any]]:
 def _store(obj, desc: Dict[str, Any]) -> None:
     if sm.DESCRIPTION_PROPERTY not in obj.PropertiesList:
         obj.addProperty("App::PropertyString", sm.DESCRIPTION_PROPERTY, "Copilot",
-                        "Sheet metal description recorded by OpenFillet (JSON); edit it with edit_sheet_metal")
+                        "Sheet metal description recorded by OpenFillet (JSON); change it with the sheet_metal tool")
     setattr(obj, sm.DESCRIPTION_PROPERTY, json.dumps(desc, separators=(",", ":"), sort_keys=True))
 
 
@@ -233,7 +233,7 @@ def sheet_metal_part(ctx: FreeCADContext, ref: str):
         part = ctx.active_doc().getObject(owner)
         if part is not None and stored_description(part) is not None:
             return part
-    raise ToolError("%s is not a sheet metal part made with create_sheet_metal" % obj.Name)
+    raise ToolError("%s is not a sheet metal part made with the sheet_metal tool" % obj.Name)
 
 
 def flat_object(ctx: FreeCADContext, part):
@@ -441,168 +441,101 @@ def export_flat(ctx: FreeCADContext, part, path: str, a: Dict[str, Any]) -> Dict
 # tools
 # ----------------------------------------------------------------------------------------------
 
-def _flange_item(required: bool) -> Dict[str, Any]:
-    props = {
-        "id": string("Name, used by cutouts and flanges on this one (default F1, F2, ...; H1 for hems, J1 for jogs)."),
-        "edge": string("Where it goes: front (y = 0), right (x = width), back (y = length) or left (x = 0) of a "
-                       "rectangular base; E1, E2, ... of an outline (Ei runs from point i to point i+1); or a flange's "
-                       "id for that flange's far edge."),
-        "type": enum("flange (default); hem: a 180 deg fold; jog: a step of 'offset' made of two opposite bends.",
-                     sm.FLANGE_TYPES),
-        "height": num("flange: outside height from the parent's outer face (to the outer virtual sharp when the angle "
-                      "is not 90); hem: length from the outside of the fold; jog: how far the part after the step "
-                      "reaches past the edge.", minimum=0),
-        "angle": num("Bend angle in degrees, 0.5 to 150 (default 90, square to the parent).", minimum=0),
-        "direction": enum("up (default): toward the side of the base's top face, which is then inside the bend; down: "
-                          "the other way. On a flange, up bends toward the same face: an up lip on an up flange "
-                          "points inward.", sm.DIRECTIONS),
-        "radius": num("Inside radius of this bend (default: the part's bend_radius).", minimum=0),
-        "offset_start": num("Shorten the flange at the start of its edge, mm (default 0: run to the end, or to the "
-                            "neighbouring flange's bend at a corner).", minimum=0),
-        "offset_end": num("Shorten the flange at the end of its edge, mm.", minimum=0),
-        "relief": enum("Bend relief where the flange ends inside its edge: rect (default), round or none.", sm.RELIEFS),
-        "relief_width": num("Relief width, mm (default: thickness).", minimum=0),
-        "relief_depth": num("How far the relief goes past the bend, mm (default: thickness).", minimum=0),
-        "gap": num("hem: inside gap, mm (default: thickness; 0 makes a closed hem, modelled with 0.05).", minimum=0),
-        "offset": num("jog: how far the sheet steps, measured between the same faces, mm.", minimum=0),
-    }
-    item = {"type": "object", "properties": props}
-    if required:
-        item["required"] = ["edge", "height"]
-    return item
+_POINTS = array(array({"type": "number"}, "[x, y]", minItems=2, maxItems=2), "Polygon [[x, y], ...].", minItems=3)
 
-
-_CUTOUT_ITEM = {"type": "object", "properties": {
-    "id": string("Name (default C1, C2, ...)."),
-    "face": string("base (default) or a flange's id."),
-    "shape": enum("circle (default), rect, slot or polygon.", sm.CUTOUT_SHAPES),
-    "center": vec2("Centre in the face's flat coordinates: x, y on the base; on a flange u along its edge and v "
-                   "from the outer virtual sharp up the flange (see faces in the result)"),
-    "diameter": num("circle: diameter.", minimum=0),
-    "width": num("rect: size along x / u; slot: width.", minimum=0),
-    "height": num("rect: size along y / v.", minimum=0),
-    "length": num("slot: overall length.", minimum=0),
-    "radius": num("rect: corner radius.", minimum=0),
-    "angle": num("rect, slot: rotation in degrees, counter-clockwise from the x / u axis.", ),
-    "points": array(array({"type": "number"}, "[x, y]", minItems=2, maxItems=2), "polygon: corner points.",
-                    minItems=3),
+_FLANGE = {"type": "object", "properties": {
+    "id": string("Default F1, F2...; H1 hem, J1 jog."),
+    "edge": string("front (y=0), right (x=width), back, left of a rectangle; Ei of an outline (point i to i+1); a "
+                   "flange id for its far edge."),
+    "type": enum("Default flange; hem: 180 deg fold; jog: a step.", sm.FLANGE_TYPES),
+    "height": num("flange: outside height (to the virtual sharp); hem: length; jog: reach past the edge.", minimum=0),
+    "angle": num("Degrees, 0.5-150 (default 90).", minimum=0),
+    "direction": enum("up (default): the base's top face inside the bend; on flanges up lips point inward.",
+                      sm.DIRECTIONS),
+    "radius": num("Inside radius (default bend_radius).", minimum=0),
+    "offset_start": num("Shorten at the edge's start.", minimum=0),
+    "offset_end": num("Shorten at the edge's end.", minimum=0),
+    "relief": enum("Where it ends inside its edge (default rect, as wide and deep as t).", sm.RELIEFS),
+    "relief_width": num("Default t.", minimum=0),
+    "gap": num("hem: inside gap (default t; 0 closed).", minimum=0),
+    "offset": num("jog: step, mm.", minimum=0),
 }}
 
-_BEND_TABLE = array({"type": "object", "properties": {
-    "thickness": num("Sheet thickness, mm.", minimum=0),
-    "radius": num("Inside bend radius, mm.", minimum=0),
-    "k_factor": num("K-factor for this thickness and radius.", minimum=0),
-    "bend_deduction": num("Or: the bend deduction of a 90 deg bend, mm.", ),
-}, "required": ["thickness", "radius"]}, "Your shop's bend table: rows of thickness, radius and k_factor (or the 90 "
-    "deg bend deduction). Used when a row matches; otherwise the K-factor chart.")
-
-
-def _common_props() -> Dict[str, Any]:
-    return {
-        "bend_radius": num("Inside bend radius, mm (default: the thickness).", minimum=0),
-        "k_factor": num("K-factor (neutral fibre position, 0 to 1). Default from bend_table, else the air-bending "
-                        "chart for the material and R/t: 0.33 to 0.5.", minimum=0, maximum=1),
-        "material": string("Sheet material, e.g. 'aluminium 5052', 'mild steel', 'stainless 304': sets the K-factor "
-                           "column and, when the table knows it, the part's material."),
-        "bend_table": _BEND_TABLE,
-        "corners": enum("Where two 90 deg flanges meet at a square base corner: overlap (default; the flange listed "
-                        "first covers the corner) or open.", sm.CORNERS),
-        "corner_gap": num("Gap between overlapping flanges at a corner, mm (default 0.2).", minimum=0),
-    }
+_CUTOUT = {"type": "object", "properties": {
+    "id": string("Default C1, C2..."),
+    "face": string("base (default) or a flange id."),
+    "shape": enum("Default circle.", sm.CUTOUT_SHAPES),
+    "center": vec2("x, y on the base; on a flange u along its edge, v from its outer virtual sharp"),
+    "diameter": num("circle.", minimum=0),
+    "width": num("rect: along x/u; slot.", minimum=0),
+    "height": num("rect: along y/v.", minimum=0),
+    "length": num("slot: overall.", minimum=0),
+    "radius": num("rect: corner radius.", minimum=0),
+    "angle": num("rect, slot: rotation, deg."),
+    "points": _POINTS,
+}}
 
 
 def register(reg: ToolRegistry) -> None:
     props = {
+        "object": string("A part to change: only the fields given change; flanges and cutouts with its ids change, "
+                         "others are added."),
         "thickness": num("Sheet thickness, mm.", minimum=0),
-        "width": num("Rectangular base: size along X, mm (from x = 0).", minimum=0),
-        "length": num("Rectangular base: size along Y, mm (from y = 0).", minimum=0),
-        "outline": array(array({"type": "number"}, "[x, y]", minItems=2, maxItems=2),
-                         "Or a base of any polygon shape: its corner points in order, in the XY plane.", minItems=3),
+        "width": num("Rectangular base along X.", minimum=0),
+        "length": num("Rectangular base along Y.", minimum=0),
+        "outline": dict(_POINTS, description="Or a polygon base on XY."),
+        "bend_radius": num("Inside radius (default: thickness).", minimum=0),
+        "k_factor": num("Default: bend_table, else the air-bending chart for material and R/t.", minimum=0, maximum=1),
+        "material": string("e.g. 'aluminium 5052', 'mild steel', 'stainless 304'."),
+        "bend_table": array(array({"type": "number"}, "[thickness, radius, k_factor]", minItems=3, maxItems=3),
+                            "Shop bend table; a matching row sets the K-factor."),
+        "corners": enum("Two 90 deg flanges at a square corner: overlap (default, 0.2 mm gap) or open.", sm.CORNERS),
+        "flanges": array(_FLANGE, "Flanges, hems and jogs."),
+        "cutouts": array(_CUTOUT, "Holes and cutouts, off the bends."),
+        "remove": array({"type": "string"}, "With object: flange or cutout ids to remove."),
+        "label": string("Label."),
     }
-    props.update(_common_props())
-    props.update({
-        "flanges": array(_flange_item(True), "Flanges, hems and jogs on the base's edges or on other flanges' far "
-                         "edges. A U channel is two flanges on opposite edges, a box four (corners close by "
-                         "themselves), a C channel adds lips on the flanges."),
-        "cutouts": array(_CUTOUT_ITEM, "Holes and cutouts on the base or a flange, in that face's flat coordinates; "
-                         "they must stay off the bends."),
-        "label": string("Label for the part."),
-    })
 
     @reg.tool(
-        "create_sheet_metal",
+        "sheet_metal",
         """
-        Make a bent sheet metal part (bracket, enclosure, cover, chassis) and its flat pattern. The base
-        lies on the XY plane from z = 0 to the thickness: a rectangle 'width' x 'length' from (0, 0) or a
-        polygon 'outline'; its outline is the part's outside. Flanges go on straight edges, outside face
-        flush with the edge, height to the outside. Example, a U bracket 50 wide and 30 high in 2 mm
-        aluminium: thickness 2, width 50, length 40, material 'aluminium', flanges [{edge: left, height: 30},
-        {edge: right, height: 30}]. The result lists every bend (K-factor, bend allowance and deduction,
-        bend line), the faces with their flat (u, v) axes in 3D for cutouts, the size, volume and the
-        flat pattern object (hidden). Change it later with edit_sheet_metal; write the DXF with
-        export_flat_pattern.
+        Make or change a bent sheet metal part and its flat pattern. The base is on XY from z=0 to the
+        thickness: a width x length rectangle from (0, 0) or an outline; it is the part's outside, flanges
+        sit flush with its edges. A U bracket 50 wide, 30 high in 2 mm aluminium: thickness 2, width 50,
+        length 40, material aluminium, flanges [{edge: left, height: 30}, {edge: right, height: 30}]; four
+        flanges close a box. The result gives the bends (K-factor, allowance, deduction), each face's
+        (u, v) axes in 3D, size, volume and the hidden flat pattern. export_flat_pattern writes the DXF.
         """,
         props,
-        required=["thickness"],
         mutates=True,
         category="create",
     )
-    def create_sheet_metal(ctx: FreeCADContext, a: Dict[str, Any]):
-        desc = _description(a)
-        return _make(ctx, desc, None, a.get("label"))
-
-    edit = {
-        "object": string("The sheet metal part (or its flat pattern)."),
-        "thickness": num("New sheet thickness, mm.", minimum=0),
-        "width": num("New base width (rectangular base), mm.", minimum=0),
-        "length": num("New base length (rectangular base), mm.", minimum=0),
-        "outline": array(array({"type": "number"}, "[x, y]", minItems=2, maxItems=2), "New base outline.", minItems=3),
-    }
-    edit.update(_common_props())
-    edit.update({
-        "flanges": array(_flange_item(False), "Flanges to change (by id: only the fields given change) or add (a new "
-                         "id, or no id, with edge and height)."),
-        "cutouts": array(_CUTOUT_ITEM, "Cutouts to change (by id) or add."),
-        "remove": array({"type": "string"}, "Ids of flanges or cutouts to remove (with what is on them)."),
-        "label": string("New label."),
-    })
-
-    @reg.tool(
-        "edit_sheet_metal",
-        """
-        Change a part made with create_sheet_metal and regenerate the folded part and its flat pattern:
-        thickness, bend radius, K-factor, material, base size, or flanges and cutouts by id (change a
-        flange's height or angle, add, remove). Features cut into the part afterwards follow it.
-        """,
-        edit,
-        required=["object"],
-        mutates=True,
-        category="modify",
-    )
-    def edit_sheet_metal(ctx: FreeCADContext, a: Dict[str, Any]):
+    def sheet_metal(ctx: FreeCADContext, a: Dict[str, Any]):
+        if not a.get("object"):
+            if a.get("remove"):
+                raise ToolError("remove needs object: the part to change")
+            if a.get("thickness") is None:
+                raise ToolError("a new part needs thickness (and width and length, or an outline); to change a part "
+                                "give object")
+            return _make(ctx, _description(a), None, a.get("label"))
         part = sheet_metal_part(ctx, a["object"])
-        old = stored_description(part)
-        new, changed = sm.apply_edit(old, a)
+        new, changed = sm.apply_edit(stored_description(part), a)
         if not changed and not a.get("label"):
-            raise ToolError("nothing to change: give the parameters to change, flanges or cutouts (by id), or remove")
+            raise ToolError("nothing to change: give the fields to change, flanges or cutouts by id, or remove")
         out = _make(ctx, new, part, a.get("label"))
-        out = {"changed": changed, **out}
-        return out
+        return dict([("changed", changed)] + list(out.items()))
 
     @reg.tool(
         "export_flat_pattern",
         """
-        Write the flat pattern of a sheet metal part as a 1:1 DXF (R12, mm) for laser or punch: cut
-        contours on layer OUTLINE, bend centre lines on layer BEND (dashed) and bend notes (UP/DOWN as
-        seen in the file, angle, inside radius) as text on BEND_NOTES. SVG is also accepted (no notes).
-        The result gives the blank size, each bend line's position and the holes found.
+        Write a sheet metal part's flat pattern as a 1:1 DXF (R12, mm): cut contours on layer OUTLINE,
+        bend lines on BEND, bend notes on BEND_NOTES. .svg works too, without notes.
         """,
         {
-            "object": string("The sheet metal part (or its flat pattern)."),
-            "path": string("Target .dxf or .svg file, e.g. 'bracket_flat.dxf'."),
-            "bend_notes": boolean("Write the bend notes (DXF).", default=True),
-            "move_to_origin": boolean("Move the blank's bounding box to (0, 0) (default); false keeps the base's x, y.",
-                                      default=True),
+            "object": string("The sheet metal part."),
+            "path": string("Target .dxf or .svg file."),
+            "bend_notes": boolean("Write bend notes.", default=True),
+            "move_to_origin": boolean("Blank's corner at (0, 0); false keeps the base's x, y.", default=True),
             "overwrite": boolean("Replace an existing file.", default=False),
         },
         required=["object", "path"],
@@ -623,8 +556,7 @@ def register(reg: ToolRegistry) -> None:
 
 def _description(a: Dict[str, Any]) -> Dict[str, Any]:
     desc: Dict[str, Any] = {}
-    for key in ("thickness", "bend_radius", "k_factor", "material", "bend_table", "corners", "corner_gap",
-                "flanges", "cutouts"):
+    for key in ("thickness", "bend_radius", "k_factor", "material", "bend_table", "corners", "flanges", "cutouts"):
         if a.get(key) is not None:
             desc[key] = a[key]
     if a.get("outline"):
