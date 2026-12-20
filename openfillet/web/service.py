@@ -1375,6 +1375,9 @@ class ProjectService:
             rt.notices.append(make_notice(agent.messages, "error", message))
             turn.emit({"kind": "error", "message": message})
             turn.emit({"kind": "turn_end", "status": "error", "error": str(exc)})
+        finally:
+            if rt.ctx is not None and rt.ctx.state.get("cancel") is turn.cancel:
+                del rt.ctx.state["cancel"]  # a later ribbon command must not see this turn's Stop
         try:
             self._persist(rt, turn)
         except Exception as exc:

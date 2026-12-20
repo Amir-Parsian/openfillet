@@ -285,11 +285,10 @@ class _Doc:
 
 
 def _cancelled(ctx: FreeCADContext) -> bool:
-    flag = getattr(ctx, "state", {}).get("cancel") if isinstance(getattr(ctx, "state", None), dict) else None
-    try:
-        return bool(flag is not None and (flag.is_set() if hasattr(flag, "is_set") else flag()))
-    except Exception:
-        return False
+    """Whether the user pressed Stop: the turn's CancelToken in ctx.state["cancel"] (see web/service.py)."""
+    state = getattr(ctx, "state", None)
+    token = state.get("cancel") if isinstance(state, dict) else None
+    return bool(getattr(token, "cancelled", False))
 
 
 def _job(PathJob, doc, name: str, models, plan: Dict[str, Any]):
@@ -364,8 +363,13 @@ def build_operations(ctx: FreeCADContext, shape, plan: Dict[str, Any]) -> Tuple[
                 op.Label = "Pocket to Z%s on %s" % (_n(z), " ".join(faces))
                 _set_depths(op, stock_top, z, step)
                 made.append((op.Label, op, "pocket"))
+                doc.recompute()  # one pocket at a time, so Stop is seen between them
+                if _cancelled(ctx):
+                    raise ToolError("stopped")
 
         profile_end = bottom - plan["breakthrough"]
+        if _cancelled(ctx):
+            raise ToolError("stopped")
         if "profile" in plan["operations"]:
             import Path.Op.Profile as Profile  # type: ignore
 
