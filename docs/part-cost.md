@@ -20,7 +20,7 @@ The tools are in the on-request group `costing`; the assistant loads it when ask
 
 ## Processes
 
-`process` is `fdm`, `sla`, `cnc` or `sheet_metal`. With `auto` (the default) it is `sheet_metal` for a
+`process` is `fdm`, `sla`, `cnc`, `sheet_metal` or `injection_molding`. With `auto` (the default) it is `sheet_metal` for a
 part made with `sheet_metal` or unfolded with `unfold_sheet_metal`, `cnc` for a part whose material is
 a metal, and `fdm` otherwise. The result says which process it chose and why.
 
@@ -52,10 +52,28 @@ contour, at `laser_rate`; bending = bends x `bend_cost`; sheet = the flat patter
 plus `nesting_scrap_percent`, x thickness x density x price. Per batch: `laser_setup`, plus
 `bend_setup` for each different bend angle.
 
+**Injection moulding.** A mould made for the part, opening along `pull_direction` (default `+Z`), and
+a press. Default quantities 100, 1000 and 10000.
+
+- *Mould* = `mould_base` + the mould plate (the part's footprint across the pull plus 75 mm on each
+  side) x `mould_plate_rate` + toolmaker hours (`cavity_hours` + `hours_per_face` x the part's faces,
+  a measure of its complexity) x `toolmaker_rate` + `side_action_cost` for each slide or lifter.
+  Side actions are counted from the undercuts as `check_manufacturability` finds them: faces the two
+  mould halves don't reach, grouped by the fewest side directions that do. With `cavities` above 1
+  the plate grows by 60 % and the toolmaker hours by 70 % per extra cavity, and each cavity has its
+  own side actions.
+- *Cycle* = `cycle_overhead_s` + `cooling_factor` x wall² (the nominal wall: the median of the wall
+  thickness samples), for `cavities` parts a shot, at the press rate `press_rate` + `press_rate_per_t`
+  x the clamp force (projected area x cavities x `clamp_t_per_cm2`).
+- *Material* = volume x (1 + `runner_percent`) x density x the pellet price.
+- Per batch: the mould and `molding_setup`. The mould is paid once: `repeat_batches` gives the
+  batches without it, for repeat orders. `details` has the mould cost, toolmaker hours, side actions,
+  wall, cooling and cycle time, projected area, clamp force and shot weight.
+
 ## Material and price
 
-The material is the one given, else the part's own, else PLA (FDM), aluminium 6061 (CNC) or steel
-S235 (sheet metal); the result says which. The density comes from the [material table](materials.md),
+The material is the one given, else the part's own, else PLA (FDM), aluminium 6061 (CNC), steel
+S235 (sheet metal) or ABS (moulding); the result says which. The density comes from the [material table](materials.md),
 the price per kg from a small table in `openfillet/tools/costing.py`, or from `price_per_kg`:
 
 | Material | Price |
@@ -89,6 +107,10 @@ printing plastics; SLA resin is `resin_price`. Materials not in the table use a 
 category. These are indicative small-quantity prices, late 2025, from the public price lists of
 European metal and plastics stockholders and filament makers; they move with the market.
 
+Injection moulding uses pellet prices (moulding grades in 25 kg bags, EUR per kg, indicative European
+prices, late 2025): ABS 2.6, PLA 3, PETG 3, ASA 3.5, PA12 9, PC 4, POM 3, PEEK 95; other plastics
+3.5. Metals are not moulded (die casting is not modelled).
+
 ## Rates
 
 Every rate is a parameter: pass the ones to change in `rates`, e.g. `{"machine_rate": 85}`. The result
@@ -119,6 +141,20 @@ lists the rates it used.
 | `nesting_scrap_percent` | 20 | sheet: material lost around the parts when nesting, % |
 | `assembly_rate` | 40 | assembly: fitting labour, per hour |
 | `fit_seconds` | 60 | assembly: time to fit one part, s (a screw, nut, washer, pin or insert: a third of it) |
+| `mould_base` | 2000 | mould: base (plates, ejectors, sprue bushing), per mould |
+| `mould_plate_rate` | 0.06 | mould: added per mm^2 of mould plate (the part's footprint + 75 mm each side) |
+| `toolmaker_rate` | 70 | mould: toolmaker time, per hour |
+| `cavity_hours` | 30 | mould: hours to machine, spark-erode and polish a simple cavity |
+| `hours_per_face` | 0.8 | mould: hours added per face of the part (its complexity) |
+| `side_action_cost` | 1500 | mould: one slide or lifter for an undercut, per cavity |
+| `cavities` | 1 | mould: cavities, parts per shot (a whole number) |
+| `molding_setup` | 150 | moulding: mounting the mould, purging and first-off check, per batch |
+| `runner_percent` | 10 | moulding: sprue and runner material, % of the part (cold runner) |
+| `cooling_factor` | 2 | moulding: cooling time, s per mm^2 of wall thickness squared |
+| `cycle_overhead_s` | 6 | moulding: injecting, opening and ejecting, s per shot |
+| `clamp_t_per_cm2` | 0.5 | moulding: clamp force per cm^2 of projected area, tonnes |
+| `press_rate` | 30 | moulding: press rate with the operator share, per hour, before tonnage |
+| `press_rate_per_t` | 0.12 | moulding: press rate added per tonne of clamp force, per hour |
 
 Milling rates by material class, conservative values for a 3-axis machining centre with solid
 carbide end mills (from tooling makers' cutting data, lowered for small parts):
@@ -146,11 +182,15 @@ material and ranks them by the price per part at each quantity (`comparison`: th
 
 - a metal part: CNC milling, and sheet metal when it has a flat pattern (metal printing is not
   modelled);
-- a plastic part: FDM, SLA (always in resin) and CNC milling of that plastic;
+- a plastic part: FDM, SLA (always in resin), CNC milling and injection moulding of that plastic;
 - wood: CNC milling;
-- no material given or assigned: FDM in PLA, SLA in resin, CNC in aluminium 6061 and, with a flat
-  pattern, sheet metal in steel S235, so the comparison is of processes and materials together (the
-  result says so). `price_per_kg` then needs a `material`.
+- no material given or assigned: FDM in PLA, SLA in resin, CNC in aluminium 6061, moulding in ABS and,
+  with a flat pattern, sheet metal in steel S235, so the comparison is of processes and materials
+  together (the result says so). `price_per_kg` then needs a `material`.
+
+When moulding is one of them, the default quantities are 1, 10, 100, 1000 and 10000, and
+`molding_break_even` gives, for each other process, the batch size from which moulding costs less
+per part (`null`: never).
 
 ## Assemblies
 
@@ -219,6 +259,12 @@ result reminds you when you did not.
   missed. A mesh can't be estimated for milling, and an open mesh not at all.
 - Sheet metal is laser cutting and press-brake bending only (no punching, welding, hardware insertion
   or finishing), with the flat pattern's bounding rectangle as the sheet used per part.
+- Injection moulding: the mould is costed from its size, the part's face count and its side actions,
+  not designed: no hot runners, gates, cooling layout, texture or mould steel choice (the defaults
+  are for a simple mould good for tens of thousands of shots). Undercuts reachable from no side
+  (internal) need collapsible cores or hand-loaded inserts, which are noted but not counted. The
+  cycle is from the nominal wall; thick sections cool longer than counted (`check_manufacturability`
+  with `injection_molding` reports uneven walls). A mesh has no faces to count.
 - Assemblies: each part is estimated on its own (no shared setups between different parts, no
   nesting of different sheet metal parts on one sheet); bought parts have one price at any quantity
   (no volume discounts); only the parts in the bill of materials count (no glue, cables, packaging,

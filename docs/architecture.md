@@ -391,7 +391,9 @@ raw block's faces); for sheet metal the flat pattern of `sheet_metal` or `unfold
 (`sheet_metal_tools.flat_source`), its edge lengths, contours and recorded bends. FDM reuses
 `slicing.results.rough_estimate`. `estimate_assembly_cost` walks `assembly_tools.bom_rows` (which also hands
 back each row's part object), estimates the made parts at quantity x batch and prices the standard parts
-from their `CopilotStandardPart` data (`costing.bought_price`). The user guide is [part-cost.md](part-cost.md).
+from their `CopilotStandardPart` data (`costing.bought_price`). Injection moulding measures the part with
+the `dfm` model: projected area along the pull, `footprint`, the median of `wall_thickness`, and side actions
+from `reachability` and `greedy_cover` over the faces the two mould halves miss. The user guide is [part-cost.md](part-cost.md).
 
 ## Desktop app
 

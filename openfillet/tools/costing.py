@@ -26,8 +26,10 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-PROCESSES = ["fdm", "sla", "cnc", "sheet_metal"]
+PROCESSES = ["fdm", "sla", "cnc", "sheet_metal", "injection_molding"]
 DEFAULT_QUANTITIES = [1, 10, 100]
+MOLDING_QUANTITIES = [100, 1000, 10000]  # injection moulding's default batches
+COMPARE_QUANTITIES = [1, 10, 100, 1000, 10000]  # process compare when moulding is one of them
 DISCLAIMER = ("A rough estimate from the geometry and the rates listed, not a quote: real prices depend on the "
               "shop, tolerances, finishes, inspection and the market. Ask a supplier for a quote.")
 
@@ -48,6 +50,12 @@ PRICE_BY_CATEGORY: Dict[str, float] = {"aluminium": 7.0, "steel": 1.8, "stainles
                                        "titanium": 45.0, "cast iron": 2.5, "plastic": 25.0, "wood": 2.0}
 RESIN_PRICE_PER_KG = 60.0  # standard SLA resin, 1 kg bottles
 RESIN_DENSITY = 1150.0  # kg/m^3
+
+# injection moulding grades (pellets in 25 kg bags), EUR per kg: indicative European prices, late 2025
+PELLET_PRICE_PER_KG: Dict[str, float] = {
+    "abs": 2.6, "pla": 3.0, "petg": 3.0, "asa": 3.5, "pa12": 9.0, "pc": 4.0, "pom-c": 3.0, "peek": 95.0,
+}
+PELLET_PRICE_DEFAULT = 3.5  # other plastics
 
 # machining class: (roughing removal rate cm^3/min, finishing rate cm^2/min)
 REMOVAL: Dict[str, Tuple[float, float]] = {
@@ -88,6 +96,21 @@ RATES: Dict[str, Tuple[float, str]] = {
     "bend_cost": (0.5, "press brake: one bend on one part"),
     "bend_setup": (30.0, "press brake: tooling and the first bend of each angle, per batch"),
     "nesting_scrap_percent": (20.0, "sheet: material lost around the parts when nesting, %"),
+    # injection moulding
+    "mould_base": (2000.0, "mould: base (plates, ejectors, sprue bushing), per mould"),
+    "mould_plate_rate": (0.06, "mould: added per mm^2 of mould plate (the part's footprint + 75 mm each side)"),
+    "toolmaker_rate": (70.0, "mould: toolmaker time, per hour"),
+    "cavity_hours": (30.0, "mould: hours to machine, spark-erode and polish a simple cavity"),
+    "hours_per_face": (0.8, "mould: hours added per face of the part (its complexity)"),
+    "side_action_cost": (1500.0, "mould: one slide or lifter for an undercut, per cavity"),
+    "cavities": (1.0, "mould: cavities, parts per shot (a whole number)"),
+    "molding_setup": (150.0, "moulding: mounting the mould, purging and first-off check, per batch"),
+    "runner_percent": (10.0, "moulding: sprue and runner material, % of the part (cold runner)"),
+    "cooling_factor": (2.0, "moulding: cooling time, s per mm^2 of wall thickness squared"),
+    "cycle_overhead_s": (6.0, "moulding: injecting, opening and ejecting, s per shot"),
+    "clamp_t_per_cm2": (0.5, "moulding: clamp force per cm^2 of projected area, tonnes"),
+    "press_rate": (30.0, "moulding: press rate with the operator share, per hour, before tonnage"),
+    "press_rate_per_t": (0.12, "moulding: press rate added per tonne of clamp force, per hour"),
     # assemblies (estimate_assembly_cost)
     "assembly_rate": (40.0, "assembly: fitting labour, per hour"),
     "fit_seconds": (60.0, "assembly: time to fit one part, s (a screw, nut, washer, pin or insert: a third of it)"),
@@ -107,6 +130,8 @@ def rates(overrides: Optional[Dict[str, Any]] = None) -> Dict[str, float]:
         if x < 0 or math.isnan(x):
             raise ValueError("rate %s cannot be negative" % key)
         out[key] = x
+    if out["cavities"] < 1 or out["cavities"] != int(out["cavities"]):
+        raise ValueError("cavities is a whole number, 1 or more")
     return out
 
 
@@ -354,13 +379,15 @@ def compare_plan(category: Optional[str], flat: bool) -> Tuple[List[str], List[D
     if c in METAL_CATEGORIES:
         procs = ["cnc"]
         why = "a metal part: metal printing (powder bed, binder jetting) is not modelled"
-        skipped += [{"process": "fdm", "reason": why}, {"process": "sla", "reason": why}]
+        skipped += [{"process": "fdm", "reason": why}, {"process": "sla", "reason": why},
+                    {"process": "injection_molding", "reason": "a metal part: die casting is not modelled"}]
     elif c == "wood":
         procs = ["cnc"]
         skipped += [{"process": "fdm", "reason": "wood is not printed"},
-                    {"process": "sla", "reason": "wood is not printed"}]
+                    {"process": "sla", "reason": "wood is not printed"},
+                    {"process": "injection_molding", "reason": "wood is not moulded"}]
     else:
-        procs = ["fdm", "sla", "cnc"]
+        procs = ["fdm", "sla", "cnc", "injection_molding"]
     if flat and (not c or c in METAL_CATEGORIES):
         procs.append("sheet_metal")
     elif flat:
@@ -468,4 +495,84 @@ def assembly_batches(lines: List[Dict[str, Any]], labour_seconds: float, r: Dict
         total = made + bought + labour * n
         out.append({"assemblies": n, "per_assembly": _money(total / n), "total": _money(total),
                     "made_parts": _money(made), "bought_parts": _money(bought), "assembly_labour": _money(labour * n)})
+    return out
+
+
+# --------------------------------------------------------------------------------------------
+# injection moulding
+# --------------------------------------------------------------------------------------------
+
+def pellet_price(key: Optional[str]) -> float:
+    return PELLET_PRICE_PER_KG.get(key or "", PELLET_PRICE_DEFAULT)
+
+
+def molding(volume: float, projected: float, footprint: Sequence[float], faces: int, wall: float,
+            side_actions: int, density: float, price: float, r: Dict[str, float], qs: Sequence[int],
+            currency: str = "EUR", internal_undercuts: bool = False) -> Dict[str, Any]:
+    """Injection moulding with a mould made for the part. ``volume`` mm^3, ``projected`` mm^2 (the part's
+    area seen along the pull direction), ``footprint`` (width, depth) mm across it, ``faces`` the part's
+    face count, ``wall`` the nominal wall thickness mm, ``side_actions`` slides or lifters needed,
+    ``density`` kg/m^3, ``price`` per kg of pellets.
+
+    Mould = mould_base + plate area x mould_plate_rate + toolmaker hours (cavity_hours + hours_per_face x
+    faces) x toolmaker_rate + side actions x side_action_cost, the plate and cavity work scaled for more
+    cavities. Cycle = cycle_overhead_s + cooling_factor x wall^2; the press rate grows with the clamp
+    force, projected area x cavities x clamp_t_per_cm2."""
+    c = int(r["cavities"])
+    w, d = footprint
+    plate = (w + 150.0) * (d + 150.0)
+    hours = r["cavity_hours"] + r["hours_per_face"] * faces
+    mould = (r["mould_base"] + r["mould_plate_rate"] * plate * (1 + 0.6 * (c - 1))
+             + r["toolmaker_rate"] * hours * (1 + 0.7 * (c - 1)) + r["side_action_cost"] * side_actions * c)
+    cooling = r["cooling_factor"] * wall * wall
+    cycle = r["cycle_overhead_s"] + cooling
+    tonnes = projected / 100.0 * c * r["clamp_t_per_cm2"]
+    rate = r["press_rate"] + r["press_rate_per_t"] * tonnes
+    shot_g = volume * 1e-3 * density / 1000.0 * (1 + r["runner_percent"] / 100.0)
+    part = {"material": shot_g / 1000.0 * price, "machine_time": cycle / c / 3600.0 * rate}
+    batch = {"mould": mould, "setup": r["molding_setup"]}
+    notes = ["the mould is a one-off cost: it is in the first batch; for repeat batches leave it out "
+             "(repeat_batches)"]
+    if wall > 4.0:
+        notes.append("walls about %s mm thick cool slowly (%s s a shot) and sink: core the part out to an even "
+                     "2 to 3 mm wall" % (_fmt(round(wall, 1)), _fmt(round(cooling))))
+    if side_actions:
+        notes.append("%d side action(s) (slides or lifters) for undercuts across the pull direction; "
+                     "check_manufacturability (injection_molding) shows them" % side_actions)
+    if internal_undercuts:
+        notes.append("some undercuts are not reachable from any side (internal): they need collapsible cores or "
+                     "hand-loaded inserts, which are not counted")
+    details = {"mould_cost": _money(mould), "mould_plate_mm": [round(w + 150.0), round(d + 150.0)],
+               "toolmaker_hours": round(hours * (1 + 0.7 * (c - 1)), 1), "faces": faces,
+               "side_actions": side_actions, "cavities": c, "wall_mm": round(wall, 2),
+               "cooling_s": round(cooling, 1), "cycle_s": round(cycle, 1), "projected_area_cm2": round(projected / 100.0, 1),
+               "clamp_t": round(tonnes, 1), "press_rate": round(rate, 2), "shot_g": round(shot_g * c, 1),
+               "price_per_kg": price}
+    out = _result("injection_molding", currency, part, batch, qs, details,
+                  _pick(r, ("mould_base", "mould_plate_rate", "toolmaker_rate", "cavity_hours", "hours_per_face",
+                            "side_action_cost", "cavities", "molding_setup", "runner_percent", "cooling_factor",
+                            "cycle_overhead_s", "clamp_t_per_cm2", "press_rate", "press_rate_per_t")), notes)
+    out["repeat_batches"] = batches(r["molding_setup"], sum(part.values()), qs)
+    return out
+
+
+def break_even(results: Dict[str, Dict[str, Any]], process: str = "injection_molding") -> List[Dict[str, Any]]:
+    """The batch size from which ``process`` costs less per part than each other process (None: never)."""
+    if process not in results:
+        return []
+
+    def split(res: Dict[str, Any]) -> Tuple[float, float]:
+        return sum(res["per_batch_costs"].values()), sum(res["per_part_costs"].values())
+
+    fm, vm = split(results[process])
+    out = []
+    for proc, res in results.items():
+        if proc == process:
+            continue
+        fo, vo = split(res)
+        if vm >= vo:
+            q = None if fm > fo else 1
+        else:
+            q = max(1, int(math.ceil((fm - fo) / (vo - vm) - 1e-9)))
+        out.append({"against": proc, "from_quantity": q})
     return out

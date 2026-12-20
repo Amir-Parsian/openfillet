@@ -86,7 +86,8 @@ def test_assembly_cost_errors(run, doc):
 def test_compare_processes(run, doc):
     run("create_primitive", kind="box", length=60, width=40, height=20, label="Block")
     out = run("estimate_cost", object="Block", process="compare", quantities=[1, 100])
-    assert set(out["processes"]) == {"fdm", "sla", "cnc"} and "usual material" in out["note"]
+    assert set(out["processes"]) == {"fdm", "sla", "cnc", "injection_molding"} and "usual material" in out["note"]
+    assert out["processes"]["injection_molding"]["material"]["name"].startswith("ABS")
     assert out["processes"]["sla"]["material"]["name"] == "standard resin"
     assert out["processes"]["cnc"]["material"]["name"].startswith("Aluminium 6061")
     for c in out["comparison"]:
@@ -100,7 +101,8 @@ def test_compare_processes(run, doc):
     run("set_material", objects=["Block"], material="stainless steel 304")
     metal = run("estimate_cost", object="Block", process="compare")
     assert set(metal["processes"]) == {"cnc"} and "note" not in metal
-    assert {s["process"] for s in metal["skipped"]} == {"fdm", "sla", "sheet_metal"}
+    assert {s["process"] for s in metal["skipped"]} == {"fdm", "sla", "sheet_metal", "injection_molding"}
+    assert "molding_break_even" not in metal
     # sheet metal: laser and press brake against milling from a block
     sm = run("sheet_metal", thickness=2, width=40, length=80, material="steel S235",
              flanges=[{"edge": "front", "height": 20}])

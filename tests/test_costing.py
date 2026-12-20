@@ -163,12 +163,13 @@ def test_grouped_on_request():
 
 def test_compare_plan():
     procs, skipped = costing.compare_plan("aluminium", False)
-    assert procs == ["cnc"] and {s["process"] for s in skipped} == {"fdm", "sla", "sheet_metal"}
+    assert procs == ["cnc"] and {s["process"] for s in skipped} == {"fdm", "sla", "sheet_metal", "injection_molding"}
+    assert "die casting" in [s for s in skipped if s["process"] == "injection_molding"][0]["reason"]
     assert costing.compare_plan("steel", True)[0] == ["cnc", "sheet_metal"]
-    assert costing.compare_plan("plastic", False)[0] == ["fdm", "sla", "cnc"]
+    assert costing.compare_plan("plastic", False)[0] == ["fdm", "sla", "cnc", "injection_molding"]
     procs, skipped = costing.compare_plan("plastic", True)
     assert "sheet_metal" not in procs and skipped[0]["reason"].startswith("sheet metal parts are metal")
-    assert costing.compare_plan(None, True)[0] == ["fdm", "sla", "cnc", "sheet_metal"]
+    assert costing.compare_plan(None, True)[0] == ["fdm", "sla", "cnc", "injection_molding", "sheet_metal"]
     assert costing.compare_plan("wood", False)[0] == ["cnc"]
 
 
@@ -216,3 +217,52 @@ def test_assembly_batches():
     assert out[0] == {"assemblies": 1, "per_assembly": 54.0, "total": 54.0, "made_parts": 50.0, "bought_parts": 2.0,
                       "assembly_labour": 2.0}
     assert out[1]["total"] == 140 + 20 + 20 and out[1]["per_assembly"] == 18.0
+
+
+def test_molding():
+    r = costing.rates()
+    out = costing.molding(20000.0, 4000.0, (80.0, 50.0), 11, 2.0, 0, 1050.0, 2.6, r, [100, 1000, 10000])
+    d = out["details"]
+    mould = 2000 + 0.06 * 230 * 200 + 70 * (30 + 0.8 * 11)
+    assert d["mould_cost"] == pytest.approx(mould, abs=0.01) and out["per_batch_costs"]["mould"] == d["mould_cost"]
+    assert d["cooling_s"] == 8.0 and d["cycle_s"] == 14.0 and d["clamp_t"] == 20.0
+    assert d["press_rate"] == pytest.approx(30 + 0.12 * 20)
+    shot = 20000 * 1e-3 * 1.05 * 1.1  # g, with 10 % runner
+    assert d["shot_g"] == pytest.approx(shot, abs=0.05)
+    assert out["per_part_costs"]["material"] == pytest.approx(shot / 1000 * 2.6, abs=0.005)
+    assert out["per_part_costs"]["machine_time"] == pytest.approx(14 / 3600 * 32.4, abs=0.005)
+    assert out["per_batch_costs"]["setup"] == 150
+    _sum_check(out)
+    # repeat batches: no mould
+    assert out["repeat_batches"][0]["total"] == pytest.approx(150 + 100 * sum(out["per_part_costs"].values()), abs=0.6)
+    assert out["repeat_batches"][0]["total"] == pytest.approx(out["batches"][0]["total"] - mould, abs=0.02)
+    assert any("one-off" in n for n in out["notes"])
+    # side actions, cavities, a thick wall
+    two = costing.molding(20000.0, 4000.0, (80.0, 50.0), 11, 6.0, 2, 1050.0, 2.6, costing.rates({"cavities": 2}),
+                          [1000], internal_undercuts=True)
+    d2 = two["details"]
+    assert d2["mould_cost"] == pytest.approx(2000 + 0.06 * 230 * 200 * 1.6 + 70 * (30 + 8.8) * 1.7 + 1500 * 2 * 2,
+                                             abs=0.01)
+    assert d2["clamp_t"] == 40.0 and d2["cooling_s"] == 72.0 and d2["shot_g"] == pytest.approx(2 * shot, abs=0.1)
+    assert two["per_part_costs"]["machine_time"] == pytest.approx(78 / 2 / 3600 * (30 + 0.12 * 40), abs=0.005)
+    text = " ".join(two["notes"])
+    assert "2 side action" in text and "core the part out" in text and "internal" in text
+    with pytest.raises(ValueError):
+        costing.rates({"cavities": 1.5})
+    with pytest.raises(ValueError):
+        costing.rates({"cavities": 0})
+
+
+def test_pellet_price_and_break_even():
+    assert costing.pellet_price("abs") == 2.6 and costing.pellet_price("pa12") == 9.0
+    assert costing.pellet_price(None) == costing.pellet_price("unknown") == costing.PELLET_PRICE_DEFAULT
+    assert set(costing.PELLET_PRICE_PER_KG) <= set(costing.PRICE_PER_KG)
+    mold = {"per_batch_costs": {"mould": 5000.0, "setup": 150.0}, "per_part_costs": {"material": 0.1, "machine_time": 0.1}}
+    fdm = {"per_batch_costs": {"setup": 10.0}, "per_part_costs": {"material": 2.0, "machine_time": 3.0}}
+    cnc = {"per_batch_costs": {"programming": 60.0}, "per_part_costs": {"machine_time": 0.1}}
+    out = costing.break_even({"injection_molding": mold, "fdm": fdm, "cnc": cnc})
+    q = out[0]["from_quantity"]
+    assert out[0]["against"] == "fdm" and q == 1071  # (5150 - 10) / (5.0 - 0.2) = 1070.8
+    assert 5150 + q * 0.2 <= 10 + q * 5.0 and 5150 + (q - 1) * 0.2 > 10 + (q - 1) * 5.0
+    assert out[1] == {"against": "cnc", "from_quantity": None}  # never cheaper per part
+    assert costing.break_even({"fdm": fdm}) == []
