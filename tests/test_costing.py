@@ -159,3 +159,60 @@ def test_grouped_on_request():
     assert toolsets.group_of("estimate_cost") == "costing"
     assert "costing" in toolsets.ON_REQUEST
     assert math.isclose(costing.RATES["machine_rate"][0], 60.0)
+
+
+def test_compare_plan():
+    procs, skipped = costing.compare_plan("aluminium", False)
+    assert procs == ["cnc"] and {s["process"] for s in skipped} == {"fdm", "sla", "sheet_metal"}
+    assert costing.compare_plan("steel", True)[0] == ["cnc", "sheet_metal"]
+    assert costing.compare_plan("plastic", False)[0] == ["fdm", "sla", "cnc"]
+    procs, skipped = costing.compare_plan("plastic", True)
+    assert "sheet_metal" not in procs and skipped[0]["reason"].startswith("sheet metal parts are metal")
+    assert costing.compare_plan(None, True)[0] == ["fdm", "sla", "cnc", "sheet_metal"]
+    assert costing.compare_plan("wood", False)[0] == ["cnc"]
+
+
+def test_rank():
+    r = costing.rates()
+    a = {"batches": costing.batches(100.0, 2.0, [1, 100])}
+    b = {"batches": costing.batches(10.0, 5.0, [1, 100])}
+    out = costing.rank({"cnc": a, "fdm": b}, [1, 100])
+    assert [x["cheapest"] for x in out] == ["fdm", "cnc"]
+    assert out[0]["ranking"] == [{"process": "fdm", "per_part": 15.0, "total": 15.0},
+                                 {"process": "cnc", "per_part": 102.0, "total": 102.0}]
+    assert r["fit_seconds"] == 60
+
+
+def test_bought_price():
+    screw = {"type": "socket_head_cap_screw", "diameter": 5.0, "length": 16.0}
+    assert costing.bought_price(screw) == pytest.approx(0.04 + 0.0012 * 5 * 16, abs=0.005)
+    assert costing.bought_price(screw, "Stainless steel 304") == pytest.approx(2.5 * (0.04 + 0.0012 * 80), abs=0.01)
+    assert costing.bought_price({"type": "hex_nut", "diameter": 8}) == pytest.approx(0.02 + 0.0015 * 64, abs=0.005)
+    assert costing.bought_price({"type": "washer", "inner_diameter": 5.3}) == pytest.approx(0.027, abs=0.005)
+    assert costing.bought_price({"type": "ball_bearing", "outer_diameter": 22}) == pytest.approx(2.21, abs=0.005)
+    assert costing.bought_price({"type": "ball_bearing", "outer_diameter": 22}, "stainless") == 2.21  # not a fastener
+    assert costing.bought_price({"type": "magnet", "diameter": 6, "height": 3}) == pytest.approx(0.14, abs=0.005)
+    assert costing.bought_price({"type": "heat_set_insert", "outer_diameter": 4.6}) == pytest.approx(0.14, abs=0.005)
+    assert costing.bought_price({"type": "dowel_pin", "diameter": 6, "length": 20}) == pytest.approx(0.23, abs=0.005)
+    gear = costing.bought_price({"type": "spur_gear", "pitch_diameter": 30, "face_width": 10})
+    assert gear == pytest.approx(4 + 0.04 * 3.14159 * 225 * 10 * 7.85e-3, abs=0.01)
+    rack = costing.bought_price({"type": "rack", "length": 100, "face_width": 10, "height": 10})
+    assert rack == pytest.approx(5 + 0.03 * 10000 * 7.85e-3, abs=0.01)
+    assert costing.bought_price({"type": "tslot_profile", "size": "20x20", "length": 500}) == 5.5
+    assert costing.bought_price({"type": "tslot_profile", "size": "45x45", "length": 500}) is None
+    assert costing.bought_price({"type": "motor"}) is None
+    # every standard part type has a rule
+    from openfillet.tools import part_tables
+
+    assert set(part_tables.PART_TYPES) <= set(costing.FASTENERS) | {"magnet", "ball_bearing", "spur_gear", "rack",
+                                                                     "tslot_profile"}
+
+
+def test_assembly_batches():
+    r = costing.rates({"assembly_rate": 36})
+    assert costing.fit_seconds(r, "hex_nut") == 20 and costing.fit_seconds(r, None) == 60
+    lines = [{"quantity": 2, "totals": {2: 50.0, 20: 140.0}}, {"quantity": 4, "unit_price": 0.5}]
+    out = costing.assembly_batches(lines, 200.0, r, [1, 10])
+    assert out[0] == {"assemblies": 1, "per_assembly": 54.0, "total": 54.0, "made_parts": 50.0, "bought_parts": 2.0,
+                      "assembly_labour": 2.0}
+    assert out[1]["total"] == 140 + 20 + 20 and out[1]["per_assembly"] == 18.0
