@@ -598,7 +598,7 @@ def keep_for_view(ctx: FreeCADContext, obj: Any, mesh: fem.Mesh, values: Dict[in
     payload.update({"id": rid, "object": obj.Name,
                     "label": obj.Label, "title": title, "unit": unit, "peak_label": peak_label,
                     "peak": [round(c, 4) for c in mesh.nodes[peak][:3]] if peak is not None else None})
-    ctx.state[VIEW_STATE] = {"object": obj.Name, "geometry_key": geometry_key(obj), "payload": payload}
+    ctx.state[VIEW_STATE] = {"object": obj.Name, "geometry_key": geometry_key(obj, exact=False), "payload": payload}
 
 
 def view_result(ctx: FreeCADContext) -> Optional[Dict[str, Any]]:
@@ -610,7 +610,7 @@ def view_result(ctx: FreeCADContext) -> Optional[Dict[str, Any]]:
         return None
     doc = ctx.App.ActiveDocument
     obj = doc.getObject(kept["object"]) if doc is not None else None
-    if obj is None or geometry_key(obj) != kept["geometry_key"]:
+    if obj is None or geometry_key(obj, exact=False) != kept["geometry_key"]:
         return None
     return kept["payload"]
 

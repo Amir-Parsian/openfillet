@@ -671,7 +671,7 @@ def test_view_result_follows_the_part(monkeypatch):
     obj = FakeObj("Bracket")
     ctx = FakeContext(obj)
     key = ["k1"]
-    monkeypatch.setattr(tessellate, "geometry_key", lambda o: key[0])
+    monkeypatch.setattr(tessellate, "geometry_key", lambda o, exact=True: key[0])
     assert fem_tools.view_result(ctx) is None
     fem_tools.keep_for_view(ctx, obj, mesh, {n: float(n) for n in mesh.nodes}, "Von Mises stress", "MPa", "max 10")
     got = fem_tools.view_result(ctx)
