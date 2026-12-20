@@ -139,7 +139,8 @@ installing anything else.
     print orientation) and CNC milling, sheet metal and injection moulding (corner radii, undercuts, drill
     sizes, draft); the web app highlights each issue's faces. See [docs/dfm.md](docs/dfm.md).
   - CNC toolpaths: facing, pockets (offset or adaptive), drilling of the holes the hole tool made, and
-    cut-outs and the outline with holding tabs, milled from the top with FreeCAD's CAM workbench; feeds
+    cut-outs and the outline with holding tabs, milled from the top with FreeCAD's CAM workbench, and
+    from the bottom in a second setup after turning the stock over (with how to zero it again); feeds
     and speeds from the stock material and the end mill; G-code for Grbl, LinuxCNC, Mach3/4 or Marlin
     with the machining time. See [docs/cam.md](docs/cam.md).
   - slicing for 3D printing: G-code (or Prusa binary G-code, or a Bambu .gcode.3mf) from the slicer you
@@ -235,7 +236,7 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
   helical and bevel gears; bearings and T-slot profiles are simplified inside ([standard parts](docs/standard-parts.md#limits)).
 - Stress analysis: one solid at a time, fixed supports only, no contact, plasticity, buckling or fatigue;
   modal analysis without damping or amplitudes ([stress analysis](docs/fem.md#limits)).
-- CNC: more than one setup, 3D surfaces (only flat floors and vertical walls), more than one end mill per
+- CNC: setups on the part's sides (only top and bottom), chamfers and countersinks, 3D surfaces (only flat floors and vertical walls), more than one end mill per
   program ([CAM](docs/cam.md#limits)).
 - The add-on's panel has no version history; its **Undo turn** goes back one request at a time
   ([history](docs/history.md)).

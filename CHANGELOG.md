@@ -10,6 +10,10 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- `generate_toolpaths` mills the bottom in a second setup (`flip`: `x` or `y`): floors facing down and holes
+  drilled from below, then the outline last, in a second program, with how to turn the stock over and zero
+  it again (`zero`: `corner` or `center`), and a warning when the part has little flat top to rest on.
+  Without `flip`, it says which features only the bottom reaches. See docs/cam.md.
 - `motion_study` `also`: more joints driven together with the first one over the same steps (an XY stage, a
   two-joint arm).
 - `estimate_cost` takes `machining_time_min`, the cutting time from `generate_toolpaths`, in place of its rough
@@ -184,6 +188,8 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Fixed
 
+- `generate_toolpaths` no longer cuts through the mouth of a pocket from below as if it were a cut-out, and no
+  longer mills the drilled holes along with the cut-outs.
 - MCP clients are told that `analyze_stress` runs other programs (Gmsh and CalculiX), as `slice_for_print`
   does, and that `recompute` can change the model; it was announced as read-only.
 - The system prompt names the modeled-thread options of `hole` (`model_thread`, `thread_clearance`) and

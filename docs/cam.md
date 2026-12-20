@@ -1,7 +1,8 @@
 # CNC toolpaths (CAM)
 
 `generate_toolpaths` turns a solid part into a G-code program for a CNC mill or router. It mills the
-part from the top, in one setup, out of a block of stock around it, using FreeCAD's CAM workbench. It
+part from the top out of a block of stock around it, and optionally from the bottom in a second setup,
+using FreeCAD's CAM workbench. It
 writes the program for your controller into the project folder and reports the machining time per
 operation, the tools with their feeds and speeds, and warnings.
 
@@ -34,13 +35,42 @@ spoilboard, or on parallels in a vise.
 | `face` | Mills the stock above the part's top flat (only when `stock_top` is more than 0). |
 | `drill` | Drills the holes made by the `hole` tool from the top, one drill per diameter (the recorded drill size: tap drills for tapped holes). Through holes go through by `breakthrough` plus the drill's point; holes deeper than 3 x their diameter are pecked in metals. |
 | `pocket` | Clears every flat floor below the top (pockets, steps, counterbores, blind holes wide enough for the tool) down to its depth, one operation per depth. `strategy`: `offset` (default) or `adaptive` (constant tool load, kinder to small machines, slower to compute). |
-| `profile` | Cuts out the inner openings that go through the part (cut-outs and round holes the hole tool didn't make), then the outline, `breakthrough` (default 0.2 mm) below the part, with `tabs` holding tabs (default 4, `tab_height` 2 mm) so the part stays in the sheet. |
+| `profile` | Cuts out the inner openings that go through the part (cut-outs and round holes the hole tool didn't make; not drilled holes, nor the mouth of a pocket from below), then the outline, `breakthrough` (default 0.2 mm) below the part, with `tabs` holding tabs (default 4, `tab_height` 2 mm) so the part stays in the sheet. |
 
 The operations run in that order: facing, drilling, pockets, profiles. Give `operations` to choose some
 of them.
 
 Depths come from the model, and the tool sets them on every operation. FreeCAD's defaults differ between
 releases: FreeCAD 1.0 stops a pocket a step above its floor.
+
+## Two setups: the bottom
+
+Features that only the bottom reaches (a pocket from below, a hole the `hole` tool drilled upwards from
+the bottom face) need the stock turned over. Without `flip` the tool says which there are. With `flip`
+it writes two programs, `<name>-top` and `<name>-bottom`:
+
+1. **Top setup**: the stock on its bottom; facing, drilling, pockets and cut-outs, as in one setup. The
+   outline is not cut yet, so the part stays in one piece with the stock.
+2. **Bottom setup**: turn the stock over and zero it again; then drilling and pockets from below, and
+   the outline with its tabs last.
+
+`flip` says how the stock turns over: `y` left to right (about the Y axis: the right edge comes to the
+left), `x` front to back (about the X axis). The bottom program's header and the result's `setups` say
+where to zero:
+
+- `zero: corner` (default): X0 Y0 on the front left corner again, which was the front right corner (`y`)
+  or the back left corner (`x`) in the top setup. The two sides line up only if the stock is exactly as
+  wide (`y`) or deep (`x`) as the program says: cut it to size, or use
+- `zero: center`: X0 Y0 on the stock's centre in both setups. Probe both edges in X and in Y and take the
+  middle; an error in the stock's size then cancels out. This is the better choice with `flip`.
+- Z0 is on the new top, the stock's old bottom (the part's bottom). The stock rests on its faced top, so
+  with `stock_top` the top setup must include `face`.
+
+The part rests on its flat top in the bottom setup. When that is less than a quarter of its footprint
+(a boss on a thin plate, a deeply pocketed top), or there is none, the tool warns: put packing or a
+fixture under it so the bottom cuts don't push it down. With `flip` the result has `files` and `setups`
+(each with its file, time, operations, zero and cut box) instead of `file`; `time` and `time_s` are the
+total of both programs. Drills keep the same tool number in both programs.
 
 ## Tools, feeds and speeds
 
@@ -105,13 +135,15 @@ project folder and replaces an existing file only with `overwrite`, like other e
 
 ## Limits
 
-- One setup, from the top: faces that need the part turned over or clamped on its side are reported,
-  not machined.
+- Top and bottom only: faces that need the part clamped on its side are reported, not machined. The
+  bottom setup machines flat floors and holes. Chamfers on either side are not machined (they need a
+  chamfer tool, and FreeCAD's Deburr operation was not tested here on both 1.0 and 26.3); countersinks
+  are reported. There is no probing cycle in the programs: zero by hand or with your controller's probe
+  routine.
 - 2.5D only: flat floors and vertical walls. Slopes, fillets on floors and 3D surfaces need 3D
   operations (FreeCAD's Surface and Waterline), which this tool doesn't offer yet.
-- Holes are drilled only when the `hole` tool made them. Other round holes are milled by the profile
-  when they are larger than the tool, and reported when they are smaller. When the profile mills such a
-  hole, FreeCAD's profile also mills the drilled through holes the tool fits in (harmless, but slower).
+- Holes are drilled only when the `hole` tool made them. Other round holes that go through are milled
+  by the cut-out profile when they are larger than the tool, and reported when they are smaller.
 - Countersinks and counterbores: the counterbore's floor is pocketed, but a countersink needs a
   countersink tool, so the tool warns. Threads are not milled: tap them after drilling.
 - One end mill per program, plus the drills.
