@@ -8,14 +8,29 @@ from pytest import approx
 SVG = "{http://www.w3.org/2000/svg}"
 
 
-def _shaft_shape(App, length=400.0):
-    """A Ø20 shaft along X with a Ø6 cross hole at x = 30 and a Ø30 x 20 collar 30 mm from the far end."""
+def _shaft_shape(App, length=400.0, square=False):
+    """A Ø20 shaft along X (or a 20 x 20 bar) with a Ø6 cross hole at x = 30 and a Ø30 x 20 collar (30 x 30
+    block) 30 mm from the far end."""
     import Part
 
-    shape = Part.makeCylinder(10, length, App.Vector(0, 0, 0), App.Vector(1, 0, 0))
-    shape = shape.fuse(Part.makeCylinder(15, 20, App.Vector(length - 50, 0, 0), App.Vector(1, 0, 0)))
+    if square:
+        shape = Part.makeBox(length, 20, 20, App.Vector(0, -10, -10))
+        shape = shape.fuse(Part.makeBox(20, 30, 30, App.Vector(length - 50, -15, -15)))
+    else:
+        shape = Part.makeCylinder(10, length, App.Vector(0, 0, 0), App.Vector(1, 0, 0))
+        shape = shape.fuse(Part.makeCylinder(15, 20, App.Vector(length - 50, 0, 0), App.Vector(1, 0, 0)))
     shape = shape.cut(Part.makeCylinder(3, 40, App.Vector(30, 0, -20), App.Vector(0, 0, 1)))
     return shape.removeSplitter()
+
+
+@pytest.fixture
+def bar(doc, App):
+    """The square version: the cross hole is a circle with a centre point in the top view, so its
+    position is dimensioned (on a round shaft the hole's outline is a saddle curve without one)."""
+    obj = doc.addObject("Part::Feature", "Bar")
+    obj.Shape = _shaft_shape(App, square=True)
+    doc.recompute()
+    return obj
 
 
 @pytest.fixture
@@ -31,10 +46,10 @@ def _view(doc, res, role):
     return doc.getObject(name)
 
 
-def test_break_shortens_the_views_and_keeps_true_lengths(run, doc, ctx, shaft, tmp_path):
+def test_break_shortens_the_views_and_keeps_true_lengths(run, doc, ctx, bar, tmp_path):
     from openfillet.tools import drawing_pages as dp
 
-    # a 400 mm shaft at 1:1 does not fit A3 whole: drawn broken in one call it does
+    # a 400 mm bar at 1:1 does not fit A3 whole: drawn broken in one call it does
     whole = run.raw("create_drawing", sheet="A3", views=["front", "top", "right"], scale="1:1")
     assert whole.is_error and "do not fit" in whole.text
     res = run("create_drawing", sheet="A3", views=["front", "top", "right"], scale="1:1", **{"break": True})
@@ -106,9 +121,19 @@ def test_break_follows_the_part_and_can_be_removed(run, doc, ctx, shaft, App, tm
     assert shown == approx(400 - 150 + 0.03 * 250, abs=1e-6)
     assert helper.Shape.BoundBox.XLength == approx(500 - 150 + 0.03 * 350, abs=1e-6)
 
+    # a round bar's end circles, seen edge-on, are replaced by break lines in the front and top views
+    from openfillet.tools import drawing_pages as dp
+
+    for role in ("front", "top"):
+        geo = dp.break_geometry(dp.ViewGeom(_view(doc, res, role)))
+        assert geo is not None and len(geo["lines"]) == 2
+        g = dp.ViewGeom(_view(doc, res, role))
+        assert any(dp._on_break(e, geo) for e in g.edges)
+
+    helper_name = helper.Name
     gone = run("break_view", remove=True)
     assert gone["removed"]
-    assert doc.getObject(helper.Name) is None
+    assert doc.getObject(helper_name) is None
     assert [o.Name for o in front.Source] == [shaft.Name]
     front_info = next(v for v in gone["views"] if v["role"] == "front")
     assert front_info["size_on_sheet"][0] == approx(500, abs=0.2)
