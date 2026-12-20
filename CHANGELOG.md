@@ -10,6 +10,12 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- `estimate_cost` process `injection_molding`: the mould's cost from the plate size, the part's complexity (face
+  count) and the side actions its undercuts need (as `check_manufacturability` finds them; `pull_direction`),
+  for one or more cavities; the cycle from the nominal wall's cooling time; the press rate from the clamp force;
+  pellet prices. Default quantities 100, 1000, 10000; `repeat_batches` leaves the mould out. `compare` includes
+  it for plastic parts, over 1 to 10000 parts, with the break-even batch size against each other process. See
+  [docs/part-cost.md](docs/part-cost.md).
 - `estimate_assembly_cost`: a rough cost of a whole assembly per unit and per batch of assemblies, from its bill
   of materials: made parts estimated like `estimate_cost` (process per part settable), standard parts (screws,
   nuts, washers, pins, inserts, magnets, bearings, gears, racks, T-slot profiles) bought at a unit price from

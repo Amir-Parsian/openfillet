@@ -150,7 +150,9 @@ installing anything else.
     assemblies as multi-part objects. See [docs/printing.md](docs/printing.md).
   - manufacturing cost estimates: a rough price per part and per batch (1, 10, 100) for 3D printing, CNC
     milling or laser-cut, bent sheet metal, with material, machine time and setup costs and every rate
-    adjustable; a comparison of the processes that suit the part; and the cost of a whole assembly, its
+    adjustable; injection moulding with the mould's cost (size, complexity, side actions for undercuts) and
+    the cycle from the wall; a comparison of the processes that suit the part, with moulding's break-even
+    quantity; and the cost of a whole assembly, its
     made parts, bought standard parts (screws, bearings, ...) and fitting labour, with the largest
     costs; an estimate, not a quote. See [docs/part-cost.md](docs/part-cost.md).
   - stress analysis (FEA): will the part hold? Fixed faces, forces, pressures and its own weight;
