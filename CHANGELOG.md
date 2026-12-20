@@ -8,6 +8,20 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ## [Unreleased]
 
+### Added
+
+- Sheet metal parts: the `sheet_metal` tool builds a bent part from a base, flanges, hems, jogs and cutouts
+  stored as a description on the document, with its flat pattern from the K-factor (given, from a bend
+  table, or from a chart by material). Four flanges close a box at the corners, and flanges that end
+  inside an edge get bend reliefs. Changing the part rebuilds the solid and the flat pattern. See
+  [docs/sheet-metal.md](docs/sheet-metal.md).
+- `export_flat_pattern` writes the flat pattern as DXF, with bend lines and bend notes on their own layers.
+
+### Changed
+
+- `check_manufacturability` with `process: sheet_metal` reads a sheet metal part's description: it takes
+  the thickness from it and checks flange lengths, bend reliefs and cutouts near bends.
+
 ## [0.1.1] - 2026-12-20
 
 ### Added
