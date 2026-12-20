@@ -116,15 +116,14 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 - An inch size that isn't in the tables names the UNC, UNF, UNEF and 8-UN series; a metric pitch that isn't
   standard lists the fine pitches of that diameter.
 - Specialised tool groups can wait for `load_tools` with the full tool set too, not only with the lean one,
-  so new tools do not make every request longer. The drawing and standard-parts tools are such groups.
+  so new tools do not make every request longer. These groups are: drawings, assemblies, standard parts
+  (with the 3D printing hardware), sheet metal, printing (slicing), simulation (stress analysis), threads
+  and variants.
 - `check_manufacturability` with `process: sheet_metal` reads a sheet metal part's description: it takes
   the thickness from it and checks flange lengths, bend reliefs and cutouts near bends.
-  so new tools do not make every request longer. The standard-parts tools are such a group.
 - 3MF export keeps each object's name, colour and material, and writes an assembly as one object with
   several parts, so PrusaSlicer, OrcaSlicer and Bambu Studio set the plate up as modelled.
 - Stop in the web app also stops a running slicer.
-  so new tools do not make every request longer. The standard-parts and stress analysis tools are
-  such groups.
 - CI installs CalculiX and Gmsh in the FreeCAD jobs.
 
 ## [0.1.1] - 2026-12-20
