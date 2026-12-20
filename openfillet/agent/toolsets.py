@@ -4,14 +4,15 @@ Tool definitions are the largest fixed part of each request (about 14k tokens fo
 before later tools were added), and every step of a tool loop sends them again. With
 ``AgentSettings.tool_set = "lean"`` the specialised groups below are left out until the model asks
 for them with ``load_tools``; from the next step on they are in the request for the rest of the
-conversation. A group whose tools already appear in the
+conversation. The groups in ``ON_REQUEST`` are left out that way with the full tool set too: work that
+most conversations never need, so that their definitions do not cost every request. A group whose tools already appear in the
 conversation is loaded from the start. Loading a group changes the request's prefix once, so the
 provider's prompt cache is rebuilt once.
 """
 
 from __future__ import annotations
 
-from typing import Dict, Iterable, List, Sequence, Set, Tuple
+from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from ..llm.types import Message, ToolCall, ToolSpec
 
@@ -33,6 +34,10 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
                        "racks, T-slot profiles) and screws put into drilled holes (fasten)",
                        ("add_standard_part", "fasten")),
 }
+
+
+# Groups that wait for ``load_tools`` with every tool set (see the module's docstring).
+ON_REQUEST: Tuple[str, ...] = ("standard_parts",)
 
 
 def group_of(tool: str) -> str:
@@ -69,11 +74,13 @@ def load_spec(available: Sequence[str]) -> ToolSpec:
     })
 
 
-def lean_specs(specs: List[ToolSpec], loaded: Set[str]) -> List[ToolSpec]:
-    """``specs`` without the tools of groups that are not loaded, plus ``load_tools`` for those."""
-    hidden = {t for g, (_, tools) in GROUPS.items() if g not in loaded for t in tools}
+def lean_specs(specs: List[ToolSpec], loaded: Set[str], groups: Optional[Iterable[str]] = None) -> List[ToolSpec]:
+    """``specs`` without the tools of groups that are not loaded, plus ``load_tools`` for those.
+    ``groups`` limits that to some groups (``ON_REQUEST`` with the full tool set); all by default."""
+    deferred = [g for g in (GROUPS if groups is None else groups) if g in GROUPS and g not in loaded]
+    hidden = {t for g in deferred for t in GROUPS[g][1]}
     names = {s.name for s in specs}
-    available = [g for g, (_, tools) in GROUPS.items() if g not in loaded and names.intersection(tools)]
+    available = [g for g in deferred if names.intersection(GROUPS[g][1])]
     out = [s for s in specs if s.name not in hidden]
     if available:
         out.append(load_spec(available))

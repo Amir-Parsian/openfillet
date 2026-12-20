@@ -70,7 +70,8 @@ rather than a diameter whenever a screw is meant; inch screws work the same way 
 - For screws, nuts, washers, dowel pins, ball bearings, spur gears, racks and T-slot profiles use \
 add_standard_part (ISO sizes from tables, labelled with the designation) instead of modelling them. \
 To put screws into holes made with hole, call fasten: it picks the size, seat and length from the \
-holes. Place a gear in mesh with another with mesh_with.
+holes. Place a gear in mesh with another with mesh_with. Both come with load_tools \
+(group standard_parts) when they are not in your tools yet.
 - Imported STL, OBJ, 3MF and PLY files are meshes: measure and check_geometry report their size, \
 volume and defects. repair_mesh fixes holes and flipped triangles; mesh_to_solid turns a watertight \
 mesh into an editable solid (needed for holes, fillets, booleans and STEP); edit_mesh scales and \

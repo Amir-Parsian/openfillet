@@ -20,6 +20,11 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   clamps the part and holds; checks the result for collisions.
 - The bill of materials lists the designation of standard parts.
 
+### Changed
+
+- Specialised tool groups can wait for `load_tools` with the full tool set too, not only with the lean one,
+  so new tools do not make every request longer. The standard-parts tools are such a group.
+
 ## [0.1.1] - 2026-12-20
 
 ### Added
