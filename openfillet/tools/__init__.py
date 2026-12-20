@@ -13,6 +13,7 @@ _MODULES = (
     "hole_tools",
     "standard_parts",
     "text_tools",
+    "variant_tools",
     "inspect_tools",
     "dfm_tools",
     "material_tools",

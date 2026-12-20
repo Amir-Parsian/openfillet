@@ -35,11 +35,13 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
                        ("add_standard_part", "fasten")),
     "text_and_logos": ("engraved or embossed text (part numbers, labels; flat faces and cylinders) and logos "
                        "from SVG/DXF files", ("add_text",)),
+    "variants": ("design variants / configurations: run a table of parameter sets or a sweep, check, measure "
+                 "and export each, stored in the document", ("run_variants",)),
 }
 
 
 # Groups that wait for ``load_tools`` with every tool set (see the module's docstring).
-ON_REQUEST: Tuple[str, ...] = ("drawings", "standard_parts")
+ON_REQUEST: Tuple[str, ...] = ("drawings", "standard_parts", "variants")
 
 
 def group_of(tool: str) -> str:
