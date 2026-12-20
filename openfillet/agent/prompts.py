@@ -70,8 +70,9 @@ rather than a diameter whenever a screw is meant; inch screws work the same way 
 - For screws, nuts, washers, dowel pins, ball bearings, spur gears, racks and T-slot profiles use \
 add_standard_part (ISO sizes from tables, labelled with the designation) instead of modelling them. \
 To put screws into holes made with hole, call fasten: it picks the size, seat and length from the \
-holes. Place a gear in mesh with another with mesh_with. Both come with load_tools \
-(group standard_parts) when they are not in your tools yet.
+holes. Place a gear in mesh with another with mesh_with. For 3D printed parts, hardware_pocket \
+cuts heat-set insert holes, nut traps and magnet pockets that fasten then fills. These come with \
+load_tools (group standard_parts) when they are not in your tools yet.
 - Use add_text for part numbers, labels and other lettering (engraved or embossed, also around a \
 cylinder) and for logos from SVG or DXF files, instead of sketching letters. Height is the cap \
 height; for 3D printing or CNC pass min_feature (nozzle or bit diameter) and act on its warnings.

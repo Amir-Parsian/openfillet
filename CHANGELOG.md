@@ -19,6 +19,14 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   seated on the counterbore floor, in the countersink or on the face, with the shortest preferred length that
   clamps the part and holds; checks the result for collisions.
 - The bill of materials lists the designation of standard parts.
+- `hardware_pocket`: pockets for 3D printed parts: holes for brass heat-set inserts (M2 to M8, ruthex / CNC
+  Kitchen sizes, L + 1 mm deep, optional chamfer), hexagon nut traps (open at the face, or buried with a slot to
+  slide the nut in) and disc magnet pockets, with print clearance. They are recorded (`CopilotPockets`), and
+  `fasten` puts in the inserts, nuts or magnets with matching screws. See
+  [docs/print-hardware.md](docs/print-hardware.md).
+- Inch fasteners in `add_standard_part` and `fasten`: ASME B18.3 socket head cap screws and flat head socket
+  cap screws, ASME B18.2.2 / B18.6.3 hex nuts and ASME B18.22.1 SAE and USS washers, #4 to 1/2 in, so holes
+  drilled for inch sizes can be fastened.
 - `add_text`: engrave or emboss text and logos on a face. Text in a font file (FreeCAD's osifont by
   default, a family name looked up in the system's font folders, or a .ttf/.otf file) stays editable as a
   ShapeString with a Pocket/Pad or Extrusion and Cut/Fuse; a built-in single-stroke font (Hershey Simplex)

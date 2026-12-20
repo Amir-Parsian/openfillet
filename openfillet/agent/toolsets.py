@@ -31,8 +31,9 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
     "manufacturing_checks": ("printability (FDM/SLA) and manufacturability (CNC, sheet metal, moulding) checks",
                              ("check_printability", "check_manufacturability")),
     "standard_parts": ("catalogue parts from ISO tables (screws, nuts, washers, dowel pins, ball bearings, spur gears, "
-                       "racks, T-slot profiles) and screws put into drilled holes (fasten)",
-                       ("add_standard_part", "fasten")),
+                       "racks, T-slot profiles; inch screws, nuts, washers), screws put into drilled holes (fasten) "
+                       "and 3D printing pockets for heat-set inserts, nut traps and magnets",
+                       ("add_standard_part", "fasten", "hardware_pocket")),
     "text_and_logos": ("engraved or embossed text (part numbers, labels; flat faces and cylinders) and logos "
                        "from SVG/DXF files", ("add_text",)),
 }
