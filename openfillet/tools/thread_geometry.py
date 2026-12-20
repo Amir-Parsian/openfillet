@@ -110,15 +110,31 @@ def plan_sweep(points: Sequence[Point], pitch: float, start: float, end: float) 
 
 
 def _helix(Part, pitch: float, height: float, radius: float):
-    """A right-handed helix along +Z starting at (radius, 0, 0). makeLongHelix (one edge per turn) is more
-    accurate for many turns than makeHelix."""
-    maker = getattr(Part, "makeLongHelix", None)
-    if maker is not None and height > 2 * pitch:
-        try:
-            return maker(pitch, height, radius)
-        except Exception:
-            pass
-    return Part.makeHelix(pitch, height, radius)
+    """A right-handed helix along +Z starting at (radius, 0, 0), as a wire of one edge per turn.
+
+    Each turn is ``makeHelix`` over one pitch, copied up the axis, so the error of a single long B-spline does
+    not accumulate; ``makeLongHelix`` is not used because in some FreeCAD versions its pitch drifts (a 20 mm
+    helix came out 6 % short)."""
+    turns = int(height / pitch + 1e-9)
+    rest = height - turns * pitch
+    edges = []
+    if turns:
+        one = Part.makeHelix(pitch, pitch, radius).Edges[0]
+        for k in range(turns):
+            e = one.copy()
+            e.translate(_vector(0, 0, k * pitch))
+            edges.append(e)
+    if rest > 1e-6 * pitch:
+        e = Part.makeHelix(pitch, rest, radius).Edges[0]
+        e.translate(_vector(0, 0, turns * pitch))
+        edges.append(e)
+    return Part.Wire(edges)
+
+
+def _vector(x: float, y: float, z: float):
+    import FreeCAD as App  # type: ignore
+
+    return App.Vector(x, y, z)
 
 
 def _solid_of(shape):

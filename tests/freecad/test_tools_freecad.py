@@ -339,7 +339,9 @@ def test_hole_tapped_part_workflow_records_thread(run, doc):
     assert out["workflow"] == "Part" and out["thread"]["designation"] == "M5-6H"
     assert out["removed_volume"] == approx(PI * 2.1 ** 2 * 10, rel=1e-3)
     # the Part workflow models threads too (a helical sweep fused to the core cut)
-    modeled = run("hole", object=obj, face=top, positions=[[10, 10, 20]], size="M5", kind="tapped", depth=10,
+    cut = out["created"]["name"]
+    top = run("get_topology", object=cut, kind="faces", aligned="+z", at="max_z")["elements"][0]["name"]
+    modeled = run("hole", object=cut, face=top, positions=[[10, 10, 20]], size="M5", kind="tapped", depth=10,
                   model_thread=True)
     assert modeled["thread"]["modeled"] is True
     assert doc.getObject(modeled["created"]["name"]).Shape.isValid()

@@ -372,11 +372,17 @@ def _cutter_plan(spec: ThreadSpec, R: float, length: float, internal: bool):
     return pts, z0, height
 
 
-def _core_radius(spec: ThreadSpec, R: float) -> Optional[float]:
-    """Internal threads: the radius the bore is opened up to before the thread is cut (tap drill plus clearance),
-    or None if the bore is already that wide."""
-    core = standards.tap_drill(spec.size) / 2.0 + spec.clearance
-    return core if core > R + 1e-6 else None
+def _core_band(spec: ThreadSpec, R: float, internal: bool) -> Optional[Tuple[float, float]]:
+    """The ring (inner, outer radius) turned away over the thread length before the thread is cut, or None.
+
+    Internal threads: the bore is opened up to the tap drill plus clearance if it is narrower. External threads:
+    the shaft is turned down to the major diameter minus the clearance if it is wider, so the crests are where
+    the result says they are."""
+    if internal:
+        core = standards.tap_drill(spec.size) / 2.0 + spec.clearance
+        return (R - 0.1, core) if core > R + 1e-6 else None
+    crest = min(R, standards.thread_profile(spec.size)["major"] / 2.0) - spec.clearance
+    return (crest, R + 0.1) if crest < R - 1e-6 else None
 
 
 def _part_thread(ctx: FreeCADContext, a, spec: ThreadSpec, target, cyl, start, w, length: float, internal: bool):
@@ -390,9 +396,13 @@ def _part_thread(ctx: FreeCADContext, a, spec: ThreadSpec, target, cyl, start, w
         tool = tg.helical_solid(App, pts, spec.pitch, height, z0, start, w)
     except RuntimeError as exc:
         raise ToolError("could not model the %s thread: %s. Try a cosmetic thread" % (spec.size, exc))
-    core = _core_radius(spec, R) if internal else None
-    if core is not None:
-        tool = tool.fuse(Part.makeCylinder(core, length + LEAD, start - w * LEAD, w))
+    band = _core_band(spec, R, internal)
+    if band is not None:
+        base, span = start - w * LEAD, length + LEAD
+        ring = Part.makeCylinder(band[1], span, base, w)
+        if not internal:
+            ring = ring.cut(Part.makeCylinder(band[0], span, base, w))
+        tool = tool.fuse(ring)
     frame = feature_frame(target)
     tool.Placement = frame_placement(frame).inverse().multiply(tool.Placement)
     tools = doc.addObject("Part::Feature", "ThreadTool")
@@ -412,9 +422,10 @@ def _partdesign_thread(ctx: FreeCADContext, a, spec: ThreadSpec, body, cyl, star
     before = body.Tip.Shape.Volume if body.Tip is not None else 0.0
     R = cyl["radius"]
     out: Dict[str, Any] = {"workflow": "PartDesign"}
-    core = _core_radius(spec, R) if internal else None
-    if core is not None:  # open the bore up to the tap drill: a groove (revolved rectangle) round the axis
-        rect = [(R - 0.1, -LEAD), (core, -LEAD), (core, length), (R - 0.1, length)]
+    band = _core_band(spec, R, internal)
+    if band is not None:  # open the bore / turn the shaft down: a groove (revolved rectangle) round the axis
+        r0, r1 = band
+        rect = [(r0, -LEAD), (r1, -LEAD), (r1, length), (r0, length)]
         sk = _pd_profile_sketch(ctx, body, start, w, rect, 0.0, "ThreadCoreSketch")
         groove = body.newObject("PartDesign::Groove", "ThreadCore")
         groove.Profile = sk

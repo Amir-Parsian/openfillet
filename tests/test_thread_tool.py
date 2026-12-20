@@ -168,3 +168,18 @@ def test_modeled_thread_clearance():
     s = resolve_spec({"size": "1/4-20", "kind": "tapped", "depth": 0.5, "units": "in", "model_thread": True,
                       "thread_clearance": 0.005})
     assert s.thread_clearance == pytest.approx(0.127)
+
+
+def test_core_band_opens_bores_and_turns_shafts_down():
+    from openfillet.tools.thread_tools import _core_band
+
+    plain = resolve_thread({"size": "M8", "modeled": True})
+    loose = resolve_thread({"size": "M8", "modeled": True, "clearance": 0.1})
+    # a bore narrower than the tap drill is opened up to it (plus the clearance)
+    assert _core_band(plain, 3.0, True) == (2.9, pytest.approx(3.4))
+    assert _core_band(loose, 3.0, True) == (2.9, pytest.approx(3.5))
+    assert _core_band(plain, 3.4, True) is None
+    # a shaft at the major diameter keeps its crests unless there is a clearance; a wider one is turned down
+    assert _core_band(plain, 4.0, False) is None
+    assert _core_band(loose, 4.0, False) == (pytest.approx(3.9), pytest.approx(4.1))
+    assert _core_band(plain, 4.05, False) == (pytest.approx(4.0), pytest.approx(4.15))
