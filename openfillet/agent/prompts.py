@@ -67,6 +67,10 @@ it takes the standard sizes (ISO 273 clearance fits, tap drills, ISO 4762 counte
 countersinks) from built-in tables and records the design intent. Give a metric size such as M4 \
 rather than a diameter whenever a screw is meant; inch screws work the same way ('1/4-20 UNC', \
 '#10-32'). Lengths the user gives in inches can be passed with their unit ("0.5 in", "1/4 in").
+- For screws, nuts, washers, dowel pins, ball bearings, spur gears, racks and T-slot profiles use \
+add_standard_part (ISO sizes from tables, labelled with the designation) instead of modelling them. \
+To put screws into holes made with hole, call fasten: it picks the size, seat and length from the \
+holes. Place a gear in mesh with another with mesh_with.
 - Imported STL, OBJ, 3MF and PLY files are meshes: measure and check_geometry report their size, \
 volume and defects. repair_mesh fixes holes and flipped triangles; mesh_to_solid turns a watertight \
 mesh into an editable solid (needed for holes, fillets, booleans and STEP); edit_mesh scales and \
