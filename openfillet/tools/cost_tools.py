@@ -14,7 +14,7 @@ from .fc import FreeCADContext, r
 from .registry import ToolError, ToolRegistry, array, enum, num, string
 
 DEFAULT_MATERIAL = {"fdm": "PLA", "sla": None, "cnc": "aluminium 6061", "sheet_metal": "steel S235"}
-METALS = ("aluminium", "steel", "stainless steel", "copper alloy", "titanium", "cast iron")
+METALS = costing.METAL_CATEGORIES
 
 
 def _is_mesh(obj: Any) -> bool:
@@ -51,6 +51,8 @@ def _flat(ctx: FreeCADContext, obj) -> Optional[Tuple[Any, Any, float, List[Dict
         part, unfolded = flat_source(ctx, obj.Name)
     except ToolError:
         return None
+    if part.Document is not obj.Document:  # a part linked from another document: a namesake was found
+        return None
     if unfolded is None:
         p = sm.plan(sm.normalize(stored_description(part)))
         flat = flat_object(ctx, part)
@@ -68,6 +70,8 @@ def _flat(ctx: FreeCADContext, obj) -> Optional[Tuple[Any, Any, float, List[Dict
 
 def _material(ctx: FreeCADContext, obj, process: str, a: Dict[str, Any]):
     """(name, density kg/m^3, category, price key, where it came from)."""
+    if process == "sla":  # always resin; its price is resin_price (or price_per_kg)
+        return "standard resin", costing.RESIN_DENSITY, "plastic", None, "assumed"
     name = a.get("material")
     source = "given"
     density = None
@@ -133,8 +137,61 @@ def _auto_process(ctx: FreeCADContext, obj, a: Dict[str, Any]) -> Tuple[str, str
     return "fdm", "it is not sheet metal and not a metal part"
 
 
-def estimate(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]:
-    obj = ctx.get(a["object"])
+def _category(ctx: FreeCADContext, obj, a: Dict[str, Any]) -> Optional[str]:
+    """The material category of the given or assigned material, None if there is none."""
+    name = a.get("material")
+    if not name:
+        assigned = mat.object_material(obj)
+        name = assigned.name if assigned is not None else None
+    if not name:
+        return None
+    try:
+        m = mat.find_material(name).material
+    except ToolError:
+        if a.get("material"):
+            raise
+        return None
+    return m.category if m is not None else None
+
+
+def compare(ctx: FreeCADContext, obj, a: Dict[str, Any]) -> Dict[str, Any]:
+    """Every process that suits the part's material, ranked by the price per part at each quantity."""
+    category = _category(ctx, obj, a)
+    named = bool(a.get("material")) or mat.object_material(obj) is not None
+    if a.get("price_per_kg") is not None and not named:
+        raise ToolError("with process compare, give the material that price_per_kg is for (each process "
+                        "otherwise uses its usual material)")
+    procs, skipped = costing.compare_plan(category if named else None, _flat(ctx, obj) is not None)
+    results: Dict[str, Dict[str, Any]] = {}
+    for proc in procs:
+        b = dict(a, process=proc)
+        if proc == "sla":
+            b.pop("price_per_kg", None)
+        try:
+            results[proc] = estimate(ctx, b, obj)
+        except ToolError as exc:
+            skipped.append({"process": proc, "reason": str(exc)})
+    if not results:
+        raise ToolError("no process could be estimated for %s: %s"
+                        % (obj.Label, "; ".join("%s: %s" % (s["process"], s["reason"]) for s in skipped)))
+    any_result = next(iter(results.values()))
+    qs = [b["quantity"] for b in any_result["batches"]]
+    out: Dict[str, Any] = {
+        "estimate_only": costing.DISCLAIMER, "object": obj.Name, "currency": any_result["currency"],
+        "comparison": costing.rank(results, qs),
+        "processes": {proc: {k: res[k] for k in ("material", "per_part_costs", "per_batch_costs", "batches", "notes")
+                             if k in res} for proc, res in results.items()},
+    }
+    if skipped:
+        out["skipped"] = skipped
+    if not named:
+        out["note"] = ("no material given or assigned: each process uses its usual material (PLA, standard resin, "
+                       "aluminium 6061, steel S235), so this compares processes and materials together")
+    return out
+
+
+def estimate(ctx: FreeCADContext, a: Dict[str, Any], obj=None) -> Dict[str, Any]:
+    obj = obj if obj is not None else ctx.get(a["object"])
     try:
         qs = costing.quantities(a.get("quantities"))
         used = costing.rates(a.get("rates"))
@@ -142,6 +199,8 @@ def estimate(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]:
         raise ToolError(str(exc))
     currency = (a.get("currency") or "EUR").strip() or "EUR"
     process = a.get("process") or "auto"
+    if process == "compare":
+        return compare(ctx, obj, a)
     why = None
     if process == "auto":
         process, why = _auto_process(ctx, obj, a)
@@ -211,6 +270,109 @@ def estimate(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+def _lookup(table: Dict[str, Any], keys: List[Optional[str]]) -> Any:
+    for k in keys:
+        if k and k in table:
+            return table[k]
+    return None
+
+
+def estimate_assembly(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]:
+    """Every part of an assembly: made parts by estimate (at quantity x the batch of assemblies), standard
+    parts bought at a unit price, plus the labour to fit them."""
+    from . import standard_parts
+    from .assembly_tools import bom_rows, find_assembly
+
+    asm = find_assembly(ctx, a.get("assembly"))
+    try:
+        qs = costing.quantities(a.get("quantities"))
+        used = costing.rates(a.get("rates"))
+    except ValueError as exc:
+        raise ToolError(str(exc))
+    currency = (a.get("currency") or "EUR").strip() or "EUR"
+    processes = {x["part"]: x["process"] for x in a.get("processes") or []}
+    prices = {x["part"]: float(x["unit_price"]) for x in a.get("prices") or []}
+    known = set()
+    targets: List[Any] = []
+    rows = bom_rows(asm, True, targets)
+    lines: List[Dict[str, Any]] = []
+    skipped: List[Dict[str, Any]] = []
+    labour = 0.0
+    for row, obj in zip(rows, targets):
+        keys = [row["label"], row["name"], row.get("designation")]
+        known.update(k for k in keys if k)
+        q = int(row["quantity"])
+        line: Dict[str, Any] = {"item": row["item"], "label": row["label"], "quantity": q}
+        if row.get("type") == "assembly":
+            skipped.append({"label": row["label"], "reason": "a sub-assembly that could not be opened up"})
+            continue
+        spec = standard_parts.stored_spec(obj)
+        kind = spec.get("type") if spec else None
+        price = _lookup(prices, keys)
+        if price is not None or spec:
+            unit = price if price is not None else costing.bought_price(spec, row.get("material", ""))
+            if unit is None:
+                skipped.append({"label": row["label"], "reason": "no price rule for this standard part; give its "
+                                                                 "unit price in prices"})
+                continue
+            line.update({"kind": "bought", "unit_price": unit,
+                         "price_source": "given" if price is not None else "rule (docs/part-cost.md)"})
+            if row.get("designation"):
+                line["designation"] = row["designation"]
+        else:
+            b: Dict[str, Any] = {"process": _lookup(processes, keys) or "auto", "rates": a.get("rates"),
+                                 "currency": currency, "quantities": sorted({n * q for n in qs})}
+            if row.get("material"):
+                b["material"] = row["material"]
+            if b["process"] == "compare":
+                raise ToolError("processes: give one process per part (compare a part with estimate_cost)")
+            try:
+                res = estimate(ctx, b, obj)
+            except ToolError as exc:
+                skipped.append({"label": row["label"], "reason": str(exc)})
+                continue
+            line.update({"kind": "made", "process": res["process"], "material": res["material"]["name"],
+                         "per_part_costs": res["per_part_costs"], "per_batch_costs": res["per_batch_costs"],
+                         "totals": {x["quantity"]: x["total"] for x in res["batches"]}})
+            if res.get("notes"):
+                line["notes"] = res["notes"]
+        labour += costing.fit_seconds(used, kind) * q
+        lines.append(line)
+    unused = sorted(k for k in list(processes) + list(prices) if k not in known)
+    if unused:
+        raise ToolError("not parts of %s: %s. Parts: %s" % (asm.Label, ", ".join(unused),
+                                                            ", ".join(row["label"] for row in rows)))
+    if not lines:
+        raise ToolError("nothing in %s could be estimated: %s" % (asm.Label, "; ".join(
+            "%s: %s" % (s["label"], s["reason"]) for s in skipped) or "it has no parts"))
+    batches = costing.assembly_batches(lines, labour, used, qs)
+    for line in lines:
+        costs = []
+        for n in qs:
+            if line["kind"] == "made":
+                cost = line["totals"][n * line["quantity"]] / n
+            else:
+                cost = line["unit_price"] * line["quantity"]
+            costs.append({"assemblies": n, "per_assembly": round(cost, 2)})
+        line["cost"] = costs
+        line.pop("totals", None)
+    first = sorted(lines, key=lambda x: -x["cost"][0]["per_assembly"])
+    out: Dict[str, Any] = {
+        "estimate_only": costing.DISCLAIMER, "assembly": asm.Name, "label": asm.Label, "currency": currency,
+        "batches": batches, "parts": lines,
+        "largest_costs": [{"label": x["label"], "per_assembly": x["cost"][0]["per_assembly"]} for x in first[:5]],
+        "assembly_labour": {"seconds_per_assembly": round(labour), "rate": used["assembly_rate"]},
+        "rates": {k: used[k] for k in ("assembly_rate", "fit_seconds")},
+    }
+    if skipped:
+        out["not_estimated"] = skipped
+        out["note"] = "%d part(s) are left out of the totals (not_estimated)" % len(skipped)
+    if currency != "EUR":
+        out["currency_note"] = ("the default prices and rates are in EUR; with currency %s give the prices and "
+                                "rates in %s (no exchange rates are applied)" % (currency, currency))
+    return out
+
+
 def register(reg: ToolRegistry) -> None:
     @reg.tool(
         "estimate_cost",
@@ -220,12 +382,14 @@ def register(reg: ToolRegistry) -> None:
         print time and filament slice_for_print reported), cnc milling (stock = bounding box +
         allowance, removal and finishing time by material, setups from the directions a cutter
         reaches), sheet_metal (laser cut length and pierces from the flat pattern, bends, sheet area).
-        auto picks sheet_metal for sheet metal parts, cnc for metal, else fdm. Every rate can be
-        changed in 'rates'; the result lists those used. An estimate, not a quote.
+        auto picks sheet_metal for sheet metal parts, cnc for metal, else fdm; compare ranks the
+        processes that suit the material at each quantity. Every rate can be changed in 'rates'; the
+        result lists those used. An estimate, not a quote.
         """,
         {
             "object": string("Part to estimate (solid, Body, sheet metal part or mesh for printing)."),
-            "process": enum("Manufacturing process.", ["auto"] + costing.PROCESSES, default="auto"),
+            "process": enum("Manufacturing process; compare ranks every process that suits the material.",
+                            ["auto", "compare"] + costing.PROCESSES, default="auto"),
             "quantities": array({"type": "integer", "minimum": 1}, "Batch sizes (default [1, 10, 100])."),
             "material": string("Material (default: the part's, else PLA / aluminium 6061 / steel S235)."),
             "price_per_kg": num("Material price per kg (default from the table; SLA: resin).", minimum=0),
@@ -242,3 +406,33 @@ def register(reg: ToolRegistry) -> None:
     )
     def estimate_cost(ctx: FreeCADContext, a: Dict[str, Any]):
         return estimate(ctx, a)
+
+    @reg.tool(
+        "estimate_assembly_cost",
+        """
+        Rough cost of an assembly per unit and per batch of assemblies (1, 10, 100 by default): every
+        made part estimated like estimate_cost (its process chosen automatically, or set in
+        'processes'), at its quantity per assembly x the batch; standard parts (add_standard_part,
+        fasten, print pockets) bought at a unit price from simple size rules, or the price given in
+        'prices' (which also marks any other part as bought); plus the labour to fit each part. Lists
+        each part's cost and the largest costs. An estimate, not a quote.
+        """,
+        {
+            "assembly": string("Assembly name (default: the document's only assembly)."),
+            "quantities": array({"type": "integer", "minimum": 1}, "Batches of assemblies (default [1, 10, 100])."),
+            "processes": array({"type": "object", "properties": {
+                "part": string("Part label or name."),
+                "process": enum("Process for that part.", ["auto"] + costing.PROCESSES)},
+                "required": ["part", "process"]}, "Process per part, e.g. [{part: 'Cover', process: 'sla'}]."),
+            "prices": array({"type": "object", "properties": {
+                "part": string("Part label, name or designation."),
+                "unit_price": num("Price of one, bought.", minimum=0)},
+                "required": ["part", "unit_price"]}, "Bought parts' unit prices, e.g. a motor or a real quote."),
+            "currency": string("Currency label for the numbers (default EUR; no conversion)."),
+            "rates": {"type": "object", "description": "Rates to change (see docs/part-cost.md).",
+                      "properties": {k: {"type": "number", "minimum": 0} for k in costing.RATES}},
+        },
+        category="inspect",
+    )
+    def estimate_assembly_cost(ctx: FreeCADContext, a: Dict[str, Any]):
+        return estimate_assembly(ctx, a)

@@ -274,9 +274,10 @@ def _center(solids):
 # bill of materials
 # ----------------------------------------------------------------------
 
-def bom_rows(container, flatten: bool = True) -> List[Dict[str, Any]]:
+def bom_rows(container, flatten: bool = True, targets: Optional[List[Any]] = None) -> List[Dict[str, Any]]:
     """One row per distinct part (links to the same object grouped), in assembly order. Instances of
-    one part that carry different materials (a link can have its own) get a row each."""
+    one part that carry different materials (a link can have its own) get a row each. ``targets``, if
+    given, receives each row's part object, in the same order."""
     import Part  # type: ignore
 
     rows: Dict[str, Dict[str, Any]] = {}
@@ -290,6 +291,8 @@ def bom_rows(container, flatten: bool = True) -> List[Dict[str, Any]]:
         row = rows.get(key)
         if row is None:
             row = rows[key] = {"quantity": 0, "label": target.Label, "name": target.Name, "instances": []}
+            if targets is not None:
+                targets.append(target)
             if api.is_container(target):
                 row["type"] = "assembly"
             designation = getattr(target, "Designation", "")  # standard parts (add_standard_part, fasten)
