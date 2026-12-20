@@ -180,6 +180,8 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Changed
 
+- Placements are reported the short way round: a rotation angle of at most 180 degrees, with the axis
+  flipped if need be (90 about -Z rather than 270 about +Z), whichever way FreeCAD stored the turn.
 - `fasten` reads objects that carry several hole records (`{"holes": [...]}`), numbering their holes in
   order across the records.
 - Modeled threads in a Body are a `PartDesign::SubtractiveHelix` after the hole (drilled at the tap drill)

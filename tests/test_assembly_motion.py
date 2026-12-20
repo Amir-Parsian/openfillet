@@ -758,3 +758,16 @@ def test_crossed_axes_and_bevel_belts_are_refused(monkeypatch):
     mesh.at2, mesh.t = (0, 0, 20), "Belt"
     with pytest.raises(ToolError, match="belts on parallel axes"):
         follow_couplings(None, [(motor, [0.0, 90.0], 0.0)])
+
+
+def test_placements_report_the_short_way_round():
+    import math
+
+    from openfillet.tools.fc import FreeCADContext
+
+    def described(axis, deg):
+        pl = SimpleNamespace(Base=V(1, 2, 3), Rotation=SimpleNamespace(Axis=V(*axis), Angle=math.radians(deg)))
+        return FreeCADContext.describe_placement(None, pl)
+
+    assert described((0, 0, 1), 270) == {"position": [1, 2, 3], "rotation_axis": [0, 0, -1], "rotation_angle_deg": 90}
+    assert described((0, 0, 1), 120)["rotation_axis"] == [0, 0, 1]
