@@ -100,7 +100,22 @@ the lid open to 110 degrees without hitting the hinge?"*:
   current position with `relative`. Without them it is the joint's limits. `steps` (default 12)
   divides it evenly; a cylindrical joint turns, or slides with `motion=slide`.
 - Parts joined to the moving one follow, as they would when you drag it in FreeCAD: a lid's handle,
-  a slider-crank's rod. A screw or belt joint turns or moves its partner.
+  a slider-crank's rod. A screw joint moves its nut.
+- Gears and belt joints are followed too: the other gear or pulley turns on its own revolute (or
+  cylindrical) joint by the ratio of the pitch radii, the opposite way for gears and the same way
+  for a belt, and so on down a gear train. FreeCAD's solver fails when a joint coupled by gears or
+  a belt is held at an angle, so during the study those couplings are suppressed and the coupled
+  joints are turned by the study instead; `couplings` in the result lists them. A coupled part
+  needs a joint to turn on, and only one of two coupled joints can be driven.
+- Planetary (epicyclic) trains are followed as well. A planet gear on a revolute joint to a carrier
+  arm turns relative to the arm, which turns on its own joint about the sun's axis; each coupling
+  in `couplings` names the part it turns relative to (`relative_to`). Hold one member and drive
+  another: with the ring held (grounded, or fixed to the frame with a fixed joint), driving the sun
+  turns the carrier by sun × r_sun / (r_sun + r_ring), and driving the carrier turns the sun. With
+  nothing held, drive two of them (a differential). Mesh the planet with the ring gear through a
+  `belt` joint (planet radius, ring radius): an internal mesh turns both the same way, as a belt does.
+  The study stops with an error when nothing holds the train ("nothing holds ...") or when the
+  gears lock it.
 - For each step the result gives the value, the collisions (pairs with an overlap volume, and with
   `clearance` pairs closer than that), the smallest clearance between a moving part and a part that
   stays put (pairs that touch, such as a pin in its hole, are left out), and the placements of the
@@ -208,9 +223,10 @@ same for the project's model.
   forces or contact, and it doesn't stop parts at a collision: they pass through each other, and the
   result says from which step. Collisions between steps are not seen, so use enough steps for thin
   parts.
-- A motion study can't drive a mechanism through gears or belt joints yet: FreeCAD's solver fails when
-  the driven joint is held, so `motion_study` says so; suppress the coupling to study the parts
-  separately. Screw joints work.
+- Through gears and belts a motion study follows coupled parts whose axes are parallel, on one
+  moving carrier per gear pair. A pair whose two gears sit on different moving parts (a compound
+  planetary train with stages on separate carriers) stops the study with an error. Couplings that
+  nothing driven turns are listed under `couplings_not_followed`.
 - Moving parts are not checked for clearance against each other (most move together), only for
   collisions.
 - An exploded copy is a snapshot: if you move the assembly's parts or add parts, run
