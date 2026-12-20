@@ -20,6 +20,7 @@ from openfillet.tools.assembly_motion import (
     study_values,
 )
 from openfillet.tools.assembly_tools import (
+    _check_coupling,
     _joint_values,
     _limit_args,
     _outside_limits,
@@ -73,6 +74,19 @@ def test_coupling_values():
     joint = SimpleNamespace(Distance=SimpleNamespace(Value=12.0), Distance2=30.0)
     assert _joint_values("gears", {"radius_b": 40}, current=joint) == {"distance": 12.0, "distance2": 40.0}
     assert _joint_values("angle", {}, current=joint) == {}
+
+
+def test_gears_and_belt_are_refused_on_freecad_1_0(monkeypatch):
+    import sys
+
+    for version, refused in ((["1", "0", "0"], True), (["1", "1", "0"], False), (["26", "3"], False)):
+        monkeypatch.setitem(sys.modules, "FreeCAD", SimpleNamespace(Version=lambda v=version: v))
+        for jtype in ("gears", "belt"):
+            if refused:
+                with pytest.raises(ToolError, match="need FreeCAD 1.1"):
+                    _check_coupling(None, jtype, None, None)
+            else:
+                _check_coupling(None, jtype, None, None)
 
 
 def test_position_outside_limits():

@@ -160,6 +160,8 @@ same for the project's model.
   (`explode_assembly` does the same for its links).
   Each is safe to undo. The copilot's undo and **Undo turn** treat the pair as one step; in
   FreeCAD's own Edit menu it takes two **Undo**s.
+  Gears and belt joints crash FreeCAD 1.0's solver, so `add_joint` and `edit_joint` refuse them there;
+  they need FreeCAD 1.1 or newer.
 - **FreeCAD 0.21** has no Assembly workbench. `create_assembly` makes a plain `App::Part` container
   instead: `add_part` (with `position` and rotation), `check_interference` and `bill_of_materials`
   work, and `add_joint` explains that joints need FreeCAD 1.0.

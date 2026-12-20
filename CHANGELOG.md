@@ -11,7 +11,8 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 ### Added
 
 - Assemblies: joint limits (`min_angle`, `max_angle`, `min_length`, `max_length`) on revolute, slider
-  and cylindrical joints, and screw and belt joints next to gears and rack-and-pinion. `add_joint`
+  and cylindrical joints, and screw and belt joints next to gears and rack-and-pinion (gears and belt need FreeCAD 1.1: they
+  crash FreeCAD 1.0's solver, so they are refused there). `add_joint`
   reports the joint's position on FreeCAD's scale.
 - `edit_joint`: change a joint's references, type, offset, angle, coupling values, limits, label or
   suppression in place.

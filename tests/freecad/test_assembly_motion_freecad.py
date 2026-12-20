@@ -280,6 +280,17 @@ def test_screw_joint_moves_the_nut_by_the_lead(App, doc, run, solver):
 def test_belt_joint_turns_the_driven_pulley(App, doc, run, solver):
     import Part
 
+    if tuple(int(v) for v in App.Version()[:2]) < (1, 1):
+        feature(doc, "A", Part.makeBox(1, 1, 1))
+        feature(doc, "B", Part.makeBox(1, 1, 1, App.Vector(5, 0, 0)))
+        doc.recompute()
+        run("create_assembly")
+        pa = run("add_part", source="A")["added"]["name"]
+        pb = run("add_part", source="B")["added"]["name"]
+        with pytest.raises(Exception, match="need FreeCAD 1.1"):
+            run("add_joint", type="belt", a=pa, b=pb, radius=10, radius_b=20)
+        return
+
     feature(doc, "Plate", Part.makeBox(120, 40, 5, App.Vector(-20, -20, -5)))
     feature(doc, "Small", Part.makeCylinder(10, 8))
     feature(doc, "Large", Part.makeCylinder(20, 8, App.Vector(80, 0, 0)))
@@ -295,6 +306,7 @@ def test_belt_joint_turns_the_driven_pulley(App, doc, run, solver):
     belt = run("add_joint", type="belt", a=small, b="%s:%s" % (large, circle), radius=10, radius_b=20)
     assert belt["type"] == "belt"
     study = run("motion_study", joint="Motor", end=90, relative=True, steps=6)
+    assert "blocked" not in study and study["steps"] and "placements" in study["steps"][-1], study
     last = {p["part"]: p for p in study["steps"][-1]["placements"]}
     assert abs(last[large]["rotation_angle_deg"]) == pytest.approx(45, abs=0.5)  # 90 deg x 10/20
 
@@ -356,8 +368,9 @@ def test_explode_moves_parts_apart_and_collapses_exactly(App, doc, run, spindle)
     wider = run("explode_assembly", spacing=3)
     assert wider["exploded"] == copy.Name
     assert {m["part"]: m["distance"] for m in wider["moves"]}[spindle["bearing"]] > moves[spindle["bearing"]]["distance"]
+    copy_name = copy.Name
     gone = run("explode_assembly", collapse=True)
-    assert gone["removed"] == [copy.Name] and doc.getObject(copy.Name) is None and asm.Visibility
+    assert gone["removed"] == [copy_name] and doc.getObject(copy_name) is None and asm.Visibility
     assert placements(doc, names) == before
     assert run("explode_assembly", collapse=True)["note"].endswith("was not exploded")
 

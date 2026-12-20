@@ -16,7 +16,7 @@ from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 
 from . import assembly_api as api
 from . import materials as mat
-from .fc import FreeCADContext, geo_parent, global_placement, is_link, r, root_path, rv
+from .fc import FreeCADContext, geo_parent, global_placement, is_link, r, root_path, rv, version_tuple
 from .io_tools import CAD_FORMATS, MESH_FORMATS, exportable_objects, import_path, resolve_path
 from .registry import ToolError, ToolRegistry, array, boolean, enum, integer, num, string, vec3, without_descriptions
 
@@ -896,7 +896,13 @@ def _set_limits(joint, limits: Dict[str, float]) -> None:
 
 def _check_coupling(asm, jtype: str, part_a, part_b) -> None:
     """A screw or rack-and-pinion joint couples a turning part with a sliding one: FreeCAD ignores it
-    unless one of the two parts has a slider joint."""
+    unless one of the two parts has a slider joint. Gears and belt joints crash FreeCAD 1.0's solver."""
+    if jtype in ("gears", "belt"):
+        import FreeCAD
+
+        if (0, 0) < version_tuple(FreeCAD) < (1, 1):
+            raise ToolError("%s joints crash FreeCAD 1.0's assembly solver; they need FreeCAD 1.1 or newer. "
+                            "Use a revolute joint on each part and drive them separately." % jtype)
     if jtype not in ("screw", "rack_pinion"):
         return
     for j in api.joints(asm):
