@@ -88,6 +88,9 @@ RATES: Dict[str, Tuple[float, str]] = {
     "bend_cost": (0.5, "press brake: one bend on one part"),
     "bend_setup": (30.0, "press brake: tooling and the first bend of each angle, per batch"),
     "nesting_scrap_percent": (20.0, "sheet: material lost around the parts when nesting, %"),
+    # assemblies (estimate_assembly_cost)
+    "assembly_rate": (40.0, "assembly: fitting labour, per hour"),
+    "fit_seconds": (60.0, "assembly: time to fit one part, s (a screw, nut, washer, pin or insert: a third of it)"),
 }
 
 
@@ -334,3 +337,135 @@ def _pick(r: Dict[str, float], keys: Sequence[str]) -> Dict[str, float]:
 
 def _fmt(x: float) -> str:
     return ("%.2f" % x).rstrip("0").rstrip(".")
+
+
+# --------------------------------------------------------------------------------------------
+# comparing processes
+# --------------------------------------------------------------------------------------------
+
+METAL_CATEGORIES = ("aluminium", "steel", "stainless steel", "copper alloy", "titanium", "cast iron")
+
+
+def compare_plan(category: Optional[str], flat: bool) -> Tuple[List[str], List[Dict[str, str]]]:
+    """The processes worth comparing for a part of this material category (None: no material given or
+    assigned, each process then uses its own default material), and those skipped with the reason."""
+    c = (category or "").lower()
+    skipped = []
+    if c in METAL_CATEGORIES:
+        procs = ["cnc"]
+        why = "a metal part: metal printing (powder bed, binder jetting) is not modelled"
+        skipped += [{"process": "fdm", "reason": why}, {"process": "sla", "reason": why}]
+    elif c == "wood":
+        procs = ["cnc"]
+        skipped += [{"process": "fdm", "reason": "wood is not printed"},
+                    {"process": "sla", "reason": "wood is not printed"}]
+    else:
+        procs = ["fdm", "sla", "cnc"]
+    if flat and (not c or c in METAL_CATEGORIES):
+        procs.append("sheet_metal")
+    elif flat:
+        skipped.append({"process": "sheet_metal", "reason": "sheet metal parts are metal"})
+    else:
+        skipped.append({"process": "sheet_metal", "reason": "no flat pattern (make it with sheet_metal, or "
+                                                            "unfold_sheet_metal)"})
+    return procs, skipped
+
+
+def rank(results: Dict[str, Dict[str, Any]], qs: Sequence[int]) -> List[Dict[str, Any]]:
+    """For each quantity, the processes from the cheapest per part."""
+    out = []
+    for q in qs:
+        row = []
+        for proc, res in results.items():
+            b = [x for x in res["batches"] if x["quantity"] == q][0]
+            row.append({"process": proc, "per_part": b["per_part"], "total": b["total"]})
+        row.sort(key=lambda x: (x["per_part"], x["process"]))
+        out.append({"quantity": q, "cheapest": row[0]["process"] if row else None, "ranking": row})
+    return out
+
+
+# --------------------------------------------------------------------------------------------
+# bought parts and assemblies
+# --------------------------------------------------------------------------------------------
+
+FASTENERS = ("socket_head_cap_screw", "hex_head_screw", "hex_head_bolt", "countersunk_screw", "button_head_screw",
+             "hex_nut", "washer", "chamfered_washer", "uss_washer", "dowel_pin", "heat_set_insert")
+STAINLESS_FACTOR = 2.5  # A2/A4 stainless fasteners against zinc-plated steel
+TSLOT_PER_M = {"20x20": 8.0, "30x30": 14.0, "40x40": 20.0}  # EUR per metre, cut to length
+TSLOT_CUT = 1.5  # EUR per cut
+STEEL_G_MM3 = 7.85e-3
+
+# the unit price rules (EUR, small packs from European distributors, late 2025), also the docs' table
+BOUGHT_RULES = [
+    ("screws (d, L in mm)", "0.04 + 0.0012 x d x L"),
+    ("hex nuts", "0.02 + 0.0015 x d^2"),
+    ("washers (inner diameter d)", "0.01 + 0.0006 x d^2"),
+    ("dowel pins", "0.05 + 0.0015 x d x L"),
+    ("heat-set inserts (outer diameter D)", "0.05 + 0.02 x D"),
+    ("disc magnets (NdFeB, d x h)", "0.05 + 0.0008 x d^2 x h"),
+    ("deep groove ball bearings (outer diameter D)", "1.0 + 0.0025 x D^2"),
+    ("spur gears (steel, stock)", "4 + 0.04 x mass in g"),
+    ("gear racks (steel, stock)", "5 + 0.03 x mass in g"),
+    ("T-slot profiles", "per metre (20x20: 8, 30x30: 14, 40x40: 20) + 1.5 per cut"),
+    ("stainless fasteners", "x 2.5"),
+]
+
+
+def bought_price(spec: Dict[str, Any], material: str = "") -> Optional[float]:
+    """Unit price (EUR) of a standard part from its add_standard_part data; None if there is no rule."""
+    t = spec.get("type", "")
+
+    def g(key: str) -> float:
+        try:
+            return float(spec.get(key) or 0.0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    if t in FASTENERS[:5]:
+        p = 0.04 + 0.0012 * g("diameter") * g("length")
+    elif t == "hex_nut":
+        p = 0.02 + 0.0015 * g("diameter") ** 2
+    elif t in ("washer", "chamfered_washer", "uss_washer"):
+        p = 0.01 + 0.0006 * g("inner_diameter") ** 2
+    elif t == "dowel_pin":
+        p = 0.05 + 0.0015 * g("diameter") * g("length")
+    elif t == "heat_set_insert":
+        p = 0.05 + 0.02 * g("outer_diameter")
+    elif t == "magnet":
+        p = 0.05 + 0.0008 * g("diameter") ** 2 * g("height")
+    elif t == "ball_bearing":
+        p = 1.0 + 0.0025 * g("outer_diameter") ** 2
+    elif t == "spur_gear":
+        p = 4.0 + 0.04 * math.pi * (g("pitch_diameter") / 2.0) ** 2 * g("face_width") * STEEL_G_MM3
+    elif t == "rack":
+        p = 5.0 + 0.03 * g("length") * g("face_width") * g("height") * STEEL_G_MM3
+    elif t == "tslot_profile":
+        per_m = TSLOT_PER_M.get(str(spec.get("size")))
+        if per_m is None:
+            return None
+        p = per_m * g("length") / 1000.0 + TSLOT_CUT
+    else:
+        return None
+    if t in FASTENERS and "stainless" in (material or "").lower():
+        p *= STAINLESS_FACTOR
+    return _money(p)
+
+
+def fit_seconds(r: Dict[str, float], kind: Optional[str]) -> float:
+    """Time to fit one part: a third for small fasteners."""
+    return r["fit_seconds"] / 3.0 if kind in FASTENERS else r["fit_seconds"]
+
+
+def assembly_batches(lines: List[Dict[str, Any]], labour_seconds: float, r: Dict[str, float],
+                     qs: Sequence[int]) -> List[Dict[str, Any]]:
+    """Per batch of assemblies. ``lines``: made parts {"quantity": q, "totals": {N*q: batch total}} and bought
+    parts {"quantity": q, "unit_price": p}; labour = seconds per assembly x assembly_rate."""
+    out = []
+    labour = labour_seconds / 3600.0 * r["assembly_rate"]
+    for n in qs:
+        made = sum(line["totals"][n * line["quantity"]] for line in lines if "totals" in line)
+        bought = sum(line["unit_price"] * line["quantity"] * n for line in lines if "unit_price" in line)
+        total = made + bought + labour * n
+        out.append({"assemblies": n, "per_assembly": _money(total / n), "total": _money(total),
+                    "made_parts": _money(made), "bought_parts": _money(bought), "assembly_labour": _money(labour * n)})
+    return out

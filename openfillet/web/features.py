@@ -233,6 +233,12 @@ FEATURES: Tuple[Feature, ...] = (
        "cost price estimate quote how much budget cheap expensive manufacturing per part batch quantity "
        "machining cnc milling setup laser cutting sheet metal bend 3d print fdm sla resin material eur euro",
        "estimate_cost", "What would 10 of these brackets cost to mill in aluminium, and to print in PETG?"),
+    _f("assembly-cost", "Assembly cost estimate", "Inspect",
+       "A rough price of a whole assembly per unit and per batch: each made part by its process, screws, nuts, "
+       "bearings and other standard parts bought, plus the labour to fit them, with the largest costs.",
+       "assembly cost bom bill of materials price product unit how much budget bought parts fasteners screws "
+       "bearings labour batch quantity estimate cheapest compare process",
+       "estimate_assembly_cost", "What would 50 of this gearbox cost, and which parts cost the most?"),
     _f("stress", "Stress analysis (FEA)", "Inspect",
        "Check whether a part holds under a load: stress, deflection and safety factor, coloured on the part; "
        "or its natural frequencies, to avoid resonance.",

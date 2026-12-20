@@ -85,7 +85,7 @@ installing anything else.
 - **Streaming chat.** Replies stream in. Each tool call shows as a line you can click to expand, and
   Stop cancels mid-reply. The copilot's screenshots show under their step (click to enlarge), every
   message and code block has a copy button, and **Retry** and **Edit** run a request again.
-- **86 CAD tools**:
+- **87 CAD tools**:
   - inspect: document overview, object details, topology with geometric filters (for example "top
     edges"), selection, measure, geometry check, mass properties (mass, centre of mass, inertia)
   - feature recognition: the holes of a STEP import with their screw sizes ("M6 clearance", "M8 tap
@@ -150,7 +150,9 @@ installing anything else.
     assemblies as multi-part objects. See [docs/printing.md](docs/printing.md).
   - manufacturing cost estimates: a rough price per part and per batch (1, 10, 100) for 3D printing, CNC
     milling or laser-cut, bent sheet metal, with material, machine time and setup costs and every rate
-    adjustable; an estimate, not a quote. See [docs/part-cost.md](docs/part-cost.md).
+    adjustable; a comparison of the processes that suit the part; and the cost of a whole assembly, its
+    made parts, bought standard parts (screws, bearings, ...) and fitting labour, with the largest
+    costs; an estimate, not a quote. See [docs/part-cost.md](docs/part-cost.md).
   - stress analysis (FEA): will the part hold? Fixed faces, forces, pressures and its own weight;
     peak von Mises stress and deflection with where they are, the safety factor against yield and a
     colour stress plot (also on the part in the web app's 3D view), solved with Gmsh and CalculiX like
@@ -201,7 +203,7 @@ installing anything else.
 OpenFillet is at 0.1, its first public release. This is what to expect; each guide in [docs](docs/) lists
 its own limits in more detail.
 
-**Tested.** CI builds parts with the 86 tools in FreeCAD 1.0 and the latest FreeCAD release, on Linux: each
+**Tested.** CI builds parts with the 87 tools in FreeCAD 1.0 and the latest FreeCAD release, on Linux: each
 of the 52 benchmark tasks has a reference solution that must pass its geometric checks, and the README demo
 runs there as a test. The unit tests and the installers also run on macOS and Windows. FreeCAD 0.21 is
 supported on a best-effort basis.

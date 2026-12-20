@@ -13,8 +13,10 @@ of the language model.)
 - *"Is it cheaper to print it in PETG?"*
 - *"Price the enclosure as laser-cut, bent 1.5 mm steel."*
 - *"Our machine rate is 85 €/h and a setup costs 60 €: estimate again."* (`rates`)
+- *"Which is cheapest for this part at 1, 10 and 100: printing or milling?"* (`process: compare`)
+- *"What would 50 of this gearbox cost, and which parts cost the most?"* (`estimate_assembly_cost`)
 
-The tool is in the on-request group `costing`; the assistant loads it when asked about cost.
+The tools are in the on-request group `costing`; the assistant loads it when asked about cost.
 
 ## Processes
 
@@ -115,6 +117,8 @@ lists the rates it used.
 | `bend_cost` | 0.5 | press brake: one bend on one part |
 | `bend_setup` | 30 | press brake: tooling and the first bend of each angle, per batch |
 | `nesting_scrap_percent` | 20 | sheet: material lost around the parts when nesting, % |
+| `assembly_rate` | 40 | assembly: fitting labour, per hour |
+| `fit_seconds` | 60 | assembly: time to fit one part, s (a screw, nut, washer, pin or insert: a third of it) |
 
 Milling rates by material class, conservative values for a 3-axis machining centre with solid
 carbide end mills (from tooling makers' cutting data, lowered for small parts):
@@ -133,6 +137,57 @@ carbide end mills (from tooling makers' cutting data, lowered for small parts):
 Laser cutting speeds for mild steel, mm/min by thickness (fibre laser, 3 to 6 kW, rounded down from
 makers' published data): 0.5 mm 20000, 1 mm 12000, 2 mm 6000, 3 mm 4000, 4 mm 3000, 5 mm 2400, 6 mm 2000, 8 mm 1400, 10 mm 1000, 12 mm 800, 15 mm 600, 20 mm 400. Stainless steel x 0.8, aluminium x 0.9, copper alloys and
 titanium x 0.5; above 20 mm the speed falls in proportion to the thickness.
+
+## Comparing processes
+
+With `process: compare`, `estimate_cost` estimates the part with every process that suits its
+material and ranks them by the price per part at each quantity (`comparison`: the cheapest first;
+`processes`: each one's breakdown; `skipped`: the processes left out and why):
+
+- a metal part: CNC milling, and sheet metal when it has a flat pattern (metal printing is not
+  modelled);
+- a plastic part: FDM, SLA (always in resin) and CNC milling of that plastic;
+- wood: CNC milling;
+- no material given or assigned: FDM in PLA, SLA in resin, CNC in aluminium 6061 and, with a flat
+  pattern, sheet metal in steel S235, so the comparison is of processes and materials together (the
+  result says so). `price_per_kg` then needs a `material`.
+
+## Assemblies
+
+`estimate_assembly_cost` costs a whole assembly per unit and per batch of assemblies (default 1, 10,
+100), from its bill of materials (`bill_of_materials`, sub-assemblies opened up):
+
+- **Made parts** are estimated like `estimate_cost` with process `auto` (sheet metal, metal: milled,
+  else printed), or the process given for them in `processes`, e.g.
+  `[{"part": "Cover", "process": "sla"}]`. A part used 4 times per assembly is made in batches of 4,
+  40 and 400, so its setup and programming are shared by all of them.
+- **Standard parts** (made with `add_standard_part`, `fasten` or the print-pocket tools) are bought,
+  at a unit price from these rules (EUR, small packs from European distributors, late 2025):
+
+| Part | Unit price, EUR |
+|---|---|
+| screws (d, L in mm) | 0.04 + 0.0012 x d x L |
+| hex nuts | 0.02 + 0.0015 x d^2 |
+| washers (inner diameter d) | 0.01 + 0.0006 x d^2 |
+| dowel pins | 0.05 + 0.0015 x d x L |
+| heat-set inserts (outer diameter D) | 0.05 + 0.02 x D |
+| disc magnets (NdFeB, d x h) | 0.05 + 0.0008 x d^2 x h |
+| deep groove ball bearings (outer diameter D) | 1.0 + 0.0025 x D^2 |
+| spur gears (steel, stock) | 4 + 0.04 x mass in g |
+| gear racks (steel, stock) | 5 + 0.03 x mass in g |
+| T-slot profiles | per metre (20x20: 8, 30x30: 14, 40x40: 20) + 1.5 per cut |
+| stainless fasteners | x 2.5 |
+
+- **Prices**: `prices`, e.g. `[{"part": "608", "unit_price": 4.5}]`, sets a part's unit price by its
+  label, name or designation, and makes any part bought: a motor, a board, or a part you have a real
+  quote for.
+- **Labour**: fitting each part takes `fit_seconds` (a third of it for screws, nuts, washers, pins and
+  inserts), at `assembly_rate`.
+
+The result has, per batch, the price per assembly and the total split into made parts, bought parts
+and labour; per part, its process or unit price and its cost per assembly at each batch size; the
+five largest costs; and `not_estimated`, the parts it could not price (left out of the totals, with
+the reason).
 
 ## Currency
 
@@ -164,3 +219,8 @@ result reminds you when you did not.
   missed. A mesh can't be estimated for milling, and an open mesh not at all.
 - Sheet metal is laser cutting and press-brake bending only (no punching, welding, hardware insertion
   or finishing), with the flat pattern's bounding rectangle as the sheet used per part.
+- Assemblies: each part is estimated on its own (no shared setups between different parts, no
+  nesting of different sheet metal parts on one sheet); bought parts have one price at any quantity
+  (no volume discounts); only the parts in the bill of materials count (no glue, cables, packaging,
+  testing). Parts linked from another file are estimated from their shape, but are not recognised as
+  sheet metal. The size rules for bought parts give typical prices, not those of a brand.
