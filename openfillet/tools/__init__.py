@@ -20,6 +20,7 @@ _MODULES = (
     "drawing_tools",
     "assembly_tools",
     "python_tools",
+    "fem_tools",
 )
 
 

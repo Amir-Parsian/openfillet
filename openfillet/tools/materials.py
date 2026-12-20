@@ -13,8 +13,8 @@ first-pass analysis, not certified minimums. Sources:
 [POLY]  Manufacturers' data sheets: NatureWorks Ingeo 4043D (PLA), Eastman Eastar 6763 (PETG),
         Prusament ASA, Evonik Vestamid L (PA12), EOS PA 2200, Covestro Makrolon 2405 (PC),
         Celanese Hostaform C 9021 (POM-C), Victrex PEEK 450G; generic ABS molding/filament sheets
-[WOOD]  USDA FPL Wood Handbook (FPL-GTR-190), 12 % moisture content; The Wood Database
-        (wood-database.com) average dried weight
+[WOOD]  USDA FPL Wood Handbook (FPL-GTR-190), 12 % moisture content (Poisson's ratio nu_LR from
+        its table 5-2); The Wood Database (wood-database.com) average dried weight
 [MDF]   EN 622-5 / typical manufacturer data
 
 FreeCAD 1.0+ ships a material library (``import Materials``). Where it holds the same material with
@@ -177,9 +177,9 @@ MATERIALS: Tuple[Material, ...] = (
              ("PEEK", "polyether ether ketone", "polyetheretherketone", "Victrex 450G"), _PLASTIC,
              density_note=_PRINTED),
     # --- wood (12 % moisture content) --------------------------------------------------------------
-    Material("oak-white", "Oak (white)", "wood", 755, 12.3, None, None, None,  # [WOOD]
+    Material("oak-white", "Oak (white)", "wood", 755, 12.3, 0.369, None, None,  # [WOOD]
              ("white oak", "Quercus alba"), _WOOD + ("oak",),
-             note="E along the grain",
+             note="E and Poisson's ratio along the grain",
              density_note="natural material at 12 % moisture, density varies about 10 %; red and European "
                           "oak are lighter, about 700 kg/m^3"),
     Material("pine-scots", "Pine (Scots)", "wood", 550, 10.1, None, None, None,  # [WOOD]

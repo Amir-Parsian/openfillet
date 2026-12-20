@@ -40,6 +40,7 @@ GRADIENT_BOTTOM = (247, 249, 252)
 WHITE = (255, 255, 255)
 SHADES = 64  # brightness levels per object colour
 AMBIENT = 0.32
+MAP_AMBIENT = 0.6  # brighter for per-triangle colours, so a plot's colours stay close to its legend
 _LIGHT = (-0.28, 0.42, -1.0)  # in view space (x right, y up, z into the screen): from the upper left
 
 
@@ -105,8 +106,12 @@ def _background_rows(height: int, background: str) -> List[bytes]:
 
 
 def render(scene: Scene, camera: Camera, width: int, height: int, background: str = "gradient",
-           edges: bool = True, margin: float = 1.08, time_limit: Optional[float] = None) -> bytes:
-    """Render ``scene`` to packed RGB rows. A camera with ``height`` 0 is fitted to the model first."""
+           edges: bool = True, margin: float = 1.08, time_limit: Optional[float] = None,
+           view: Optional[Dict[str, object]] = None) -> bytes:
+    """Render ``scene`` to packed RGB rows. A camera with ``height`` 0 is fitted to the model first.
+
+    ``view``, when given, receives the projection (``to_screen(point) -> (x, y, depth)``) and the
+    depth buffer (``depth(x, y)``), so callers can draw on top of the picture."""
     deadline = time.monotonic() + time_limit if time_limit else None
     W, H = int(width), int(height)
     r, u, f = camera.basis()
@@ -146,18 +151,21 @@ def render(scene: Scene, camera: Camera, width: int, height: int, background: st
     # 3. faces
     for k, obj in enumerate(scene.objects):
         base = len(palette)
-        rc, gc, bc = obj.color
-        for level in range(SHADES):
-            i = AMBIENT + (1.0 - AMBIENT) * level / shades
-            palette.append(bytes((min(255, int(rc * i * 255 + 0.5)), min(255, int(gc * i * 255 + 0.5)),
-                                  min(255, int(bc * i * 255 + 0.5)))))
+        mapped = obj.color_table is not None and obj.tri_color is not None
+        ambient = MAP_AMBIENT if mapped else AMBIENT
+        for rc, gc, bc in (obj.color_table if mapped else [obj.color]):  # type: ignore[union-attr]
+            for level in range(SHADES):
+                i = ambient + (1.0 - ambient) * level / shades
+                palette.append(bytes((min(255, int(rc * i * 255 + 0.5)), min(255, int(gc * i * 255 + 0.5)),
+                                      min(255, int(bc * i * 255 + 0.5)))))
+        tri_color = obj.tri_color if mapped else None
         (vx, vy, vz), _ = views[k]
         sx = [ox + x * scale for x in vx]
         sy = [oy - y * scale for y in vy]
         closed = obj.closed
         idx = obj.indices
         it = iter(idx)
-        for a, b, c in zip(it, it, it):
+        for t, (a, b, c) in enumerate(zip(it, it, it)):
             count += 1
             if deadline is not None and not count & 1023 and time.monotonic() > deadline:
                 raise RenderTimeout("rendering took longer than %g seconds" % time_limit)
@@ -176,6 +184,8 @@ def render(scene: Scene, camera: Camera, width: int, height: int, background: st
             ln = math.sqrt(nx * nx + ny * ny + nz * nz)
             d = (nx * lx + ny * ly + nz * lz) / ln
             color = base + (int(d * shades + 0.5) if d > 0 else 0)
+            if tri_color is not None:
+                color += tri_color[t] * SHADES
             _fill(sx[a], sy[a], vz[a], sx[b], sy[b], vz[b], sx[c], sy[c], vz[c], color, W, H, zbuf, cbuf)
 
     # 4. visible edges on top
@@ -191,6 +201,15 @@ def render(scene: Scene, camera: Camera, width: int, height: int, background: st
             for e in range(len(ev) - 1):
                 for j in range(ev[e], ev[e + 1] - 1):
                     _line(px[j], py[j], ez[j], px[j + 1], py[j + 1], ez[j + 1], W, H, zbuf, cbuf, bias)
+
+    if view is not None:
+        def to_screen(p: Sequence[float]) -> Tuple[float, float, float]:
+            return (ox + _dot(p, r) * scale, oy - _dot(p, u) * scale, _dot(p, f))  # type: ignore[arg-type]
+
+        def depth(x: int, y: int) -> float:
+            return zbuf[y * W + x] if 0 <= x < W and 0 <= y < H else math.inf
+
+        view.update({"to_screen": to_screen, "depth": depth, "scale": scale})
 
     # 5. pixels
     rows = _background_rows(H, background)

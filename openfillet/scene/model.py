@@ -50,6 +50,10 @@ class SceneObject:
     face_verts: array = field(default_factory=_u32)  # n_faces + 1 vertex offsets
     edge_positions: array = field(default_factory=_f32)  # x, y, z per polyline point
     edge_verts: array = field(default_factory=_u32)  # n_edges + 1 point offsets
+    # Optional per-triangle colours (result plots): the triangle's index into ``color_table``.
+    # Only the server's renderer uses them; they are not part of the browser payload.
+    tri_color: Optional[array] = None
+    color_table: Optional[List[Tuple[float, float, float]]] = None
 
     @property
     def triangles(self) -> int:
