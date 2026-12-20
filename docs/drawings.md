@@ -16,6 +16,8 @@ Ask for what you need, for example:
 - *"Third angle, please, and put 'S235' in the material field."*
 - *"Give the bore an H7 fit, the overall length ±0.1, and add a detail of the groove at 5:1."*
 - *"Drawing of the gearbox assembly with a parts list and balloons."*
+- *"Datum A on the bottom face, B on the left face, position Ø0.1 Ⓜ A B on the four holes, flatness 0.05
+  on the top, and Ra 1.6 on the top face."*
 
 ## What you get
 
@@ -84,6 +86,8 @@ Ask for what you need, for example:
   (else the front view, or the view you name). Both are on by default when the drawing shows an
   assembly.
 
+- **GD&T and surface finish** (`add_gdt`), see [below](#gdt-and-surface-finish).
+
 `update_drawing` changes any of this afterwards: title block fields, notes, centre lines, zones,
 parts list and balloons, and lays the views out again.
 
@@ -99,6 +103,62 @@ parts list and balloons, and lays the views out again.
 
 A tapped hole modelled without one of the first two shows its drill diameter, because nothing in the
 geometry says it is threaded.
+
+## GD&T and surface finish
+
+`add_gdt` puts three kinds of symbols on a drawing, any number of each in one call:
+
+| Symbol | Standard | Example input | Drawn as |
+|---|---|---|---|
+| datum feature | ISO 5459, ASME Y14.5 | `{"letter": "A", "face": "bottom"}` | the letter in a square, a line and a filled triangle on the surface |
+| feature control frame | ISO 1101, ASME Y14.5 | `{"characteristic": "position", "tolerance": 0.1, "modifier": "M", "datums": ["A", "B"], "dimension": "holes"}` | `⌖ │ Ø0.1 Ⓜ │ A │ B` in a frame under the hole callout |
+| surface texture | ISO 21920-1 (ISO 1302) | `{"value": "Ra 1.6", "face": "top", "lay": "="}` | the √ symbol with the bar (material removal required), Ra 1.6 under its line, = beside it |
+
+**Characteristics**, by name or symbol (common names such as *true position*, *roundness* or
+*coaxiality* work too): straightness ⏤, flatness ⏥, circularity ○, cylindricity ⌭, profile of a line ⌒,
+profile of a surface ⌓, parallelism ∥, perpendicularity ⊥, angularity ∠, position ⌖, concentricity ◎,
+symmetry ⌯, circular runout ↗ and total runout ⌰. A frame holds the symbol, the tolerance (with Ø for a
+cylindrical zone and a modifier: Ⓜ maximum material, Ⓛ least material, also Ⓕ Ⓟ Ⓣ) and up to three datum
+references, each with its own modifier (`B(M)`) or as a common datum (`A-B`). The rules of the standards
+are checked, and the error says what to change: form tolerances (flatness, circularity …) take no datums,
+orientation, runout, concentricity and symmetry need one, Ⓜ and Ⓛ apply to features of size only, and
+Ø only to characteristics whose zone can be a cylinder. Ø is set by default when the frame controls an
+axis (a frame under a diameter or hole callout, for position, perpendicularity, parallelism …).
+
+**Surface texture**: `process` is `removal_required` (default, the symbol with the bar),
+`removal_prohibited` (the circle: as cast, forged …) or `any` (the basic symbol); `value` is a parameter
+and a number in µm (`Ra 3.2`, `Rz 6.3`, or just `3.2` for Ra); `lay` is one of `= ⊥ X M C R P`;
+`method` (e.g. *ground*) is written above the symbol. The general finish of the part stays in the title
+block (`update_drawing`).
+
+**Where a symbol goes.** Each symbol names what it is attached to:
+
+- `face`: a surface. `top`, `bottom`, `left`, `right`, `front` and `back` mean the outermost planar face
+  facing that way; any face can be named as `Face6` or `Bracket.Face6` (as `get_topology` lists them).
+  Planar faces and the outside of cylinders (their silhouette) work. The symbol is attached to the line
+  that shows the surface edge-on in a view, the first of front, top, right … in which it is a visible
+  line (or the `view` you name). A datum's triangle and a frame's arrow touch that line; a surface symbol
+  stands on it when it is then read from the bottom or the right (top and left surfaces), else it stands
+  on a leader with an arrow.
+- `dimension`: for a feature of size (the axis of a hole pattern, a shaft's diameter), the size dimension
+  or hole callout, by name, role (`holes`, `overall:X`) or text (`Ø6.6`). Frames hang under it, touching
+  each other, and a datum symbol hangs under them (ASME Y14.5 style).
+- `view` and `element`: any edge of a view, e.g. `Edge7` from `get_drawing_info`.
+
+Symbols on a surface go beside the view, in a band next to its outline, at a point along the surface
+where they do not cover extension lines, callout leaders or each other. The view's dimensions are stacked
+beyond them and the views move apart to keep room, as for dimensions. A frame under a hole callout gets
+room in the callout's row. Adding datum A again moves it; `remove` takes ids (`datum:A`, `frame:2`,
+`surface:1`) or `all`. A position tolerance needs basic location dimensions: the result reminds you to
+frame the hole positions with `set_tolerance` kind `basic`, and warns about datum letters that are
+referenced but not placed.
+
+The symbols are drawn as lines, proportioned after ISO 7083 and ISO 1302 relative to the lettering height
+h, the capital height of the dimension text (2.5 mm): frames 2h high with a 2h square for the
+characteristic, datum frames 2h square with an equilateral triangle of side 1.2h, surface symbols with
+legs of 1.4h and 3h at 60°, lines h/10 wide. `get_drawing_info` lists them (id, text such as
+`|⌖|Ø0.1 Ⓜ|A|B|`, what they are on, and a problem if their surface or dimension is gone). Each one is
+also a TechDraw symbol on the page, so FreeCAD's page shows it.
 
 ## Export
 
@@ -126,6 +186,8 @@ with different pens:
 | `DIMENSIONS` | dimensions (DXF `DIMENSION` entities, each with its own block) | CONTINUOUS |
 | `HATCH` | section hatching | CONTINUOUS |
 | `ANNOTATION` | section lines, detail circles and captions, balloons | CONTINUOUS |
+| `GDT` | datum feature symbols, feature control frames and their leaders | CONTINUOUS |
+| `SURFACE` | surface texture symbols and their leaders | CONTINUOUS |
 | `PARTS_LIST`, `NOTES` | parts list, notes | CONTINUOUS |
 
 Circles and arcs are true `CIRCLE` and `ARC` entities; text heights are capital heights, so the text
@@ -145,9 +207,13 @@ button; PDF and DXF files download.
 
 ## Limits
 
-- No GD&T feature control frames or datums, and no surface-finish symbols on individual surfaces:
-  the title block carries the general surface finish. Write anything else as dimension text or a
-  note.
+- GD&T symbols are attached to planar faces and the outside of cylinders seen edge-on, to view edges,
+  or under size dimensions. Composite frames, frames with more than three datums, datum targets,
+  tolerance zone modifiers other than Ⓜ Ⓛ Ⓕ Ⓟ Ⓣ (such as a projected zone height, ⓤ or "all around")
+  and "between" indications are not drawn; write them as a note. Symbols keep their place in view
+  coordinates, like balloons: after a large model change, place them again.
+- A surface symbol shows one requirement (position a); a second one, the machining allowance and the
+  sampling length are not written.
 - Section planes must be seen edge-on in the base view: the normal runs along the view's horizontal
   or vertical direction. Aligned and offset sections are not supported. Detail boundaries are
   circles.
@@ -164,7 +230,8 @@ The tools are in `openfillet/tools/drawing_tools.py`, with the page logic and re
 `drawing_pages.py`, the geometry in `drawing_geometry.py`, centre lines, balloons and tolerances
 found with FreeCAD in `drawing_features.py`, and in pure Python: the sheet, layout and SVG/PDF
 writer in `drawing_sheet.py`, tolerances, centre lines, details, balloons, parts list and notes in
-`drawing_annotations.py`, the DXF writer in `drawing_dxf.py`, and the ISO 286 / ISO 2768 tables in
+`drawing_annotations.py`, GD&T and surface symbols in `drawing_gdt.py` (the `add_gdt` tool is in
+`drawing_gdt_tools.py`), the DXF writer in `drawing_dxf.py`, and the ISO 286 / ISO 2768 tables in
 `standards.py`. See [architecture.md](architecture.md#drawings-techdraw) for the design:
 why the copilot ships its own title-block template, how views are laid out, and how it waits for
 TechDraw's asynchronous projections.

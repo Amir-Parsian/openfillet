@@ -542,7 +542,7 @@ is the same page the web app serves, so there is one UI to maintain.
 ## Drawings (TechDraw)
 
 `create_drawing`, `add_dimensions`, `add_section_view`, `add_detail_view`, `set_tolerance`,
-`update_drawing`, `export_drawing` and `get_drawing_info` make 2D drawings with TechDraw
+`update_drawing`, `export_drawing`, `get_drawing_info` and `add_gdt` make 2D drawings with TechDraw
 ([user guide](drawings.md)). They are split over these modules:
 
 | Module | What it does | Needs FreeCAD |
@@ -550,11 +550,13 @@ is the same page the web app serves, so there is one UI to maintain.
 | `drawing_sheet.py` | sheet sizes and scales, frame, zones and title-block template, view layout, dimension drawing (with stacked tolerances), the canvas with layers, SVG and PDF writer | no |
 | `drawing_annotations.py` | tolerance formats, centre marks and lines, bolt circles, detail outlines, balloons, parts list, notes | no |
 | `drawing_dxf.py` | the canvas as DXF R12 with layers, line types and DIMENSION blocks | no |
+| `drawing_gdt.py` | GD&T and surface texture specifications (checked against ISO 1101 / ASME Y14.5 rules), their drawing, placement beside a view and under dimensions | no |
 | `standards.py` | ISO 286 fits and ISO 2768 general tolerances (with the screw and hole tables) | no |
 | `drawing_geometry.py` | view edges and vertices, 3D-to-view mapping, hole detection and callouts, waiting for projections | inside functions |
 | `drawing_features.py` | centre lines and bolt circles of a view, detail scales, balloon anchors, parts-list rows, tolerances on dimensions | inside functions |
 | `drawing_pages.py` | page settings, layout of a page's views, dimension placement, automatic dimensions, built-in page renderer | inside functions |
 | `drawing_tools.py` | the tools | inside functions |
+| `drawing_gdt_tools.py` | `add_gdt`: finds the view line that shows a face edge-on, or the dimension | inside functions |
 
 Design decisions, and the TechDraw behaviour behind them (checked on FreeCAD 1.0 and 26.3):
 
@@ -603,6 +605,15 @@ Design decisions, and the TechDraw behaviour behind them (checked on FreeCAD 1.0
   blocks reserved above the title block, which the layout keeps free. A detail view's size cannot
   be predicted from the model, so `settle()` waits for its edges to stop changing once and then
   remembers its inputs.
+- **GD&T.** The records (what, on which surface or dimension) are kept in the page's settings
+  (`gdt`); a surface is stored as the stretch of view outline that shows it edge-on and its outward
+  direction, in view coordinates. `arrange()` places the symbols in a band next to the outline (trying
+  points along the surface, away from extension lines and callout leaders), stores where (`gdt_place`,
+  relative to the view centre), and starts the dimension rows beyond the band; frames under a dimension
+  add to its row. The writer draws them as lines and text (no GD&T font), and each is mirrored as a
+  `DrawViewSymbol` with the same drawing, as the parts list is. TechDraw's `DrawLeaderLine` and
+  `DrawRichAnno` were not used: their look depends on the GUI's rendering and fonts, and the built-in
+  writer would have to interpret them anyway.
 - **Context.** Pages appear in `<freecad_context>` and `get_document_info` as one line each
   ("A3 sheet, 1:1, 4 views, 12 dimensions"); their views, dimensions and templates are left out.
 

@@ -8,6 +8,15 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ## [Unreleased]
 
+### Added
+
+- GD&T on drawings: `add_gdt` puts datum feature symbols (ISO 5459 / ASME Y14.5), feature control frames
+  (all fourteen characteristics, Ø zones, Ⓜ / Ⓛ modifiers, up to three datum references) and surface
+  texture symbols (ISO 21920-1: material removal required or prohibited, Ra/Rz value, lay, method) on a
+  drawing, attached to a surface seen edge-on in a view or under a size dimension or hole callout. The
+  layout keeps room for them, the PDF, SVG and DXF exports draw them (DXF layers `GDT` and `SURFACE`),
+  FreeCAD's page shows them, and `get_drawing_info` lists them.
+
 ## [0.1.1] - 2026-12-20
 
 ### Added

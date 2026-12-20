@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from . import drawing_annotations as annot
 from . import drawing_features as feat
+from . import drawing_gdt as gdt
 from . import drawing_sheet as sheet
 from .drawing_budget import DrawingBudget
 from .drawing_geometry import (
@@ -374,41 +375,72 @@ def arrange(ctx: FreeCADContext, page: Any, meta: Dict[str, Any],
         if src is not None and src.Name in geoms:
             balloons.setdefault(src.Name, []).append(b)
 
+    gdt_faces, gdt_stacks = gdt_targets(page, meta, geoms)
+
     def plan(page_scale: float) -> Dict[str, Dict[str, Any]]:
         out = {}
-        for name in set(managed) | set(balloons):
+        for name in set(managed) | set(balloons) | set(gdt_faces):
             s = scale_at(meta, name, page_scale)
             items = managed.get(name, [])
             gx0, gx1, gy0, gy1 = geoms[name].bounds
             bottom = sorted([it for it in items if it[1] == "bottom"], key=lambda it: it[2]["value"])
             left = sorted([it for it in items if it[1] == "left"], key=lambda it: it[2]["value"])
             top = sorted([it for it in items if it[1] == "top"], key=lambda it: it[2].get("center", (0, 0))[0])
+            # GD&T and surface symbols on the view's outline come first, next to it; the dimensions
+            # are stacked beyond them, and dimensions carrying frames get room for them
+            faces = gdt_layout(gdt_faces.get(name, []), (gx0 * s, gx1 * s, gy0 * s, gy1 * s), items, s)
+            band = faces["extent"]
+            extra = {d.Name: gdt.stack_extent(gdt_stacks[d.Name]) + 1.0 for d, _, _ in items if d.Name in gdt_stacks}
             positions = {}
-            for k, (d, _, pts) in enumerate(bottom):
-                line = gy0 * s - (FIRST_ROW + k * ROW_STEP)
+            off = max(FIRST_ROW, band["bottom"] + 6.0) if band["bottom"] else FIRST_ROW
+            for d, _, pts in bottom:
+                line = gy0 * s - off
                 positions[d.Name] = ((pts["p1"][0] + pts["p2"][0]) / 2.0 * s, line + sheet.LABEL_TO_LINE)
-            for k, (d, _, pts) in enumerate(left):
-                line = gx0 * s - (FIRST_ROW + k * ROW_STEP)
+                off += ROW_STEP + extra.get(d.Name, 0.0)
+            bottom_reach = off - ROW_STEP
+            off = max(FIRST_ROW, band["left"] + 3.0) if band["left"] else FIRST_ROW
+            for d, _, pts in left:
+                off += extra.get(d.Name, 0.0)
+                line = gx0 * s - off
                 positions[d.Name] = (line - sheet.LABEL_TO_LINE, (pts["p1"][1] + pts["p2"][1]) / 2.0 * s)
+                off += ROW_STEP
+            left_reach = off - ROW_STEP
             over_left = over_right = 0.0
-            for k, (d, _, pts) in enumerate(top):
+            off = max(TOP_FIRST, band["top"] + 4.0) if band["top"] else TOP_FIRST
+            for d, _, pts in top:
                 cx = pts["center"][0] * s
                 tw = sheet.label_width(dimension_label(d, pts["value"]))
                 right = pts["center"][0] >= (gx0 + gx1) / 2.0
                 x = cx + 4.0 + tw / 2.0 if right else cx - 4.0 - tw / 2.0
-                positions[d.Name] = (x, gy1 * s + TOP_FIRST + k * ROW_STEP)
+                off += extra.get(d.Name, 0.0)
+                positions[d.Name] = (x, gy1 * s + off)
+                off += ROW_STEP
                 over_right = max(over_right, x + tw / 2.0 - gx1 * s)
                 over_left = max(over_left, gx0 * s - (x - tw / 2.0))
-            def rows(n: int, first: float, extra: float) -> float:  # room for n stacked dimensions
-                return max(MIN_MARGIN, first + (n - 1) * ROW_STEP + extra) if n else MIN_MARGIN
+            top_reach = off - ROW_STEP
+            def rows(n: int, reach: float, extra: float) -> float:  # room for n stacked dimensions
+                return max(MIN_MARGIN, reach + extra) if n else MIN_MARGIN
 
             margins = [
-                rows(len(left), FIRST_ROW, sheet.LABEL_TO_LINE + 2.5),
+                rows(len(left), left_reach, sheet.LABEL_TO_LINE + 2.5),
                 max(MIN_MARGIN, over_right + 2.0),
-                rows(len(bottom), FIRST_ROW, 2.5),
-                rows(len(top), TOP_FIRST, 3.0),
+                rows(len(bottom), bottom_reach, 2.5),
+                rows(len(top), top_reach, 3.0),
             ]
             margins[0] = max(margins[0], over_left + 2.0)
+            # the symbols themselves, and the frames hung under dimensions
+            reach = dict(band)
+            for d, _, pts in items:
+                if d.Name in gdt_stacks and d.Name in positions:
+                    box = gdt.stack_box(gdt_stacks[d.Name], dimension_stack_frame(d, pts, positions[d.Name], s))
+                    if box is not None:
+                        reach["left"] = max(reach["left"], gx0 * s - box.x0)
+                        reach["right"] = max(reach["right"], box.x1 - gx1 * s)
+                        reach["bottom"] = max(reach["bottom"], gy0 * s - box.y0)
+                        reach["top"] = max(reach["top"], box.y1 - gy1 * s)
+            for i, key in enumerate(("left", "right", "bottom", "top")):
+                if reach[key] > 0:
+                    margins[i] = max(margins[i], reach[key] + 2.0)
             if balloons.get(name):
                 anchors = [(b.Name, (as_float(b.OriginX) * s, as_float(b.OriginY) * s)) for b in balloons[name]]
                 bpos = annot.place_balloons(anchors, (gx0 * s - margins[0] + MIN_MARGIN, gx1 * s + margins[1]
@@ -420,7 +452,7 @@ def arrange(ctx: FreeCADContext, page: Any, meta: Dict[str, Any],
                     margins[1] = max(margins[1], bx - gx1 * s + need)
                     margins[2] = max(margins[2], gy0 * s - by + need)
                     margins[3] = max(margins[3], by - gy1 * s + need)
-            out[name] = {"positions": positions, "margins": margins, "scale": s}
+            out[name] = {"positions": positions, "margins": margins, "scale": s, "gdt": faces["placed"]}
         return out
 
     res: Dict[str, Any] = {}
@@ -442,6 +474,9 @@ def arrange(ctx: FreeCADContext, page: Any, meta: Dict[str, Any],
         for b in balloons.get(name, []):
             x, y = p["positions"][b.Name]
             b.X, b.Y = x / p["scale"], y / p["scale"]
+    meta["gdt_place"] = {key: dict(place, view=name) for name, p in final.items() for key, place in p["gdt"].items()}
+    if not meta["gdt_place"]:
+        meta.pop("gdt_place")
     sync_sheet_objects(ctx, page, meta)
     res["previous_scale"] = start
     return res
@@ -723,6 +758,9 @@ def render_page(ctx: FreeCADContext, page: Any) -> sheet.Canvas:
                     _draw_balloon(canvas, b)
                 except Exception:
                     continue
+    for _rec, layer, items in gdt_drawings(page, meta, geoms):
+        for it in items:
+            canvas.items.append(dict(it, layer=layer))
     rects = blocks(meta)
     if "parts_list" in rects:
         with canvas.on("PARTS_LIST"):
@@ -838,7 +876,8 @@ def foreign_objects(page: Any) -> List[str]:
             if getattr(v, "CosmeticEdges", None) or getattr(v, "CenterLines", None):
                 out.append("%s (cosmetic lines)" % v.Label)
             continue
-        if t == "TechDraw::DrawViewSymbol" and getattr(v, ROLE_PROP, "") in MANAGED_SYMBOLS:
+        if t == "TechDraw::DrawViewSymbol" and (getattr(v, ROLE_PROP, "") in MANAGED_SYMBOLS
+                                                or str(getattr(v, ROLE_PROP, "")).startswith(GDT_ROLE)):
             continue
         out.append("%s (%s)" % (v.Label, t.split("::")[-1]))
     return out
@@ -873,6 +912,7 @@ def sync_sheet_objects(ctx: FreeCADContext, page: Any, meta: Dict[str, Any]) -> 
         set_enum(obj, "ScaleType", "Custom")
         obj.Scale = 1.0
         obj.X, obj.Y = rect.center
+    sync_gdt_symbols(page, meta)
 
 
 def _draw_section(ctx: FreeCADContext, canvas: sheet.Canvas, sec: Any, geom: ViewGeom,
@@ -1085,8 +1125,172 @@ def page_summary(ctx: FreeCADContext, page: Any, meta: Dict[str, Any]) -> Dict[s
                 for b in page.Views if b.TypeId == "TechDraw::DrawViewBalloon"]
     if balloons:
         out["balloons"] = balloons
+    if meta.get("gdt"):
+        out["gdt"] = describe_gdt(page, meta)
     problems = layout_problems(page, meta)
     out["fits"] = not problems
     if problems:
         out["layout_problems"] = problems
+    return out
+
+
+# ----------------------------------------------------------------------
+# GD&T and surface texture symbols (drawing_gdt draws them; the records are in meta["gdt"])
+# ----------------------------------------------------------------------
+
+GDT_ROLE = "gdt:"
+GDT_LAYERS = {"datum": gdt.LAYER_GDT, "frame": gdt.LAYER_GDT, "surface": gdt.LAYER_SURFACE}
+
+
+def gdt_targets(page: Any, meta: Dict[str, Any], geoms: Dict[str, ViewGeom]
+                ) -> Tuple[Dict[str, List[Dict[str, Any]]], Dict[str, List[Dict[str, Any]]]]:
+    """The page's symbols by what carries them: ({view: [surface entries]}, {dimension: [specs]})."""
+    faces: Dict[str, List[Dict[str, Any]]] = {}
+    stacks: Dict[str, List[Dict[str, Any]]] = {}
+    for rec in meta.get("gdt") or []:
+        t = rec.get("target") or {}
+        if t.get("kind") == "face" and t.get("view") in geoms:
+            faces.setdefault(t["view"], []).append({"id": rec["id"], "spec": rec["spec"], "p1": t["p1"],
+                                                    "p2": t["p2"], "normal": t["normal"]})
+        elif t.get("kind") == "dimension" and page.Document.getObject(t.get("dimension", "")) is not None:
+            stacks.setdefault(t["dimension"], []).append(rec["spec"])
+    return faces, stacks
+
+
+def gdt_layout(entries: List[Dict[str, Any]], bounds: Tuple[float, float, float, float],
+               dims: Sequence[Tuple[Any, str, Dict[str, Any]]], s: float) -> Dict[str, Any]:
+    """Place the symbols on a view's surfaces (sheet mm relative to the view centre at scale s), clear of
+    the extension lines and callout leaders of the view's managed dimensions."""
+    if not entries:
+        return {"placed": {}, "extent": {"top": 0.0, "bottom": 0.0, "left": 0.0, "right": 0.0}}
+    far = 1e4
+    keep: List[sheet.Rect] = []
+    for d, place, pts in dims:
+        if place == "bottom":
+            for p in (pts["p1"], pts["p2"]):
+                keep.append(sheet.Rect(p[0] * s - 0.6, -far, p[0] * s + 0.6, p[1] * s))
+        elif place == "left":
+            for p in (pts["p1"], pts["p2"]):
+                keep.append(sheet.Rect(-far, p[1] * s - 0.6, p[0] * s, p[1] * s + 0.6))
+        elif place == "top" and "center" in pts:
+            cx, cy, r = pts["center"][0] * s, pts["center"][1] * s, pts["radius"] * s
+            right = cx >= (bounds[0] + bounds[1]) / 2.0
+            near = cx + 3.0 if right else cx - 3.0
+            keep.append(sheet.Rect(min(cx - r, near) - 0.5, cy, max(cx + r, near) + 0.5, far))
+    scaled_entries = [dict(e, p1=[e["p1"][0] * s, e["p1"][1] * s], p2=[e["p2"][0] * s, e["p2"][1] * s])
+                      for e in entries]
+    return gdt.place_face_items(scaled_entries, bounds, keep)
+
+
+def dimension_stack_frame(d: Any, pts: Dict[str, Any], label: P2, s: float) -> Dict[str, Any]:
+    """Where the frames under dimension ``d`` start, relative to its view's centre (sheet mm)."""
+    tw = sheet.label_width(dimension_label(d, pts["value"]))
+    if d.Type in ("Radius", "Diameter"):
+        return gdt.dimension_frame("radial", label, tw, (pts["center"][0] * s, pts["center"][1] * s))
+    if d.Type == "DistanceX":
+        return gdt.dimension_frame("x", label, tw)
+    if d.Type == "DistanceY":
+        return gdt.dimension_frame("y", label, tw)
+    if "p1" in pts:
+        u = (pts["p2"][0] - pts["p1"][0], pts["p2"][1] - pts["p1"][1])
+        return gdt.dimension_frame("aligned", label, tw, u=u)
+    return gdt.dimension_frame("x", label, tw)
+
+
+def gdt_drawings(page: Any, meta: Dict[str, Any], geoms: Optional[Dict[str, ViewGeom]] = None
+                 ) -> List[Tuple[Dict[str, Any], str, List[Dict[str, Any]]]]:
+    """Each symbol drawn on the sheet: [(record, DXF layer, canvas items)]. Symbols whose surface or
+    dimension is gone are left out."""
+    records = meta.get("gdt") or []
+    if not records:
+        return []
+    doc = page.Document
+    if geoms is None:
+        geoms = {v.Name: ViewGeom(v) for v in part_views(page)}
+    places = meta.get("gdt_place") or {}
+    out: List[Tuple[Dict[str, Any], str, List[Dict[str, Any]]]] = []
+    stacks: Dict[str, List[Dict[str, Any]]] = {}
+    for rec in records:
+        t = rec.get("target") or {}
+        if t.get("kind") == "dimension":
+            stacks.setdefault(t.get("dimension", ""), []).append(rec)
+            continue
+        place = places.get(rec["id"])
+        view = doc.getObject(place["view"]) if place else None
+        if view is None or view.Name not in geoms or not getattr(view, "Visibility", True):
+            continue
+        c = sheet.Canvas(meta["width"], meta["height"])
+        gdt.draw_face_item(c, rec["spec"], place, view_origin(view))
+        out.append((rec, GDT_LAYERS[rec["spec"]["type"]], c.items))
+    for name, recs in stacks.items():
+        d = doc.getObject(name)
+        if d is None or not getattr(d, "Visibility", True):
+            continue
+        view, refs = dimension_refs(d)
+        if view is None or view.Name not in geoms:
+            continue
+        try:
+            pts = dimension_geometry(geoms[view.Name], refs, d.Type)
+        except ToolError:
+            continue
+        ox, oy = view_origin(view)
+        frame = dimension_stack_frame(d, pts, (as_float(d.X), as_float(d.Y)), view_scale(view))
+        frame["origin"] = (frame["origin"][0] + ox, frame["origin"][1] + oy)
+        c = sheet.Canvas(meta["width"], meta["height"])
+        gdt.draw_stack(c, [r["spec"] for r in recs], frame)
+        # one entry per record keeps the listing simple; the stack is drawn once, with the first
+        out.append((recs[0], gdt.LAYER_GDT, c.items))
+        for r in recs[1:]:
+            out.append((r, gdt.LAYER_GDT, []))
+    return out
+
+
+def sync_gdt_symbols(page: Any, meta: Dict[str, Any]) -> None:
+    """Keep each GD&T and surface symbol as a TechDraw symbol on the page, so FreeCAD's own page view
+    shows it where the built-in writer draws it."""
+    doc = page.Document
+    existing = {str(getattr(v, ROLE_PROP, ""))[len(GDT_ROLE):]: v for v in page.Views
+                if v.TypeId == "TechDraw::DrawViewSymbol" and str(getattr(v, ROLE_PROP, "")).startswith(GDT_ROLE)}
+    drawn = {rec["id"]: (rec, items) for rec, _layer, items in gdt_drawings(page, meta) if items}
+    for key, obj in existing.items():
+        if key not in drawn:
+            doc.removeObject(obj.Name)
+    for key, (rec, items) in drawn.items():
+        box = gdt.items_box(items)
+        if box is None:
+            continue
+        box = box.expanded(0.5)
+        canvas = sheet.Canvas(box.w, box.h)
+        canvas.items = gdt.shifted(items, -box.x0, -box.y0)
+        svg = sheet.to_svg(canvas, background=False)
+        obj = existing.get(key)
+        if obj is None:
+            obj = doc.addObject("TechDraw::DrawViewSymbol", "GDT")
+            page.addView(obj)
+            add_string_property(obj, ROLE_PROP, GDT_ROLE + key, "The GD&T or surface symbol OpenFillet keeps here")
+        obj.Label = gdt.describe(rec["spec"]).replace("|", " ").strip()[:60] or key
+        if obj.Symbol != svg:
+            obj.Symbol = svg
+        set_enum(obj, "ScaleType", "Custom")
+        obj.Scale = 1.0
+        obj.X, obj.Y = box.center
+
+
+def describe_gdt(page: Any, meta: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """The page's GD&T and surface symbols for tool results."""
+    places = meta.get("gdt_place") or {}
+    out = []
+    for rec in meta.get("gdt") or []:
+        t = rec.get("target") or {}
+        item: Dict[str, Any] = {"id": rec["id"], "type": rec["spec"]["type"], "text": gdt.describe(rec["spec"]),
+                                "on": rec.get("on", "")}
+        if t.get("kind") == "face":
+            item["view"] = t.get("view")
+            if rec["id"] not in places:
+                item["problem"] = "not drawn: its view is gone or the surface is not visible"
+        else:
+            item["dimension"] = t.get("dimension")
+            if page.Document.getObject(t.get("dimension", "")) is None:
+                item["problem"] = "not drawn: its dimension was deleted"
+        out.append(item)
     return out

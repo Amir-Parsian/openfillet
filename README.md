@@ -85,7 +85,7 @@ installing anything else.
 - **Streaming chat.** Replies stream in. Each tool call shows as a line you can click to expand, and
   Stop cancels mid-reply. The copilot's screenshots show under their step (click to enlarge), every
   message and code block has a copy button, and **Retry** and **Edit** run a request again.
-- **64 CAD tools**:
+- **65 CAD tools**:
   - inspect: document overview, object details, topology with geometric filters (for example "top
     edges"), selection, measure, geometry check, mass properties (mass, centre of mass, inertia)
   - materials: a built-in table of common metals, plastics and woods, plus FreeCAD's own material
@@ -110,8 +110,9 @@ installing anything else.
   - drawings: dimensioned engineering drawings (TechDraw) on ISO sheets with grid zones and a
     filled-in title block (general tolerance, surface finish), views in first- or third-angle
     projection, overall dimensions, hole callouts and positions, centre lines, section and detail
-    views, tolerances and ISO 286 fits, notes, and a parts list with balloons for assemblies;
-    exported as PDF, SVG and layered DXF, also without the GUI ([guide](docs/drawings.md))
+    views, tolerances and ISO 286 fits, GD&T (datums and feature control frames) and surface texture
+    symbols, notes, and a parts list with balloons for assemblies; exported as PDF, SVG and layered
+    DXF, also without the GUI ([guide](docs/drawings.md))
   - manufacturing checks: 3D printing (FDM/SLA overhangs, bridges, thin walls, small holes, build volume,
     print orientation) and CNC milling, sheet metal and injection moulding (corner radii, undercuts, drill
     sizes, draft); the web app highlights each issue's faces. See [docs/dfm.md](docs/dfm.md).
@@ -160,7 +161,7 @@ installing anything else.
 OpenFillet is at 0.1, its first public release. This is what to expect; each guide in [docs](docs/) lists
 its own limits in more detail.
 
-**Tested.** CI builds parts with the 64 tools in FreeCAD 1.0 and the latest FreeCAD release, on Linux: each
+**Tested.** CI builds parts with the 65 tools in FreeCAD 1.0 and the latest FreeCAD release, on Linux: each
 of the 47 benchmark tasks has a reference solution that must pass its geometric checks, and the README demo
 runs there as a test. The unit tests and the installers also run on macOS and Windows. FreeCAD 0.21 is
 supported on a best-effort basis.
@@ -175,8 +176,7 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
 
 **Not supported yet:**
 
-- Drawings: GD&T feature control frames and datums, surface-finish symbols on single surfaces, aligned and
-  offset sections ([drawings](docs/drawings.md#limits)).
+- Drawings: aligned and offset sections ([drawings](docs/drawings.md#limits)).
 - Holes: fine metric and pipe threads (NPT, BSP), inch sizes over 1 in, holes on curved faces
   ([holes](docs/holes.md#not-yet-supported)).
 - Assemblies: joint limits, screw and belt joints, and editing a joint in place

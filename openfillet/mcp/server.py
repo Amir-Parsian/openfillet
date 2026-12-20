@@ -62,7 +62,7 @@ CHANGES_STATE = frozenset({"manage_document", "set_appearance", "set_view", "und
 # Tools that can destroy work: deleting objects, arbitrary code, and saving over files (manage_document
 # save_as). File writers with an ``overwrite`` parameter count too: they replace files when it is true.
 DESTRUCTIVE = frozenset({"delete_objects", "run_python", "manage_document"})
-_TITLE_WORDS = {"api": "API", "python": "Python"}
+_TITLE_WORDS = {"api": "API", "python": "Python", "gdt": "GD&T"}
 
 
 class RpcError(Exception):

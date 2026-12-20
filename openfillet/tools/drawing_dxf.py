@@ -3,7 +3,8 @@ DXF R12 (AC1009) with layers, line types, text and dimension entities. Standard 
 
 * Layers: BORDER (frame, centring marks, zones), TITLE (title block), VISIBLE, HIDDEN (line type
   HIDDEN), CENTER (centre lines and marks, line type CENTER), DIMENSIONS, HATCH, ANNOTATION
-  (section lines, detail circles, captions, balloons), PARTS_LIST and NOTES.
+  (section lines, detail circles, captions, balloons), GDT (datums, feature control frames), SURFACE
+  (surface texture symbols), PARTS_LIST and NOTES.
 * Circles and arcs are true CIRCLE and ARC entities, straight paths LINE or POLYLINE, other curves
   polylines; filled arrowheads are SOLIDs and dots filled polylines (donuts).
 * Each dimension is a DIMENSION entity whose graphics (lines, arrowheads, text) are in its own
@@ -39,6 +40,8 @@ LAYERS: Dict[str, Tuple[int, str]] = {
     "DIMENSIONS": (5, "CONTINUOUS"),
     "HATCH": (8, "CONTINUOUS"),
     "ANNOTATION": (7, "CONTINUOUS"),
+    "GDT": (6, "CONTINUOUS"),
+    "SURFACE": (3, "CONTINUOUS"),
     "PARTS_LIST": (7, "CONTINUOUS"),
     "NOTES": (7, "CONTINUOUS"),
 }
