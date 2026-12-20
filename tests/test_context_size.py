@@ -13,6 +13,7 @@ import pytest
 from openfillet.agent import Agent, AgentSettings
 from openfillet.agent.compaction import estimate_text, estimate_tools
 from openfillet.agent.prompts import build_system_prompt
+from openfillet.agent.toolsets import GROUPS, ON_REQUEST, lean_specs
 from openfillet.bench.cassette import Cassette, RecordingHttp, ReplayHttp
 from openfillet.config import Profile
 from openfillet.llm import ChatRequest, ContextLengthError, Message, ProviderConfig, ToolSpec, create_provider
@@ -44,7 +45,8 @@ class FakeLinesHttp(FakeHttp):
 
 
 def fixed_prompt_tokens(gui=True):
-    specs = build_registry(()).specs(gui_available=gui)
+    """What every request of the full tool set carries: the groups in ON_REQUEST wait for load_tools."""
+    specs = lean_specs(build_registry(()).specs(gui_available=gui), set(), ON_REQUEST)
     return estimate_text(build_system_prompt("1.0")) + estimate_tools(specs), specs
 
 
@@ -68,10 +70,31 @@ def test_small_context_window_gets_the_specialised_tools_on_request():
     assert not names & {"create_drawing", "add_joint", "export_2d", "check_printability"}
     tokens = agent._fixed_tokens(specs)
     assert tokens < OLLAMA_WINDOW // 2, "the fixed prompt for a 32k window grew to ~%d tokens" % tokens
-    # a window with room for every tool, or an unknown one, keeps them all
+    # a window with room for every tool, or an unknown one, keeps them all but the groups on request
+    on_request = {t for g in ON_REQUEST for t in GROUPS[g][1]}
     for window in (200000, 0):
-        names = {s.name for s in full_agent([], window)[0].tool_specs()}
-        assert "load_tools" not in names and {"create_drawing", "add_joint", "export_2d"} <= names
+        specs = full_agent([], window)[0].tool_specs()
+        names = {s.name for s in specs}
+        assert {"create_drawing", "add_joint", "export_2d"} <= names and not names & on_request
+        load = [s for s in specs if s.name == "load_tools"][0]
+        assert set(load.parameters["properties"]["groups"]["items"]["enum"]) == set(ON_REQUEST)
+
+
+def test_full_tool_set_loads_a_group_on_request():
+    """Specialised groups (ON_REQUEST) wait for load_tools with the full tool set too, and come with it."""
+    load = ToolCall("c1", "load_tools", {"groups": ["standard_parts"]})
+    agent, provider = full_agent([("", [load], STOP_TOOL_USE), ("ok", [], STOP_END)], 200000)
+    seen = []
+    generate = provider.generate
+
+    def record(request, on_event=None, cancel=None):
+        seen.append({t.name for t in request.tools})
+        return generate(request, on_event, cancel)
+
+    provider.generate = record
+    assert agent.run("put M4 screws in the holes").status == "done"
+    assert "fasten" not in seen[0] and "load_tools" in seen[0] and "create_drawing" in seen[0]
+    assert {"fasten", "add_standard_part"} <= seen[1]
 
 
 def test_small_context_window_loads_a_tool_group_when_the_model_asks():

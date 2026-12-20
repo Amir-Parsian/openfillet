@@ -10,12 +10,26 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- `add_standard_part`: screws (ISO 4762, 4017, 4014, 10642, 7380; M2 to M24 in the standards' preferred
+  lengths), ISO 4032 nuts, ISO 7089 / 7090 washers, ISO 8734 dowel pins, deep groove ball bearings, involute
+  spur gears and racks (`mesh_with` places one in mesh with another) and T-slot profiles, sized from tables
+  with their sources, labelled with their designation and steel (profiles aluminium) by default. See
+  [docs/standard-parts.md](docs/standard-parts.md).
+- `fasten`: puts matching screws, and washers and nuts if asked, into the holes the `hole` tool recorded,
+  seated on the counterbore floor, in the countersink or on the face, with the shortest preferred length that
+  clamps the part and holds; checks the result for collisions.
+- The bill of materials lists the designation of standard parts.
 - GD&T on drawings: `add_gdt` puts datum feature symbols (ISO 5459 / ASME Y14.5), feature control frames
   (all fourteen characteristics, Ø zones, Ⓜ / Ⓛ modifiers, up to three datum references) and surface
   texture symbols (ISO 21920-1: material removal required or prohibited, Ra/Rz value, lay, method) on a
   drawing, attached to a surface seen edge-on in a view or under a size dimension or hole callout. The
   layout keeps room for them, the PDF, SVG and DXF exports draw them (DXF layers `GDT` and `SURFACE`),
   FreeCAD's page shows them, and `get_drawing_info` lists them.
+
+### Changed
+
+- Specialised tool groups can wait for `load_tools` with the full tool set too, not only with the lean one,
+  so new tools do not make every request longer. The standard-parts tools are such a group.
 
 ## [0.1.1] - 2026-12-20
 

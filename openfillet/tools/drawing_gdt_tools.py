@@ -36,43 +36,33 @@ VIEW_PREFERENCE = ["front", "top", "right", "left", "bottom", "back"]
 
 def _target_schema(surface_only: bool = False) -> Dict[str, Any]:
     out = {
-        "face": string("The surface: 'top', 'bottom', 'left', 'right', 'front' or 'back' (the outermost "
-                       "planar face facing that way), or a face name such as 'Face6' or 'Bracket.Face6' "
-                       "(see get_topology). Planar faces and the outside of cylinders."),
-        "view": string("View to show it in (name, label or role). Default: the first of front, top, right ... "
-                       "that shows the surface edge-on as a visible line."),
-        "element": string("Or: an edge of 'view' to attach to, e.g. 'Edge7' (see get_drawing_info)."),
+        "face": string("Surface: top, bottom, left, right, front, back or a face name (Face6, Part.Face6)."),
+        "view": string("View to show it in (default: the first that sees the surface edge-on)."),
+        "element": string("Or: an edge of 'view', e.g. Edge7."),
     }
     if not surface_only:
-        out["dimension"] = string("Or, for a feature of size (axis or median plane): the size dimension or "
-                                  "hole callout it hangs under, by name, role (e.g. 'holes', 'overall:X') or "
-                                  "text (e.g. 'Ø6.6').")
+        out["dimension"] = string("Or, for an axis: the size dimension or hole callout (name, role such as "
+                                  "'holes', or text such as 'Ø6.6').")
     return out
 
 
 def _schemas() -> Dict[str, Dict[str, Any]]:
-    datum = object_schema(dict({"letter": string("Datum letter: A, B, C ... (not I, O or Q).")},
-                               **_target_schema()), required=["letter"])
+    datum = object_schema(dict({"letter": string("A, B, C ... (not I, O, Q).")}, **_target_schema()),
+                          required=["letter"])
     frame = object_schema(dict({
-        "characteristic": string("straightness, flatness, circularity, cylindricity, profile_line, "
+        "characteristic": string("flatness, straightness, circularity, cylindricity, profile_line, "
                                  "profile_surface, parallelism, perpendicularity, angularity, position, "
-                                 "concentricity, symmetry, circular_runout or total_runout (common names and "
-                                 "the symbols, e.g. 'true position' or '⌖', work too)."),
-        "tolerance": {"type": "number", "description": "Tolerance zone in mm, e.g. 0.05.", "exclusiveMinimum": 0},
-        "diameter": boolean("Cylindrical zone (Ø). Default: on for position, perpendicularity, parallelism ... "
-                            "of an axis (a frame under a diameter or hole callout)."),
-        "modifier": string("Material condition after the tolerance: M (maximum material, Ⓜ) or L (least, Ⓛ); "
-                           "features of size only. Also F, P, T."),
-        "datums": array({"type": "string"}, "Datum references in order of precedence, e.g. ['A', 'B', 'C'], "
-                        "['A', 'B(M)'] or ['A-B'] (a common datum). None for form tolerances."),
+                                 "concentricity, symmetry, circular_runout, total_runout."),
+        "tolerance": {"type": "number", "description": "Zone in mm.", "exclusiveMinimum": 0},
+        "diameter": boolean("Ø zone (default: on for an axis)."),
+        "modifier": string("M or L (features of size only)."),
+        "datums": array({"type": "string"}, "e.g. ['A', 'B(M)'] or ['A-B']."),
     }, **_target_schema()), required=["characteristic", "tolerance"])
     surface = object_schema(dict({
-        "value": string("Requirement: 'Ra 3.2', 'Rz 6.3' or a number (Ra in µm)."),
-        "process": string("removal_required (machined, default), removal_prohibited (as cast, forged ...) "
-                          "or any (basic symbol)."),
-        "lay": string("Lay: = ⊥ X M C R P (or parallel, perpendicular, crossed, multidirectional, circular, "
-                      "radial, particulate)."),
-        "method": string("Manufacturing method written above the symbol, e.g. 'ground'."),
+        "value": string("e.g. 'Ra 3.2', 'Rz 6.3' or 1.6 (Ra)."),
+        "process": string("removal_required (default), removal_prohibited or any."),
+        "lay": string("= ⊥ X M C R P."),
+        "method": string("e.g. 'ground'."),
     }, **_target_schema(surface_only=True)))
     return {"datum": datum, "frame": frame, "surface": surface}
 
@@ -360,21 +350,18 @@ def register(reg: ToolRegistry) -> None:
     @reg.tool(
         "add_gdt",
         """
-        Add GD&T and surface finish symbols to a drawing (ISO 1101 / ASME Y14.5, ISO 21920-1): datum
-        feature symbols, feature control frames and surface texture symbols. Attach each to a
-        surface ('face': top, bottom, left ... or Face6; shown where a view sees it edge-on) or, for an
-        axis such as a hole pattern or a shaft, under its size dimension or hole callout ('dimension').
-        Example: datums [{letter A, face bottom}, {letter B, face left}], frames [{position 0.1 modifier M
-        datums [A, B] dimension 'holes'}, {flatness 0.05 face top}]. The views are spaced to make room.
-        'remove' takes ids from get_drawing_info, or 'all'.
+        Add datum symbols, feature control frames (ISO 1101 / ASME Y14.5) and surface texture symbols
+        (ISO 21920-1) to a drawing. Attach each to a surface ('face', shown where a view sees it
+        edge-on) or, for an axis (hole pattern, shaft), under its size dimension or hole callout
+        ('dimension'). Example: datums [{letter A, face bottom}], frames [{characteristic position,
+        tolerance 0.1, modifier M, datums [A, B], dimension holes}, {flatness 0.05, face top}].
         """,
         {
             "page": string("Drawing page (default: the only page)."),
             "datums": array(schemas["datum"], "Datum feature symbols."),
             "frames": array(schemas["frame"], "Feature control frames."),
-            "surfaces": array(schemas["surface"], "Surface texture symbols on single surfaces (the general "
-                              "finish is in the title block: update_drawing)."),
-            "remove": array({"type": "string"}, "Symbols to remove: ids such as 'datum:A' or 'frame:2', or 'all'."),
+            "surfaces": array(schemas["surface"], "Surface texture symbols."),
+            "remove": array({"type": "string"}, "Ids to remove (datum:A, frame:2) or 'all'."),
         },
         mutates=True,
         category="drawing",
