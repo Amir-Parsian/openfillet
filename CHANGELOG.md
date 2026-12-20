@@ -8,6 +8,16 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ## [Unreleased]
 
+### Added
+
+- `add_text`: engrave or emboss text and logos on a face. Text in a font file (FreeCAD's osifont by
+  default, a family name looked up in the system's font folders, or a .ttf/.otf file) stays editable as a
+  ShapeString with a Pocket/Pad or Extrusion and Cut/Fuse; a built-in single-stroke font (Hershey Simplex)
+  cuts grooves of a given width for CNC engraving and needs no font file. Text wraps around the outside of
+  cylinders with a uniform depth; logos come from SVG or DXF files. Text that does not fit the face is
+  refused with the height that would fit, and strokes thinner than `min_feature` are flagged. See
+  [docs/text.md](docs/text.md).
+
 ## [0.1.1] - 2026-12-20
 
 ### Added

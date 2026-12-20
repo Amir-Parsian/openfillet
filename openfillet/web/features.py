@@ -87,6 +87,15 @@ FEATURES: Tuple[Feature, ...] = (
        "hole drill drilled thread threaded tap tapped metric bolt screw counterbore counterbored countersink "
        "countersunk cbore csk m3 m4 m5 m6 m8 iso inch imperial unc unf unef 1/4-20 #10-32 asme", "hole",
        "Add four M5 through holes, 8 mm from each corner of the top face."),
+    _f("text", "Engrave or emboss text", "Modify",
+       "Cut text into a face or raise it: part numbers, labels, version marks, also around a knob or a pipe.",
+       "text engrave engraving emboss embossed raised lettering letters label part number serial font marking "
+       "deboss stamp cnc v-bit single-stroke hershey", "add_text",
+       "Engrave the part number PN-1042 1 mm deep in the middle of the top face."),
+    _f("logo", "Engrave or emboss a logo", "Modify",
+       "Put a logo from an SVG or DXF file on a face, engraved or raised, scaled to a size.",
+       "logo emblem brand badge svg dxf engrave emboss raised marking", "add_text",
+       "Emboss the uploaded logo.svg 30 mm wide and 1 mm high on the lid."),
     _f("pocket", "Pocket (cut a sketch)", "Modify",
        "Cut a sketch into the part: recesses, slots, windows.",
        "cut recess slot cavity window depression subtract", "pocket",
