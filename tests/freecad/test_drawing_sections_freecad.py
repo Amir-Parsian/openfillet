@@ -165,7 +165,7 @@ def test_section_follows_the_part_and_goes_with_its_view(run, doc, ctx, block, A
 def test_bad_cutting_lines_say_what_to_do(run, doc, block):
     run("create_drawing", sheet="A3", views=["front", "top"], scale="1:1")
     slanted = run.raw("add_section_view", base_view="top", normal=[0, -1, 0],
-                      points=[[-5, 15, 10], [40, 20, 10], [110, 20, 10]])
+                      points=[[-5, 15, 10], [40, 20, 10], [110, 30, 10]])
     assert slanted.is_error and "perpendicular to 'normal'" in slanted.text
     back = run.raw("add_section_view", base_view="top", normal=[0, -1, 0],
                    points=[[-5, 15, 10], [40, 15, 10], [40, 40, 10], [10, 40, 10]])
