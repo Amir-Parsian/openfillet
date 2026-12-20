@@ -8,6 +8,12 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ## [Unreleased]
 
+### Fixed
+
+- `motion_study` with gears whose axes are not parallel (bevel or crossed gears): the far gear stood still
+  without a word, or the study failed with a misleading error. It now stops with an error that names the
+  coupling when the study turns one of its gears, and lists it under `couplings_not_followed` otherwise.
+
 ## [0.2.0] - 2026-12-20
 
 ### Added

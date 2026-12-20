@@ -517,7 +517,7 @@ def _fake_drive(monkeypatch, joints, fixed=("Plate",)):
 
     def jcs(asm, j, side):
         z = getattr(j, "z%d" % side)
-        rot = R() if z == 1 else R(V(1, 0, 0), 180)  # +Z, or turned over: -Z
+        rot = R(V(0, 1, 0), 90) if z == "x" else R() if z == 1 else R(V(1, 0, 0), 180)  # +X, +Z or -Z
         return P(V(*getattr(j, "at", (0, 0, 0))), rot)  # 'at': where the joint's axis is
 
     monkeypatch.setattr(api, "jcs_global", jcs)
@@ -576,6 +576,29 @@ def test_a_gear_train_is_followed_and_problems_are_named(monkeypatch):
     _fake_drive(monkeypatch, [motor, shafts[0], meshes[0]])
     with pytest.raises(ToolError, match="drive only one"):
         follow_couplings(None, [(motor, [0.0, 10.0], 0.0), (shafts[0], [0.0, 5.0], 0.0)])
+
+
+@pytest.mark.parametrize("bevel_first", [False, True])
+def test_bevel_gears_after_a_turned_gear_are_refused(monkeypatch, bevel_first):
+    """A spur pair on Z, then a bevel pair from B (Z) to C (X): not followed, so refused rather than C
+    standing still; with C's side first the bevel joint's own axis is X, which once put it in a group of
+    its own and reported it as not driven."""
+    from openfillet.tools.assembly_motion import follow_couplings
+
+    motor = joint("Motor", "Revolute", "Plate", "A")
+    shaft_b = joint("ShaftB", "Revolute", "Plate", "B")
+    shaft_c = joint("ShaftC", "Revolute", "Plate", "C", z1="x", z2="x")
+    spur = joint("AB", "Gears", "A", "B", d1=10, d2=20)
+    bevel = (joint("CB", "Gears", "C", "B", z1="x", z2=1, d1=10, d2=10) if bevel_first
+             else joint("BC", "Gears", "B", "C", z1=1, z2="x", d1=10, d2=10))
+    _fake_drive(monkeypatch, [motor, shaft_b, shaft_c, spur, bevel])
+    with pytest.raises(ToolError, match="not parallel"):
+        follow_couplings(None, [(motor, [0.0, 90.0], 0.0)])
+    # a bevel pair the study doesn't turn is only reported
+    _fake_drive(monkeypatch, [motor, shaft_b, shaft_c, spur,
+                              joint("XY", "Gears", "X", "Y", z1=1, z2="x", d1=5, d2=5)])
+    extra, _info, rest = follow_couplings(None, [(motor, [0.0, 90.0], 0.0)])
+    assert [j.Name for j, _v, _c in extra] == ["ShaftB"] and [c.Name for c in rest] == ["XY"]
 
 
 def _planetary():

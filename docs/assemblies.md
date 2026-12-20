@@ -231,8 +231,10 @@ same for the project's model.
   parts.
 - Through gears and belts a motion study follows coupled parts whose axes are parallel. When the two
   gears of a pair turn on different moving parts and neither gear's axis is the other part's axis of
-  rotation, the gears could not stay in mesh, and the study stops with an error. Couplings that
-  nothing driven turns are listed under `couplings_not_followed`.
+  rotation, the gears could not stay in mesh, and the study stops with an error. Bevel and crossed
+  gears (axes not parallel) are not followed: the study stops with an error when it turns one of
+  their parts (suppress that coupling to study the rest). Couplings that nothing driven turns are
+  listed under `couplings_not_followed`.
 - Moving parts are not checked for clearance against each other (most move together), only for
   collisions.
 - An exploded copy is a snapshot: if you move the assembly's parts or add parts, run

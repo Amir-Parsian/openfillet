@@ -762,8 +762,13 @@ def follow_couplings(asm, driven: List[Tuple[Any, List[float], float]]
     couplings = [c for c in api.joints(asm) if api.is_active(c) and api.joint_type(c) in COUPLED_TYPES]
     if not couplings:
         return [], [], []
+    # a coupling between axes that are not parallel (bevel or crossed gears) is not followed: refused
+    # below when the study turns one of its parts, else reported as not followed
+    skew = [c for c in couplings if not _parallel(_z_axis(asm, c, 1), _z_axis(asm, c, 2))]
     groups: List[Tuple[Any, List[Any]]] = []  # couplings whose axes are parallel are solved together
     for c in couplings:
+        if c in skew:
+            continue
         z = _z_axis(asm, c, 1)
         for axis, members in groups:
             if _parallel(axis, z):
@@ -779,6 +784,21 @@ def follow_couplings(asm, driven: List[Tuple[Any, List[float], float]]
         extra += e
         info += i
         idle += n
+    if skew:
+        bodies, held = _bodies(asm, [j.Name for j, _v, _c in driven])
+        turning = set()
+        for j in [j for j, _v, _c in driven] + [j for j, _v, _c in extra]:
+            for p in api.joint_parts(asm, j):
+                if p is not None and bodies.get(p.Name, p.Name) not in held:
+                    turning.add(bodies.get(p.Name, p.Name))
+        for c in skew:
+            ends = [api.ref_part(asm, c.Reference1), api.ref_part(asm, c.Reference2)]
+            if any(p is not None and bodies.get(p.Name, p.Name) in turning for p in ends):
+                raise ToolError("%s couples gears whose axes are not parallel (bevel or crossed gears), and the study "
+                                "turns one of them: motion studies follow gears and belts on parallel axes only. "
+                                "Suppress %s (edit_joint suppressed=true) to study the rest without it"
+                                % (c.Label, c.Label))
+            idle.append(c)
     return extra, info, idle
 
 
