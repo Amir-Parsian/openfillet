@@ -570,3 +570,58 @@ def test_driving_more_joints_is_checked(App, doc, run, two_link_arm):
     assert res.is_error and "driven twice" in res.text
     res = run.raw("motion_study", joint="Shoulder", end=10, relative=True, also=[{"joint": "Nope", "end": 5}])
     assert res.is_error
+
+
+def planetary(App, doc, run):
+    """A planetary train about Z: a sun (r 10) and a carrier arm on revolutes to the plate, a planet (r 5)
+    on a revolute about the arm's pin at (15, 0), and a ring (r 20) fixed to the plate. The gears joint
+    meshes the sun and planet; a belt joint stands in for the internal mesh of planet and ring (both
+    turn the same way)."""
+    import Part
+
+    feature(doc, "Plate", Part.makeBox(80, 80, 5, App.Vector(-40, -40, -5)))
+    feature(doc, "Sun", Part.makeCylinder(10, 8))
+    feature(doc, "Planet", Part.makeCylinder(5, 8), App.Placement(App.Vector(15, 0, 0), App.Rotation()))
+    feature(doc, "Ring", Part.makeCylinder(25, 8).cut(Part.makeCylinder(20, 8)))
+    feature(doc, "Arm", Part.makeBox(21, 6, 3, App.Vector(-3, -3, 9)).fuse(
+        Part.makeCylinder(2, 9, App.Vector(15, 0, 0))))
+    doc.recompute()
+    run("create_assembly", label="Planetary")
+    names = {n: run("add_part", source=n)["added"]["name"] for n in ("Plate", "Sun", "Planet", "Ring", "Arm")}
+    run("add_joint", type="revolute", a=names["Plate"], b=names["Sun"], label="Input")
+    run("add_joint", type="revolute", a=names["Plate"], b=names["Arm"], label="ArmShaft")
+    pin = local_element(doc.getObject("Arm"), "Edge", lambda e: type(e.Curve).__name__ == "Circle"
+                        and abs(e.Curve.Radius - 2) < 1e-9 and abs(e.BoundBox.ZMax) < 1e-9)
+    run("add_joint", type="revolute", a="%s:%s" % (names["Arm"], pin), b=names["Planet"], orientation="aligned",
+        label="PlanetPin")
+    run("add_joint", type="fixed", a=names["Plate"], b=names["Ring"], label="RingFix")
+    run("add_joint", type="gears", a=names["Sun"], b=names["Planet"], radius=10, radius_b=5, label="SunMesh")
+    run("add_joint", type="belt", a=names["Planet"], b=names["Ring"], radius=5, radius_b=20, label="RingMesh")
+    assert close(bb_list(bbox(doc.getObject(names["Planet"]))), [10, -5, 0, 20, 5, 8])  # nothing moved
+    assert close(bb_list(bbox(doc.getObject(names["Ring"]))), [-25, -25, 0, 25, 25, 8])
+    return names
+
+
+@pytest.mark.parametrize("drive", ["Input", "ArmShaft"])
+def test_motion_study_follows_a_planetary_train(App, doc, run, solver, drive):
+    if tuple(int(v) for v in App.Version()[:2]) < (1, 1):
+        pytest.skip("FreeCAD 1.0 has no working gear or belt joints")
+    names = planetary(App, doc, run)
+    ring_before = App.Placement(doc.getObject(names["Ring"]).Placement)
+    # ring held: the carrier turns a third of the sun's turn, the planet as far as the sun the other way
+    study = run("motion_study", joint=drive, end=90 if drive == "Input" else 30, relative=True, steps=6)
+    assert "blocked" not in study, study
+    followed = {c["coupling"]: c for c in study["couplings"]}
+    assert set(followed) == {"SunMesh", "RingMesh"}
+    assert all(c["relative_to"] == doc.getObject(names["Arm"]).Label and c["on"] == "PlanetPin"
+               for c in followed.values())
+    for i, s in enumerate(study["steps"]):
+        sun, _ = turned(s, names["Sun"])
+        arm, _ = turned(s, names["Arm"])
+        planet, at = turned(s, names["Planet"])
+        assert sun == pytest.approx(15 * i, abs=0.05) and arm == pytest.approx(5 * i, abs=0.05)
+        assert planet == pytest.approx(-15 * i, abs=0.05)
+        a = math.radians(5 * i)  # the planet rides round with the arm
+        assert close(at, [15 * math.cos(a), 15 * math.sin(a), 0], 1e-3)
+    assert names["Ring"] not in {p["part"] for p in study["moving_parts"]}
+    assert study["restored"] is True and doc.getObject(names["Ring"]).Placement.isSame(ring_before, 1e-9)

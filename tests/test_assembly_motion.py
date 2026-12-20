@@ -576,3 +576,55 @@ def test_a_gear_train_is_followed_and_problems_are_named(monkeypatch):
     _fake_drive(monkeypatch, [motor, shafts[0], meshes[0]])
     with pytest.raises(ToolError, match="drive only one"):
         follow_couplings(None, [(motor, [0.0, 10.0], 0.0), (shafts[0], [0.0, 5.0], 0.0)])
+
+
+def _planetary():
+    """Sun r10 on the plate, a planet r5 on an arm (carrier) turning about the sun's axis, a ring r20
+    (grounded: the belt stands in for the internal mesh, which turns the same way)."""
+    return [joint("Input", "Revolute", "Plate", "Sun"), joint("ArmShaft", "Revolute", "Plate", "Arm"),
+            joint("PlanetPin", "Revolute", "Arm", "Planet", angle=10.0),
+            joint("SunMesh", "Gears", "Sun", "Planet", d1=10, d2=5),
+            joint("RingMesh", "Belt", "Planet", "Ring", d1=5, d2=20)]
+
+
+def test_a_planetary_train_turns_the_carrier_and_planet(monkeypatch):
+    from openfillet.tools.assembly_motion import follow_couplings
+
+    js = _planetary()
+    _fake_drive(monkeypatch, js, fixed=("Plate", "Ring"))
+    extra, info, rest = follow_couplings(None, [(js[0], [0.0, 90.0], 0.0)])
+    turns = {j.Name: vals for j, vals, _c in extra}
+    # ring held: the carrier turns sun x 10/(10+20); the planet turns -90 absolute, -120 on its pin
+    assert turns["ArmShaft"] == [pytest.approx(0.0), pytest.approx(30.0)]
+    assert turns["PlanetPin"] == [pytest.approx(10.0), pytest.approx(-110.0)]
+    assert {i["coupling"]: (i["turns"], i["on"], i.get("relative_to")) for i in info} == {
+        "SunMesh": ("Planet", "PlanetPin", "Arm"), "RingMesh": ("Planet", "PlanetPin", "Arm")}
+    assert info[0]["ratio"] == pytest.approx(-2.0)
+    assert rest == []
+
+
+def test_a_planetary_train_driven_by_its_carrier_turns_the_sun(monkeypatch):
+    from openfillet.tools.assembly_motion import follow_couplings
+
+    js = _planetary() + [joint("RingFix", "Fixed", "Plate", "Ring")]  # held by a fixed joint, not grounded
+    _fake_drive(monkeypatch, js)
+    extra, _info, _rest = follow_couplings(None, [(js[1], [0.0, 30.0], 0.0)])
+    turns = {j.Name: vals[-1] for j, vals, _c in extra}
+    assert turns == {"Input": pytest.approx(90.0), "PlanetPin": pytest.approx(-110.0)}
+
+
+def test_a_planetary_train_needs_something_held(monkeypatch):
+    from openfillet.tools.assembly_motion import follow_couplings
+
+    js = _planetary()
+    _fake_drive(monkeypatch, js)  # the ring is free: the sun turns it, the carrier, or both
+    with pytest.raises(ToolError, match="nothing holds"):
+        follow_couplings(None, [(js[0], [0.0, 90.0], 0.0)])
+    _fake_drive(monkeypatch, js, fixed=("Plate", "Ring", "Arm"))  # all held: the sun is locked
+    with pytest.raises(ToolError, match="lock"):
+        follow_couplings(None, [(js[0], [0.0, 90.0], 0.0)])
+    # two inputs to a two-degree-of-freedom train (ring free) are fine: a differential
+    _fake_drive(monkeypatch, js + [joint("RingBearing", "Revolute", "Plate", "Ring")])
+    extra, _info, _rest = follow_couplings(None, [(js[0], [0.0, 90.0], 0.0), (js[1], [0.0, 90.0], 0.0)])
+    turns = {j.Name: vals[-1] for j, vals, _c in extra}
+    assert turns == {"RingBearing": pytest.approx(90.0), "PlanetPin": pytest.approx(10.0)}  # all turn as one
