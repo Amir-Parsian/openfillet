@@ -1,0 +1,445 @@
+"""Joint limits, edit_joint, motion studies and exploded views without FreeCAD: argument checks, the step
+and frame bookkeeping, clearance, and the GIF encoder."""
+
+import struct
+from types import SimpleNamespace
+
+import pytest
+
+from openfillet.agent.context import _limits_text
+from openfillet.agent.toolsets import GROUPS
+from openfillet.scene.gif import encode_gif, frame_sheet, lzw_encode, palette_for
+from openfillet.tools import ToolError, build_registry
+from openfillet.tools import assembly_api as api
+from openfillet.tools.assembly_motion import (
+    _ranges,
+    angle_diff,
+    frame_steps,
+    increments,
+    min_clearance,
+    study_values,
+)
+from openfillet.tools.assembly_tools import (
+    _joint_values,
+    _limit_args,
+    _outside_limits,
+    find_interferences,
+)
+
+from test_assembly import Box
+
+# ----------------------------------------------------------------------
+# registry and wiring
+# ----------------------------------------------------------------------
+
+
+def test_new_tools_are_registered_and_grouped():
+    reg = build_registry()
+    for name, mutates in (("edit_joint", True), ("motion_study", False), ("explode_assembly", True)):
+        tool = reg.get(name)
+        assert tool is not None and tool.mutates is mutates and tool.category == "assembly" and not tool.risky
+        assert name in GROUPS["assemblies"][1]  # deferred with the other assembly tools in the lean set
+    joint_types = reg.get("add_joint").parameters["properties"]["type"]["enum"]
+    assert {"screw", "belt", "gears", "rack_pinion"} <= set(joint_types)
+    assert api.JOINT_TYPES["screw"] == "Screw" and api.JOINT_TYPES["belt"] == "Belt"
+    props = reg.get("add_joint").parameters["properties"]
+    assert {"min_angle", "max_angle", "min_length", "max_length", "pitch"} <= set(props)
+    # edit_joint takes the same values; their descriptions are add_joint's, not repeated
+    edit = reg.get("edit_joint").parameters["properties"]
+    assert {"offset", "angle", "pitch", "min_angle", "clear_limits", "suppressed", "a", "b"} <= set(edit)
+    assert "description" not in edit["offset"] and edit["min_angle"]["minimum"] == -180
+
+
+def test_limit_arguments_are_checked_against_the_joint_type():
+    assert _limit_args("revolute", {"min_angle": -10, "max_angle": 110}) == {"min_angle": -10.0, "max_angle": 110.0}
+    assert _limit_args("cylindrical", {"max_length": 5, "max_angle": 90}) == {"max_length": 5.0, "max_angle": 90.0}
+    assert _limit_args("fixed", {}) == {}
+    with pytest.raises(ToolError, match="slider joint has limits min_length, max_length; min_angle does not"):
+        _limit_args("slider", {"min_angle": 0})
+    with pytest.raises(ToolError, match="fixed joint has no limits"):
+        _limit_args("fixed", {"max_length": 3})
+    with pytest.raises(ToolError, match="min_angle .110. is larger than max_angle .10."):
+        _limit_args("revolute", {"min_angle": 110, "max_angle": 10})
+
+
+def test_coupling_values():
+    assert _joint_values("screw", {"pitch": 1.5}) == {"distance": 1.5}
+    assert _joint_values("belt", {"radius": 10, "radius_b": 20}) == {"distance": 10.0, "distance2": 20.0}
+    with pytest.raises(ToolError, match="screw joint needs 'pitch'"):
+        _joint_values("screw", {})
+    with pytest.raises(ToolError, match="pitch radii of both pulleys"):
+        _joint_values("belt", {"radius": 10})
+    # edit_joint: values not passed keep the joint's current ones
+    joint = SimpleNamespace(Distance=SimpleNamespace(Value=12.0), Distance2=30.0)
+    assert _joint_values("gears", {"radius_b": 40}, current=joint) == {"distance": 12.0, "distance2": 40.0}
+    assert _joint_values("angle", {}, current=joint) == {}
+
+
+def test_position_outside_limits():
+    assert _outside_limits({"angle": 45.0}, {"min_angle": 0.0, "max_angle": 90.0}) == ""
+    assert "outside its limits (0 to 90)" in _outside_limits({"angle": 120.0}, {"min_angle": 0.0, "max_angle": 90.0})
+    assert "length (-3 mm)" in _outside_limits({"length": -3.0}, {"min_length": 0.0})
+    assert _limits_text({"min_angle": -10.0, "max_angle": 110.0, "max_length": 50.0}) == \
+        "angle -10..110 deg, length ..50 mm"
+
+
+def test_limit_kinds_and_reading_them():
+    assert api.limit_kinds("Revolute") == ["min_angle", "max_angle"]
+    assert api.limit_kinds("Slider") == ["min_length", "max_length"]
+    assert api.limit_kinds("Cylindrical") == ["min_length", "max_length", "min_angle", "max_angle"]
+    assert api.limit_kinds("Fixed") == []
+    joint = SimpleNamespace(JointType="Revolute", EnableLengthMin=True, EnableLengthMax=False, EnableAngleMin=True,
+                            EnableAngleMax=False, LengthMin=1.0, LengthMax=2.0, AngleMin=SimpleNamespace(Value=-5.0),
+                            AngleMax=90.0)
+    assert api.get_limits(joint) == {"min_angle": -5.0}  # a revolute joint's length limits don't count
+    api.set_limit(joint, "max_angle", 100)
+    api.set_limit(joint, "min_angle", None)
+    assert api.get_limits(joint) == {"max_angle": 100.0}
+    assert api.get_limits(SimpleNamespace(JointType="Revolute")) == {}  # FreeCAD without limits
+
+
+# ----------------------------------------------------------------------
+# motion study bookkeeping
+# ----------------------------------------------------------------------
+
+
+def test_study_values_and_increments():
+    assert study_values(0, 110, 11)[::5] == [0, 50, 100]
+    assert len(study_values(-10, 10, 4)) == 5
+    assert increments(0, 40, 15) == pytest.approx([40 / 3.0, 80 / 3.0, 40])
+    assert increments(10, 10, 15) == [10]
+    assert increments(0, -30, 15) == [-15, -30]
+
+
+def test_angle_diff_wraps():
+    assert angle_diff(10, 350) == pytest.approx(20)
+    assert angle_diff(-170, 170) == pytest.approx(20)
+    assert angle_diff(90, 0) == pytest.approx(90)
+    assert angle_diff(0, 90) == pytest.approx(-90)
+
+
+def test_frame_steps_spread_and_keep_the_first_collision():
+    assert frame_steps(12, 0) == []
+    assert frame_steps(12, 4) == [0, 4, 8, 12]
+    assert frame_steps(12, 4, extra=[5]) == [0, 5, 8, 12]  # the collision replaces the nearest inner frame
+    assert frame_steps(3, 10) == [0, 1, 2, 3]
+    assert frame_steps(12, 1) == [12]
+
+
+def test_step_ranges_text():
+    assert _ranges([0, 1, 2, 5, 7, 8]) == "0-2, 5, 7-8"
+    assert _ranges([4]) == "4"
+
+
+def test_min_clearance_skips_touching_and_moving_pairs():
+    lid = ("Lid", "Lid", Box(0, 0, 10, 10, 10, 12))
+    knob = ("Knob", "Knob", Box(4, 4, 12.5, 6, 6, 14))  # moves with the lid: not measured against it
+    base = ("Base", "Base", Box(0, 0, 0, 10, 10, 10))  # touches the lid
+    wall = ("Wall", "Wall", Box(11.5, 0, 0, 14, 10, 20))  # 1.5 mm from the lid (the knob is 2.5 from the base)
+    near = min_clearance([lid, knob], [base, wall])
+    assert near == {"value": pytest.approx(1.5), "between": ["Lid", "Wall"]}
+    assert min_clearance([lid], [base]) is None
+
+
+def test_find_interferences_only_pairs_with_given_ids():
+    items = [("A", "A", Box(0, 0, 0, 10, 10, 10)), ("B", "B", Box(5, 0, 0, 15, 10, 10)),
+             ("C", "C", Box(12, 0, 0, 20, 10, 10))]
+    pairs, measured = find_interferences(items, only={"C"})
+    assert [(p["a"], p["b"]) for p in pairs] == [("B", "C")] and measured == 1
+
+
+# ----------------------------------------------------------------------
+# GIF
+# ----------------------------------------------------------------------
+
+
+def _lzw_decode(data, min_code_size):
+    """Plain GIF LZW decoder, to check the encoder."""
+    clear, end = 1 << min_code_size, (1 << min_code_size) + 1
+    pos, acc, nbits, size = 0, 0, 0, min_code_size + 1
+    table = None
+    out = bytearray()
+    prev = None
+    while True:
+        while nbits < size:
+            acc |= data[pos] << nbits
+            pos += 1
+            nbits += 8
+        code = acc & ((1 << size) - 1)
+        acc >>= size
+        nbits -= size
+        if code == clear:
+            table = [bytes((i,)) for i in range(clear)] + [b"", b""]
+            size, prev = min_code_size + 1, None
+            continue
+        if code == end:
+            return bytes(out)
+        if prev is None:
+            entry = table[code]
+        elif code < len(table):
+            entry = table[code]
+            table.append(table[prev] + entry[:1])
+        else:
+            entry = table[prev] + table[prev][:1]
+            table.append(entry)
+        out += entry
+        prev = code
+        if len(table) == (1 << size) and size < 12:
+            size += 1
+
+
+def _gif_frames(gif):
+    """(palette, [index data per frame]) of a GIF written by encode_gif."""
+    assert gif[:6] == b"GIF89a" and gif[-1:] == b"\x3b"
+    width, height, flags = struct.unpack("<HHB", gif[6:11])
+    assert flags & 0x80
+    n = 2 << (flags & 7)
+    palette = [tuple(gif[13 + 3 * i:16 + 3 * i]) for i in range(n)]
+    pos = 13 + 3 * n
+    frames = []
+    while gif[pos] != 0x3B:
+        if gif[pos] == 0x21:  # extension: skip its sub-blocks
+            pos += 2
+            while gif[pos]:
+                pos += gif[pos] + 1
+            pos += 1
+            continue
+        assert gif[pos] == 0x2C
+        pos += 10
+        mcs = gif[pos]
+        pos += 1
+        data = bytearray()
+        while gif[pos]:
+            data += gif[pos + 1:pos + 1 + gif[pos]]
+            pos += gif[pos] + 1
+        pos += 1
+        frames.append(_lzw_decode(bytes(data), mcs))
+    return (width, height), palette, frames
+
+
+def test_lzw_round_trip_with_table_resets():
+    import random
+
+    rnd = random.Random(3)
+    for data in (b"", b"\x00", bytes(rnd.randrange(256) for _ in range(20000)), b"\x01\x02" * 5000):
+        assert _lzw_decode(lzw_encode(data), 8) == data
+
+
+def test_gif_frames_and_palette():
+    w, h = 7, 5
+    red, white, blue = (200, 30, 30), (255, 255, 255), (20, 40, 200)
+    f1 = bytes(red) * (w * h)
+    f2 = (bytes(white) * w + bytes(blue) * w) * 2 + bytes(red) * w
+    gif = encode_gif([f1, f2], w, h, delay_ms=250)
+    assert b"NETSCAPE2.0" in gif and struct.pack("<H", 25) in gif  # loops, 25 hundredths per frame
+    size, palette, frames = _gif_frames(gif)
+    assert size == (w, h) and len(frames) == 2
+    for raw, idx in ((f1, frames[0]), (f2, frames[1])):
+        assert b"".join(bytes(palette[i]) for i in idx) == raw  # few colours: exact
+    with pytest.raises(ValueError):
+        encode_gif([f1[:-3]], w, h)
+
+
+def test_palette_reduces_many_colours_to_the_nearest():
+    frame = b"".join(bytes((x, y, (x * y) % 256)) for x in range(64) for y in range(0, 256, 4))
+    palette, index = palette_for([frame])
+    assert len(palette) == 256
+    worst = 0
+    for i in range(0, len(frame), 3):
+        c = tuple(frame[i:i + 3])
+        p = palette[index[c]]
+        worst = max(worst, max(abs(a - b) for a, b in zip(c, p)))
+    assert worst < 64
+
+
+def test_frame_sheet_layout():
+    w, h = 4, 3
+    frames = [bytes((k * 40, 0, 0)) * (w * h) for k in range(5)]
+    rgb, W, H = frame_sheet(frames, w, h, columns=3, gap=2)
+    assert (W, H) == (3 * w + 4 * 2, 2 * h + 3 * 2) and len(rgb) == W * H * 3
+    # the second frame's first pixel, at (gap + w + gap, gap)
+    x, y = 2 + w + 2, 2
+    assert tuple(rgb[(y * W + x) * 3:(y * W + x) * 3 + 3]) == (40, 0, 0)
+    corner = tuple(rgb[0:3])
+    assert corner == (255, 255, 255)
+
+
+# ----------------------------------------------------------------------
+# JointDriver's transforms, with a small stand-in for FreeCAD's Placement and a "solver" that
+# satisfies one Fixed joint by moving the second part
+# ----------------------------------------------------------------------
+
+class V:
+    def __init__(self, x=0.0, y=0.0, z=0.0):
+        self.x, self.y, self.z = float(x), float(y), float(z)
+
+    def __add__(self, o):
+        return V(self.x + o.x, self.y + o.y, self.z + o.z)
+
+    def sub(self, o):
+        return V(self.x - o.x, self.y - o.y, self.z - o.z)
+
+    def __mul__(self, k):
+        return V(self.x * k, self.y * k, self.z * k)
+
+    def dot(self, o):
+        return self.x * o.x + self.y * o.y + self.z * o.z
+
+    @property
+    def Length(self):
+        return (self.x ** 2 + self.y ** 2 + self.z ** 2) ** 0.5
+
+
+class R:
+    def __init__(self, axis=None, angle=0.0, m=None):
+        import math
+
+        if m is not None:
+            self.m = m
+            return
+        if axis is None:
+            self.m = [[1.0, 0, 0], [0, 1.0, 0], [0, 0, 1.0]]
+            return
+        n = axis.Length
+        x, y, z = axis.x / n, axis.y / n, axis.z / n
+        c, s = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+        t = 1 - c
+        self.m = [[t * x * x + c, t * x * y - s * z, t * x * z + s * y],
+                  [t * x * y + s * z, t * y * y + c, t * y * z - s * x],
+                  [t * x * z - s * y, t * y * z + s * x, t * z * z + c]]
+
+    def multVec(self, v):
+        m = self.m
+        return V(m[0][0] * v.x + m[0][1] * v.y + m[0][2] * v.z, m[1][0] * v.x + m[1][1] * v.y + m[1][2] * v.z,
+                 m[2][0] * v.x + m[2][1] * v.y + m[2][2] * v.z)
+
+    def multiply(self, o):
+        return R(m=[[sum(self.m[i][k] * o.m[k][j] for k in range(3)) for j in range(3)] for i in range(3)])
+
+    def inverted(self):
+        return R(m=[[self.m[j][i] for j in range(3)] for i in range(3)])
+
+
+class P:
+    def __init__(self, base=None, rot=None):
+        self.Base, self.Rotation = base or V(), rot or R()
+
+    def multiply(self, o):
+        return P(self.Base + self.Rotation.multVec(o.Base), self.Rotation.multiply(o.Rotation))
+
+    def inverse(self):
+        ri = self.Rotation.inverted()
+        return P(ri.multVec(self.Base) * -1.0, ri)
+
+    def isSame(self, o, tol):
+        d = max(abs(a - b) for ra, rb in zip(self.Rotation.m, o.Rotation.m) for a, b in zip(ra, rb))
+        return self.Base.sub(o.Base).Length <= tol and d <= tol + 1e-12
+
+
+def _fake_mechanism(monkeypatch):
+    """A grounded base and a lid on a joint whose coordinate systems sit at (0, 0, 10) on the base and,
+    on the lid, at its local (5, 0, 0) turned 180 degrees about X (opposed axes)."""
+    import sys
+
+    monkeypatch.setitem(sys.modules, "FreeCAD", SimpleNamespace(Vector=V, Placement=P, Rotation=R))
+    base = SimpleNamespace(Name="Base", Placement=P())
+    lid = SimpleNamespace(Name="Lid", Placement=P(V(-5, 0, 10), R(V(1, 0, 0), 180)))
+    joint = SimpleNamespace(JointType="Revolute", Label="Hinge", Detach1=False, Reference1="base", Reference2="lid",
+                            Placement1=P(V(0, 0, 10), R(V(0, 0, 1), 30)), Placement2=P(V(5, 0, 0), R()))
+    asm = SimpleNamespace(parts=[base, lid])
+    monkeypatch.setattr(api, "components", lambda a: a.parts)
+    monkeypatch.setattr(api, "ref_part", lambda a, ref: base if ref == "base" else lid)
+    monkeypatch.setattr(api, "global_placement_of", lambda a, p: p.Placement)
+    monkeypatch.setattr(api, "set_type", lambda j, t: setattr(j, "JointType", t))
+
+    def solve(a):
+        assert joint.JointType == "Fixed"  # the lid follows the (detached) first coordinate system
+        lid.Placement = base.Placement.multiply(joint.Placement1).multiply(joint.Placement2.inverse())
+        return 0
+
+    monkeypatch.setattr(api, "solve", solve)
+    return asm, joint, base, lid
+
+
+def test_joint_driver_turns_about_the_joint_axis_and_restores(monkeypatch):
+    asm, joint, base, lid = _fake_mechanism(monkeypatch)
+    start = api.joint_angle(asm, joint)
+    driver = api.JointDriver(asm, joint, "angle")
+    assert driver.start == pytest.approx(start) and driver.measure() == pytest.approx(start)
+    before = lid.Placement
+    driver.drive(start)  # holding the current value moves nothing
+    assert lid.Placement.isSame(before, 1e-9) and joint.JointType == "Fixed" and joint.Detach1 is True
+    for target in (start + 25, start + 100, start - 60):
+        driver.drive(target)
+        assert angle_diff(driver.measure(), target) == pytest.approx(0, abs=1e-9)
+        # the lid turned about the joint axis: the base's coordinate system's Z through (0, 0, 10)
+        jcs2 = lid.Placement.multiply(joint.Placement2)
+        assert jcs2.Base.sub(V(0, 0, 10)).Length == pytest.approx(0, abs=1e-9)
+    driver.restore()
+    assert joint.JointType == "Revolute" and joint.Label == "Hinge" and joint.Detach1 is False
+    assert joint.Placement1.isSame(P(V(0, 0, 10), R(V(0, 0, 1), 30)), 1e-12) and lid.Placement.isSame(before, 0.0)
+
+
+def test_joint_driver_slides_along_the_joint_axis(monkeypatch):
+    asm, joint, base, lid = _fake_mechanism(monkeypatch)
+    joint.JointType = "Slider"
+    driver = api.JointDriver(asm, joint, "length")
+    assert driver.start == pytest.approx(0, abs=1e-9)
+    driver.drive(7.5)
+    assert driver.measure() == pytest.approx(7.5)
+    assert lid.Placement.multiply(joint.Placement2).Base.z == pytest.approx(17.5)  # along the base's +Z
+    driver.drive(-4)
+    assert driver.measure() == pytest.approx(-4) and lid.Placement.multiply(joint.Placement2).Base.z == \
+        pytest.approx(6)
+    driver.restore()
+    assert joint.JointType == "Slider"
+
+
+class BB:
+    def __init__(self, x0, y0, z0, x1, y1, z1):
+        self.XMin, self.YMin, self.ZMin, self.XMax, self.YMax, self.ZMax = x0, y0, z0, x1, y1, z1
+        self.XLength, self.YLength, self.ZLength = x1 - x0, y1 - y0, z1 - z0
+        self.Center = V((x0 + x1) / 2.0, (y0 + y1) / 2.0, (z0 + z1) / 2.0)
+        self.DiagonalLength = V(x1 - x0, y1 - y0, z1 - z0).Length
+
+    def united(self, o):
+        return BB(min(self.XMin, o.XMin), min(self.YMin, o.YMin), min(self.ZMin, o.ZMin), max(self.XMax, o.XMax),
+                  max(self.YMax, o.YMax), max(self.ZMax, o.ZMax))
+
+
+def test_auto_explode_follows_the_joint_axes(monkeypatch):
+    """Housing (grounded) with a bearing fixed in its bore and a shaft through the bearing, plus two
+    washers on the bearing's top and a loose label: the bearing goes up out of the housing, the shaft
+    down out of the bearing, the washers up in a stack, and the label away from the centre."""
+    import sys
+
+    from openfillet.tools.assembly_motion import auto_explode
+
+    monkeypatch.setitem(sys.modules, "FreeCAD", SimpleNamespace(Vector=V, Placement=P, Rotation=R, BoundBox=BB))
+    boxes = {"Housing": BB(-30, -30, 0, 30, 30, 20), "Bearing": BB(-11, -11, 12, 11, 11, 20),
+             "Shaft": BB(-5, -5, -30, 5, 5, 20), "WasherA": BB(-11, -11, 20, 11, 11, 22),
+             "WasherB": BB(-11, -11, 20, 11, 11, 22), "Label": BB(40, -5, 0, 50, 5, 1)}
+    parts = {n: SimpleNamespace(Name=n) for n in boxes}
+    shapes = {n: SimpleNamespace(BoundBox=b) for n, b in boxes.items()}
+    up, down = P(V(), R()), P(V(), R(V(1, 0, 0), 180))
+    joints = [("Housing", "Bearing", up), ("Bearing", "Shaft", down), ("Bearing", "WasherA", up),
+              ("Bearing", "WasherB", up), ("Shaft", "WasherB", up)]
+    js = [SimpleNamespace(Name="J%d" % i, a=a, b=b, pl=pl) for i, (a, b, pl) in enumerate(joints)]
+    monkeypatch.setattr(api, "components", lambda a: list(parts.values()))
+    monkeypatch.setattr(api, "joints", lambda a: js)
+    monkeypatch.setattr(api, "is_active", lambda j: True)
+    monkeypatch.setattr(api, "joint_type", lambda j: "Fixed")
+    monkeypatch.setattr(api, "joint_parts", lambda a, j: (parts[j.a], parts[j.b]))
+    monkeypatch.setattr(api, "jcs_global", lambda a, j, side: j.pl)
+    monkeypatch.setattr(api, "grounded", lambda a: [parts["Housing"]])
+    disp, how = auto_explode(None, shapes)
+    z = {n: round(d.z, 6) for n, d in disp.items()}
+    assert z["Housing"] == 0 and how["Housing"] == "stays (grounded)"
+    assert z["Bearing"] > 8 and how["Bearing"] == "joint J0"  # out of the bore: 8 mm plus a gap
+    assert disp["Bearing"].x == 0 and disp["Bearing"].y == 0
+    # the shaft goes down (its centre is below the bearing's) until its top (z 20) is below the bearing (z 12)
+    assert 20 + z["Shaft"] - z["Bearing"] < 12 - 1
+    # the washers both go up from the bearing, one above the other, clear of each other
+    a, b = sorted((z["WasherA"] - z["Bearing"], z["WasherB"] - z["Bearing"]))
+    assert a > 0 and b - a >= 2
+    assert how["Label"] == "radial" and disp["Label"].x > abs(disp["Label"].z) and abs(disp["Label"].y) < 1e-9

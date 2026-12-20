@@ -132,6 +132,14 @@ def _leaf_items(asm, names: Optional[Set[str]] = None) -> List[Tuple[str, str, A
     return out
 
 
+def _place(parts: Dict[str, Any], placements: Dict[str, Any]) -> None:
+    """Put the parts where a step recorded them (without solving)."""
+    for name, pl in placements.items():
+        part = parts.get(name)
+        if part is not None and not part.Placement.isSame(pl, 0.0):
+            part.Placement = pl
+
+
 def _describe(ctx: FreeCADContext, part, pl) -> Dict[str, Any]:
     item: Dict[str, Any] = {"part": part.Name}
     item.update(ctx.describe_placement(pl))
@@ -142,19 +150,30 @@ def _render_frames(ctx: FreeCADContext, asm, recorded: List[Dict[str, Any]], ste
                    size: Tuple[int, int]) -> List[bytes]:
     """RGB frames of the given steps: each step's recorded part placements set (without solving), the
     model rendered with one camera that fits every frame."""
+    parts = {p.Name: p for p in api.components(asm)}
+    shown = [(o, o.Visibility) for o in [asm] + exploded_copies(asm.Document, asm)]
+    try:
+        asm.Visibility = True  # an exploded view would hide the motion
+        for o, _ in shown[1:]:
+            o.Visibility = False
+        return _render(ctx, parts, recorded, steps, view, size)
+    finally:
+        for o, visible in shown:
+            if o.Visibility != visible:
+                o.Visibility = visible
+
+
+def _render(ctx: FreeCADContext, parts: Dict[str, Any], recorded: List[Dict[str, Any]], steps: List[int], view: str,
+            size: Tuple[int, int]) -> List[bytes]:
     from ..scene.raster import Camera, _dot, render
     from ..scene.tessellate import require_scene
 
-    parts = {p.Name: p for p in api.components(asm)}
     cam = Camera.standard(view)
     rgt, up, _ = cam.basis()
     xs: List[float] = []
     ys: List[float] = []
-    scenes = []
     for s in steps:
-        for name, pl in recorded[s].items():
-            if name in parts and not parts[name].Placement.isSame(pl, 0.0):
-                parts[name].Placement = pl
+        _place(parts, recorded[s])
         scene = require_scene(ctx)
         for obj in scene.objects:
             pts = obj.positions
@@ -162,7 +181,6 @@ def _render_frames(ctx: FreeCADContext, asm, recorded: List[Dict[str, Any]], ste
                 p = (pts[i], pts[i + 1], pts[i + 2])
                 xs.append(_dot(p, rgt))
                 ys.append(_dot(p, up))
-        scenes.append(s)
     if not xs:
         raise ToolError("nothing to render")
     W, H = size
@@ -171,9 +189,7 @@ def _render_frames(ctx: FreeCADContext, asm, recorded: List[Dict[str, Any]], ste
     cam.center = tuple(cx * rgt[k] + cy * up[k] for k in range(3))  # type: ignore[assignment]
     out = []
     for s in steps:
-        for name, pl in recorded[s].items():
-            if name in parts and not parts[name].Placement.isSame(pl, 0.0):
-                parts[name].Placement = pl
+        _place(parts, recorded[s])
         out.append(render(require_scene(ctx), cam, W, H, "white", time_limit=120.0))
     return out
 
@@ -200,9 +216,9 @@ def _interval(bb, d) -> Tuple[float, float]:
 
 
 def _moved_box(bb, v):
-    out = type(bb)(bb)
-    out.move(v)
-    return out
+    import FreeCAD  # type: ignore
+
+    return FreeCAD.BoundBox(bb.XMin + v.x, bb.YMin + v.y, bb.ZMin + v.z, bb.XMax + v.x, bb.YMax + v.y, bb.ZMax + v.z)
 
 
 def auto_explode(asm, shapes: Dict[str, Any], spacing: float = 1.0) -> Tuple[Dict[str, Any], Dict[str, str]]:
@@ -380,17 +396,16 @@ def register(reg: ToolRegistry) -> None:
         if a.get("objects"):
             static_names = {part_in(ctx, asm, name).Name for name in a["objects"]}
         all_parts = {p.Name: p for p in api.components(asm)}
-        start_pl = {name: api.global_placement_of(asm, p) for name, p in all_parts.items()}
         items_all = _leaf_items(asm)
         driver = api.JointDriver(asm, joint, quantity)
         out_steps: List[Dict[str, Any]] = []
         recorded: List[Dict[str, Any]] = []
-        moving: Set[str] = set()
         first_hit: Optional[Dict[str, Any]] = None
         closest: Optional[Dict[str, Any]] = None
         blocked = None
         prev = driver.start
         try:
+            # 1. solve every step, recording where the parts are
             for i, value in enumerate(values):
                 code = 0
                 for v in increments(prev, value, ANGLE_INCREMENT if quantity == "angle" else abs(value - prev) or 1):
@@ -406,16 +421,17 @@ def register(reg: ToolRegistry) -> None:
                                if code not in (0, -2) else
                                "the other joints hold the parts (reached %.4g %s)" % (reached, unit)}
                     break
-                placements = {name: p.Placement for name, p in all_parts.items()}
-                recorded.append(placements)
-                now_moving = {name for name, p in all_parts.items()
-                              if not api.global_placement_of(asm, p).isSame(start_pl[name], 1e-7)}
-                moving |= now_moving
-                step: Dict[str, Any] = {"step": i, quantity: r(value, 3)}
+                recorded.append({name: p.Placement for name, p in all_parts.items()})
+            moving = {name for name in all_parts
+                      if any(not rec[name].isSame(recorded[0][name], 1e-7) for rec in recorded[1:])} if recorded else set()
+            others = [it[:3] for it in items_all if it[3] not in moving
+                      and (static_names is None or it[3] in static_names)]
+            # 2. check each step with the parts placed as solved
+            for i, rec in enumerate(recorded):
+                _place(all_parts, rec)
+                step: Dict[str, Any] = {"step": i, quantity: r(values[i], 3)}
                 if moving:
                     moved_items = [it[:3] for it in _leaf_items(asm, moving)]
-                    others = [it[:3] for it in items_all if it[3] not in moving
-                              and (static_names is None or it[3] in static_names)]
                     pairs, _ = find_interferences(moved_items + others, float(a["clearance"]),
                                                   only={it[0] for it in moved_items})
                     hits = [p for p in pairs if p["status"] in ("interference", "clearance", "unknown")]
@@ -424,16 +440,17 @@ def register(reg: ToolRegistry) -> None:
                         if len(hits) > 4:
                             step["more_collisions"] = len(hits) - 4
                         if first_hit is None:
-                            first_hit = {"step": i, quantity: r(value, 3), "pairs": step["collisions"]}
+                            first_hit = {"step": i, quantity: r(values[i], 3), "pairs": step["collisions"]}
                     near = min_clearance(moved_items, others)
                     if near is not None:
                         step["min_clearance"] = r(near["value"], 3)
                         step["closest"] = near["between"]
                         if closest is None or near["value"] < closest["value"]:
                             closest = {"value": r(near["value"], 3), "step": i, "between": near["between"]}
-                if moving and (n <= 40 or i in (0, n) or "collisions" in step):
-                    step["placements"] = [_describe(ctx, all_parts[name], api.global_placement_of(asm, all_parts[name]))
-                                          for name in sorted(moving)[:3]]
+                    if n <= 40 or i in (0, len(recorded) - 1) or "collisions" in step:
+                        step["placements"] = [_describe(ctx, all_parts[name],
+                                                        api.global_placement_of(asm, all_parts[name]))
+                                              for name in sorted(moving)[:3]]
                 out_steps.append(step)
             images: List[Any] = []
             gif_info = None
