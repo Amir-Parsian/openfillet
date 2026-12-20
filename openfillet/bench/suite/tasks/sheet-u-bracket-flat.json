@@ -1,0 +1,20 @@
+{
+  "id": "sheet-u-bracket-flat",
+  "category": "sheet-metal",
+  "tier": "advanced",
+  "difficulty": 2,
+  "description": "Developed length 40 + 2 x 30 - 2 x BD, BD = 2 x (R + t) - (pi / 2) x (R + K t) = 3.6018 mm, so the blank is 92.796 x 50 mm.",
+  "start": null,
+  "turns": [
+    "Make a U-shaped sheet metal bracket from 2 mm aluminium 5052: a 40 x 50 mm base on the XY plane (x = 0 to 40, y = 0 to 50, outside dimensions) with 30 mm high flanges bent up along its left and right edges (x = 0 and x = 40), inside bend radius 2 mm, K-factor 0.4, and a 6 mm hole in the middle of the base. Then export its flat pattern as bracket-flat.dxf."
+  ],
+  "checks": [
+    {"type": "solids", "equals": 1},
+    {"type": "valid"},
+    {"type": "bbox", "min": [0, 0, 0], "max": [40, 50, 30]},
+    {"type": "volume", "value": 9285.93},
+    {"type": "cyl_faces", "label": "inside bend radius 2 mm", "radius": 2, "count": 2, "hole": true, "axis": "y"},
+    {"type": "cyl_faces", "label": "6 mm hole", "radius": 3, "count": 1, "through": true, "axis": "z"},
+    {"type": "python", "label": "flat pattern 92.80 x 50 mm with the 6 mm hole", "function": "flat_pattern_dxf", "args": {"path": "bracket-flat.dxf", "size": [92.7965, 50], "circles": [6]}}
+  ]
+}

@@ -174,8 +174,8 @@ installing anything else.
   "countersunk" or "weight"), a project, an object in the model or a file. Typos and initials work.
   A CAD feature puts a starter request in the message box for you to adjust and send.
 - **Also a web server.** The app's interface can be served to browsers from a server.
-- **Benchmark.** 47 CAD tasks with geometric checks, in a basic tier (33 single-feature tasks) and an
-  advanced tier (14 realistic multi-feature parts), show which models actually build correct parts and
+- **Benchmark.** 52 CAD tasks with geometric checks, in a basic tier (33 single-feature tasks) and an
+  advanced tier (19 realistic multi-feature parts), show which models actually build correct parts and
   catch regressions after prompt or tool changes. Pass rates by model: [docs/results.md](docs/results.md)
   (none published yet). Also runs [CADGenBench](docs/cadgenbench.md).
 - **MCP server.** Use the CAD tools from Claude Desktop, Claude Code, Cursor or another MCP client.
@@ -186,7 +186,7 @@ OpenFillet is at 0.1, its first public release. This is what to expect; each gui
 its own limits in more detail.
 
 **Tested.** CI builds parts with the 77 tools in FreeCAD 1.0 and the latest FreeCAD release, on Linux: each
-of the 47 benchmark tasks has a reference solution that must pass its geometric checks, and the README demo
+of the 52 benchmark tasks has a reference solution that must pass its geometric checks, and the README demo
 runs there as a test. The unit tests and the installers also run on macOS and Windows. FreeCAD 0.21 is
 supported on a best-effort basis.
 
@@ -817,9 +817,10 @@ the models without `run_python`.
 
 The 33 basic tasks in `openfillet/bench/suite/tasks/` cover primitives and booleans, sketch and pad, holes and patterns, fillets
 and chamfers on specific edges, shells, revolve, loft and sweep, spreadsheet parameters, edits to an imported
-STEP file, measurement questions, export and a follow-up turn. The 14 advanced tasks are realistic parts with
-several features each (an enclosure with bosses and a lid lip, a flange, a keyed shaft, a gear, a sheet-metal
-bracket, an assembly with a clearance check, ISO fits, multi-change STEP edits, a three-turn redesign); reports
+STEP file, measurement questions, export and a follow-up turn. The 19 advanced tasks are realistic parts with
+several features each (an enclosure with bosses and a lid lip, a flange, a keyed shaft, a gear and a gear pair,
+sheet-metal brackets with a flat-pattern DXF, a plate fastened with standard screws, a threaded shaft with a
+cross hole, an engraved part number, an assembly with a clearance check, ISO fits, multi-change STEP edits, a three-turn redesign); reports
 split pass rates by tier. `--table` turns result folders into the model x tier table published in
 [docs/results.md](docs/results.md), and `--cadgenbench DIR` runs the external
 [CADGenBench](docs/cadgenbench.md) samples and packages a submission. To add a task:

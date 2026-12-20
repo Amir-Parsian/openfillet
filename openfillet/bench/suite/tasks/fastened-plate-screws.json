@@ -1,0 +1,20 @@
+{
+  "id": "fastened-plate-screws",
+  "category": "fasteners",
+  "tier": "advanced",
+  "difficulty": 2,
+  "description": "Two separate blocks and four standard socket head cap screws; the screws are checked by volume and position.",
+  "start": null,
+  "turns": [
+    "Make a base block 80 x 60 x 20 mm (corner at the origin, height along Z) with four M5 tapped holes, 15 mm deep, at (10, 10), (70, 10), (10, 50) and (70, 50). On top of it, as a separate solid, put an 80 x 60 x 10 mm plate (z = 20 to 30) with four M5 clearance holes through it at the same positions, counterbored from the top for ISO 4762 socket head cap screws. Then fasten the plate to the base with four ISO 4762 screws seated in the counterbores, each the shortest standard length that engages at least 7.5 mm of thread in the base."
+  ],
+  "checks": [
+    {"type": "solids", "equals": 6},
+    {"type": "valid"},
+    {"type": "bbox", "min": [0, 0, 0], "max": [80, 60, 30]},
+    {"type": "volume", "value": 143111, "rel": 0.003},
+    {"type": "cyl_faces", "label": "four Ø10 counterbores", "radius": 5, "count": 4, "hole": true, "axis": "z"},
+    {"type": "cyl_faces", "label": "four M5 tap drill holes (Ø4.2)", "radius": 2.1, "min": 4, "hole": true, "axis": "z"},
+    {"type": "python", "label": "M5x14 screws seated in the counterbores (z = 10.6 to 29.6)", "function": "parts_at", "args": {"positions": [[10, 10], [70, 10], [10, 50], [70, 50]], "volume": 519.07, "zmin": 10.6, "zmax": 29.6}}
+  ]
+}

@@ -33,7 +33,7 @@ CGB_DATA = os.path.join(ROOT, "tests", "data", "cadgenbench")
 def test_advanced_tier_is_complete():
     suite = load_suite()  # the built-in suite, inside the package
     basic, advanced = suite.select(tiers=["basic"]), suite.select(tiers=["advanced"])
-    assert len(basic) == 33 and 12 <= len(advanced) <= 15
+    assert len(basic) == 33 and 17 <= len(advanced) <= 22
     assert {t.tier for t in suite.tasks} == {"basic", "advanced"}
     for t in advanced:
         assert t.difficulty in (2, 3) or t.id == "heatsink-fins", t.id
@@ -42,7 +42,8 @@ def test_advanced_tier_is_complete():
         assert kinds[:2] == ["solids", "valid"] and "volume" in kinds, t.id
         assert len(t.checks) >= 5, "%s needs strong checks" % t.id  # several features checked, not just size
     cats = {t.category for t in advanced}
-    assert {"edit", "assembly", "sheet-metal", "tolerances", "multi-turn", "parametric", "gears"} <= cats
+    assert {"edit", "assembly", "sheet-metal", "tolerances", "multi-turn", "parametric", "gears", "fasteners", "threads",
+            "text"} <= cats
     assert any(len(t.turns) == 3 for t in advanced) and sum(1 for t in advanced if t.start) >= 2
     assert all(t.tier == "basic" and t.difficulty is None for t in basic)  # unchanged task files
     assert [t.id for t in suite.select(["*flange*"], tiers=["advanced"])] == ["flange-bolt-circle", "param-flange"]

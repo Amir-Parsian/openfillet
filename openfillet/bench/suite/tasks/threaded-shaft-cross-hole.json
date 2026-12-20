@@ -1,0 +1,21 @@
+{
+  "id": "threaded-shaft-cross-hole",
+  "category": "threads",
+  "tier": "advanced",
+  "difficulty": 2,
+  "description": "The thread is cosmetic: it is checked in the thread record, and the volume shows it was not modeled.",
+  "start": null,
+  "turns": [
+    "Model a 10 mm diameter shaft, 60 mm long, on the Z axis from z = 0 to 60. Give its top end an M10 external thread, 20 mm long, as a cosmetic thread (recorded, not modeled). Drill a 4 mm cross hole through the shaft along the X axis at z = 15."
+  ],
+  "checks": [
+    {"type": "solids", "equals": 1},
+    {"type": "valid"},
+    {"type": "bbox", "min": [-5, -5, 0], "max": [5, 5, 60]},
+    {"type": "volume", "value": 4589.29},
+    {"type": "cyl_faces", "label": "Ø10 shaft", "radius": 5, "count": 1, "hole": false, "axis": "z"},
+    {"type": "cyl_faces", "label": "Ø4 cross hole along X", "radius": 2, "count": 1, "hole": true, "axis": "x"},
+    {"type": "python", "label": "cross hole at z = 15", "function": "points_inside", "args": {"inside": [[0, 0, 12.5], [0, 0, 17.5], [0, 3.5, 15]], "outside": [[0, 0, 15], [4, 0, 15]]}},
+    {"type": "python", "label": "M10 thread, 20 mm from the top end", "function": "thread_record", "args": {"size": "M10", "kind": "external", "length": 20, "start": [0, 0, 60], "axis": [0, 0, -1]}}
+  ]
+}

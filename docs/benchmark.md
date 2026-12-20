@@ -124,13 +124,16 @@ The **basic** tier (33 tasks) covers primitives and booleans, sketch and pad, ho
 chamfers on specific edges, shells, revolve, loft and sweep, parametric models (spreadsheets and
 expressions), edits to an imported STEP file, measurement questions, export and a two-turn task.
 
-The **advanced** tier (14 tasks) is realistic parts with several features each, checked feature by
+The **advanced** tier (19 tasks) is realistic parts with several features each, checked feature by
 feature: an electronics enclosure with screw bosses and a lid lip, a pipe flange with a bolt circle and
 raised face, a stepped shaft with keyway and retaining-ring groove, a V-belt pulley, a ribbed angle bracket
 with counterbored holes, an involute spur gear, a bent sheet-metal bracket, a finned heatsink, a pin
 assembly with a clearance check and a reported clearance, a block toleranced with ISO fits (modelled at
 mid-tolerance, checked to ±0.001 mm), a fully parametric flange whose hole count follows a parameter, two
-multi-change edits of imported STEP parts and a three-turn design change. `openfillet bench --list` shows
+multi-change edits of imported STEP parts, a three-turn design change, a plate fastened to a base with ISO
+4762 screws, a shaft with a cosmetic M10 thread and a cross hole, an engraved part number, a U-shaped
+sheet-metal bracket with its flat pattern exported as DXF (developed length checked), and a meshing spur gear
+pair. `openfillet bench --list` shows
 the tasks with their tiers.
 
 ### What is measured
@@ -172,8 +175,12 @@ other checks see). Return `True`/`False` or `(ok, "detail")`. The file is parsed
 are loaded, so import FreeCAD modules inside the functions. Available now: `hole_positions`,
 `planar_face`, `surface_count`, `distance_between_holes`, `bolt_circle` (count, pitch circle, equal spacing
 and start angle of a hole pattern), `ring_crossings` (separate pieces of material on a circle: gear teeth,
-spokes), `section_faces` (separate regions and their area in a horizontal cut: fins, ribs, walls) and
-`clearance` (solids don't overlap; smallest gap between them in a range).
+spokes), `section_faces` (separate regions and their area in a horizontal cut: fins, ribs, walls),
+`clearance` (solids don't overlap; smallest gap between them in a range), `parts_at` (one part of a given
+volume at each position, spanning a height: screws in their holes), `thread_record` (a thread recorded by
+the `thread` tool), `engraved` (depth, height and centre of an engraving), `flat_pattern_dxf` (size and
+holes of an exported flat pattern), `gear_pair` (teeth of two gears and their centre distance) and
+`points_inside` (points in the material or in a hole).
 
 ### Reference solutions
 
@@ -182,7 +189,9 @@ document (with the fixture already imported). It can use `App`/`FreeCAD`, `Part`
 (the document), `workdir` (where exports go) and `fixture`; for questions it sets `answer` to the final text.
 The suite ships inside the package, where `pyflakes openfillet` lints it, so the solutions import what
 they use (`import FreeCAD as App`, `doc = App.ActiveDocument`, `workdir = globals()["workdir"]`).
-`openfillet bench --solutions` runs them, and a test runs all of them on every CI build, so a model is never
+Tasks about the copilot's catalogue features (standard parts and fasteners, text, sheet metal, threads)
+are solved with the same tools a model calls, through `openfillet.bench.solution_tools.tools()`, so the
+reference is the geometry those tools make. `openfillet bench --solutions` runs them, and a test runs all of them on every CI build, so a model is never
 failed by a broken check.
 
 ### Adding a task

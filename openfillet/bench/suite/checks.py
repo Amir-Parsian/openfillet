@@ -194,3 +194,160 @@ def clearance(env, min_gap, max_gap=None, pairs=None):
     ok = d >= min_gap - 1e-6 and (max_gap is None or d <= max_gap + 1e-6)
     return ok, detail if ok else detail + "; expected %s%s" % (
         _f(min_gap), " to %s" % _f(max_gap) if max_gap is not None else " or more")
+
+
+def parts_at(env, positions, volume, zmin, zmax, rel=0.02, tol=0.05):
+    """One solid of about ``volume`` mm³ (± ``rel``) is centred on each of ``positions`` ([x, y]) and spans
+    ``zmin`` to ``zmax`` (± ``tol``): screws in their holes, pins, standoffs."""
+    if env.shape is None:
+        return False, "no geometry"
+    found = []
+    for s in env.shape.Solids:
+        if abs(s.Volume - volume) > rel * volume:
+            continue
+        b = s.BoundBox
+        found.append(((b.XMin + b.XMax) / 2, (b.YMin + b.YMax) / 2, b.ZMin, b.ZMax))
+    problems = []
+    for x, y in positions:
+        here = [f for f in found if abs(f[0] - x) <= tol and abs(f[1] - y) <= tol]
+        if len(here) != 1:
+            problems.append("%d part(s) of %s mm³ at (%s, %s)" % (len(here), _f(volume), _f(x), _f(y)))
+            continue
+        z0, z1 = here[0][2], here[0][3]
+        if abs(z0 - zmin) > tol or abs(z1 - zmax) > tol:
+            problems.append("the part at (%s, %s) spans z = %s to %s, expected %s to %s"
+                            % (_f(x), _f(y), _f(z0), _f(z1), _f(zmin), _f(zmax)))
+    if problems:
+        return False, "; ".join(problems)
+    return True, "%d parts of %s mm³ in place" % (len(positions), _f(volume))
+
+
+def thread_record(env, size, kind="external", length=None, start=None, axis=None, tol=0.05):
+    """A thread of ``size`` (``external`` on a shaft, or ``tapped``) is recorded in a ``CopilotThreads``
+    property of some object of the document (the thread tool's record), with its ``length``, ``start`` point
+    and ``axis`` (pointing into the material) where given."""
+    import json
+
+    seen = []
+    for obj in env.doc.Objects:
+        raw = getattr(obj, "CopilotThreads", None)
+        if not raw:
+            continue
+        try:
+            records = json.loads(raw)
+        except ValueError:
+            continue
+        for rec in records if isinstance(records, list) else [records]:
+            seen.append("%s %s" % (rec.get("kind"), rec.get("size")))
+            if rec.get("size") != size or rec.get("kind") != kind:
+                continue
+            if length is not None and abs(float(rec.get("length", -1)) - length) > tol:
+                continue
+            if start is not None and any(abs(a - b) > tol for a, b in zip(rec.get("start") or [], start)):
+                continue
+            if axis is not None and any(abs(a - b) > 1e-3 for a, b in zip(rec.get("axis") or [], axis)):
+                continue
+            return True, "%s %s thread recorded on %s (%s)" % (kind, size, obj.Name, rec.get("callout"))
+    return False, "no matching %s %s thread recorded; found: %s" % (kind, size, ", ".join(seen) or "none")
+
+
+def engraved(env, top_z, depth, center, height, tol=0.3, min_removed=1.0):
+    """Material is cut ``depth`` mm deep into the face at ``top_z`` (an engraving), in a region centred on
+    ``center`` ([x, y]) that is ``height`` mm tall in Y (text cap height), and nowhere deeper."""
+    if env.shape is None:
+        return False, "no geometry"
+    import Part
+
+    App = env.App
+    b = env.shape.BoundBox
+    slab = Part.makeBox(b.XLength, b.YLength, depth + 1.0, App.Vector(b.XMin, b.YMin, top_z - depth - 1.0))
+    removed = slab.cut(env.shape)
+    if removed.Volume < min_removed:
+        return False, "only %s mm³ removed below z = %s" % (_f(removed.Volume), _f(top_z))
+    r = removed.BoundBox
+    cx, cy = (r.XMin + r.XMax) / 2, (r.YMin + r.YMax) / 2
+    problems = []
+    if abs(r.ZMin - (top_z - depth)) > 0.02 or r.ZMax < top_z - 1e-3:
+        problems.append("cut from z = %s to %s, expected %s deep from z = %s" % (_f(r.ZMin), _f(r.ZMax), _f(depth),
+                                                                              _f(top_z)))
+    if abs(cx - center[0]) > 2 * tol or abs(cy - center[1]) > tol:
+        problems.append("centred at (%s, %s), expected (%s, %s)" % (_f(cx), _f(cy), _f(center[0]), _f(center[1])))
+    if abs(r.YLength - height) > tol:
+        problems.append("%s mm tall, expected %s" % (_f(r.YLength), _f(height)))
+    detail = "%s mm³ removed, %s x %s mm, z %s to %s" % (_f(removed.Volume), _f(r.XLength), _f(r.YLength),
+                                                         _f(r.ZMin), _f(r.ZMax))
+    return (False, detail + "; " + "; ".join(problems)) if problems else (True, detail)
+
+
+def flat_pattern_dxf(env, path, size, circles=None, tol=0.05):
+    """The DXF at ``path`` (in the run's folder) is a flat pattern ``size`` [x, y] mm overall (either way
+    round), with circles of the given diameters ``circles`` (a list) among its contours."""
+    import os
+
+    from openfillet.drawing2d.dxf import read_dxf
+    from openfillet.drawing2d.geometry import Circle, bbox
+
+    full = os.path.join(env.workdir or "", path)
+    if not os.path.isfile(full):
+        return False, "%s was not written" % path
+    with open(full, "rb") as fh:
+        drawing = read_dxf(fh.read())
+    cut = [e for e in drawing.entities if not str(getattr(e, "layer", "")).upper().startswith("BEND")]
+    box = bbox(cut)
+    if box is None:
+        return False, "%s has no geometry" % path
+    got = sorted((box[2] - box[0], box[3] - box[1]))
+    want = sorted(size)
+    detail = "%s is %s x %s mm" % (path, _f(box[2] - box[0]), _f(box[3] - box[1]))
+    if any(abs(g - w) > tol for g, w in zip(got, want)):
+        return False, detail + ", expected %s x %s" % (_f(size[0]), _f(size[1]))
+    if circles:
+        have = sorted(round(2 * e.radius, 3) for e in cut if isinstance(e, Circle))
+        for d in circles:
+            match = [h for h in have if abs(h - d) <= tol]
+            if not match:
+                return False, detail + "; no %s mm circle (circles: %s)" % (_f(d), ", ".join(map(_f, have)) or "none")
+            have.remove(match[0])
+    return True, detail
+
+
+def gear_pair(env, teeth, pitch_radii, center_distance, z, tol=0.05):
+    """Two solids are spur gears with ``teeth`` (e.g. [20, 40]) on their ``pitch_radii``, parallel to Z, whose
+    centres are ``center_distance`` apart; the teeth are counted around each gear's own centre at ``z``."""
+    if env.shape is None:
+        return False, "no geometry"
+    App = env.App
+    solids = sorted(env.shape.Solids, key=lambda s: s.Volume)
+    if len(solids) != 2:
+        return False, "%d solids, expected two gears" % len(solids)
+    centres = []
+    for s, n, rp in zip(solids, sorted(teeth), sorted(pitch_radii)):
+        b = s.BoundBox
+        cx, cy = (b.XMin + b.XMax) / 2, (b.YMin + b.YMax) / 2
+        centres.append((cx, cy))
+        samples = 72 * n
+        inside = [s.isInside(App.Vector(cx + rp * math.cos(2 * math.pi * (k + 0.5) / samples),
+                                         cy + rp * math.sin(2 * math.pi * (k + 0.5) / samples), z), 1e-6, True)
+                  for k in range(samples)]
+        runs = sum(1 for k in range(samples) if inside[k] and not inside[k - 1])
+        if runs != n:
+            return False, "the gear at (%s, %s) has %d teeth on r = %s, expected %d" % (_f(cx), _f(cy), runs, _f(rp), n)
+    d = math.hypot(centres[0][0] - centres[1][0], centres[0][1] - centres[1][1])
+    detail = "%d and %d teeth, centres %s mm apart" % (sorted(teeth)[0], sorted(teeth)[1], _f(d))
+    return abs(d - center_distance) <= tol, detail + ("" if abs(d - center_distance) <= tol else
+                                                      ", expected %s" % _f(center_distance))
+
+
+def points_inside(env, inside=(), outside=()):
+    """The points ``inside`` are in the material and the points ``outside`` are not (in a hole, a slot, the
+    air): a quick test that a feature is where it should be."""
+    if env.shape is None:
+        return False, "no geometry"
+    App = env.App
+    solids = env.shape.Solids
+    bad = []
+    for p, want in [(p, True) for p in inside] + [(p, False) for p in outside]:
+        got = any(s.isInside(App.Vector(*p), 1e-6, False) for s in solids)
+        if got != want:
+            bad.append("(%s) is %s the material" % (", ".join(_f(c) for c in p), "inside" if got else "outside"))
+    return (False, "; ".join(bad)) if bad else (True, "%d points as expected" % (len(inside) + len(outside)))

@@ -1,0 +1,18 @@
+{
+  "id": "engraved-part-number",
+  "category": "text",
+  "tier": "advanced",
+  "difficulty": 2,
+  "description": "Any font passes: the volume window allows for different letter shapes; the engraving's depth, height and centre are checked.",
+  "start": null,
+  "turns": [
+    "Make a 60 x 40 x 8 mm plate (corner at the origin, thickness along Z) and engrave the part number PN-1042 into its top face: 6 mm tall letters, 0.5 mm deep, centred on the face."
+  ],
+  "checks": [
+    {"type": "solids", "equals": 1},
+    {"type": "valid"},
+    {"type": "bbox", "min": [0, 0, 0], "max": [60, 40, 8]},
+    {"type": "volume", "label": "8 to 40 mm³ engraved", "value": 19176, "tol": 16},
+    {"type": "python", "label": "0.5 mm deep, 6 mm tall, centred", "function": "engraved", "args": {"top_z": 8, "depth": 0.5, "center": [30, 20], "height": 6}}
+  ]
+}
