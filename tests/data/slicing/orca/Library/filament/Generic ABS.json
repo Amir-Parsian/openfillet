@@ -1,0 +1,2 @@
+{"type": "filament", "name": "Generic ABS", "inherits": "fdm_filament_common", "from": "system",
+ "instantiation": "true", "filament_type": ["ABS"]}

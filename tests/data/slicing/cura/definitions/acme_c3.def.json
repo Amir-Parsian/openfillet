@@ -1,0 +1,4 @@
+{"version": 2, "name": "Acme C3", "inherits": "fdmprinter",
+ "metadata": {"visible": true, "machine_extruder_trains": {"0": "acme_c3_extruder_0"}},
+ "overrides": {"machine_width": {"default_value": 220}, "machine_depth": {"default_value": 220},
+               "machine_height": {"default_value": 250}}}

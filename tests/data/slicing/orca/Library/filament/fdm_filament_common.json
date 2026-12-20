@@ -1,0 +1,2 @@
+{"type": "filament", "name": "fdm_filament_common", "from": "system", "instantiation": "false",
+ "filament_diameter": ["1.75"], "filament_density": ["0"], "filament_cost": ["0"], "compatible_printers": []}

@@ -1,0 +1,3 @@
+{"type": "machine", "name": "Acme X2 0.4 nozzle", "inherits": "fdm_acme_common", "from": "system",
+ "setting_id": "GM001", "instantiation": "true", "printer_model": "Acme X2",
+ "default_print_profile": "0.20mm Standard @Acme X2", "default_filament_profile": ["Acme PLA @X2"]}
