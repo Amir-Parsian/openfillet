@@ -328,7 +328,13 @@ def bom_rows(container, flatten: bool = True, targets: Optional[List[Any]] = Non
 
 
 _BOM_COLUMNS = [("item", "Item"), ("quantity", "Qty"), ("label", "Part"), ("name", "Object"), ("material", "Material"),
-                ("mass_g", "Mass (g)"), ("size", "Size (mm)"), ("source_file", "Source file")]
+                ("mass_g", "Mass (g)"), ("size", "Size (mm)"), ("source_file", "Source file"),
+                ("unit_cost", "Unit cost"), ("line_cost", "Cost")]
+_COST_KEYS = ("unit_cost", "line_cost")  # only with bill_of_materials cost_batch
+
+
+def _columns(rows: List[Dict[str, Any]]) -> List[Tuple[str, str]]:
+    return [c for c in _BOM_COLUMNS if c[0] not in _COST_KEYS or any(c[0] in row for row in rows)]
 
 
 def _cell(row: Dict[str, Any], key: str) -> str:
@@ -337,6 +343,8 @@ def _cell(row: Dict[str, Any], key: str) -> str:
         return ""
     if key == "size":
         return " x ".join("%g" % v for v in value)
+    if key in _COST_KEYS:
+        return "%.2f" % value
     if isinstance(value, float):
         return "%g" % value
     return str(value)
@@ -345,18 +353,21 @@ def _cell(row: Dict[str, Any], key: str) -> str:
 def bom_csv(rows: List[Dict[str, Any]]) -> str:
     buf = io.StringIO()
     writer = csv.writer(buf, lineterminator="\n")
-    writer.writerow([title for _, title in _BOM_COLUMNS])
+    cols = _columns(rows)
+    writer.writerow([title for _, title in cols])
     for row in rows:
-        writer.writerow([_cell(row, key) for key, _ in _BOM_COLUMNS])
+        writer.writerow([_cell(row, key) for key, _ in cols])
     return buf.getvalue()
 
 
 def bom_markdown(rows: List[Dict[str, Any]], title: str = "") -> str:
     lines = ["# Bill of materials: %s" % title, ""] if title else []
-    lines.append("| " + " | ".join(t for _, t in _BOM_COLUMNS) + " |")
-    lines.append("|" + "|".join("---:" if k in ("item", "quantity", "mass_g") else "---" for k, _ in _BOM_COLUMNS) + "|")
+    cols = _columns(rows)
+    lines.append("| " + " | ".join(t for _, t in cols) + " |")
+    lines.append("|" + "|".join("---:" if k in ("item", "quantity", "mass_g") + _COST_KEYS else "---"
+                                for k, _ in cols) + "|")
     for row in rows:
-        lines.append("| " + " | ".join(_cell(row, k).replace("|", "\\|") for k, _ in _BOM_COLUMNS) + " |")
+        lines.append("| " + " | ".join(_cell(row, k).replace("|", "\\|") for k, _ in cols) + " |")
     return "\n".join(lines) + "\n"
 
 
@@ -364,7 +375,50 @@ def bom_totals(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
     totals: Dict[str, Any] = {"parts": sum(row["quantity"] for row in rows), "distinct_parts": len(rows)}
     if rows and all("mass_g" in row for row in rows):
         totals["mass_g"] = r(sum(row["mass_g"] * row["quantity"] for row in rows), 3)
+    if any("line_cost" in row for row in rows):
+        totals["parts_cost"] = round(sum(row.get("line_cost", 0.0) for row in rows), 2)
     return totals
+
+
+def cost_footer(cost: Dict[str, Any], fmt: str) -> str:
+    """The lines under a costed bill of materials: labour, the total per assembly, and that it is an estimate."""
+    if fmt == "csv":
+        buf = io.StringIO()
+        writer = csv.writer(buf, lineterminator="\n")
+        writer.writerow(["", "", "assembly labour per assembly", "", "", "", "", "", "",
+                         "%.2f" % cost["assembly_labour_per_assembly"]])
+        writer.writerow(["", "", "total per assembly (batch of %d, %s)" % (cost["batch"], cost["currency"]), "", "", "",
+                         "", "", "", "%.2f" % cost["per_assembly"]])
+        return buf.getvalue()
+    lines = ["", "Costs in %s per assembly, in a batch of %d: assembly labour %.2f, total %.2f." % (
+        cost["currency"], cost["batch"], cost["assembly_labour_per_assembly"], cost["per_assembly"])]
+    for x in cost.get("not_estimated", []):
+        lines.append("Not costed: %s (%s)." % (x["label"], x["reason"]))
+    lines += ["", "> %s" % cost["estimate_only"]]
+    return "\n".join(lines) + "\n"
+
+
+def add_costs(ctx: FreeCADContext, asm, rows: List[Dict[str, Any]], batch: int) -> Dict[str, Any]:
+    """Unit and line costs per assembly, for a batch of ``batch`` assemblies (estimate_assembly_cost with
+    its defaults), on the rows of the same assembly; returns the cost summary for the result."""
+    from .cost_tools import estimate_assembly
+
+    est = estimate_assembly(ctx, {"assembly": asm.Name, "quantities": [batch]})
+    by_item = {p["item"]: p for p in est["parts"]}
+    for row in rows:
+        p = by_item.get(row["item"])
+        if p is None:
+            continue
+        line = p["cost"][0]["per_assembly"]
+        row["line_cost"] = line
+        row["unit_cost"] = round(line / row["quantity"], 2)
+    b = est["batches"][0]
+    summary = {"batch": batch, "currency": est["currency"], "per_assembly": b["per_assembly"],
+               "assembly_labour_per_assembly": round(b["assembly_labour"] / batch, 2),
+               "estimate_only": est["estimate_only"]}
+    if est.get("not_estimated"):
+        summary["not_estimated"] = est["not_estimated"]
+    return summary
 
 
 # ----------------------------------------------------------------------
@@ -725,13 +779,22 @@ def register(reg: ToolRegistry) -> None:
                                default=True),
             "path": string("Write the table to this .csv or .md file."),
             "overwrite": boolean("Replace an existing file.", default=False),
+            "cost_batch": integer("Add each part's rough unit and line cost per assembly, for a batch of this many "
+                                  "assemblies (as estimate_assembly_cost: an estimate, not a quote).", minimum=1),
         },
         category="assembly",
     )
     def bill_of_materials(ctx: FreeCADContext, a: Dict[str, Any]):
         asm = find_assembly(ctx, a.get("assembly"))
         rows = bom_rows(asm, a["flatten"])
+        cost = None
+        if a.get("cost_batch"):
+            if not a["flatten"]:
+                raise ToolError("costs are per part: leave flatten on with cost_batch")
+            cost = add_costs(ctx, asm, rows, int(a["cost_batch"]))
         out: Dict[str, Any] = {"assembly": asm.Name, "label": asm.Label, "rows": rows, "totals": bom_totals(rows)}
+        if cost is not None:
+            out["cost"] = cost
         if a.get("path"):
             path = resolve_path(ctx, a["path"])
             fmt = BOM_FORMATS.get(os.path.splitext(path)[1].lower())
@@ -743,6 +806,8 @@ def register(reg: ToolRegistry) -> None:
             if folder and not os.path.isdir(folder):
                 os.makedirs(folder, exist_ok=True)
             text = bom_csv(rows) if fmt == "csv" else bom_markdown(rows, asm.Label)
+            if cost is not None:
+                text += cost_footer(cost, fmt)
             with open(path, "w", encoding="utf-8", newline="") as fh:
                 fh.write(text)
             out["written"] = path

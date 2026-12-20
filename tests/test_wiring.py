@@ -20,13 +20,14 @@ TOOLS = set(REG.names())
 READ_ONLY = {
     "get_document_info", "get_object_details", "get_topology", "get_selection", "measure", "check_geometry",
     "check_printability", "check_manufacturability", "mass_properties", "capture_view", "get_drawing_info",
-    "check_interference", "inspect_api", "stress_results", "estimate_cost", "estimate_assembly_cost",
+    "check_interference", "inspect_api", "stress_results",
     "recognize_features",
 }
 # Tools without an undo transaction that still write files or change the document or view.
 NOT_UNDONE_WRITERS = {
     "manage_document", "set_appearance", "set_view", "undo", "recompute", "export_file", "export_2d",
     "export_drawing", "export_flat_pattern", "bill_of_materials", "motion_study", "slice_for_print",
+    "estimate_cost", "estimate_assembly_cost",
     "generate_toolpaths",
 }
 # Tools that reach beyond the document and local files (run code or another program).
