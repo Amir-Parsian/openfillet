@@ -273,7 +273,16 @@ the web app, and the whole format layer is unit-tested without FreeCAD.
   axis is empty, material starts at the recorded seat) and measures the grip by intersecting a line just
   outside the hole wall with the solid. Fasteners are `App::Link`s to one hidden source per designation,
   all created in one `link_creation_step`, so FreeCAD < 1.1 gets a single prepare step. It finishes with
-  `find_interferences`, discounting the overlap a tapped hole's thread engagement accounts for.
+  `find_interferences`, discounting the overlap a tapped hole's thread engagement (or a heat-set
+  insert's knurl) accounts for.
+- Inch fasteners use the same part types: `part_tables` keys its inch tables by nominal size and turns
+  a size into millimetres with `standards.nominal_diameter` / `pitch`, so `fastener_stack` and the
+  builders do not care which system a size is in.
+- `tools/print_pockets.py` registers `hardware_pocket`: one static tool solid per position (heat-set
+  insert hole, nut trap hexagon with its clearance hole and slot, magnet pocket), cut with
+  `PartDesign::Boolean` or `Part::Cut`, recorded as `CopilotPockets` (a separate property, so readers
+  of `CopilotHoles` such as drawings never see pockets). `part_tables.pocket_spec` sizes the pockets and
+  `pocket_stack` places the insert, nut, magnet and screw; `fasten` reads both records.
 
 ### Text and logos
 `tools/text_tools.py` registers `add_text`; the user guide is [text.md](text.md). Text in a font file is

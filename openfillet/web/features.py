@@ -342,13 +342,19 @@ FEATURES: Tuple[Feature, ...] = (
        "dowel pins, ball bearings, involute spur gears and racks, T-slot aluminium profiles.",
        "standard part parts library catalogue catalog fastener screw bolt nut washer dowel pin bearing 608 6204 "
        "gear spur involute rack pinion module teeth extrusion profile t-slot tslot 2020 4040 iso 4762 4017 4032 "
-       "7089 8734 din 912 933 m3 m4 m5 m6 m8 mcmaster", "add_standard_part",
+       "7089 8734 din 912 933 m3 m4 m5 m6 m8 mcmaster inch shcs 1/4-20 #10-32 sae uss asme", "add_standard_part",
        "Add a 6204 ball bearing and a 20-tooth module 2 spur gear meshing with a 31-tooth one."),
     _f("fasten", "Put screws in the holes", "Standard parts",
        "Fill drilled holes with matching screws (and washers and nuts): size, seat and length from the holes.",
        "fasten fastener fasteners screws bolts bolt up mounting holes counterbore countersink nut washer length "
        "grip insert populate", "fasten",
        "Put M4 screws in all the mounting holes of the plate, with nuts underneath."),
+    _f("print-hardware", "Heat-set inserts, nut traps and magnet pockets", "Standard parts",
+       "Pockets for 3D printed parts: holes for brass heat-set inserts, captive nut traps (with a slot to slide "
+       "the nut in) and magnet pockets, sized with print clearance; fasten then puts the hardware in.",
+       "3d print printing printed heat set heat-set threaded insert inserts ruthex cnc kitchen nut trap captive "
+       "nut hex pocket slot magnet magnets neodymium pocket press fit clearance maker", "hardware_pocket",
+       "Add M3 heat-set inserts at the four corners of the lid and 6x3 magnet pockets in the base."),
     # -- advanced ----------------------------------------------------------------------------------
     _f("python", "Run Python in FreeCAD", "Advanced",
        "For anything the other tools cannot do; asks you before it runs.",

@@ -6,6 +6,8 @@ Two tools add catalogue parts to a model so the copilot doesn't have to model or
   aluminium T-slot profiles from built-in ISO tables.
 - `fasten` puts matching screws, and washers and nuts if you ask, into holes made with the
   [hole tool](holes.md). It reads each hole's size and head, seats the screw and picks its length.
+  It also fills the heat-set insert, nut trap and magnet pockets of
+  [`hardware_pocket`](print-hardware.md).
 
 Every part is labelled with its designation, for example `ISO 4762 M5x20`, `ISO 4032 M5`, `6204-2RS` or
 `Spur gear m2 z20 20deg`, and gets a material: steel, or aluminium for profiles. In an assembly the
@@ -38,6 +40,29 @@ Every part is labelled with its designation, for example `ISO 4762 M5x20`, `ISO 
 | `spur_gear` | ISO 53 basic rack, involute | any module and 6 or more teeth |
 | `rack` | ISO 53 basic rack | any module and number of teeth |
 | `tslot_profile` | B-type aluminium profile | 20x20 slot 6, 30x30 slot 8, 40x40 slot 8 |
+| `heat_set_insert` | brass insert, ruthex / CNC Kitchen sizes | M2 to M8 (see [3D printing hardware](print-hardware.md)) |
+| `magnet` | neodymium disc magnet | any `d x h`, e.g. `6x3` |
+
+### Inch fasteners
+
+`socket_head_cap_screw`, `countersunk_screw`, `hex_nut`, `washer` and `uss_washer` also come in inch
+sizes, #4 to 1/2 in, written as the `hole` tool writes them: `1/4-20`, `#10-32 UNF`, `3/8` (UNC when no
+pitch or series is given).
+
+| Type | Standard | Designation, e.g. |
+|---|---|---|
+| `socket_head_cap_screw` | ASME B18.3 | `ASME B18.3 SHCS 1/4-20 UNC x 3/4` |
+| `countersunk_screw` (flat head, 82°) | ASME B18.3 | `ASME B18.3 flat head #10-32 UNF x 1/2` |
+| `hex_nut` | ASME B18.2.2 (1/4 in and up), ASME B18.6.3 machine screw nuts (#4 to #10) | `ASME B18.2.2 hex nut 1/4-20 UNC` |
+| `washer` | ASME B18.22.1 type A, narrow ("SAE"), #4 and #6 to 1/2 | `ASME B18.22.1 SAE 1/4` |
+| `uss_washer` | ASME B18.22.1 type A, wide ("USS"), 1/4 to 1/2 | `ASME B18.22.1 USS 1/4` |
+
+Inch screws come in the commonly stocked lengths 1/4 to 4 in (1/4, 5/16, 3/8, 1/2, 5/8, 3/4, 7/8, 1,
+1-1/4 ... 4). `length` takes inches (`0.75`) or millimetres (`19.05`): no inch screw is shorter than
+1/4 in, so a number up to 4 that is a stocked inch length is read as inches. Everything is built and
+reported in millimetres; the designation and `length_in` give the inch length. `fasten` puts inch
+screws, SAE washers and inch nuts into holes the `hole` tool drilled for inch sizes, exactly as for
+metric ones (a clearance hole recorded as `1/4-20 UNC` also takes `size: '1/4-28'` screws).
 
 Screws come in the lengths the standard lists for their size, from the preferred series (8, 10, 12,
 16, 20, 25, 30 ... mm); another length is refused with the list of lengths that exist. A countersunk
@@ -158,8 +183,11 @@ The tables are in `openfillet/tools/part_tables.py`, with their sources:
 
 - Threads are not modelled: screws are plain shanks at the nominal diameter and nuts have a plain bore at
   the nominal diameter. The thread is in the part's data (`M5-6g`, thread length).
-- Metric only. Inch screws, fine threads, nylon-insert nuts (ISO 10511), spring washers, set screws and
-  studs are not in the tables yet.
+- Inch sizes cover socket head cap screws, flat head socket screws, hex nuts and plain washers, #4 to
+  1/2 in. Inch hex head, button head screws, fine metric threads, nylon-insert nuts (ISO 10511), spring
+  washers, set screws and studs are not in the tables yet. Inch lengths are the commonly stocked ones,
+  not a standard's list, and the flat head's height is computed from its 82° cone.
+- No NdFeB material is in the library, so magnets get none (their mass is not computed).
 - Bearings are a single solid with the right bore, outside diameter, width and chamfers, and recessed
   shields between the rings; there are no balls or cage.
 - T-slot profiles have the right outer size, slot opening, lip thickness and core bore, but their inside
@@ -169,7 +197,8 @@ The tables are in `openfillet/tools/part_tables.py`, with their sources:
   with `check_interference`. No helical, bevel or internal gears.
 - Parts are not parametric: they are solids with their data recorded. Changing a size means adding a new
   part.
-- `fasten` needs holes made by the `hole` tool (it reads their record), drilled into a flat face. Blind
+- `fasten` needs holes made by the `hole` tool or pockets made by `hardware_pocket` (it reads their
+  record), drilled into a flat face. Blind
   clearance holes are refused: a screw has nothing to hold in. It does not look for a part under a
   through hole; the screw simply reaches `engagement` past the hole.
 - If the part has moved since its holes were drilled, `fasten` notices that the holes are not where they

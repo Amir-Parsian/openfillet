@@ -13,6 +13,7 @@ _MODULES = (
     "hole_tools",
     "thread_tools",
     "standard_parts",
+    "print_pockets",
     "text_tools",
     "sheet_metal_tools",
     "variant_tools",

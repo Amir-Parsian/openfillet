@@ -26,6 +26,7 @@ from .registry import ToolError, ToolRegistry, array, boolean, enum, integer, nu
 PROPERTY = "CopilotStandardPart"
 GROUP = "Standard part"
 HOLE_PROPERTY = "CopilotHoles"
+POCKET_PROPERTY = "CopilotPockets"  # print_pockets: heat-set inserts, nut traps, magnets
 
 
 # --------------------------------------------------------------------------------------------
@@ -120,6 +121,22 @@ def washer_shape(App, Part, spec: Dict[str, Any]):
     return _solid(Part, _revolve(App, Part, prof))
 
 
+def insert_shape(App, Part, spec: Dict[str, Any]):
+    """A heat-set insert: a brass sleeve at its knurl diameter with two grooves, bore = thread size."""
+    L, R, ri = spec["length"], spec["outer_diameter"] / 2.0, spec["diameter"] / 2.0
+    g = min(0.25, (R - ri) / 3.0)  # groove depth
+    a, b = 0.35 * L, 0.45 * L  # one groove at the middle, between the two knurl bands
+    c = min(0.2, g)
+    prof = [(ri, 0), (R - c, 0), (R, c), (R, a), (R - g, a), (R - g, b), (R, b), (R, L - c), (R - c, L), (ri, L)]
+    return _solid(Part, _revolve(App, Part, prof))
+
+
+def magnet_shape(App, Part, spec: Dict[str, Any]):
+    R, h = spec["diameter"] / 2.0, spec["height"]
+    c = min(0.1, R / 10.0, h / 10.0)
+    return _solid(Part, _revolve(App, Part, [(0, 0), (R - c, 0), (R, c), (R, h - c), (R - c, h), (0, h)]))
+
+
 def dowel_shape(App, Part, spec: Dict[str, Any]):
     R, L, c = spec["diameter"] / 2.0, spec["length"], spec["chamfer"]
     return _solid(Part, _revolve(App, Part, [(0, 0), (R - c, 0), (R, c), (R, L - c), (R - c, L), (0, L)]))
@@ -209,7 +226,8 @@ def _solid(Part, shape):
     return solid
 
 
-BUILDERS = {"hex_nut": nut_shape, "washer": washer_shape, "chamfered_washer": washer_shape, "dowel_pin": dowel_shape,
+BUILDERS = {"hex_nut": nut_shape, "washer": washer_shape, "chamfered_washer": washer_shape, "uss_washer": washer_shape, "dowel_pin": dowel_shape,
+            "heat_set_insert": insert_shape, "magnet": magnet_shape,
             "ball_bearing": bearing_shape, "spur_gear": gear_shape, "rack": rack_shape, "tslot_profile": tslot_shape}
 
 
@@ -235,9 +253,15 @@ def part_spec(a: Dict[str, Any]) -> Dict[str, Any]:
         if kind == "hex_nut":
             _need(a, "size", kind, "e.g. 'M5'")
             return pt.nut_spec(a["size"])
-        if kind in ("washer", "chamfered_washer"):
-            _need(a, "size", kind, "the screw size, e.g. 'M5'")
-            return pt.washer_spec(a["size"], kind == "chamfered_washer")
+        if kind in ("washer", "chamfered_washer", "uss_washer"):
+            _need(a, "size", kind, "the screw size, e.g. 'M5' or '1/4'")
+            return pt.washer_spec(a["size"], kind == "chamfered_washer", kind == "uss_washer")
+        if kind == "heat_set_insert":
+            _need(a, "size", kind, "the thread, e.g. 'M3'")
+            return pt.insert_spec(a["size"], a.get("length"))
+        if kind == "magnet":
+            _need(a, "size", kind, "diameter x height in mm, e.g. '6x3'")
+            return pt.magnet_spec(a["size"])
         if kind == "dowel_pin":
             _need(a, "size", kind, "the diameter in mm, e.g. '6'")
             return pt.dowel_spec(a["size"], a.get("length"))
@@ -267,7 +291,7 @@ def summary(spec: Dict[str, Any]) -> Dict[str, Any]:
             "across_flats", "height", "inner_diameter", "outer_diameter", "thickness", "bore", "width", "module",
             "teeth", "pressure_angle", "pitch_diameter", "tip_diameter", "root_diameter", "face_width", "backlash",
             "hub_diameter", "hub_length", "outer_size", "slot_width", "core_bore", "note", "undercut_warning",
-            "tolerance")
+            "tolerance", "length_in", "outer_diameter", "hole_diameter", "series")
     out: Dict[str, Any] = {}
     for k in keep:
         if k in spec:
@@ -323,6 +347,8 @@ def _new_part(ctx: FreeCADContext, spec: Dict[str, Any], material: Optional[str]
     obj.addProperty("App::PropertyString", PROPERTY, GROUP, "Standard part data recorded by OpenFillet (JSON)")
     setattr(obj, PROPERTY, json.dumps(spec, separators=(",", ":"), sort_keys=True))
     name = material or pt.default_material(spec["type"])
+    if not name:  # no such material in the library (magnets)
+        return obj, None
     res = mat.find_material(name)
     mat.assign_material(obj, res)
     return obj, res
@@ -413,7 +439,7 @@ def _hole_features(ctx: FreeCADContext, obj) -> List[Any]:
         if o is None or o.Name in seen:
             continue
         seen.add(o.Name)
-        if getattr(o, HOLE_PROPERTY, None):
+        if getattr(o, HOLE_PROPERTY, None) or getattr(o, POCKET_PROPERTY, None):
             out.append(o)
         for dep in getattr(o, "OutList", []) or []:
             if dep.TypeId.startswith(("App::Origin", "App::Line", "App::Plane", "Sketcher::")):
@@ -428,8 +454,8 @@ def recorded_holes(ctx: FreeCADContext, obj, wanted: Optional[List[str]] = None)
     """One entry per hole position: {ref 'Holes:2', feature, index, record, position, axis}."""
     feats = _hole_features(ctx, obj)
     if not feats:
-        raise ToolError("%s has no holes made by the hole tool (none recorded in %s). Drill them with hole first, "
-                        "or place parts with add_standard_part" % (obj.Name, HOLE_PROPERTY))
+        raise ToolError("%s has no holes made by the hole tool or pockets made by hardware_pocket. Drill them "
+                        "first, or place parts with add_standard_part" % obj.Name)
     picks: Dict[str, Optional[set]] = {}
     if wanted:
         names = {f.Name: f for f in feats}
@@ -457,7 +483,7 @@ def recorded_holes(ctx: FreeCADContext, obj, wanted: Optional[List[str]] = None)
         if wanted and f.Name not in picks:
             continue
         try:
-            rec = json.loads(getattr(f, HOLE_PROPERTY))
+            rec = json.loads(getattr(f, HOLE_PROPERTY, None) or getattr(f, POCKET_PROPERTY))
         except ValueError:
             continue
         positions = rec.get("positions") or []
@@ -594,15 +620,18 @@ def register(reg: ToolRegistry) -> None:
         M5x20'), steel (profiles aluminium): screws M2-M24 (socket_head_cap_screw ISO 4762,
         hex_head_screw 4017, hex_head_bolt 4014, countersunk_screw 10642, button_head_screw 7380;
         preferred lengths), hex_nut 4032, washer 7089, chamfered_washer 7090, dowel_pin 8734,
-        ball_bearing, involute spur_gear, rack, tslot_profile. The part extends from position along
-        axis; a screw's shank starts at its head's bearing face (countersunk: the head's top). For
-        screws in holes made by hole, use fasten.
+        ball_bearing, involute spur_gear, rack, tslot_profile, heat_set_insert, magnet. Inch #4 to
+        1/2 ('1/4-20', '#10-32'): socket_head_cap_screw and countersunk_screw (ASME B18.3), hex_nut,
+        washer (SAE), uss_washer. The part extends from position along axis; a screw's shank starts
+        at its head's bearing face (countersunk: the head's top). For screws in holes made by hole,
+        use fasten.
         """,
         {
             "type": enum("Part type.", pt.PART_TYPES),
-            "size": string("'M5' (screws, nuts, washers); pin diameter '6'; bearing '608', '6204-2RS' (60/62/63/68 "
-                           "series); profile '20x20', '30x30', '40x40'."),
-            "length": num("mm: screw length (under the head; countersunk overall), pin or profile length.", minimum=0),
+            "size": string("'M5' or '1/4-20' (screws, nuts, washers, inserts); pin diameter '6'; bearing '608', "
+                           "'6204-2RS'; profile '20x20', '30x30', '40x40'; magnet '6x3' (d x h mm)."),
+            "length": num("mm: screw length (under the head; countersunk overall; inch screws also inches, 0.75), "
+                          "pin, profile or short insert length.", minimum=0),
             "module": num("Gear/rack module (mm).", minimum=0),
             "teeth": integer("Gear teeth; rack teeth (length = teeth x pi x module).", minimum=1),
             "pressure_angle": num("Gear/rack pressure angle (deg).", default=20.0),
@@ -695,7 +724,8 @@ def register(reg: ToolRegistry) -> None:
     @reg.tool(
         "fasten",
         """
-        Put matching screws (and washers, nuts) into holes made by the hole tool. Size from each hole;
+        Put matching screws (and washers, nuts) into holes made by the hole tool, and inserts, nuts,
+        magnets and their screws into hardware_pocket's pockets. Size from each hole, metric or inch;
         screw from its head (counterbore: ISO 4762, countersink: ISO 10642, plain: ISO 4762); seated on
         the counterbore floor, in the countersink or on the face; shortest preferred length that
         clamps the part and holds in a nut, in a tapped hole or 'engagement' into the part below.
@@ -732,7 +762,7 @@ def register(reg: ToolRegistry) -> None:
         size_filter = None
         if a.get("size"):
             try:
-                size_filter = pt.metric_size(a["size"])
+                size_filter = pt.fastener_size(a["size"])
             except ValueError as exc:
                 raise ToolError(str(exc))
         asm = _find_assembly(ctx, a.get("assembly"))
@@ -745,16 +775,39 @@ def register(reg: ToolRegistry) -> None:
         present = _screws_in_document(ctx)
         for h in holes:
             rec = h["record"]
+            center = to_global.multVec(App.Vector(*h["position"]))
+            w = to_global.Rotation.multVec(App.Vector(*h["axis"]))
+            w.normalize()
+            if rec.get("kind") in pt.POCKET_KINDS:
+                if size_filter and (rec["kind"] == "magnet" or not _same_size(rec.get("size", ""), size_filter)):
+                    skipped.append("%s (%s)" % (h["ref"], rec.get("size")))
+                    continue
+                there = _screw_on_axis(present, center, w)
+                if there:
+                    skipped.append("%s (already has %s)" % (h["ref"], there))
+                    continue
+                kind = "socket_head_cap_screw" if a["screw"] == "auto" else a["screw"]
+                try:
+                    exit_depth = probe_pocket(App, shape, center, w, rec)
+                    plan = pt.pocket_stack(rec, kind, exit_depth, a.get("grip"), a.get("engagement"), a["washer"],
+                                           a.get("length"))
+                except (ToolError, ValueError) as exc:
+                    problems.append("%s: %s" % (h["ref"], exc))
+                    continue
+                x = rec.get("x_axis")
+                x_axis = to_global.Rotation.multVec(App.Vector(*x)) if x else None
+                plans.append(_pocket_pieces(App, h, center, w, x_axis, plan))
+                continue
             hole_size = rec.get("size")
             size = hole_size if hole_size not in (None, "custom") else size_filter
-            if size_filter and hole_size not in (None, "custom") and hole_size != size_filter:
+            if size_filter and hole_size not in (None, "custom") and not _same_size(hole_size, size_filter):
                 skipped.append("%s (%s)" % (h["ref"], hole_size))
                 continue
             if size is None:
                 problems.append("%s is a plain hole without a size; give size" % h["ref"])
                 continue
             try:
-                size = pt.metric_size(size)
+                size = pt.fastener_size(size)
             except ValueError as exc:
                 problems.append("%s: %s" % (h["ref"], exc))
                 continue
@@ -767,9 +820,6 @@ def register(reg: ToolRegistry) -> None:
             except ValueError as exc:
                 problems.append("%s: %s" % (h["ref"], exc))
                 continue
-            center = to_global.multVec(App.Vector(*h["position"]))
-            w = to_global.Rotation.multVec(App.Vector(*h["axis"]))
-            w.normalize()
             there = _screw_on_axis(present, center, w)
             if there:
                 skipped.append("%s (already has %s)" % (h["ref"], there))
@@ -778,58 +828,32 @@ def register(reg: ToolRegistry) -> None:
                 exit_depth = probe_hole(App, shape, center, w, rec, seat)
                 plan = pt.fastener_stack(rec, kind, size, exit_depth, a.get("grip"), a.get("engagement"),
                                          a["washer"], a["nut"], a.get("length"))
-            except ToolError as exc:
+            except (ToolError, ValueError) as exc:
                 problems.append("%s: %s" % (h["ref"], exc))
                 continue
-            except ValueError as exc:
-                problems.append("%s: %s" % (h["ref"], exc))
-                continue
-            plans.append((h, kind, size, center, w, plan, exit_depth))
+            plans.append(_hole_pieces(App, h, kind, size, center, w, plan))
         if problems:
             raise ToolError("cannot fasten %d of the holes, so nothing was added: %s" % (len(problems), "; ".join(
                 problems[:8])))
         if not plans:
             raise ToolError("no holes to fasten%s" % (" (skipped: %s)" % ", ".join(skipped[:20]) if skipped else ""))
 
-        # what goes where: (spec, global placement)
-        pieces: List[Tuple[Dict[str, Any], Any, str]] = []
+        # what goes where: (spec, global placement, hole ref, expected overlap with the part)
+        pieces: List[Tuple[Dict[str, Any], Any, str, float]] = []
         rows = []
-        screw_index: List[int] = []  # index in pieces of each plan's screw
-        for h, kind, size, center, w, plan, exit_depth in plans:
-            rot = _rotation(App, w, 0.0)
-            screw = pt.screw_spec(kind, size, plan["length"])
-            ref = h["ref"]
-            screw_index.append(len(pieces))
-            pieces.append((screw, App.Placement(center + w * plan["bearing"], rot), ref))
-            row: Dict[str, Any] = {"hole": ref, "position": rv(center), "screw": screw["designation"],
-                                   "seat_depth": r(plan["seat"])}
-            if "grip" in plan:
-                row["grip"] = r(plan["grip"])
-            if plan.get("engagement") is not None:
-                row["engagement"] = r(plan["engagement"])
-            if "head_washer" in plan:
-                pieces.append((pt.washer_spec(size), App.Placement(center + w * plan["head_washer"], rot), ref))
-            if "nut_washer" in plan:
-                pieces.append((pt.washer_spec(size), App.Placement(center + w * plan["nut_washer"], rot), ref))
-            if "nut" in plan:
-                nut = pt.nut_spec(size)
-                pieces.append((nut, App.Placement(center + w * plan["nut"], rot), ref))
-                row["nut"] = nut["designation"]
-                row["protrusion"] = r(plan["tip"] - plan["nut"] - nut["height"])
-            for n in plan.get("notes", []):
-                if n not in row.setdefault("notes", []):
-                    row["notes"].append(n)
+        for plan_pieces, row in plans:
+            pieces += plan_pieces
             rows.append(row)
 
         labels: Dict[str, List[str]] = {}
         counts: Dict[str, int] = {}
-        for spec, _pl, _ref in pieces:
+        for spec, _pl, _ref, _allow in pieces:
             counts[spec["designation"]] = counts.get(spec["designation"], 0) + 1
         for des, n in counts.items():
             labels[des] = _instance_labels(doc, des, n)
         items = []
         used = {des: 0 for des in counts}
-        for spec, pl, _ref in pieces:
+        for spec, pl, _ref, _allow in pieces:
             label = labels[spec["designation"]][used[spec["designation"]]]
             used[spec["designation"]] += 1
             items.append((spec, pl, label))
@@ -839,21 +863,18 @@ def register(reg: ToolRegistry) -> None:
         for (spec, _pl, _label), link in zip(items, links):
             src = sources.get(spec["designation"])
             if src is None:
-                src = sources[spec["designation"]] = _source_for(ctx, spec, a.get("material"), made)
+                own = spec["type"] in ("heat_set_insert", "magnet")  # brass inserts, magnets: not the screws' material
+                src = sources[spec["designation"]] = _source_for(ctx, spec, None if own else a.get("material"), made)
             link.LinkedObject = src
         doc.recompute()
 
         # check like check_interference: the part and every fastener
         check_items = [(obj.Name, obj.Label, shape)]
         expected: Dict[str, float] = {}
-        for (_spec, _pl, label), link in zip(items, links):
+        for (_spec, _pl, label), link, piece in zip(items, links, pieces):
             check_items.append((link.Name, label, ctx.shape_of(link)))
-        for (h, kind, size, center, w, plan, exit_depth), i in zip(plans, screw_index):
-            link = links[i]
-            if h["record"].get("kind") == "tapped":
-                d = standards.METRIC_COARSE[size][0]
-                drill = float(h["record"].get("drill_diameter") or d)
-                expected[link.Name] = math.pi / 4.0 * (d * d - drill * drill) * (plan.get("engagement") or 0.0)
+            if piece[3] > 0:
+                expected[link.Name] = piece[3]
         check = _interference(check_items, expected)
         out: Dict[str, Any] = {"object": obj.Name, "fastened": len(plans), "holes": rows,
                                "parts": [{"designation": des, "quantity": n} for des, n in counts.items()],
@@ -869,6 +890,100 @@ def register(reg: ToolRegistry) -> None:
         return out
 
 
+def _frame(App, z, x=None):
+    """Rotation whose local Z is ``z`` and local X is ``x`` (made perpendicular to z), or any X."""
+    z = App.Vector(z)
+    z.normalize()
+    if x is None:
+        return _rotation(App, z, 0.0)
+    x = App.Vector(x)
+    x = x - z * x.dot(z)
+    if x.Length < 1e-9:
+        return _rotation(App, z, 0.0)
+    x.normalize()
+    return App.Rotation(x, z.cross(x), z, "ZXY")
+
+
+def _hole_pieces(App, h, kind: str, size: str, center, w, plan: Dict[str, Any]):
+    """The parts for a recorded hole (fastener_stack's plan) and its row in fasten's result."""
+    rot = _rotation(App, w, 0.0)
+    screw = pt.screw_spec(kind, size, plan["length"])
+    ref = h["ref"]
+    rec = h["record"]
+    allow = 0.0
+    if rec.get("kind") == "tapped":  # the thread engagement overlaps the tap drill's wall
+        d = pt.thread_dp(size)[0]
+        drill = float(rec.get("drill_diameter") or d)
+        inside = max(plan.get("engagement") or 0.0, plan.get("tip") or 0.0)  # a longer screw goes deeper
+        allow = math.pi / 4.0 * (d * d - drill * drill) * inside
+    pieces = [(screw, App.Placement(center + w * plan["bearing"], rot), ref, allow)]
+    row: Dict[str, Any] = {"hole": ref, "position": rv(center), "screw": screw["designation"],
+                           "seat_depth": r(plan["seat"])}
+    if "grip" in plan:
+        row["grip"] = r(plan["grip"])
+    if plan.get("engagement") is not None:
+        row["engagement"] = r(plan["engagement"])
+    if "head_washer" in plan:
+        pieces.append((pt.washer_spec(size), App.Placement(center + w * plan["head_washer"], rot), ref, 0.0))
+    if "nut_washer" in plan:
+        pieces.append((pt.washer_spec(size), App.Placement(center + w * plan["nut_washer"], rot), ref, 0.0))
+    if "nut" in plan:
+        nut = pt.nut_spec(size)
+        pieces.append((nut, App.Placement(center + w * plan["nut"], rot), ref, 0.0))
+        row["nut"] = nut["designation"]
+        row["protrusion"] = r(plan["tip"] - plan["nut"] - nut["height"])
+    for n in plan.get("notes", []):
+        if n not in row.setdefault("notes", []):
+            row["notes"].append(n)
+    return pieces, row
+
+
+def _pocket_pieces(App, h, center, w, x_axis, plan: Dict[str, Any]):
+    """The parts for a recorded pocket (pocket_stack's plan) and its row in fasten's result."""
+    pieces = []
+    row: Dict[str, Any] = {"hole": h["ref"], "position": rv(center), "pocket": h["record"]["kind"]}
+    for piece in plan["pieces"]:
+        z = w * -1.0 if piece.get("reverse") else w
+        rot = _frame(App, z, x_axis if piece.get("hex") else None)
+        pieces.append((piece["spec"], App.Placement(center + w * piece["depth"], rot), h["ref"],
+                       piece.get("allowance") or 0.0))
+        t = piece["spec"]["type"]
+        key = "screw" if piece.get("screw") else {"hex_nut": "nut", "heat_set_insert": "insert"}.get(t, t)
+        row[key] = piece["spec"]["designation"]
+    if "screw" in plan:
+        row["grip"] = r(plan["grip"])
+        row["screw_from"] = "back" if plan["pieces"][0].get("reverse") else "face"
+    if plan.get("notes"):
+        row["notes"] = plan["notes"]
+    return pieces, row
+
+
+def probe_pocket(App, shape, center, w, rec: Dict[str, Any]) -> Optional[float]:
+    """Check a recorded pocket is there; the depth where its hole leaves the part (through pockets), else None."""
+    test = center + w * 0.3
+    if shape.isInside(test, 1e-6, True):
+        raise ToolError("there is material at %s, inside a recorded pocket: the part has changed or moved since "
+                        "the pocket was cut" % rv(test, 3))
+    if rec.get("depth") != "through_all":
+        return None
+    u = _perpendicular(App, w)
+    drill = float(rec.get("drill_diameter") or 1.0)
+    big = shape.BoundBox.DiagonalLength + 10.0
+    segs = _segments_along(shape, center + u * (drill / 2.0 + min(0.25, drill * 0.1)) - w * 1.0, w, big)
+    if not segs:
+        raise ToolError("found no material around the recorded pocket at %s" % rv(center, 3))
+    return segs[-1][1] - 1.0
+
+
+def _same_size(hole_size: str, wanted: str) -> bool:
+    """A hole's recorded size matches the size asked for: the same screw diameter (an inch clearance hole
+    recorded as 1/4-20 UNC also takes 1/4-28 UNF screws)."""
+    try:
+        return standards.nominal_size(hole_size) == standards.nominal_size(wanted)
+    except ValueError:
+        return False
+
+
 def _screws_in_document(ctx: FreeCADContext) -> List[Tuple[Any, Any, str]]:
     """(origin, axis, designation) of every visible screw (standard part or a link to one)."""
     App = ctx.App
@@ -877,7 +992,7 @@ def _screws_in_document(ctx: FreeCADContext) -> List[Tuple[Any, Any, str]]:
         if not getattr(o, "Visibility", True):
             continue
         spec = stored_spec(o) if (is_link(o) or getattr(o, PROPERTY, None)) else None
-        if not spec or spec.get("type") not in pt.SCREWS:
+        if not spec or spec.get("type") not in pt.SCREWS + ["magnet", "heat_set_insert"]:
             continue
         try:
             pl = document_placement(o)
@@ -888,9 +1003,9 @@ def _screws_in_document(ctx: FreeCADContext) -> List[Tuple[Any, Any, str]]:
 
 
 def _screw_on_axis(present, center, w) -> Optional[str]:
-    """The designation of a screw already on the hole's axis (same direction), if any."""
+    """The designation of a screw (or insert, magnet) already on the hole's axis, if any."""
     for origin, axis, designation in present:
-        if axis.dot(w) < 0.999:
+        if abs(axis.dot(w)) < 0.999:
             continue
         off = origin - center
         radial = off - w * off.dot(w)

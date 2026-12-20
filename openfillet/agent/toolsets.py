@@ -35,8 +35,9 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
     "threads": ("external threads on shafts and pipe ends, threading an existing bore (cosmetic or modeled)",
                 ("thread",)),
     "standard_parts": ("catalogue parts from ISO tables (screws, nuts, washers, dowel pins, ball bearings, spur gears, "
-                       "racks, T-slot profiles) and screws put into drilled holes (fasten)",
-                       ("add_standard_part", "fasten")),
+                       "racks, T-slot profiles; inch screws, nuts, washers), screws put into drilled holes (fasten) "
+                       "and 3D printing pockets for heat-set inserts, nut traps and magnets",
+                       ("add_standard_part", "fasten", "hardware_pocket")),
     "meshes": ("imported STL/OBJ/3MF/PLY meshes: repair, convert to an editable solid, scale and combine",
                ("repair_mesh", "mesh_to_solid", "edit_mesh")),
     "text_and_logos": ("engraved or embossed text (part numbers, labels; flat faces and cylinders) and logos "
