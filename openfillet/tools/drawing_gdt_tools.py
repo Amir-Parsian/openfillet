@@ -120,6 +120,9 @@ def _faces(ctx: FreeCADContext, page: Any, meta: Dict[str, Any], ref: str) -> Tu
     else:
         raise ToolError("the drawing shows several objects (%s); write the face as Object.Face6"
                         % ", ".join(o.Name for o in objs))
+    if str(getattr(obj, "CopilotRole", "")) == "break_part":
+        raise ToolError("the drawing shows the part shortened by a break, whose faces are numbered differently: "
+                        "name the face by side (top, left ...) or attach to a view edge with 'view' and 'element'")
     shape = document_shape(obj)
     i = int(m.group(2))
     if not 1 <= i <= len(shape.Faces):

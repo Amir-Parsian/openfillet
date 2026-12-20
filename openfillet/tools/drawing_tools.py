@@ -42,11 +42,10 @@ from .drawing_geometry import (
     projected_bounds, scaled, set_enum, set_if_present, settle, source_shape, techdraw, unit2, view_axes, view_scale,
 )
 from .drawing_pages import (
-    ROLE_PROP, SECTION_MARGIN, add_dimension, arrange, default_projection, describe_dimension, describe_view,
-    find_view, foreign_objects, get_page, gui_export, layout_problems, load_meta, managed_balloons, model_size,
-    page_dimensions, page_summary, pages_in, part_views, plan_auto, refresh_sections, relayout, render_page,
-    save_meta,
-    sync_sheet_objects, template_file, title_defaults,
+    ROLE_PROP, SECTION_MARGIN, add_dimension, arrange, attach_break, default_projection, describe_dimension,
+    describe_view, find_view, foreign_objects, get_page, gui_export, layout_problems, load_meta, make_break,
+    managed_balloons, model_size, page_dimensions, page_summary, pages_in, part_views, plan_auto, refresh_break,
+    refresh_sections, relayout, render_page, save_meta, sync_sheet_objects, template_file, title_defaults,
 )
 from .fc import FreeCADContext
 from .io_tools import exportable_objects, resolve_path
@@ -332,6 +331,8 @@ def register(reg: ToolRegistry) -> None:
                                 "exploded view is reused), with the balloons; the other views show it assembled."),
             "trails": boolean("With exploded: thin chain lines along the explode directions.", default=True),
             "label": string("Label for the drawing page."),
+            "break": boolean("Show a long part shortened, with break lines and true length dimensions "
+                             "(see break_view); its views then only need to fit shortened."),
             "time_budget": num("Seconds the drawing may take (default %g; 0 = no limit). For heavy models the "
                                "isometric view is left out (and reported under 'skipped') when projecting it "
                                "would exceed the budget." % DEFAULT_TIME_BUDGET,
@@ -366,7 +367,17 @@ def register(reg: ToolRegistry) -> None:
             raise ToolError("scale must be 'auto' or a ratio such as '1:2' or '2:1', got %r" % a["scale"])
         projection = a.get("projection") or default_projection(ctx)
         width, height = sheet.sheet_size(a["sheet"], a["orientation"])
-        shape = source_shape(ctx, objs)
+        drawn = objs
+        broken = None
+        if a.get("break"):
+            if _parts_list(objs) is not None:
+                raise ToolError("broken views are for single long parts, not assemblies")
+            whole = source_shape(ctx, objs).BoundBox
+            axis_name = max((("X", whole.XLength), ("Y", whole.YLength), ("Z", whole.ZLength)),
+                            key=lambda t: t[1])[0]
+            broken = make_break(ctx, doc, objs, axis_name, None)
+            drawn = [broken[0]]
+        shape = source_shape(ctx, drawn)
         sizes = {role: model_size(ctx, shape, role) for role in views}
         if explode is not None:
             sizes["iso"] = model_size(ctx, source_shape(ctx, [explode["copy"]]), "iso")
@@ -401,7 +412,7 @@ def register(reg: ToolRegistry) -> None:
         if "front" in ortho:
             grp = doc.addObject("TechDraw::DrawProjGroup", "ProjGroup")
             page.addView(grp)
-            grp.Source = objs
+            grp.Source = drawn
             set_if_present(grp, "AutoDistribute", False)  # placed by our layout, also without the GUI
             set_enum(grp, "ProjectionType", projection.replace("_", " "))
             # the group's scale before its views exist: changing it later projects all of them at once
@@ -418,7 +429,7 @@ def register(reg: ToolRegistry) -> None:
         def add_view(role: str) -> Any:
             v = doc.addObject("TechDraw::DrawViewPart", "View")
             page.addView(v)
-            v.Source = [explode["copy"]] if role == "iso" and explode is not None else objs
+            v.Source = [explode["copy"]] if role == "iso" and explode is not None else drawn
             if role == "iso":
                 direction, xdir = ISO_AXES
             else:
@@ -440,6 +451,8 @@ def register(reg: ToolRegistry) -> None:
         for role in views:
             if role not in created and role != "iso":
                 created[role] = add_view(role)
+        if broken is not None:
+            attach_break(page, meta, broken[0], broken[1], objs, axis_name, broken[2])
         # Every view is projected once (hidden-line removal is what takes the time): the orthographic
         # views first, with room kept for the isometric view, then the isometric view if the time budget
         # allows. relayout only sets what changes, so laying the views out again projects nothing again.
@@ -976,7 +989,7 @@ def register(reg: ToolRegistry) -> None:
         if not views:
             raise ToolError("%s has no views; create the drawing with create_drawing" % page.Label)
         meta = load_meta(page)
-        if refresh_sections(ctx, page, meta):  # the part changed since the offset / aligned section was cut
+        if refresh_sections(ctx, page, meta) | refresh_break(ctx, page, meta):  # the part changed
             save_meta(page, meta)
             ctx.active_doc().recompute()
             settle(ctx, views)

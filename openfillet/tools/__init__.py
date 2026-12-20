@@ -26,6 +26,7 @@ _MODULES = (
     "mesh_tools",
     "drawing_tools",
     "drawing_gdt_tools",
+    "drawing_break_tools",
     "assembly_tools",
     "assembly_motion",
     "assembly_import",

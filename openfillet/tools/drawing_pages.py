@@ -14,6 +14,7 @@ import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from . import drawing_annotations as annot
+from . import drawing_breaks as brk
 from . import drawing_features as feat
 from . import drawing_gdt as gdt
 from . import drawing_sections as sect
@@ -23,7 +24,7 @@ from .drawing_geometry import (
     ISO_AXES, ORTHO, P2, Projector, ViewGeom, add_string_property, apply_metadata, as_float, as_vec, axis_name,
     cross, dim_text, dimension_geometry, dimension_refs, dot, edge_info, edge_points, find_holes, group_holes,
     hole_metadata, kept_piece, normalized, projected_bounds, pump_events, qtcore, scaled, set_enum, settle,
-    source_shape, view_axes, view_origin, view_scale,
+    source_shape, user_arbitrary, view_axes, view_origin, view_scale, BREAK_TEXT_PROP,
 )
 from . import standards
 from .fc import FreeCADContext
@@ -357,6 +358,7 @@ def arrange(ctx: FreeCADContext, page: Any, meta: Dict[str, Any],
             sizes: Optional[Dict[str, P2]] = None) -> Dict[str, Any]:
     """Reserve room for the managed dimensions and balloons, lay the views out again and place them."""
     refresh_sections(ctx, page, meta)
+    refresh_break(ctx, page, meta)
     settle(ctx, part_views(page))
     geoms = {v.Name: ViewGeom(v) for v in part_views(page)}
     sizes = dict({name: g.size for name, g in geoms.items()}, **(sizes or {}))
@@ -479,6 +481,7 @@ def arrange(ctx: FreeCADContext, page: Any, meta: Dict[str, Any],
     meta["gdt_place"] = {key: dict(place, view=name) for name, p in final.items() for key, place in p["gdt"].items()}
     if not meta["gdt_place"]:
         meta.pop("gdt_place")
+    sync_break_dimensions(page)
     sync_sheet_objects(ctx, page, meta)
     res["previous_scale"] = start
     return res
@@ -508,7 +511,8 @@ def describe_dimension(d: Any, geoms: Optional[Dict[str, ViewGeom]] = None) -> D
                            "references": refs}
     value = None
     try:
-        value = float(d.getRawValue())
+        if view is None or not brk.read_view_info(view):  # TechDraw measures a broken view shortened
+            value = float(d.getRawValue())
     except Exception:
         pass
     if (value is None or value == 0.0) and view is not None:
@@ -726,12 +730,13 @@ def render_page(ctx: FreeCADContext, page: Any) -> sheet.Canvas:
             boundary = as_float(v.Radius) * 1.01
         rec = cut_sections.get(v.Name)
         seam_lines = section_seams(ctx, v, g, rec) if rec else []
+        break_ends = break_geometry(g)
         with canvas.on("HIDDEN"):  # hidden edges first: visible ones that coincide are drawn over them
             for i, e in enumerate(g.edges):
-                if not g.visible(i) and not _on_seams(e, seam_lines):
+                if not g.visible(i) and not _on_seams(e, seam_lines) and not _on_break(e, break_ends):
                     _draw_edge(canvas, e, ox, oy, s, sheet.THIN, sheet.HIDDEN_DASH)
         for i, e in enumerate(g.edges):
-            if not g.visible(i) or _on_seams(e, seam_lines):
+            if not g.visible(i) or _on_seams(e, seam_lines) or _on_break(e, break_ends):
                 continue
             elif boundary is not None and _is_boundary(e, boundary):
                 with canvas.on("ANNOTATION"):
@@ -745,6 +750,10 @@ def render_page(ctx: FreeCADContext, page: Any) -> sheet.Canvas:
                     _draw_centres(ctx, canvas, v, g, geoms, meta["views"])
                 except Exception:
                     pass  # centre lines are decoration: never fail an export over them
+        if break_ends:
+            with canvas.on("ANNOTATION"):
+                for p, q in break_ends["lines"]:
+                    brk.draw_break_line(canvas, (ox + s * p[0], oy + s * p[1]), (ox + s * q[0], oy + s * q[1]))
         if v.TypeId == "TechDraw::DrawViewSection":
             _draw_section(ctx, canvas, v, g, geoms)
         elif rec:
@@ -851,7 +860,7 @@ def dimension_label(d: Any, value: float) -> Any:
         except ValueError:
             spec = {k: v for k, v in spec.items() if k not in ("upper", "lower")}
     angular = d.Type in ("Angle", "Angle3Pt")
-    return annot.tolerance_label(text, value, spec, arbitrary=bool(getattr(d, "Arbitrary", False)),
+    return annot.tolerance_label(text, value, spec, arbitrary=user_arbitrary(d),
                                  unit="°" if angular else "")
 
 
@@ -870,7 +879,7 @@ def _draw_dimension(canvas: sheet.Canvas, d: Any, geoms: Dict[str, ViewGeom]) ->
 
     with canvas.grouped({"type": "dimension", "name": d.Name, "text": str(text)}) as gid:
         if d.Type in ("Radius", "Diameter"):
-            kind = "leader" if getattr(d, "Arbitrary", False) else d.Type.lower()
+            kind = "leader" if user_arbitrary(d) else d.Type.lower()
             info = sheet.draw_radial_dimension(canvas, page_pt(pts["center"]), s * pts["radius"], label, text, kind)
         elif d.Type == "Angle":
             info = sheet.draw_angle_dimension(canvas, page_pt(pts["vertex"]), pts["d1"], pts["d2"], label, text)
@@ -1144,6 +1153,8 @@ def page_summary(ctx: FreeCADContext, page: Any, meta: Dict[str, Any]) -> Dict[s
         out["balloons"] = balloons
     if meta.get("gdt"):
         out["gdt"] = describe_gdt(page, meta)
+    if meta.get("break"):
+        out["break"] = describe_break(page, meta)
     if meta.get("sections"):
         out["cut_sections"] = describe_sections(page, meta)
     problems = layout_problems(page, meta)
@@ -1486,3 +1497,202 @@ def sync_section_symbols(ctx: FreeCADContext, page: Any, meta: Dict[str, Any]) -
         set_enum(obj, "ScaleType", "Custom")
         obj.Scale = 1.0
         obj.X, obj.Y = box.center
+
+
+# ----------------------------------------------------------------------
+# broken views (see drawing_breaks)
+# ----------------------------------------------------------------------
+
+BREAK_ROLE = "break_part"
+
+
+def break_geometry(g: ViewGeom) -> Optional[Dict[str, Any]]:
+    """Where a broken view's gaps are (view mm): the axis direction, the positions of the piece ends, and
+    the break lines to draw there (across the outline at each end)."""
+    info = brk.read_view_info(g.view)
+    if info is None:
+        return None
+    try:
+        x, y, _d = view_axes(as_vec(g.view.Direction), as_vec(g.view.XDirection))
+    except Exception:
+        return None
+    a2 = brk.axis_in_view(info, x, y)
+    if a2 is None:
+        return None
+    c = brk.view_offset(g.bounds, a2, info["umin"])
+    tol = max(1e-3, 1e-5 * max(g.size[0], g.size[1], 1.0))
+    points = [p for e in g.edges for p in edge_points(e)]
+    w = (-a2[1], a2[0])
+    lines = []
+    ends = brk.gap_lines(info, a2, c)
+    for at in ends:
+        span = brk.local_span(points, a2, at, tol)
+        if span is None:
+            continue
+        p = (a2[0] * at + w[0] * span[0], a2[1] * at + w[1] * span[0])
+        q = (a2[0] * at + w[0] * span[1], a2[1] * at + w[1] * span[1])
+        lines.append((p, q))
+    return {"a2": a2, "ends": ends, "tol": tol, "lines": lines}
+
+
+def _on_break(e: Any, geo: Optional[Dict[str, Any]]) -> bool:
+    """Whether a view edge is the straight end of a piece at a gap (a round bar's end circle, seen edge-on,
+    comes out of TechDraw as a flat curve rather than a line)."""
+    if not geo:
+        return False
+    pts = edge_points(e)
+    if len(pts) < 2:
+        return False
+    return any(all(brk.on_line(p, p, geo["a2"], at, geo["tol"]) for p in pts) for at in geo["ends"])
+
+
+def break_record(meta: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    return meta.get("break") or None
+
+
+def _break_views(page: Any, meta: Dict[str, Any]) -> List[Any]:
+    """The views that show the part (not sections or details, which have their own source)."""
+    return [v for v in part_views(page) if meta["views"].get(v.Name) not in ("section", "detail")]
+
+
+def make_break(ctx: FreeCADContext, doc: Any, sources: List[Any], axis_name: str,
+               ranges: Optional[Sequence[Sequence[float]]], helper: Any = None) -> Tuple[Any, Dict[str, Any], Any]:
+    """Build (or rebuild) the shortened part in a hidden helper: (helper, plan, the whole part's shape).
+    Checks every range before changing anything."""
+    axis = brk.AXES[axis_name]
+    shape = source_shape(ctx, sources)
+    extent = brk.axis_extent(shape, axis)
+    if not ranges:
+        ranges = [brk.auto_range(ctx, shape, axis)]
+    for a, b in ranges:
+        problem = brk.constant_section(ctx, shape, axis, min(a, b), max(a, b))
+        if problem:
+            raise ToolError("the part changes between %s and %s along %s (%s): a break must remove a stretch of "
+                            "constant cross-section" % (sheet.fmt_num(min(a, b)), sheet.fmt_num(max(a, b)),
+                                                        axis_name, problem))
+    plan = brk.plan_breaks(extent, ranges)
+    solid = brk.shortened_solid(ctx, shape, axis, plan)
+    if helper is None:
+        helper = doc.addObject("Part::Feature", "BrokenPart")
+        add_string_property(helper, ROLE_PROP, BREAK_ROLE, "The shortened part OpenFillet's broken views show")
+        try:
+            helper.Visibility = False
+        except Exception:
+            pass
+    helper.Shape = solid
+    helper.Label = "%s shortened (drawing helper)" % ", ".join(o.Label for o in sources)
+    return helper, plan, shape
+
+
+def attach_break(page: Any, meta: Dict[str, Any], helper: Any, plan: Dict[str, Any], sources: List[Any],
+                 axis_name: str, shape: Any) -> None:
+    """Point the page's views at the shortened part and record the break."""
+    info = json.dumps(brk.view_info(plan, brk.AXES[axis_name]), sort_keys=True)
+    grp = projection_group(page)
+    if grp is not None and list(grp.Source) != [helper]:
+        grp.Source = [helper]
+    for v in _break_views(page, meta):
+        if list(v.Source) != [helper]:
+            v.Source = [helper]
+        add_string_property(v, brk.VIEW_PROP, info, "The break OpenFillet's dimensions on this view account for")
+    meta["break"] = {"sources": [o.Name for o in sources], "helper": helper.Name, "axis": axis_name,
+                     "ranges": [[b["a"], b["b"]] for b in plan["breaks"]], "sig": brk_signature(shape)}
+
+
+def apply_break(ctx: FreeCADContext, page: Any, meta: Dict[str, Any], sources: List[Any], axis_name: str,
+                ranges: Optional[Sequence[Sequence[float]]]) -> Dict[str, Any]:
+    """Show the part shortened: build the solid, point the views at it, record the break."""
+    rec = break_record(meta)
+    current = page.Document.getObject(rec["helper"]) if rec else None
+    helper, plan, shape = make_break(ctx, page.Document, sources, axis_name, ranges, current)
+    attach_break(page, meta, helper, plan, sources, axis_name, shape)
+    return plan
+
+
+def brk_signature(shape: Any) -> List[float]:
+    bb = shape.BoundBox
+    return [round(float(x), 4) for x in (shape.Volume, shape.Area, bb.XMin, bb.XMax, bb.YMin, bb.YMax,
+                                         bb.ZMin, bb.ZMax)]
+
+
+def remove_break(ctx: FreeCADContext, page: Any, meta: Dict[str, Any]) -> List[Any]:
+    """Show the whole part again; returns its objects."""
+    rec = break_record(meta)
+    if rec is None:
+        return []
+    doc = page.Document
+    sources = [o for o in (doc.getObject(n) for n in rec["sources"]) if o is not None]
+    grp = projection_group(page)
+    if grp is not None and sources:
+        grp.Source = sources
+    for v in _break_views(page, meta):
+        if sources:
+            v.Source = sources
+        if brk.VIEW_PROP in v.PropertiesList:
+            v.removeProperty(brk.VIEW_PROP)
+    helper = doc.getObject(rec.get("helper", ""))
+    if helper is not None:
+        doc.removeObject(helper.Name)
+    meta.pop("break", None)
+    return sources
+
+
+def refresh_break(ctx: FreeCADContext, page: Any, meta: Dict[str, Any]) -> bool:
+    """Shorten the part again if it changed since the break was made. True if anything changed."""
+    rec = break_record(meta)
+    if rec is None:
+        return False
+    doc = page.Document
+    sources = [o for o in (doc.getObject(n) for n in rec["sources"]) if o is not None]
+    if not sources or doc.getObject(rec.get("helper", "")) is None:
+        return False
+    try:
+        shape = source_shape(ctx, sources)
+        if brk_signature(shape) == rec.get("sig"):
+            return False
+        apply_break(ctx, page, meta, sources, rec["axis"], rec["ranges"])
+        return True
+    except Exception:
+        return False  # keep the last good shortened part: the model may be mid-edit
+
+
+def sync_break_dimensions(page: Any) -> None:
+    """FreeCAD's page measures a broken view shortened: give the dimensions that span a gap their true
+    value as text (marked, so the writer and set_tolerance still treat them as measured)."""
+    geoms: Dict[str, ViewGeom] = {}
+    for d in page_dimensions(page):
+        view, refs = dimension_refs(d)
+        if view is None or d.Type in ("Radius", "Diameter", "Angle", "Angle3Pt"):
+            continue
+        marked = bool(str(getattr(d, BREAK_TEXT_PROP, "") or ""))
+        if not brk.read_view_info(view) and not marked:
+            continue
+        if user_arbitrary(d):
+            continue
+        try:
+            geom = geoms.get(view.Name) or geoms.setdefault(view.Name, ViewGeom(view))
+            pts = dimension_geometry(geom, refs, d.Type)
+        except Exception:
+            continue
+        if pts.get("spans_break"):
+            text = sheet.fmt_num(pts["value"])
+            if getattr(d, "FormatSpec", "") != text or not getattr(d, "Arbitrary", False):
+                if not marked:
+                    add_string_property(d, "CopilotBreakFormat", str(d.FormatSpec or ""), "FormatSpec before the break")
+                d.Arbitrary = True
+                d.FormatSpec = text
+            add_string_property(d, BREAK_TEXT_PROP, text, "Text OpenFillet set: the true length across a break")
+        elif marked:
+            d.Arbitrary = False
+            d.FormatSpec = str(getattr(d, "CopilotBreakFormat", "") or d.FormatSpec)
+            add_string_property(d, BREAK_TEXT_PROP, "", "Text OpenFillet set: the true length across a break")
+
+
+def describe_break(page: Any, meta: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    rec = break_record(meta)
+    if rec is None:
+        return None
+    out = {"axis": rec["axis"], "breaks": [{"from": round(a, 3), "to": round(b, 3), "removed": round(b - a, 3)}
+                                           for a, b in rec["ranges"]],
+           "broken_views": [v.Name for v in _break_views(page, meta) if brk.read_view_info(v)]}
+    return out

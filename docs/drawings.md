@@ -95,6 +95,18 @@ Ask for what you need, for example:
   circle edge centres it on the hole) or view coordinates. The base view shows the circle with its
   letter, the detail is captioned `DETAIL A (2:1)`, and its scale is a standard ratio (`auto`: at
   least twice the sheet scale) or the one you ask for.
+- **Broken views** (`break_view`): a long part (shaft, extrusion, rail) drawn shortened, e.g.
+  *"show the shaft shortened"*. A stretch of constant cross-section along the part's longest axis
+  (or `axis`) is taken out, by default the middle of the longest such stretch, or the `ranges` you
+  give in model coordinates. Every view that shows the axis lengthwise gets a zigzag break line at
+  both ends of each gap, and length dimensions that span a gap show the true length, in the PDF,
+  SVG and DXF writer and in FreeCAD's page (where their text is set to the true value). A stretch
+  that is not an extrusion (a cross hole, a groove, a taper) is refused, so no feature is hidden.
+  `create_drawing` with `break: true` draws the part broken from the start, so a 400 mm shaft fits
+  an A3 sheet at 1:1 in one call. Make any later break before the dimensions: `break_view`
+  renumbers the view edges and clears the page's dimensions and GD&T. `remove: true` shows the whole part again. Like offset sections, the
+  shortened part is kept in a hidden helper object (*… shortened (drawing helper)*) that the views
+  project, and it is made again when the part changes.
 - **Notes**: numbered general notes ("Break all sharp edges 0.3 × 45°.") above the title block.
 - **Parts list and balloons** for assemblies: the bill of materials of the assembly (the same rows
   as `bill_of_materials`: item, part, quantity, material and mass in kg) as an ISO 7573 parts list
@@ -237,6 +249,10 @@ button; PDF and DXF files download.
 - An offset or aligned section is OpenFillet's own, not a TechDraw complex section: in FreeCAD's
   page its hatching and cutting line are a symbol, which does not move with the view if you drag it
   by hand.
+- Broken views are for single parts, one axis at a time, made before section and detail views;
+  the break lines are zigzags (no S-breaks for round bars), and FreeCAD's own page shows the gap
+  with straight piece ends. Dimensions you give explicitly across a break show the true length
+  too, unless you set their text yourself.
 - Hole callouts need a view along the hole axis. If no view looks that way, the result of
   `add_dimensions` says which holes were left out, so the copilot can add a view.
 - Balloons go in a column left or right of their view; with many parts in a small view, leaders may
@@ -251,7 +267,9 @@ The tools are in `openfillet/tools/drawing_tools.py`, with the page logic and re
 found with FreeCAD in `drawing_features.py`, and in pure Python: the sheet, layout and SVG/PDF
 writer in `drawing_sheet.py`, tolerances, centre lines, details, balloons, parts list and notes in
 `drawing_annotations.py`, GD&T and surface symbols in `drawing_gdt.py` (the `add_gdt` tool is in
-`drawing_gdt_tools.py`), offset and aligned sections in `drawing_sections.py`, the DXF writer in `drawing_dxf.py`, and the ISO 286 / ISO 2768 tables in
-`standards.py`. See [architecture.md](architecture.md#drawings-techdraw) for the design:
-why the copilot ships its own title-block template, how views are laid out, and how it waits for
-TechDraw's asynchronous projections.
+`drawing_gdt_tools.py`), offset and aligned sections in `drawing_sections.py`, broken views in
+`drawing_breaks.py` (the `break_view` tool is in `drawing_break_tools.py`), the DXF writer in
+`drawing_dxf.py`, and the ISO 286 / ISO 2768 tables in `standards.py`. See
+[architecture.md](architecture.md#drawings-techdraw) for the design: why the copilot ships its own
+title-block template, how views are laid out, and how it waits for TechDraw's asynchronous
+projections.

@@ -21,10 +21,10 @@ TOOL_SETS = ("full", "lean")
 
 # group -> (what it is for, tool names)
 GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
-    "drawings": ("engineering drawings on a sheet: views, dimensions, section and detail views, tolerances, "
+    "drawings": ("engineering drawings on a sheet: views, dimensions, section, detail and broken views, tolerances, "
                  "GD&T and surface finish symbols, title block and notes, PDF/SVG/DXF export",
                  ("create_drawing", "add_dimensions", "add_section_view", "add_detail_view", "set_tolerance",
-                  "update_drawing", "export_drawing", "get_drawing_info", "add_gdt")),
+                  "update_drawing", "export_drawing", "get_drawing_info", "add_gdt", "break_view")),
     "assemblies": ("assemblies of several parts: parts, joints and their limits, interference checks, bill of "
                    "materials, motion studies, exploded views, multi-body STEP files as assemblies",
                    ("create_assembly", "add_part", "add_joint", "check_interference", "bill_of_materials",
