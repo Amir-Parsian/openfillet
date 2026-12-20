@@ -12,13 +12,13 @@ import csv
 import io
 import os
 import time
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 
 from . import assembly_api as api
 from . import materials as mat
-from .fc import FreeCADContext, geo_parent, global_placement, is_link, r, root_path, rv
+from .fc import FreeCADContext, geo_parent, global_placement, is_link, r, root_path, rv, version_tuple
 from .io_tools import CAD_FORMATS, MESH_FORMATS, exportable_objects, import_path, resolve_path
-from .registry import ToolError, ToolRegistry, array, boolean, enum, integer, num, string, vec3
+from .registry import ToolError, ToolRegistry, array, boolean, enum, integer, num, string, vec3, without_descriptions
 
 PART_FILE_EXTENSIONS = CAD_FORMATS | MESH_FORMATS | {".fcstd"}
 BOM_FORMATS = {".csv": "csv", ".md": "markdown", ".markdown": "markdown"}
@@ -69,7 +69,8 @@ def _assemblies(ctx: FreeCADContext) -> List[Any]:
     """Top-level assemblies; without any, App::Part containers that hold only links (assemblies made
     without the Assembly workbench), not ones that hold a Body."""
     doc = ctx.active_doc()
-    top = [o for o in doc.Objects if api.is_container(o) and geo_parent(o) is None]
+    top = [o for o in doc.Objects if api.is_container(o) and geo_parent(o) is None
+           and not getattr(o, "ExplodedFrom", "")]  # not exploded views (assembly_motion)
     real = [o for o in top if api.has_solver(o)]
     return real or [o for o in top if all(is_link(p) for p in api.components(o))]
 
@@ -192,19 +193,22 @@ def _bbox_gap(a, b) -> float:
     return max(a.XMin - b.XMax, b.XMin - a.XMax, a.YMin - b.YMax, b.YMin - a.YMax, a.ZMin - b.ZMax, b.ZMin - a.ZMax)
 
 
-def find_interferences(items: List[Tuple[str, str, Any]], clearance: float = 0.0, tol: float = 1e-6
-                       ) -> Tuple[List[Dict[str, Any]], int]:
+def find_interferences(items: List[Tuple[str, str, Any]], clearance: float = 0.0, tol: float = 1e-6,
+                       only: Optional[Set[str]] = None) -> Tuple[List[Dict[str, Any]], int]:
     """Pairs of shapes that overlap, touch, or come closer than ``clearance``.
 
     ``items`` holds (id, label, shape) with shapes in global coordinates. Bounding boxes filter the
     pairs first; the minimum distance is computed for the rest, and the overlap volume (a boolean
-    common) only for pairs that touch. Returns (pairs, number of pairs measured).
+    common) only for pairs that touch. With ``only``, just the pairs with at least one of those ids.
+    Returns (pairs, number of pairs measured).
     """
     boxes = [s.BoundBox for _, _, s in items]
     out: List[Dict[str, Any]] = []
     measured = 0
     for i in range(len(items)):
         for j in range(i + 1, len(items)):
+            if only is not None and items[i][0] not in only and items[j][0] not in only:
+                continue
             if _bbox_gap(boxes[i], boxes[j]) > clearance + tol:
                 continue
             (ida, la, sa), (idb, lb, sb) = items[i], items[j]
@@ -288,6 +292,9 @@ def bom_rows(container, flatten: bool = True) -> List[Dict[str, Any]]:
             row = rows[key] = {"quantity": 0, "label": target.Label, "name": target.Name, "instances": []}
             if api.is_container(target):
                 row["type"] = "assembly"
+            designation = getattr(target, "Designation", "")  # standard parts (add_standard_part, fasten)
+            if designation and isinstance(designation, str):
+                row["designation"] = designation
             source = getattr(target, "SourceFile", "") or ""
             if not source and target.Document is not container.Document:
                 source = target.Document.FileName or target.Document.Name
@@ -448,6 +455,26 @@ def register(reg: ToolRegistry) -> None:
         return out
 
     joint_types = list(api.JOINT_TYPES) + ["grounded"]
+    limit_params = {
+        "min_angle": num("Revolute, cylindrical: angle limits (degrees, -180..180), on the scale of the "
+                         "'position' the result reports.", minimum=-180, maximum=180),
+        "max_angle": num("", minimum=-180, maximum=180),
+        "min_length": num("Slider, cylindrical: length limits (mm), on the scale of 'position'."),
+        "max_length": num(""),
+    }
+    for _k in ("max_angle", "max_length"):
+        del limit_params[_k]["description"]
+
+    shared = {  # add_joint's values, which edit_joint takes too
+        "offset": num("Fixed, revolute, ball: distance of b's reference from a's along a's direction "
+                      "(mm; with opposed faces a positive value leaves a gap). Distance joint: the distance."),
+        "angle": num("Fixed, slider: rotation of b about the joint axis (degrees). Angle joint: the angle "
+                     "between the axes."),
+        "radius": num("rack_pinion: pitch radius of the pinion (b). gears, belt: pitch radius of a's gear or "
+                      "pulley.", minimum=0),
+        "radius_b": num("gears, belt: pitch radius of b's gear or pulley.", minimum=0),
+        "pitch": num("screw: lead (mm per turn).", minimum=0),
+    }
 
     @reg.tool(
         "add_joint",
@@ -457,10 +484,12 @@ def register(reg: ToolRegistry) -> None:
         joint removes). The joint's coordinate systems sit on the references: a planar face's center
         with its normal, a cylinder's or circle's axis through its center, a vertex, or the part's
         origin. Joints: fixed (no motion), revolute (turns about the axis), cylindrical (turns and
-        slides), slider (slides), ball, distance, parallel, perpendicular, angle, rack_pinion, gears;
-        grounded fixes part 'a' in place. If the solver fails the joint is not added.
+        slides), slider (slides), ball, distance, parallel, perpendicular, angle; couplings between
+        joints: rack_pinion, screw (the rack or nut part needs a slider joint), gears, belt; grounded
+        fixes part 'a' in place. Revolute, slider and cylindrical joints can have limits and report
+        their 'position' (angle, length). If the solver fails the joint is not added.
         """,
-        {
+        dict({
             "type": enum("Joint type.", joint_types),
             "a": string("First reference 'Part:Face3' / 'Part:Edge5' / 'Part:Vertex1' or just 'Part' (its "
                         "origin). Usually on the part that stays put."),
@@ -470,14 +499,8 @@ def register(reg: ToolRegistry) -> None:
                                 "flush faces), 'opposed' (facing each other: faces in contact), or 'auto' (whichever "
                                 "is closer to the current position). Fixed, revolute, cylindrical, slider only.",
                                 ["auto", "aligned", "opposed"], default="auto"),
-            "offset": num("Fixed, revolute, ball: distance of b's reference from a's along a's direction "
-                          "(mm; with opposed faces a positive value leaves a gap). Distance joint: the distance."),
-            "angle": num("Fixed, slider: rotation of b about the joint axis (degrees). Angle joint: the angle "
-                         "between the axes."),
-            "radius": num("rack_pinion: pitch radius of the pinion (b). gears: pitch radius of a's gear.", minimum=0),
-            "radius_b": num("gears: pitch radius of b's gear.", minimum=0),
             "label": string("Label for the joint."),
-        },
+        }, **dict(shared, **limit_params)),
         required=["type", "a"],
         mutates=True,
         category="assembly",
@@ -503,53 +526,134 @@ def register(reg: ToolRegistry) -> None:
         if ftype not in api.supported_joint_types():
             raise ToolError("this FreeCAD has no %s joint" % jtype)
         values = _joint_values(jtype, a)
+        limits = _limit_args(jtype, a)
+        _check_coupling(asm, jtype, part_a, part_b)
         before = {p.Name: api.global_placement_of(asm, p) for p in api.components(asm)}
-        dir_a, dir_b = element_direction(asm, part_a, el_a), element_direction(asm, part_b, el_b)
 
         with ctx.link_creation_step(asm.Document, "add_joint"):
             joint = api.new_joint(asm, ftype, a.get("label") or "", ctx.gui_available)
             api.set_values(joint, **values)
+        _set_limits(joint, limits)
         api.connect(joint, api.make_ref(asm, part_a, el_a), api.make_ref(asm, part_b, el_b))
         side_a = api.side_of(asm, joint, part_a)
-        # The joint axis is the Z axis of a's coordinate system, which may point against a's face normal.
-        z = api.jcs_global(asm, joint, side_a).Rotation.multVec(ctx.App.Vector(0, 0, 1))
-        sign = -1.0 if dir_a is not None and z.dot(dir_a) < 0 else 1.0
+        sign = _axis_sign(ctx, asm, joint, side_a, part_a, el_a)
         if ftype in ("Fixed", "Revolute", "Cylindrical", "Slider", "Ball") and (a.get("offset") or a.get("angle")):
             api.set_offset(joint, side_a, sign * float(a.get("offset") or 0.0), sign * float(a.get("angle") or 0.0))
         code = api.solve(asm)
+        code, orientation = _orient(asm, joint, code, part_a, el_a, part_b, el_b, a["orientation"])
+        _check_solved(asm, joint, code, "the joint was not added")
+        out = _joint_result(ctx, asm, joint, jtype, part_a, el_a, part_b, el_b, side_a, sign, orientation)
+        out["moved"] = _moved(ctx, asm, before)
+        out.update(_status(asm))
+        if code == -2:
+            out["warning"] = "redundant constraints: another joint already removes some of the same motion"
+        return out
 
-        orientation = None
-        if ftype in api.ORIENTED_JOINTS and dir_a is not None and dir_b is not None:
-            orientation = _orientation(asm, part_a, el_a, part_b, el_b)
-            wanted = a["orientation"]
-            if wanted != "auto" and orientation != wanted and code in (0, -2):
-                api.flip(joint)
-                code = api.solve(asm)
-                orientation = _orientation(asm, part_a, el_a, part_b, el_b)
-                if orientation != wanted and code in (0, -2):
-                    raise ToolError("could not turn %s %s to %s; the other joints hold it. The joint was not added."
-                                    % (part_b.Name, orientation, wanted))
-        if code not in (0, -2):
-            raise ToolError(
-                "the assembly solver failed (%s), so the joint was not added. %s"
-                % (api.SOLVE_ERRORS.get(code, "code %d" % code),
-                   "Ground a part first (add_joint type=grounded)." if code == -6 else
-                   "Check the references, or whether existing joints already fix these parts (get_object_details on "
-                   "the joints).")
-            )
-        problems = api.check_joint(asm, joint)
-        if problems:
-            raise ToolError("the solver could not satisfy the joint (%s); it probably conflicts with the existing "
-                            "joints. The joint was not added." % "; ".join(problems))
+    @reg.tool(
+        "edit_joint",
+        """
+        Change a joint in place and solve again; the values mean what they mean in add_joint, and only
+        those you pass change: references, type, orientation, offset, angle, radius, radius_b, pitch,
+        limits, label, suppressed. Returns what add_joint returns. If the solver fails, nothing changes.
+        """,
+        dict({
+            "joint": string("Joint name or label."),
+            "assembly": string("Assembly name (default: the joint's)."),
+            "type": enum("New joint type.", list(api.JOINT_TYPES)),
+            "a": string("New references 'Part:Face3' (pass both a and b)."),
+            "b": without_descriptions(string("")),
+            "orientation": enum("'aligned', 'opposed', or 'auto' (keep).", ["auto", "aligned", "opposed"],
+                                default="auto"),
+            "clear_limits": boolean("Remove all limits first.", default=False),
+            "suppressed": boolean("Suppress the joint, or false to activate it again."),
+            "label": string("New label."),
+        }, **{k: without_descriptions(v) for k, v in dict(shared, **limit_params).items()}),
+        required=["joint"],
+        mutates=True,
+        category="assembly",
+    )
+    def edit_joint(ctx: FreeCADContext, a: Dict[str, Any]):
+        joint, asm = find_joint(ctx, a["joint"], a.get("assembly"))
+        if bool(a.get("a")) != bool(a.get("b")):
+            raise ToolError("pass both 'a' and 'b' to change the references (the current ones are %s and %s)"
+                            % _joint_refs(asm, joint))
+        ftype = api.joint_type(joint)
+        if a.get("type"):
+            ftype = api.JOINT_TYPES[a["type"]]
+            if ftype not in api.supported_joint_types():
+                raise ToolError("this FreeCAD has no %s joint" % a["type"])
+        jtype = _tool_type(ftype)
+        if a.get("a"):
+            name_a, el_a = split_ref(a["a"])
+            name_b, el_b = split_ref(a["b"])
+            part_a, part_b = part_in(ctx, asm, name_a), part_in(ctx, asm, name_b)
+            if part_a is part_b:
+                raise ToolError("a and b are both on %s; a joint connects two different parts" % part_a.Name)
+            _check_element(part_a, el_a)
+            _check_element(part_b, el_b)
+        else:
+            part_a, part_b = api.joint_parts(asm, joint)
+            if part_a is None or part_b is None:
+                raise ToolError("%s has no two parts to connect; pass 'a' and 'b'" % joint.Name)
+            el_a, el_b = api.ref_element(joint.Reference1), api.ref_element(joint.Reference2)
+        values = _joint_values(jtype, a, current=joint) if _has_value_args(jtype, a) or a.get("type") else {}
+        limits = _limit_args(jtype, a)
+        if a.get("type"):
+            _check_coupling(asm, jtype, part_a, part_b)
+        before = {p.Name: api.global_placement_of(asm, p) for p in api.components(asm)}
+        changed: List[str] = []
 
-        frame = api.jcs_global(asm, joint, side_a)
-        out: Dict[str, Any] = {
-            "joint": joint.Name, "label": joint.Label, "type": jtype, "a": _ref_text(part_a, el_a),
-            "b": _ref_text(part_b, el_b), "location": rv(frame.Base),
-            "axis": rv(frame.Rotation.multVec(ctx.App.Vector(0, 0, sign))),
-        }
-        if orientation:
-            out["orientation"] = orientation
+        if a.get("label"):
+            joint.Label = a["label"]
+            changed.append("label")
+        if a.get("suppressed") is not None:
+            api.suppress(joint, a["suppressed"])
+            changed.append("suppressed" if a["suppressed"] else "activated")
+        if a.get("type") and ftype != api.joint_type(joint):
+            label = joint.Label
+            api.set_type(joint, ftype)
+            if a.get("label"):
+                joint.Label = label
+            changed.append("type")
+        if values:
+            api.set_values(joint, **values)
+            changed.append("values")
+        if a.get("clear_limits"):
+            for name in api.LIMIT_PROPS:
+                if hasattr(joint, api.LIMIT_PROPS[name][0]):
+                    api.set_limit(joint, name, None)
+            changed.append("limits cleared")
+        if limits:
+            _set_limits(joint, limits)
+            changed.append("limits")
+        if a.get("a"):
+            api.connect(joint, api.make_ref(asm, part_a, el_a), api.make_ref(asm, part_b, el_b))
+            changed.append("references")
+        side_a = api.side_of(asm, joint, part_a)
+        sign = _axis_sign(ctx, asm, joint, side_a, part_a, el_a)
+        if ftype in ("Fixed", "Revolute", "Cylindrical", "Slider", "Ball") and (
+                a.get("offset") is not None or a.get("angle") is not None):
+            cur_off, cur_angle = api.get_offset(joint, side_a)
+            off = sign * float(a["offset"]) if a.get("offset") is not None else cur_off
+            ang = sign * float(a["angle"]) if a.get("angle") is not None else cur_angle
+            api.set_offset(joint, side_a, off, ang)
+            changed.append("offset")
+        if not changed and a["orientation"] == "auto":
+            raise ToolError("nothing to change: pass the values to change (references, offset, angle, limits, "
+                            "type, suppressed, label)")
+        code = api.solve(asm)
+        code, orientation = _orient(asm, joint, code, part_a, el_a, part_b, el_b, a["orientation"])
+        if a["orientation"] != "auto":
+            changed.append("orientation")
+        if api.is_active(joint):
+            _check_solved(asm, joint, code, "the joint was not changed")
+        elif code not in (0, -2):
+            raise ToolError("the assembly solver failed (%s) without this joint, so it was not changed"
+                            % api.SOLVE_ERRORS.get(code, "code %d" % code))
+        out = _joint_result(ctx, asm, joint, jtype, part_a, el_a, part_b, el_b, side_a, sign, orientation)
+        out["changed"] = changed
+        if not api.is_active(joint):
+            out["suppressed"] = True
         out["moved"] = _moved(ctx, asm, before)
         out.update(_status(asm))
         if code == -2:
@@ -718,22 +822,204 @@ def _has_geometry(obj) -> bool:
         return False
 
 
-def _joint_values(jtype: str, a: Dict[str, Any]) -> Dict[str, Any]:
+def _joint_values(jtype: str, a: Dict[str, Any], current=None) -> Dict[str, Any]:
+    """The joint's own values from the tool's arguments. With ``current`` (edit_joint), missing values keep
+    the joint's current ones."""
+    def given(key: str) -> bool:
+        return a.get(key) is not None
+
+    def now(prop: str) -> float:
+        return api._number(getattr(current, prop, 0.0)) if current is not None else 0.0
+
     if jtype == "distance":
-        return {"distance": float(a.get("offset") or 0.0)}
+        return {"distance": float(a["offset"]) if given("offset") else now("Distance")}
     if jtype == "angle":
-        if a.get("angle") is None:
-            raise ToolError("an angle joint needs 'angle' (degrees between the two axes)")
+        if not given("angle"):
+            if current is None:
+                raise ToolError("an angle joint needs 'angle' (degrees between the two axes)")
+            return {}
         return {"angle": float(a["angle"])}
     if jtype == "rack_pinion":
-        if not a.get("radius"):
+        radius = float(a["radius"]) if given("radius") else now("Distance")
+        if not radius:
             raise ToolError("a rack_pinion joint needs 'radius', the pitch radius of the pinion")
-        return {"distance": float(a["radius"])}
-    if jtype == "gears":
-        if not a.get("radius") or not a.get("radius_b"):
-            raise ToolError("a gears joint needs 'radius' and 'radius_b', the pitch radii of both gears")
-        return {"distance": float(a["radius"]), "distance2": float(a["radius_b"])}
+        return {"distance": radius}
+    if jtype == "screw":
+        pitch = float(a["pitch"]) if given("pitch") else now("Distance")
+        if not pitch:
+            raise ToolError("a screw joint needs 'pitch', the lead of the thread (mm per turn)")
+        return {"distance": pitch}
+    if jtype in ("gears", "belt"):
+        r1 = float(a["radius"]) if given("radius") else now("Distance")
+        r2 = float(a["radius_b"]) if given("radius_b") else now("Distance2")
+        if not r1 or not r2:
+            raise ToolError("a %s joint needs 'radius' and 'radius_b', the pitch radii of both %s"
+                            % (jtype, "gears" if jtype == "gears" else "pulleys"))
+        return {"distance": r1, "distance2": r2}
     return {}
+
+
+def _has_value_args(jtype: str, a: Dict[str, Any]) -> bool:
+    keys = {"distance": ("offset",), "angle": ("angle",), "rack_pinion": ("radius",), "screw": ("pitch",),
+            "gears": ("radius", "radius_b"), "belt": ("radius", "radius_b")}.get(jtype, ())
+    return any(a.get(k) is not None for k in keys)
+
+
+def _limit_args(jtype: str, a: Dict[str, Any]) -> Dict[str, float]:
+    """The limits passed to add_joint / edit_joint, checked against the joint type."""
+    wanted = {k: float(a[k]) for k in api.LIMIT_PROPS if a.get(k) is not None}
+    if not wanted:
+        return {}
+    allowed = api.limit_kinds(api.JOINT_TYPES.get(jtype, ""))
+    bad = [k for k in wanted if k not in allowed]
+    if bad:
+        raise ToolError("a %s joint has %s; %s %s not apply. Angle limits: revolute and cylindrical joints; "
+                        "length limits: slider and cylindrical joints."
+                        % (jtype, "limits " + ", ".join(allowed) if allowed else "no limits", ", ".join(bad),
+                           "does" if len(bad) == 1 else "do"))
+    for lo, hi in (("min_angle", "max_angle"), ("min_length", "max_length")):
+        if lo in wanted and hi in wanted and wanted[lo] > wanted[hi]:
+            raise ToolError("%s (%g) is larger than %s (%g)" % (lo, wanted[lo], hi, wanted[hi]))
+    return wanted
+
+
+def _set_limits(joint, limits: Dict[str, float]) -> None:
+    if not limits:
+        return
+    if not api.has_limits(joint):
+        raise ToolError("this FreeCAD's joints have no limits (they need FreeCAD 1.0 or newer)")
+    for name, value in limits.items():
+        api.set_limit(joint, name, value)
+    current = api.get_limits(joint)  # a limit left over on the other side must not cross the new one
+    for lo, hi in (("min_angle", "max_angle"), ("min_length", "max_length")):
+        if lo in current and hi in current and current[lo] > current[hi]:
+            raise ToolError("%s (%g) would be larger than %s (%g); change both, or pass clear_limits"
+                            % (lo, current[lo], hi, current[hi]))
+
+
+def _check_coupling(asm, jtype: str, part_a, part_b) -> None:
+    """A screw or rack-and-pinion joint couples a turning part with a sliding one: FreeCAD ignores it
+    unless one of the two parts has a slider joint. Gears and belt joints crash FreeCAD 1.0's solver."""
+    if jtype in ("gears", "belt"):
+        import FreeCAD
+
+        if (0, 0) < version_tuple(FreeCAD) < (1, 1):
+            raise ToolError("%s joints crash FreeCAD 1.0's assembly solver; they need FreeCAD 1.1 or newer. "
+                            "Use a revolute joint on each part and drive them separately." % jtype)
+    if jtype not in ("screw", "rack_pinion"):
+        return
+    for j in api.joints(asm):
+        if api.joint_type(j) == "Slider" and api.is_active(j) and {p.Name for p in api.joint_parts(asm, j) if p} & {
+                part_a.Name, part_b.Name}:
+            return
+    raise ToolError("a %s joint couples a turning part with a sliding one, and FreeCAD ignores it unless one of "
+                    "%s and %s has a slider joint (the %s). Add that slider joint first, and a revolute joint "
+                    "for the turning part." % (jtype, part_a.Name, part_b.Name,
+                                               "nut or carriage" if jtype == "screw" else "rack"))
+
+
+def _tool_type(ftype: str) -> str:
+    for k, v in api.JOINT_TYPES.items():
+        if v == ftype:
+            return k
+    return ftype.lower()
+
+
+def find_joint(ctx: FreeCADContext, ref: str, assembly: Optional[str] = None):
+    """(joint, assembly) for a joint name or label."""
+    obj = ctx.get(ref)
+    if not api.is_joint(obj):
+        asm = find_assembly(ctx, assembly, hint=obj) if assembly or api.is_container(geo_parent(obj)) else None
+        names = ", ".join("%s (%s)" % (j.Name, j.Label) for j in api.joints(asm))[:600] if asm is not None else ""
+        raise ToolError("%s is not a joint%s" % (obj.Name, "; joints: " + names if names else ""))
+    asm = None
+    for o in obj.InList:
+        if o.TypeId == api.JOINT_GROUP_TYPE:
+            asm = geo_parent(o) or next((p for p in o.InList if api.has_solver(p)), None)
+    if asm is None:
+        asm = find_assembly(ctx, assembly)
+    return obj, asm
+
+
+def _joint_refs(asm, joint) -> Tuple[str, str]:
+    a, b = api.joint_parts(asm, joint)
+    return (_ref_text(a, api.ref_element(joint.Reference1)) if a else "none",
+            _ref_text(b, api.ref_element(joint.Reference2)) if b else "none")
+
+
+def _axis_sign(ctx: FreeCADContext, asm, joint, side_a: int, part_a, el_a: str) -> float:
+    """-1 when the joint axis (Z of a's coordinate system) points against a's face normal or axis."""
+    dir_a = element_direction(asm, part_a, el_a)
+    z = api.jcs_global(asm, joint, side_a).Rotation.multVec(ctx.App.Vector(0, 0, 1))
+    return -1.0 if dir_a is not None and z.dot(dir_a) < 0 else 1.0
+
+
+def _orient(asm, joint, code: int, part_a, el_a: str, part_b, el_b: str, wanted: str) -> Tuple[int, Optional[str]]:
+    """Flip the free part if the joint's orientation is not the one wanted. Returns (solver code,
+    orientation)."""
+    ftype = api.joint_type(joint)
+    orientation = None
+    if ftype in api.ORIENTED_JOINTS:
+        orientation = _orientation(asm, part_a, el_a, part_b, el_b)
+        if orientation is not None and wanted != "auto" and orientation != wanted and code in (0, -2):
+            api.flip(joint)
+            code = api.solve(asm)
+            orientation = _orientation(asm, part_a, el_a, part_b, el_b)
+            if orientation != wanted and code in (0, -2):
+                raise ToolError("could not turn %s %s to %s; the other joints hold it. Nothing was changed."
+                                % (part_b.Name, orientation, wanted))
+    return code, orientation
+
+
+def _check_solved(asm, joint, code: int, what: str) -> None:
+    if code not in (0, -2):
+        raise ToolError(
+            "the assembly solver failed (%s), so %s. %s"
+            % (api.SOLVE_ERRORS.get(code, "code %d" % code), what,
+               "Ground a part first (add_joint type=grounded)." if code == -6 else
+               "Check the references, or whether existing joints already fix these parts (get_object_details on "
+               "the joints).")
+        )
+    problems = api.check_joint(asm, joint)
+    if problems:
+        raise ToolError("the solver could not satisfy the joint (%s); it probably conflicts with the existing "
+                        "joints, so %s." % ("; ".join(problems), what))
+
+
+def _joint_result(ctx: FreeCADContext, asm, joint, jtype: str, part_a, el_a: str, part_b, el_b: str, side_a: int,
+                  sign: float, orientation: Optional[str]) -> Dict[str, Any]:
+    frame = api.jcs_global(asm, joint, side_a)
+    out: Dict[str, Any] = {
+        "joint": joint.Name, "label": joint.Label, "type": jtype, "a": _ref_text(part_a, el_a),
+        "b": _ref_text(part_b, el_b), "location": rv(frame.Base),
+        "axis": rv(frame.Rotation.multVec(ctx.App.Vector(0, 0, sign))),
+    }
+    if orientation:
+        out["orientation"] = orientation
+    position = api.joint_position(asm, joint)
+    if position:
+        out["position"] = {k: r(v, 3) for k, v in position.items()}
+    limits = api.get_limits(joint)
+    if limits:
+        out["limits"] = {k: r(v, 3) for k, v in limits.items()}
+        outside = _outside_limits(position, limits)
+        if outside:
+            out["limit_warning"] = outside
+    return out
+
+
+def _outside_limits(position: Dict[str, float], limits: Dict[str, float], tol: float = 1e-3) -> str:
+    """Why ``position`` is outside ``limits`` ('' when it is within them)."""
+    for kind, unit in (("angle", "deg"), ("length", "mm")):
+        if kind not in position:
+            continue
+        v = position[kind]
+        lo, hi = limits.get("min_" + kind), limits.get("max_" + kind)
+        if (lo is not None and v < lo - tol) or (hi is not None and v > hi + tol):
+            return ("the joint's %s (%.4g %s) is outside its limits (%s to %s); the solver did not move it "
+                    "inside them, so check them against the position" % (
+                        kind, v, unit, "%g" % lo if lo is not None else "-", "%g" % hi if hi is not None else "-"))
+    return ""
 
 
 def _orientation(asm, part_a, el_a: str, part_b, el_b: str) -> Optional[str]:

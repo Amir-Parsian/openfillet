@@ -15,6 +15,7 @@ import time
 from collections import Counter
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
+from . import drawing_breaks as brk
 from . import drawing_sheet as sheet
 from .fc import FreeCADContext, center_of, document_shape, global_placement
 from .registry import ToolError
@@ -203,9 +204,13 @@ def thread_label(size: str, thread_type: str = "") -> str:
         return from_freecad_thread(thread_type, s) or s
     m = re.match(r"^(M[\d.]+)\s*[x×]\s*([\d.]+)$", s)
     if m:
-        if thread_type in ("", "ISOMetricProfile"):
+        from .standards import METRIC_COARSE
+
+        coarse = METRIC_COARSE.get(m.group(1))
+        if thread_type == "ISOMetricProfile" or (thread_type == "" and (
+                coarse is None or abs(coarse[1] - float(m.group(2))) < 1e-9)):
             return m.group(1)
-        return "%s×%s" % m.groups()
+        return "%s×%g" % (m.group(1), float(m.group(2)))  # a fine pitch is written: 'M8x1' -> 'M8×1'
     return s
 
 
@@ -847,17 +852,19 @@ def hole_metadata(ctx: FreeCADContext, objs: Sequence[Any]) -> List[Dict[str, An
         if o.Name in seen:
             continue
         seen.add(o.Name)
-        text = getattr(o, "CopilotHoles", None)
-        if text:
-            for entry in parse_copilot_holes(text):
+        for prop in ("CopilotHoles", "CopilotThreads"):  # CopilotThreads: the thread tool (internal ones only)
+            text = getattr(o, prop, None)
+            for entry in parse_copilot_holes(text) if text else []:
                 kind = str(entry.get("kind") or "")
+                if prop == "CopilotThreads" and kind != "tapped":
+                    continue
                 size = str(entry.get("size") or "")
                 inch = _is_inch_size(size)
                 thread = ""
                 if kind == "tapped":
                     info = entry.get("thread")
                     designation = info.get("designation") if inch and isinstance(info, dict) else None
-                    thread = str(designation or thread_label(size))
+                    thread = str(designation or _label_with_options(size, info))
                 td = entry.get("thread_depth")
                 out.append({"positions": entry["positions"], "thread": thread or None, "kind": kind,
                             "thread_depth": float(td) if isinstance(td, (int, float)) else None, "inch": inch})
@@ -884,6 +891,19 @@ def hole_metadata(ctx: FreeCADContext, objs: Sequence[Any]) -> List[Dict[str, An
             except Exception:
                 continue
     return out
+
+
+def _label_with_options(size: str, info: Any) -> str:
+    """The thread's drawing label, with '-LH' and the lead of a multi-start thread when the record has them."""
+    label = thread_label(size)
+    if not isinstance(info, dict) or not (info.get("left_hand") or (info.get("starts") or 1) > 1):
+        return label
+    from . import standards
+
+    try:
+        return standards.thread_label(size, left_hand=bool(info.get("left_hand")), starts=int(info.get("starts") or 1))
+    except ValueError:
+        return label
 
 
 def _is_inch_size(size: str) -> bool:
@@ -990,7 +1010,39 @@ def dimension_geometry(geom: ViewGeom, refs: Sequence[str], dtype: str) -> Dict[
         value = abs(p2[1] - p1[1])
     else:
         value = math.hypot(p2[0] - p1[0], p2[1] - p1[1])
-    return {"p1": p1, "p2": p2, "value": value}
+    out = {"p1": p1, "p2": p2, "value": value}
+    broken = _break_of(geom)
+    if broken is not None:  # a broken view: the dimension shows the true length across the gaps
+        info, a2, c = broken
+        out["value"], out["spans_break"] = brk.true_measure(p1, p2, dtype, info, a2, c)
+    return out
+
+
+def _break_of(geom: ViewGeom) -> Optional[Tuple[Dict[str, Any], P2, float]]:
+    """(break info, axis direction in the view, offset) if the view shows a broken part lengthwise."""
+    view = geom.view
+    info = brk.read_view_info(view)
+    if info is None:
+        return None
+    try:
+        x, y, _d = view_axes(as_vec(view.Direction), as_vec(view.XDirection))
+    except Exception:
+        return None
+    a2 = brk.axis_in_view(info, x, y)
+    if a2 is None:
+        return None
+    return info, a2, brk.view_offset(geom.bounds, a2, info["umin"])
+
+
+def break_marked(d: Any) -> bool:
+    """Whether the dimension's text was set by OpenFillet to show a true length across a break."""
+    mark = str(getattr(d, BREAK_TEXT_PROP, "") or "")
+    return bool(mark) and str(getattr(d, "FormatSpec", "") or "") == mark
+
+
+def user_arbitrary(d: Any) -> bool:
+    """Whether the dimension shows text of the user's own instead of its measured value."""
+    return bool(getattr(d, "Arbitrary", False)) and not break_marked(d)
 
 
 def _foot(p: P2, a: P2, b: P2) -> P2:
@@ -1002,8 +1054,11 @@ def _foot(p: P2, a: P2, b: P2) -> P2:
     return (a[0] + t * d[0], a[1] + t * d[1])
 
 
+BREAK_TEXT_PROP = "CopilotBreakText"
+
+
 def dim_text(d: Any, value: float) -> str:
-    if getattr(d, "Arbitrary", False) and d.FormatSpec:
+    if user_arbitrary(d) and d.FormatSpec:
         return str(d.FormatSpec)
     prefix = {"Radius": "R", "Diameter": "Ø"}.get(d.Type, "")
     return prefix + sheet.fmt_num(value) + ("°" if d.Type in ("Angle", "Angle3Pt") else "")

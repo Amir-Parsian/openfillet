@@ -1,0 +1,3 @@
+{"name": "Library", "version": "01.00.00.00", "filament_list": [
+    {"name": "fdm_filament_common", "sub_path": "filament/fdm_filament_common.json"},
+    {"name": "Generic ABS", "sub_path": "filament/Generic ABS.json"}]}

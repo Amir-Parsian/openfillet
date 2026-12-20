@@ -58,11 +58,16 @@ WEBSITE = "https://github.com/Amir-Parsian/openfillet"
 
 # Tools without ``mutates`` (no undo transaction) that still change the document or the view. Tools with
 # an ``overwrite`` parameter (export_file, export_2d, export_drawing, ...) write files: see writes_files().
-CHANGES_STATE = frozenset({"manage_document", "set_appearance", "set_view", "undo"})
+# recompute rebuilds every touched feature, so shapes can change (outside an undo step).
+CHANGES_STATE = frozenset({"manage_document", "set_appearance", "set_view", "undo", "recompute"})
 # Tools that can destroy work: deleting objects, arbitrary code, and saving over files (manage_document
-# save_as). File writers with an ``overwrite`` parameter count too: they replace files when it is true.
-DESTRUCTIVE = frozenset({"delete_objects", "run_python", "manage_document"})
-_TITLE_WORDS = {"api": "API", "python": "Python"}
+# save_as). File writers with an ``overwrite`` parameter count too: they replace files when it is true, and
+# run_variants replaces the files of a variant when it runs again.
+DESTRUCTIVE = frozenset({"delete_objects", "run_python", "manage_document", "run_variants"})
+# Tools that run a program outside FreeCAD (an installed slicer; Gmsh and CalculiX for analyze_stress),
+# beyond the document and local files.
+RUNS_PROGRAMS = frozenset({"slice_for_print", "analyze_stress"})
+_TITLE_WORDS = {"api": "API", "python": "Python", "gdt": "GD&T"}
 
 
 class RpcError(Exception):
@@ -184,7 +189,7 @@ class McpServer:
         annotations: Dict[str, Any] = {"title": tool_title(tool.name), "readOnlyHint": read_only}
         if not read_only:
             annotations["destructiveHint"] = tool.risky or tool.name in DESTRUCTIVE or writes_files(tool)
-        annotations["openWorldHint"] = tool.risky  # the others only touch the document and local files
+        annotations["openWorldHint"] = tool.risky or tool.name in RUNS_PROGRAMS  # others: document, local files
         return {
             "name": tool.name,
             "title": annotations["title"],

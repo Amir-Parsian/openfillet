@@ -1,0 +1,211 @@
+# Standard parts and fastening holes
+
+Two tools add catalogue parts to a model so the copilot doesn't have to model or size them:
+
+- `add_standard_part` builds screws, nuts, washers, dowel pins, ball bearings, spur gears, racks and
+  aluminium T-slot profiles from built-in ISO tables.
+- `fasten` puts matching screws, and washers and nuts if you ask, into holes made with the
+  [hole tool](holes.md). It reads each hole's size and head, seats the screw and picks its length.
+  It also fills the heat-set insert, nut trap and magnet pockets of
+  [`hardware_pocket`](print-hardware.md).
+
+Every part is labelled with its designation, for example `ISO 4762 M5x20`, `ISO 4032 M5`, `6204-2RS` or
+`Spur gear m2 z20 20deg`, and gets a material: steel, or aluminium for profiles. In an assembly the
+[bill of materials](assemblies.md) lists the designation with the quantity.
+
+## Asking for parts
+
+- *"Add an M5x20 socket head cap screw at the origin, pointing down."*
+- *"Put a 6204-2RS bearing on the shaft, its face at z = 30."*
+- *"Make a module 2 spur gear with 20 teeth, 10 mm wide, 8 mm bore, and a 31-tooth gear meshing with it."*
+- *"A rack for that pinion, under it."*
+- *"Cut a 20x20 T-slot profile to 500 mm along X."*
+- *"Put M4 screws in all the mounting holes."*
+- *"Bolt the plate down: M6 screws with washers and nuts."*
+- *"Screw the 5 mm cover onto the tapped holes with M5 screws."*
+
+## What you can add
+
+| Type | Standard | Sizes |
+|---|---|---|
+| `socket_head_cap_screw` | ISO 4762 (M18, M22: DIN 912) | M2 to M24 |
+| `hex_head_screw` (threaded to the head) | ISO 4017 | M2 to M24 |
+| `hex_head_bolt` (partly threaded) | ISO 4014 | M3 to M24 |
+| `countersunk_screw` (socket, 90°) | ISO 10642 | M3 to M20 |
+| `button_head_screw` | ISO 7380-1 | M3 to M12, M16 |
+| `hex_nut` | ISO 4032 | M2 to M24 |
+| `washer`, `chamfered_washer` | ISO 7089, ISO 7090 | M2 (ISO 7090: M5) to M24 |
+| `dowel_pin` (hardened, m6) | ISO 8734 | 1 to 20 mm |
+| `ball_bearing` (deep groove) | ISO 15 | 623 to 629, 608, 688, 698, 6000 to 6010, 6200 to 6210, 6300 to 6310, 6800 to 6806 |
+| `spur_gear` | ISO 53 basic rack, involute | any module and 6 or more teeth |
+| `rack` | ISO 53 basic rack | any module and number of teeth |
+| `tslot_profile` | B-type aluminium profile | 20x20 slot 6, 30x30 slot 8, 40x40 slot 8 |
+| `heat_set_insert` | brass insert, ruthex / CNC Kitchen sizes | M2 to M8 (see [3D printing hardware](print-hardware.md)) |
+| `magnet` | neodymium disc magnet | any `d x h`, e.g. `6x3` |
+
+### Inch fasteners
+
+`socket_head_cap_screw`, `countersunk_screw`, `hex_nut`, `washer` and `uss_washer` also come in inch
+sizes, #4 to 1/2 in, written as the `hole` tool writes them: `1/4-20`, `#10-32 UNF`, `3/8` (UNC when no
+pitch or series is given).
+
+| Type | Standard | Designation, e.g. |
+|---|---|---|
+| `socket_head_cap_screw` | ASME B18.3 | `ASME B18.3 SHCS 1/4-20 UNC x 3/4` |
+| `countersunk_screw` (flat head, 82°) | ASME B18.3 | `ASME B18.3 flat head #10-32 UNF x 1/2` |
+| `hex_nut` | ASME B18.2.2 (1/4 in and up), ASME B18.6.3 machine screw nuts (#4 to #10) | `ASME B18.2.2 hex nut 1/4-20 UNC` |
+| `washer` | ASME B18.22.1 type A, narrow ("SAE"), #4 and #6 to 1/2 | `ASME B18.22.1 SAE 1/4` |
+| `uss_washer` | ASME B18.22.1 type A, wide ("USS"), 1/4 to 1/2 | `ASME B18.22.1 USS 1/4` |
+
+Inch screws come in the commonly stocked lengths 1/4 to 4 in (1/4, 5/16, 3/8, 1/2, 5/8, 3/4, 7/8, 1,
+1-1/4 ... 4). `length` takes inches (`0.75`) or millimetres (`19.05`): no inch screw is shorter than
+1/4 in, so a number up to 4 that is a stocked inch length is read as inches. Everything is built and
+reported in millimetres; the designation and `length_in` give the inch length. `fasten` puts inch
+screws, SAE washers and inch nuts into holes the `hole` tool drilled for inch sizes, exactly as for
+metric ones (a clearance hole recorded as `1/4-20 UNC` also takes `size: '1/4-28'` screws).
+
+Screws come in the lengths the standard lists for their size, from the preferred series (8, 10, 12,
+16, 20, 25, 30 ... mm); another length is refused with the list of lengths that exist. A countersunk
+screw's length includes the head, as in ISO 10642. Bearing designations may carry a seal suffix
+(`-2RS`, `-2Z`, `ZZ`), which is kept in the designation. Dowel pins come in ISO 8734's lengths for
+their diameter; profiles are cut to any length.
+
+### Where a part goes
+
+Each part is built along an axis and starts at `position`:
+
+- A screw's shank runs along `axis` from the bearing face under its head, so `position` is where the
+  head sits; the head is on the other side. A countersunk screw starts at its head's top. Screws and
+  dowel pins point down (`axis` [0, 0, -1]) unless you give an axis.
+- Nuts, washers, pins, bearings, gears, racks and profiles extend along `axis` (default +Z) from
+  `position`, which is the centre of their first face.
+- `angle` turns the part about its axis (hex flats, gear teeth).
+- With `assembly`, the part is added to that assembly as a link, like `add_part` does.
+
+### Gears and racks
+
+Gears have true involute flanks from the base circle to the tip circle (each flank an interpolated
+B-spline through exact involute points), addendum 1 m and dedendum 1.25 m (ISO 53), and an optional
+bore and hub. Tooth 0 points along the gear's local X axis. The result gives the pitch, tip, root and
+base diameters.
+
+`mesh_with` names an existing gear: the new gear (or rack) gets the same axis, the centre distance
+m × (z1 + z2) / 2 and the rotation that puts each tooth into a space of the other, in the direction
+`mesh_angle` (degrees from that gear's local X). A rack is laid along the pinion's direction of rotation,
+its pitch line tangent to the pinion's pitch circle. Both gears need the same module and pressure angle.
+With the default zero backlash the flanks touch; `check_interference` reports such a pair without
+interference. Give `backlash` (mm along the pitch line, shared by the pair) for running clearance.
+
+## Fastening holes
+
+`fasten` works on holes made by `hole`, whose `CopilotHoles` record says what each hole is (size, kind,
+counterbore or countersink, depth). Give the drilled part (or its link in an assembly); by default every
+recorded hole gets a screw. `size` keeps only holes of one size, and `holes` names hole features or single
+holes (`Holes001:2` is the second hole of `Holes001`).
+
+For each hole it:
+
+1. chooses the screw from the hole's head, unless you name one with `screw`: a counterbore gets an
+   ISO 4762 socket head cap screw, a countersink an ISO 10642 countersunk screw, a plain face an ISO 4762
+   screw. A head that doesn't fit is refused (a hex head in a counterbore, a socket head in a countersink);
+2. checks the hole is still where it was recorded: the axis must be empty and material must start
+   where the counterbore floor or countersink is;
+3. seats the screw: on the counterbore floor, in the countersink (a 90° head in the 90° countersink,
+   which `hole` cuts 0.2 mm wider than the head, so the head sits about 0.1 mm below the face), or on the
+   face; with `washer`, on an ISO 7089 washer on the face (there is no washer under a counterbored or
+   countersunk head);
+4. measures the grip: the material along the hole from the seat to where it leaves the part;
+5. picks the shortest preferred length that holds:
+   - `nut`: an ISO 4032 nut (on a washer with `washer`) under a through hole, with at least two
+     threads past the nut;
+   - a through hole without a nut: the screw reaches `engagement` (default 1.5 × d, typical for steel
+     screws in aluminium) into the part below;
+   - a tapped hole: `grip` is the thickness of the parts clamped on its face (default 0), and the screw
+     engages 1.5 × d, or the thread depth of a blind hole if that is less; it never reaches the bottom
+     of a blind hole.
+
+`length` sets the length yourself, and `grip` overrides the measured grip (for example to clamp a
+second plate under the first one).
+
+Repeated fasteners are links to one hidden source object per designation and material, so the bill of
+materials counts them. If the part is in an assembly (or you pass `assembly`), the fasteners are added
+to it; otherwise they are links at the top of the document. In an assembly, each fastener gets a Fixed
+joint that holds it to the drilled part where it is, so the screws move with the part (when it is
+dragged, driven by a motion study or moved by a joint). Naming the part's source (the Body the
+assembly links to) fastens its instance in the assembly; if the assembly uses it more than once,
+name the instance (the link). A hole that already holds a screw is
+skipped, so running `fasten` again only fills the new holes. If any hole can't be fastened, nothing is
+added and the error says why for each hole.
+
+Afterwards `fasten` checks the part and every fastener for collisions the way `check_interference`
+does. Screws in clearance holes touch the part only at their seat (`contacts`), never overlap it. A
+screw in a tapped hole does overlap it: the hole is drilled at the tap drill size and the screw is
+modelled at its nominal diameter, so the overlap is the thread engagement. Those overlaps are counted
+as `thread_engagements`, not as interferences, when they are no larger than the engaged thread.
+
+## What the result says
+
+`add_standard_part` returns the object, its designation and key dimensions (head diameter and height,
+socket, thread and thread length for screws; bore, outside diameter and width for bearings; pitch, tip
+and root diameters for gears), the material, the axis and the origin.
+
+`fasten` returns one row per hole (screw, seat depth, grip, engagement, nut and how far the screw
+reaches past it), the quantities per designation, the links created and the collision check:
+
+```json
+{"fastened": 4, "parts": [{"designation": "ISO 4762 M5x16", "quantity": 4}],
+ "holes": [{"hole": "Holes:1", "screw": "ISO 4762 M5x16", "seat_depth": 5.4, "grip": 6.6, "engagement": 7.5}],
+ "interference_check": {"ok": true, "interferences": 0, "contacts": 4}}
+```
+
+## Stored data
+
+A standard part is a plain `Part::Feature` (a solid without a feature history) with these properties in
+the group *Standard part*:
+
+- `Designation`: for example `ISO 4762 M5x20`, also its label at first;
+- `CopilotStandardPart`: the part's data as JSON (standard, size, length, thread, head, gear data ...),
+  which `mesh_with` and `fasten` read.
+
+The bill of materials adds a `designation` to the rows of parts that have one. To change a part, add the
+new one and delete the old one.
+
+## Tables
+
+The tables are in `openfillet/tools/part_tables.py`, with their sources:
+
+- ISO 4762: head diameter dk max, head height k max, socket s and depth t min, thread length b and the
+  length range per size. ISO 4017 / ISO 4014: width across flats s and head height k. ISO 10642: the
+  theoretical head diameter (the one the countersinks in [holes.md](holes.md) are sized from), k, s and
+  t. ISO 7380-1: dk, k, s and t.
+- ISO 4032 style 1 nuts: s and m max. ISO 7089 / 7090: d1 min, d2 max, h.
+- ISO 8734: diameters and their length ranges.
+- ISO 15 deep groove ball bearings: d, D, B and the edge chamfer.
+- ISO 54 preferred modules (another module works and gets a note).
+
+## Limits
+
+- Threads are not modelled: screws are plain shanks at the nominal diameter and nuts have a plain bore at
+  the nominal diameter. The thread is in the part's data (`M5-6g`, thread length).
+- Inch sizes cover socket head cap screws, flat head socket screws, hex nuts and plain washers, #4 to
+  1/2 in. Inch hex head, button head screws, fine metric threads, nylon-insert nuts (ISO 10511), spring
+  washers, set screws and studs are not in the tables yet. Inch lengths are the commonly stocked ones,
+  not a standard's list, and the flat head's height is computed from its 82° cone.
+- No NdFeB material is in the library, so magnets get none (their mass is not computed).
+- Bearings are a single solid with the right bore, outside diameter, width and chamfers, and recessed
+  shields between the rings; there are no balls or cage.
+- T-slot profiles have the right outer size, slot opening, lip thickness and core bore, but their inside
+  is simplified (solid corners, plain webs), so they weigh 10 to 15 % more than a real profile.
+- Gears are spur gears with straight radial lines below the base circle and no root fillet. Below about
+  17 teeth (at 20°) a real, generated gear is undercut; this one is not, so check a small pinion's mesh
+  with `check_interference`. No helical, bevel or internal gears.
+- Parts are not parametric: they are solids with their data recorded. Changing a size means adding a new
+  part.
+- `fasten` needs holes made by the `hole` tool or pockets made by `hardware_pocket` (it reads their
+  record), drilled into a flat face. Blind
+  clearance holes are refused: a screw has nothing to hold in. It does not look for a part under a
+  through hole; the screw simply reaches `engagement` past the hole.
+- If the part has moved since its holes were drilled, `fasten` notices that the holes are not where they
+  were recorded and refuses; drill them again.
+
+FreeCAD 1.0 and the latest release are tested.

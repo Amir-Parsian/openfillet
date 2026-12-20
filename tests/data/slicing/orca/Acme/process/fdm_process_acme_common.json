@@ -1,0 +1,3 @@
+{"type": "process", "name": "fdm_process_acme_common", "from": "system", "instantiation": "false",
+ "layer_height": "0.2", "initial_layer_print_height": "0.2", "sparse_infill_density": "15%",
+ "enable_support": "0", "support_type": "normal(manual)", "support_on_build_plate_only": "0"}

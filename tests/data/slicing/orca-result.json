@@ -1,0 +1,4 @@
+{"error_string": "Success.", "export_time": 1, "plate_index": 0, "prepare_time": 2, "return_code": 0,
+ "sliced_info": {"sliced_plates": [{"id": 1, "total_predication": 2060, "main_predication": 1875,
+   "filaments": [{"id": 1, "filament_id": "GFL99", "total_used_g": 10.05, "used_g": 10.05, "used_m": 3.37}]}],
+   "prepare_time": 2, "export_time": 1}}

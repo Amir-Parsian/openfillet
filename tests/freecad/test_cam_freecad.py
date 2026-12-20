@@ -1,0 +1,256 @@
+"""CNC toolpaths on real FreeCAD parts (``generate_toolpaths``): a pocketed plate with drilled holes and a
+cut-out, milled from the top. The G-code is read back to check that the tool stays inside the stock and
+cuts every floor to its depth."""
+
+import os
+
+import pytest
+
+from openfillet.cam import gcode
+
+try:
+    from Path.Op import PocketShape
+
+    HAVE_CAM = PocketShape is not None
+except ImportError:  # a FreeCAD built without the CAM workbench
+    HAVE_CAM = False
+
+pytestmark = pytest.mark.skipif(not HAVE_CAM, reason="FreeCAD has no CAM workbench")
+
+
+@pytest.fixture
+def Part():
+    import Part
+
+    return Part
+
+
+@pytest.fixture
+def root(run, tmp_path):
+    run.ctx.file_root = str(tmp_path)
+    return tmp_path
+
+
+def plate(doc, Part, App, name="Plate"):
+    """80 x 60 x 10 mm with a 30 x 20 x 5 deep pocket and a 20 x 15 through cut-out."""
+    shape = Part.makeBox(80, 60, 10).cut(Part.makeBox(30, 20, 5, App.Vector(10, 10, 5)))
+    shape = shape.cut(Part.makeBox(20, 15, 10, App.Vector(50, 35, 0)))
+    obj = doc.addObject("Part::Feature", name)
+    obj.Shape = shape
+    doc.recompute()
+    return obj
+
+
+def top_face(obj):
+    return next("Face%d" % (i + 1) for i, f in enumerate(obj.Shape.Faces)
+                if abs(f.BoundBox.ZMin - obj.Shape.BoundBox.ZMax) < 1e-6 and f.normalAt(0, 0).z > 0.9)
+
+
+def read(root, res):
+    with open(str(root / res["file"]), encoding="utf-8") as fh:
+        return fh.read()
+
+
+def ops(res):
+    return {o["operation"]: o for o in res["operations"]}
+
+
+def test_pocketed_plate(run, doc, root, Part, App):
+    plate(doc, Part, App)
+    before = [o.Name for o in doc.Objects]
+    res = run("generate_toolpaths", object="Plate", material="aluminium", tool_diameter=6, stock_top=1, margin=8)
+    assert res["file"] == "Plate.nc" and res["post"] == "grbl" and res["material"] == "Aluminium alloys"
+    assert [o.Name for o in doc.Objects] == before  # the CAM job lived in a scratch document
+    import FreeCAD
+
+    assert FreeCAD.ActiveDocument.Name == doc.Name and "OpenFilletCAM" not in FreeCAD.listDocuments()
+    names = list(ops(res))
+    assert names[0] == "Facing to Z10" and names[-1].startswith("Profile of the outline, 4 tabs")
+    assert any(n.startswith("Pocket to Z5") for n in names) and "Profile of the cut-outs" in names
+    # Z0 is the stock's top, 1 mm above the part: the pocket floor is 6 mm down, the part's bottom 11
+    by = ops(res)
+    assert by["Facing to Z10"]["min_z"] == pytest.approx(-1)
+    assert next(o for n, o in by.items() if n.startswith("Pocket"))["min_z"] == pytest.approx(-6)
+    assert by["Profile of the cut-outs"]["min_z"] == pytest.approx(-11.2)  # 0.2 mm into the spoilboard
+    text = read(root, res)
+    a = gcode.analyze(text, top=0)
+    assert a["time_s"] == pytest.approx(res["time_s"]) and res["time_s"] > 60
+    # every cut stays over the 96 x 76 mm stock, and no deeper than the breakthrough
+    assert res["stock"]["size_mm"] == [96, 76, 11]
+    lo, hi = a["cut_box"]["min"], a["cut_box"]["max"]
+    assert lo[0] >= 0 and lo[1] >= 0 and hi[0] <= 96 and hi[1] <= 76 and lo[2] == pytest.approx(-11.2)
+    # the outline runs a tool radius outside the part: X 8 - 3 = 5 to 88 + 3 = 91
+    outline = [s for s in gcode.parse(text) if s.op.startswith("Profile of the outline") and s.kind == "feed"]
+    xs = [p[0] for s in outline for p in [s.end] + s.points if p[2] < -1.01]
+    assert min(xs) == pytest.approx(5, abs=0.01) and max(xs) == pytest.approx(91, abs=0.01)
+    # the pocket is cut inside its 30 x 20 outline (X 18..48, Y 18..38 on the stock), a tool radius in
+    pocket = [s for s in gcode.parse(text) if s.op.startswith("Pocket") and s.kind == "feed" and s.end[2] < -1.01]
+    assert pocket and all(18 + 3 - 0.01 <= s.end[0] <= 48 - 3 + 0.01 and 18 + 3 - 0.01 <= s.end[1] <= 38 - 3 + 0.01
+                          for s in pocket)
+    # tabs: the tool rides 2 mm above the outline's bottom in places
+    assert any(abs(s.end[2] - (-9.2)) < 1e-6 for s in outline)
+    assert "corner" in " ".join(res["warnings"])  # check_manufacturability: sharp pocket corners
+    assert text.startswith("(Plate, made by OpenFillet)") and "G21 G90 G17 G94" in text
+
+
+def test_recorded_holes_are_drilled(run, doc, root, Part, App):
+    obj = plate(doc, Part, App)
+    run("hole", object="Plate", face=top_face(obj), positions=[[60, 15, 10], [70, 25, 10]], size="M5",
+        kind="clearance", through_all=True)
+    part = doc.Objects[-1]
+    run("hole", object=part.Name, face=top_face(part), positions=[[20, 45, 10]], size="M4", kind="tapped", depth=6)
+    part = doc.Objects[-1]
+    res = run("generate_toolpaths", object=part.Name, material="steel", tool_diameter=4, post="linuxcnc",
+              operations=["drill", "pocket"])
+    assert res["file"].endswith(".ngc")
+    by = ops(res)
+    assert list(by)[:2] == ["Drill 1 hole, 3.3 mm", "Drill 2 holes, 5.5 mm"]
+    assert by["Drill 1 hole, 3.3 mm"]["min_z"] == pytest.approx(-6)  # flat bottom: to its depth
+    assert by["Drill 2 holes, 5.5 mm"]["min_z"] == pytest.approx(-10 - 0.2 - 0.3 * 5.5)  # through, point and all
+    assert [t["number"] for t in res["tools"]] == [1, 2, 3] and res["tools"][1]["tool"] == "3.3 mm HSS drill"
+    text = read(root, res)
+    assert "T2 M6" in text and "G81 X" in text and "G80" in text
+    assert any("flat bottom" in w for w in res["warnings"])
+    assert not any(o.startswith("Profile") for o in by)  # only the operations asked for
+
+
+def test_adaptive_clearing_and_marlin(run, doc, root, Part, App):
+    plate(doc, Part, App)
+    res = run("generate_toolpaths", object="Plate", material="mdf", tool_diameter=3.175, post="marlin",
+              strategy="adaptive", operations=["pocket"])
+    assert res["file"] == "Plate.gcode"
+    text = read(root, res)
+    assert "(" not in text and text.startswith("; Plate, made by OpenFillet")
+    assert ops(res)[next(iter(ops(res)))]["min_z"] == pytest.approx(-5)
+
+
+def test_refusals(run, doc, root, Part, App):
+    plate(doc, Part, App)
+    no_material = run.raw("generate_toolpaths", object="Plate")
+    assert no_material.is_error and "what the stock is made of" in no_material.text
+    run("generate_toolpaths", object="Plate", material="brass", operations=["pocket"])
+    again = run.raw("generate_toolpaths", object="Plate", material="brass", operations=["pocket"])
+    assert again.is_error and "overwrite" in again.text
+    tight = run.raw("generate_toolpaths", object="Plate", material="brass", margin=3, path="b.nc")
+    assert tight.is_error and "margin" in tight.text
+    escape = run.raw("generate_toolpaths", object="Plate", material="brass", path="../outside.nc")
+    assert escape.is_error and not os.path.exists(str(root.parent / "outside.nc"))
+
+
+def test_material_from_the_part(run, doc, root, Part, App):
+    plate(doc, Part, App)
+    run("set_material", objects=["Plate"], material="Acetal POM-C (copolymer)")
+    res = run("generate_toolpaths", object="Plate", operations=["pocket"], tool_diameter=6)
+    assert res["material"].startswith("Plastics")
+
+
+def test_cut_outs_only_when_there_are_some(run, doc, root, Part, App):
+    plain = doc.addObject("Part::Feature", "Plain")
+    plain.Shape = Part.makeBox(60, 40, 6)
+    holed = doc.addObject("Part::Feature", "Holed")  # a round 12 mm hole the hole tool did not make
+    holed.Shape = Part.makeBox(60, 40, 6).cut(Part.makeCylinder(6, 6, App.Vector(30, 20, 0)))
+    tiny = doc.addObject("Part::Feature", "Tiny")  # and one too small for the tool
+    tiny.Shape = Part.makeBox(60, 40, 6).cut(Part.makeCylinder(1.5, 6, App.Vector(30, 20, 0)))
+    doc.recompute()
+    names = lambda res: [o["operation"] for o in res["operations"]]  # noqa: E731
+    assert names(run("generate_toolpaths", object="Plain", material="mdf", tabs=0)) == ["Profile of the outline"]
+    res = run("generate_toolpaths", object="Holed", material="mdf", tool_diameter=6)
+    assert names(res)[0] == "Profile of the cut-outs"
+    hole = [s for s in gcode.parse(read(root, res)) if s.op == "Profile of the cut-outs" and s.kind == "feed"]
+    # the tool runs a radius inside the 12 mm hole, which is at X 30 + margin 8 on the stock
+    xs = [p[0] for s in hole for p in [s.end] + s.points if p[2] < -0.01]
+    assert min(xs) == pytest.approx(38 - 3, abs=0.01) and max(xs) == pytest.approx(38 + 3, abs=0.01)
+    small = run("generate_toolpaths", object="Tiny", material="mdf", tool_diameter=6)
+    assert names(small) == ["Profile of the outline, 4 tabs 2 mm high"]
+    assert any("too small for the 6 mm tool" in w for w in small["warnings"])
+
+
+def two_sided(doc, Part, App, run, name="TwoSided"):
+    """The plate with a 20 x 10 x 4 deep pocket from below (X 50..70, Y 10..20) and an M4 tapped hole
+    drilled 6 deep from below at X20 Y45."""
+    obj = plate(doc, Part, App, name)
+    obj.Shape = obj.Shape.cut(Part.makeBox(20, 10, 4, App.Vector(50, 10, 0)))
+    doc.recompute()
+    bottom = next("Face%d" % (i + 1) for i, f in enumerate(obj.Shape.Faces)
+                  if abs(f.BoundBox.ZMax) < 1e-6 and f.normalAt(0, 0).z < -0.9)
+    run("hole", object=name, face=bottom, positions=[[20, 45, 0]], size="M4", kind="tapped", depth=6)
+    return doc.Objects[-1]
+
+
+def test_one_setup_points_at_the_bottom_features(run, doc, root, Part, App):
+    part = two_sided(doc, Part, App, run)
+    res = run("generate_toolpaths", object=part.Name, material="aluminium", tool_diameter=6, margin=8)
+    text = " ".join(res["warnings"])
+    assert "1 flat floor faces down" in text and "drilled from the bottom" in text and "set flip" in text
+    names = [o["operation"] for o in res["operations"]]
+    assert not any(n.startswith("Drill") for n in names)
+    # the bottom pocket's mouth is not a cut-out: only the 20 x 15 opening (X 58..78 on the stock) is cut
+    cut = [s for s in gcode.parse(read(root, res)) if s.op == "Profile of the cut-outs" and s.kind == "feed"]
+    xs = [p[0] for s in cut for p in [s.end] + s.points if p[2] < -0.01]
+    assert min(xs) == pytest.approx(58 + 3, abs=0.01) and max(xs) == pytest.approx(78 - 3, abs=0.01)
+
+
+@pytest.mark.parametrize("axis", ["y", "x"])
+def test_flip_mills_the_bottom_in_a_second_setup(run, doc, root, Part, App, axis):
+    part = two_sided(doc, Part, App, run)
+    res = run("generate_toolpaths", object=part.Name, material="aluminium", tool_diameter=6, margin=8, flip=axis,
+              post="linuxcnc")
+    stem = part.Label
+    assert res["files"] == [stem + "-top.ngc", stem + "-bottom.ngc"]
+    top, bottom = res["setups"]
+    assert top["setup"] == "top" and bottom["setup"] == "bottom"
+    assert top["operations"] == [n for n in top["operations"] if not n.startswith("Profile of the outline")]
+    assert any(n.startswith("Pocket to Z5") for n in top["operations"]) and "Profile of the cut-outs" in top["operations"]
+    assert bottom["operations"][0] == "Drill 1 hole, 3.3 mm"
+    assert any(n.startswith("Pocket to Z6") for n in bottom["operations"])  # the 4 mm deep pocket, turned over
+    assert bottom["operations"][-1].startswith("Profile of the outline, 4 tabs")  # cut last
+    assert res["time_s"] == pytest.approx(top["time_s"] + bottom["time_s"], abs=0.2)
+    assert not any("set flip" in w or "faces down" in w for w in res["warnings"])
+    by = {(o["setup"], o["operation"]): o for o in res["operations"]}
+    assert by[("bottom", "Drill 1 hole, 3.3 mm")]["min_z"] == pytest.approx(-6)
+    assert next(o for k, o in by.items() if k[0] == "bottom" and k[1].startswith("Pocket"))["min_z"] == pytest.approx(-4)
+    assert next(o for k, o in by.items() if k[1].startswith("Profile of the outline"))["min_z"] == pytest.approx(-10.2)
+
+    text = (root / res["files"][1]).read_text()
+    turned = "left to right" if axis == "y" else "front to back"
+    assert "Setup 2 of 2, bottom: Turn the stock over %s" % turned in text and "Zero Z on the new top" in text
+    assert turned in bottom["zero"]
+    # positions are on the turned-over stock (96 x 76): the hole at X20 Y45 and the pocket X 50..70, Y 10..20
+    if axis == "y":
+        hole, pocket_x, pocket_y = (96 - 28, 53), (96 - 78, 96 - 58), (18, 28)
+    else:
+        hole, pocket_x, pocket_y = (28, 76 - 53), (58, 78), (76 - 28, 76 - 18)
+    drill = [s for s in gcode.parse(text) if s.op.startswith("Drill") and s.kind == "feed"]
+    assert {(round(s.end[0], 3), round(s.end[1], 3)) for s in drill} == {hole}
+    pocket = [s for s in gcode.parse(text) if s.op.startswith("Pocket") and s.kind == "feed" and s.end[2] < -0.01]
+    assert pocket and all(pocket_x[0] + 3 - 0.01 <= s.end[0] <= pocket_x[1] - 3 + 0.01 and
+                          pocket_y[0] + 3 - 0.01 <= s.end[1] <= pocket_y[1] - 3 + 0.01 for s in pocket)
+    for setup in res["setups"]:
+        box = setup["cut_box_mm"]
+        assert box["min"][0] >= 0 and box["min"][1] >= 0 and box["max"][0] <= 96 and box["max"][1] <= 76
+
+
+def test_flip_zero_on_the_centre_and_refusals(run, doc, root, Part, App):
+    part = two_sided(doc, Part, App, run)
+    res = run("generate_toolpaths", object=part.Name, material="aluminium", tool_diameter=6, margin=8, flip="y",
+              zero="center", operations=["drill"], path="c.nc")
+    assert res["files"] == ["c-bottom.nc"] and any("nothing to machine in the top setup" in w for w in res["warnings"])
+    text = (root / "c-bottom.nc").read_text()
+    drill = [s for s in gcode.parse(text) if s.op.startswith("Drill") and s.kind == "feed"]
+    assert {(round(s.end[0], 3), round(s.end[1], 3)) for s in drill} == {(68 - 48, 53 - 38)}
+    assert "centre" in res["setups"][-1]["zero"] and "stock's size" in res["setups"][-1]["zero"]
+    again = run.raw("generate_toolpaths", object=part.Name, material="aluminium", flip="y", operations=["drill"],
+                    path="c.nc")
+    assert again.is_error and "overwrite" in again.text
+    unfaced = run.raw("generate_toolpaths", object=part.Name, material="aluminium", flip="y", stock_top=1,
+                      operations=["pocket"], path="d.nc")
+    assert unfaced.is_error and "face" in unfaced.text
+
+
+def test_flip_warns_when_the_part_has_little_to_rest_on(run, doc, root, Part, App):
+    boss = doc.addObject("Part::Feature", "Boss")  # a 60 x 40 x 4 plate with a 10 mm boss 6 mm high
+    boss.Shape = Part.makeBox(60, 40, 4).fuse(Part.makeCylinder(5, 6, App.Vector(30, 20, 4))).removeSplitter()
+    doc.recompute()
+    res = run("generate_toolpaths", object="Boss", material="mdf", tool_diameter=6, flip="x", tabs=0)
+    assert any("rests on its flat top, 3 %" in w for w in res["warnings"])
+    assert res["setups"][-1]["operations"] == ["Profile of the outline"]

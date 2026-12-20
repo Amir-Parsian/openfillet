@@ -8,7 +8,7 @@ import struct
 import pytest
 
 from openfillet.agent import Agent, AgentSettings
-from openfillet.agent.toolsets import GROUPS, LOAD_TOOL
+from openfillet.agent.toolsets import GROUPS, LOAD_TOOL, ON_REQUEST
 from openfillet.agent.usage import Budget, CostMeter, Tally, UsageLedger, usage_report
 from openfillet.bench import costs
 from openfillet.cli import cost_line
@@ -373,12 +373,17 @@ def test_lean_tool_set_loads_groups_on_request():
     agent.provider.script = [[ToolCall("l2", LOAD_TOOL, {"groups": ["nope"]})], "ok"]
     agent.run("x")
     assert agent.messages[-2].content[0].is_error
-    # a conversation that already used a group keeps it after a reload; the full set has no load_tools
+    # a conversation that already used a group keeps it after a reload; the full set offers only the
+    # groups that always wait for load_tools
     fresh, _ = billed_agent([], Usage(), Budget(), tool_set="lean")
     fresh.messages = list(agent.messages)
     assert "create_drawing" in [t.name for t in fresh.tool_specs()]
     full, _ = billed_agent([], Usage(), Budget())
-    assert LOAD_TOOL not in [t.name for t in full.tool_specs()]
+    specs = full.tool_specs()
+    assert "export_2d" in [t.name for t in specs] and "create_assembly" not in [t.name for t in specs]
+    for t in specs:
+        if t.name == LOAD_TOOL:
+            assert set(t.parameters["properties"]["groups"]["items"]["enum"]) <= set(ON_REQUEST)
 
 
 def test_reset_starts_a_new_conversation_tally():

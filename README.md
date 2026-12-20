@@ -85,9 +85,12 @@ installing anything else.
 - **Streaming chat.** Replies stream in. Each tool call shows as a line you can click to expand, and
   Stop cancels mid-reply. The copilot's screenshots show under their step (click to enlarge), every
   message and code block has a copy button, and **Retry** and **Edit** run a request again.
-- **64 CAD tools**:
+- **86 CAD tools**:
   - inspect: document overview, object details, topology with geometric filters (for example "top
     edges"), selection, measure, geometry check, mass properties (mass, centre of mass, inertia)
+  - feature recognition: the holes of a STEP import with their screw sizes ("M6 clearance", "M8 tap
+    drill") and patterns, its fillets, chamfers, pockets, slots and bosses; recorded holes work with
+    `fasten` and drawing callouts ([guide](docs/feature-recognition.md))
   - materials: a built-in table of common metals, plastics and woods, plus FreeCAD's own material
     library on FreeCAD 1.0+, saved in the document
   - create: primitives, sketches with constraints, extrude/pad, pocket, revolve/groove, loft, sweep,
@@ -96,25 +99,63 @@ installing anything else.
   - edit in place: set any property from text with units or an expression, suppress features, reorder
     a Body's features and set its tip, re-attach sketches, trim and offset sketch geometry
     (see [docs/editing.md](docs/editing.md))
-  - holes: clearance, tapped, counterbored and countersunk holes for metric screws (M1.6 to M24), with
-    sizes from ISO tables, and inch screws (#0 to 1", UNC/UNF/UNEF) from ASME tables. See
-    [docs/holes.md](docs/holes.md).
-  - parametric: parameter spreadsheets and expressions
-  - assemblies: add parts as links, mate them with joints (FreeCAD's Assembly workbench), check for
-    collisions and clearances, bill of materials
+  - holes: clearance, tapped, counterbored and countersunk holes for metric screws (M1.6 to M24, coarse
+    and fine), with sizes from ISO tables, inch screws (#0 to 2", UNC/UNF/UNEF/8-UN) from ASME tables, and
+    pipe ports (BSP G/Rp/Rc, NPT; taper ports get a 1:16 tapered bore); radial holes into shafts;
+    threads on shafts, pipe ends and bores; modeled (helical) threads with a clearance for 3D printing.
+    See [docs/holes.md](docs/holes.md).
+  - standard parts: ISO screws, nuts, washers and dowel pins, ball bearings, involute spur gears and
+    racks, T-slot profiles, labelled with their designation; `fasten` puts matching screws (and washers
+    and nuts) into drilled holes, seated and with the right length; inch socket head and flat head
+    screws, nuts and SAE/USS washers (#4 to 1/2 in). See [docs/standard-parts.md](docs/standard-parts.md).
+  - 3D printing hardware: pockets for brass heat-set inserts, nut traps (with a slot to slide the nut in)
+    and magnets, with print clearance; `fasten` fills them. See [docs/print-hardware.md](docs/print-hardware.md).
+  - text and logos: engrave or emboss part numbers and labels on flat faces or around cylinders, in
+    any installed font or a built-in single-stroke font for CNC, and logos from SVG or DXF files; the
+    text stays editable. See [docs/text.md](docs/text.md).
+  - sheet metal: bent parts from a base with flanges, hems and jogs, bend reliefs, boxes whose corners
+    close, holes on any face, and the flat pattern from the K-factor (or your bend table) as a DXF with
+    bend lines and bend notes; changing the thickness or a flange rebuilds both
+    ([guide](docs/sheet-metal.md)); bent parts from STEP files unfold into flat patterns too
+  - parametric: parameter spreadsheets and expressions; design variants run a table of sizes or a
+    sweep of one parameter, check, measure and export each, and keep the table in the document
+    ([docs/variants.md](docs/variants.md))
+  - assemblies: add parts as links, mate them with joints (FreeCAD's Assembly workbench) with limits,
+    screw, gear, belt and rack-and-pinion couplings, edit joints in place, check for collisions and
+    clearances, motion studies that find the first colliding step (with an animated GIF), exploded
+    views and drawings, bill of materials
   - files: STEP, IGES, BREP, STL, OBJ and 3MF import/export
   - meshes: measure imported STL/OBJ/3MF/PLY meshes (volume, watertightness), repair them, convert
     them to editable solids, scale and combine them ([guide](docs/meshes.md))
   - 2D: DXF and SVG drawings import as sketches; faces, sections and projections export as DXF or SVG
     for laser, waterjet, plasma and CNC-router cutting (see [2D drawings](docs/dxf-svg.md))
-  - drawings: dimensioned engineering drawings (TechDraw) on ISO sheets with grid zones and a
-    filled-in title block (general tolerance, surface finish), views in first- or third-angle
-    projection, overall dimensions, hole callouts and positions, centre lines, section and detail
-    views, tolerances and ISO 286 fits, notes, and a parts list with balloons for assemblies;
-    exported as PDF, SVG and layered DXF, also without the GUI ([guide](docs/drawings.md))
+  - drawings: dimensioned engineering drawings (TechDraw) on ISO sheets with grid zones and a filled-in
+    title block (general tolerance, surface finish), views in first- or third-angle projection, overall
+    dimensions, hole callouts and positions, centre lines, section (also offset and aligned), detail and
+    broken views, tolerances and ISO 286 fits, GD&T (datums and feature control frames) and surface
+    texture symbols, notes, and a parts list with balloons for assemblies; exported as PDF, SVG and
+    layered DXF, also without the GUI ([guide](docs/drawings.md))
   - manufacturing checks: 3D printing (FDM/SLA overhangs, bridges, thin walls, small holes, build volume,
     print orientation) and CNC milling, sheet metal and injection moulding (corner radii, undercuts, drill
     sizes, draft); the web app highlights each issue's faces. See [docs/dfm.md](docs/dfm.md).
+  - CNC toolpaths: facing, pockets (offset or adaptive), drilling of the holes the hole tool made, and
+    cut-outs and the outline with holding tabs, milled from the top with FreeCAD's CAM workbench, and
+    from the bottom in a second setup after turning the stock over (with how to zero it again); feeds
+    and speeds from the stock material and the end mill; G-code for Grbl, LinuxCNC, Mach3/4 or Marlin
+    with the machining time. See [docs/cam.md](docs/cam.md).
+  - slicing for 3D printing: G-code (or Prusa binary G-code, or a Bambu .gcode.3mf) from the slicer you
+    have installed (PrusaSlicer, OrcaSlicer, Bambu Studio, ElegooSlicer; CuraEngine experimental) with its
+    profile for your printer, with print time, filament and cost, and a bed-size check for common printers;
+    a rough estimate when no slicer is installed. 3MF exports keep names, colours, materials and
+    assemblies as multi-part objects. See [docs/printing.md](docs/printing.md).
+  - manufacturing cost estimates: a rough price per part and per batch (1, 10, 100) for 3D printing, CNC
+    milling or laser-cut, bent sheet metal, with material, machine time and setup costs and every rate
+    adjustable; an estimate, not a quote. See [docs/part-cost.md](docs/part-cost.md).
+  - stress analysis (FEA): will the part hold? Fixed faces, forces, pressures and its own weight;
+    peak von Mises stress and deflection with where they are, the safety factor against yield and a
+    colour stress plot (also on the part in the web app's 3D view), solved with Gmsh and CalculiX like
+    FreeCAD's FEM workbench; natural frequencies and mode shapes with a resonance check against a motor's
+    speed. See [docs/fem.md](docs/fem.md).
   - view: screenshots for vision models (rendered on the server when FreeCAD runs without its GUI)
   - escape hatch: `run_python` (asks for your approval) and `inspect_api` for FreeCAD API lookup
 - **Works with both FreeCAD workflows.** Tools detect Part (CSG) versus PartDesign (Body and feature
@@ -149,8 +190,8 @@ installing anything else.
   "countersunk" or "weight"), a project, an object in the model or a file. Typos and initials work.
   A CAD feature puts a starter request in the message box for you to adjust and send.
 - **Also a web server.** The app's interface can be served to browsers from a server.
-- **Benchmark.** 47 CAD tasks with geometric checks, in a basic tier (33 single-feature tasks) and an
-  advanced tier (14 realistic multi-feature parts), show which models actually build correct parts and
+- **Benchmark.** 52 CAD tasks with geometric checks, in a basic tier (33 single-feature tasks) and an
+  advanced tier (19 realistic multi-feature parts), show which models actually build correct parts and
   catch regressions after prompt or tool changes. Pass rates by model: [docs/results.md](docs/results.md)
   (none published yet). Also runs [CADGenBench](docs/cadgenbench.md).
 - **MCP server.** Use the CAD tools from Claude Desktop, Claude Code, Cursor or another MCP client.
@@ -160,10 +201,14 @@ installing anything else.
 OpenFillet is at 0.1, its first public release. This is what to expect; each guide in [docs](docs/) lists
 its own limits in more detail.
 
-**Tested.** CI builds parts with the 64 tools in FreeCAD 1.0 and the latest FreeCAD release, on Linux: each
-of the 47 benchmark tasks has a reference solution that must pass its geometric checks, and the README demo
+**Tested.** CI builds parts with the 86 tools in FreeCAD 1.0 and the latest FreeCAD release, on Linux: each
+of the 52 benchmark tasks has a reference solution that must pass its geometric checks, and the README demo
 runs there as a test. The unit tests and the installers also run on macOS and Windows. FreeCAD 0.21 is
 supported on a best-effort basis.
+
+**Slicing.** `slice_for_print` has been run here with PrusaSlicer 2.7 on Linux. OrcaSlicer, Bambu Studio,
+ElegooSlicer and CuraEngine (experimental) are tested against captured output, not the real programs yet
+([docs/printing.md](docs/printing.md#limits)).
 
 **Depends on the model.** The tools are the same for every model, but how well a part comes out is up to
 the model you choose. Models with tool calling and vision do best. No benchmark results for real models are
@@ -175,19 +220,32 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
 
 **Not supported yet:**
 
-- Drawings: GD&T feature control frames and datums, surface-finish symbols on single surfaces, aligned and
-  offset sections ([drawings](docs/drawings.md#limits)).
-- Holes: fine metric and pipe threads (NPT, BSP), inch sizes over 1 in, holes on curved faces
-  ([holes](docs/holes.md#not-yet-supported)).
-- Assemblies: joint limits, screw and belt joints, and editing a joint in place
-  ([assemblies](docs/assemblies.md#limits)).
+- Holes: holes on curved faces other than the outside of a cylinder, angled holes, taper threads modeled
+  as helices, ISO 6410 thread lines in section views ([holes](docs/holes.md#limits)).
+- Text: several lines in one call, text inside bores or on cones and spheres, logos on curved faces
+  ([text](docs/text.md#limits)).
+- Feature recognition: threads (modelled or cosmetic) on imported parts, holes in curved walls other than
+  cylinders, freeform pockets ([feature recognition](docs/feature-recognition.md#limits)).
+- Sheet metal: flanges on a flange's side edges, forms such as louvres, unfolding parts with rounded
+  edges ([sheet metal](docs/sheet-metal.md#limits)).
+- Assemblies: motion studies through gear and belt couplings, time- or force-based simulation (motion
+  studies step the joints), and FreeCAD's own exploded-view objects ([assemblies](docs/assemblies.md#limits)).
+- Design variants: features switched on or off per variant; variants change parameter values only
+  ([variants](docs/variants.md#limits)).
+- Standard parts: threads on screws and nuts (plain shanks and bores), inch hex and button head screws,
+  helical and bevel gears; bearings and T-slot profiles are simplified inside ([standard parts](docs/standard-parts.md#limits)).
+- Stress analysis: one solid at a time, fixed supports only, no contact, plasticity, buckling or fatigue;
+  modal analysis without damping or amplitudes ([stress analysis](docs/fem.md#limits)).
+- CNC: setups on the part's sides (only top and bottom), chamfers and countersinks, 3D surfaces (only flat
+  floors and vertical walls), more than one end mill per program ([CAM](docs/cam.md#limits)).
 - The add-on's panel has no version history; its **Undo turn** goes back one request at a time
   ([history](docs/history.md)).
 - FreeCAD from Flatpak or snap cannot be the engine (see [Install and start](#install-and-start)).
 
 **Check before you make a part.** The manufacturing checks are heuristics that catch common mistakes; they
 don't promise that a part will print or machine ([docs/dfm.md](docs/dfm.md)). Mass assumes a uniform, solid
-material. Check dimensions yourself.
+material. The stress analysis is linear and elastic, a design check rather than a certification, and needs
+Gmsh and CalculiX ([docs/fem.md](docs/fem.md)). Check dimensions yourself.
 
 **Still changing.** Settings, tool names and the MCP surface may change before 1.0; the
 [changelog](CHANGELOG.md) will say when they do.
@@ -343,6 +401,8 @@ Some examples:
   bearing. Then check for collisions and write a bill of materials to bom.csv."* (see
   [Assemblies](docs/assemblies.md))
 - *"Check the bracket for FDM printing and fix what would fail."* (see [manufacturing checks](docs/dfm.md))
+- *"Fix the two bolt holes and hang 200 N from the end of the arm: will it hold in PLA? Thicken it until the
+  safety factor is 2."* (see [stress analysis](docs/fem.md))
 - *"Export the body as STEP and STL to ~/exports."*
 - *"Import outline.dxf, pad it 3 mm and add the holes."* / *"Export the top face as DXF for laser cutting."*
 - *"Make an A3 drawing with front, top, right and iso views, dimensions and hole callouts, and export
@@ -777,9 +837,10 @@ the models without `run_python`.
 
 The 33 basic tasks in `openfillet/bench/suite/tasks/` cover primitives and booleans, sketch and pad, holes and patterns, fillets
 and chamfers on specific edges, shells, revolve, loft and sweep, spreadsheet parameters, edits to an imported
-STEP file, measurement questions, export and a follow-up turn. The 14 advanced tasks are realistic parts with
-several features each (an enclosure with bosses and a lid lip, a flange, a keyed shaft, a gear, a sheet-metal
-bracket, an assembly with a clearance check, ISO fits, multi-change STEP edits, a three-turn redesign); reports
+STEP file, measurement questions, export and a follow-up turn. The 19 advanced tasks are realistic parts with
+several features each (an enclosure with bosses and a lid lip, a flange, a keyed shaft, a gear and a gear pair,
+sheet-metal brackets with a flat-pattern DXF, a plate fastened with standard screws, a threaded shaft with a
+cross hole, an engraved part number, an assembly with a clearance check, ISO fits, multi-change STEP edits, a three-turn redesign); reports
 split pass rates by tier. `--table` turns result folders into the model x tier table published in
 [docs/results.md](docs/results.md), and `--cadgenbench DIR` runs the external
 [CADGenBench](docs/cadgenbench.md) samples and packages a submission. To add a task:
@@ -803,7 +864,7 @@ repository secrets; the job summary shows the report and the results folder is u
 openfillet/
   llm/        provider-neutral messages + adapters (anthropic, openai_compat, openai_responses, gemini), stdlib HTTP/SSE
   tools/      registry + schema validation, FreeCAD context (transactions/rollback), tool modules,
-              standards.py (metric screw and hole size tables)
+              standards.py (screw, thread and hole size tables)
   agent/      agent loop, context compaction, system prompt, <freecad_context> builder, session save/load
   drawing2d/  DXF and SVG readers and writers, 2D geometry (standard library, no FreeCAD)
   desktop/    the desktop app: FreeCAD discovery, the engine process, the window, the launcher

@@ -37,6 +37,7 @@
     usageText: "",
     viewer: null,
     mesh: { pid: null, etag: null, loading: false, again: null, timer: 0 },
+    results: { pid: null, etag: null, loading: false, again: false },
     // the design tree of the open project; ``toggled``: per project, nodes opened or closed by hand
     tree: { pid: null, etag: null, data: null, error: "", loading: false, again: false, toggled: new Map(), hidden: false },
     // the Properties panel: what was picked last (``key``), its properties, and which sections are folded
@@ -744,7 +745,7 @@
       const meta = [fmtSize(f.size), f.source === "upload" ? "uploaded" : "made by copilot"];
       if (f.imported) meta.push("in model");
       const href = projectUrl(pid, `/files/${encodePath(f.name)}`);
-      const canImport = !f.imported && !["other", "drawing"].includes(f.kind);  // PDF sheets are not model files
+      const canImport = !f.imported && !["other", "drawing", "print"].includes(f.kind);  // PDF sheets and G-code are not model files
       list.append(h("li", { class: "file" },
         h("span", { class: `badge ${f.kind}`, text: extOf(f.name).slice(1) || "?" }),
         h("div", {}, h("div", { class: "fname", text: f.name, title: f.name }),
@@ -1200,6 +1201,7 @@
     const m = state.mesh;
     clearTimeout(m.timer);
     Object.assign(m, { pid: null, etag: null, again: null });
+    Object.assign(state.results, { pid: null, etag: null, again: false });
     if (!state.viewer) return;
     state.viewer.clear();
     renderSelection([]);
@@ -1228,6 +1230,7 @@
       m.pid = pid;
       m.etag = res.headers.get("ETag");
       v.load(data, { highlightChanges: same && reason !== "open" && reason !== "reload" });
+      state.results.etag = null; // the model changed: ask whether the last analysis still fits it
       renderObjectsMenu();
       renderTree();  // which nodes are shown in the 3D view (their eye buttons)
       renderRibbon();  // which commands suit the selected objects
@@ -1239,6 +1242,34 @@
       if (m.again) { const again = m.again; m.again = null; refreshMesh(again); }
       // the model may have changed: read the shown properties again (after load() dropped stale picks)
       else if (state.project && state.project.id === pid) updateProperties(true);
+      if (state.project && state.project.id === pid) refreshResults();
+    }
+  }
+
+  /** The last stress or modal analysis (analyze_stress), coloured on its part in the 3D view; it goes
+   *  away when the part changes (the server answers null) and 304 while nothing changed. */
+  async function refreshResults() {
+    const v = state.viewer;
+    const r = state.results;
+    if (!v || !state.project) return;
+    const pid = state.project.id;
+    if (r.loading) { r.again = true; return; }
+    r.loading = true;
+    try {
+      const headers = {};
+      if (r.etag && r.pid === pid) headers["If-None-Match"] = r.etag;
+      const res = await fetch(projectUrl(pid, "/results"), { headers, cache: "no-store" });
+      if (!state.project || state.project.id !== pid || res.status === 304 || !res.ok) return;
+      const data = await res.json();
+      if (!state.project || state.project.id !== pid) return;
+      r.pid = pid;
+      r.etag = res.headers.get("ETag");
+      v.setResults(data.result || null);
+    } catch (err) {
+      // the colours are an extra: the model itself is shown either way
+    } finally {
+      r.loading = false;
+      if (r.again) { r.again = false; refreshResults(); }
     }
   }
 
@@ -1311,6 +1342,7 @@
       info: () => state.info,
       treeNode, treePath,
       changed: afterCommand, viewChanged, ask: askCopilot,
+      filesChanged: () => { if (state.project) refreshMeta(state.project.id); },
     });
     state.ribbonReady = true;
   }

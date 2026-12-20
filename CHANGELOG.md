@@ -8,6 +8,195 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ## [Unreleased]
 
+### Added
+
+- `generate_toolpaths` mills the bottom in a second setup (`flip`: `x` or `y`): floors facing down and holes
+  drilled from below, then the outline last, in a second program, with how to turn the stock over and zero
+  it again (`zero`: `corner` or `center`), and a warning when the part has little flat top to rest on.
+  Without `flip`, it says which features only the bottom reaches. See docs/cam.md.
+- `motion_study` `also`: more joints driven together with the first one over the same steps (an XY stage, a
+  two-joint arm).
+- `estimate_cost` takes `machining_time_min`, the cutting time from `generate_toolpaths`, in place of its rough
+  removal-rate time for CNC milling. See [docs/part-cost.md](docs/part-cost.md).
+- Left-hand and multi-start threads: `left_hand` and `starts` (1 to 4, metric and Unified) on `hole` and
+  `thread`, designated per ISO 965-1 (`M16xPh3P1.5-6H-LH`) and ASME B1.1 (`1/4-20 UNC-2B-LH`,
+  `.250-.050P-.100L (2 STARTS) UNC-2B`), modeled with one helix per start, with the handedness checked.
+- Drawings call out external threads made with the `thread` tool (a dimension across the shaft in a side view)
+  and draw them the ISO 6410-1 way in exported SVG, PDF and DXF (thin root lines, thick thread limit,
+  three-quarter circle end-on).
+- Benchmark: five advanced tasks with reference solutions and checks: a plate fastened with ISO 4762 screws,
+  a shaft with an M10 thread and a cross hole, an engraved part number, a U-shaped sheet-metal bracket with its
+  flat-pattern DXF, and a meshing spur gear pair. Reference solutions can call the copilot's tools
+  (`openfillet.bench.solution_tools`); new suite checks `parts_at`, `thread_record`, `engraved`,
+  `flat_pattern_dxf`, `gear_pair` and `points_inside`.
+- `import_assembly`: a multi-body STEP (IGES, BREP) file becomes an assembly with one part per solid where
+  the file puts it, grounded at the first; identical solids (found by their inertia and vertices, also at
+  other orientations) become links to one part, so the bill of materials counts them.
+- `create_drawing` `exploded=true`: an exploded isometric view of an assembly next to the assembled
+  orthographic views, with the parts list, balloons on the exploded view and chain-line trails along the
+  explode directions (`trails`).
+- `fasten` on a part in an assembly joins each fastener to the part with a Fixed joint, so the screws move
+  with it; naming the part's source fastens its instance in the assembly.
+- `generate_toolpaths`: CNC toolpaths for 2.5D milling and routing of a part from the top with FreeCAD's CAM
+  workbench (1.0 and later): facing, pockets (offset or adaptive clearing), drilling of the holes the hole tool
+  recorded, cut-outs and the outline with holding tabs. Feeds and speeds come from a small table by stock
+  material and tool (Machinery's Handbook and tool makers' chip-load charts, low end of their ranges). Writes
+  G-code for Grbl, LinuxCNC, Mach3/4 or Marlin and returns the machining time per operation, the tools and
+  warnings (corners the tool cannot reach, from check_manufacturability). Loaded on request (group `cam`).
+  See docs/cam.md.
+- `estimate_cost`: a rough manufacturing cost per part and per batch (quantities 1, 10, 100 by default), with
+  the breakdown, for FDM and SLA printing (filament and time from the slicer's rough model or from
+  `slice_for_print`'s numbers), CNC milling (bounding-box stock, removal and finishing rates by material class,
+  setups from the axis directions a cutter reaches) and sheet metal (laser cut length and pierces from the flat
+  pattern, bends, nested sheet). Every rate is a parameter with a documented default; prices per kg for the
+  material table. Labelled an estimate, not a quote. In the on-request group `costing`. See
+  [docs/part-cost.md](docs/part-cost.md).
+- `recognize_features`: the features of a solid without history (a STEP import), by face: holes (through or
+  blind; simple, counterbored, countersunk, with drill points and entry chamfers) matched to the ISO and ASME
+  hole tables ("M6 clearance (normal)", "M8 tap drill", "1/4-20 UNC tap drill") and grouped with their
+  pattern (row, grid, PCD); fillets and chamfers with their sizes; pockets, slots, through cut-outs and
+  bosses with depth and floor face; walls thinner than `min_wall`. See
+  [docs/feature-recognition.md](docs/feature-recognition.md).
+- `record_recognized_holes`: records the recognised holes as the hole tool's `CopilotHoles` records on the
+  object, without changing its geometry, so `fasten` puts screws into them and drawings call them out.
+- Fine metric threads (ISO 261/262, `M3x0.35` to `M24x2`) with ISO 2306 tap drills and the ISO 965-1 6H minor
+  diameter range, for `hole` and drawings (`M8×1`).
+- Inch threads over 1 in to 2 in (ASME B1.1): UNC to 2-4 1/2, UNF to 1 1/2, UNEF to 1 5/8 and the 8-UN series,
+  with tap drills; mixed numbers such as `1 1/4-7` and `1-1/2-12 UNF`.
+- Pipe threads 1/16 to 2 in: BSP G (ISO 228-1), Rp, Rc and R (ISO 7-1) and NPT (ASME B1.20.1), with tap drills.
+  Rc and NPT ports are drilled as a 1:16 tapered bore; in a Body the `PartDesign::Hole` uses FreeCAD's own pipe
+  thread where it has one.
+- `hole` drills radially into the outside of a shaft or tube: `radial_positions` gives each hole's axial
+  position and angle; through (cross) holes and blind holes, one feature per direction.
+- Modeled threads in the Part workflow, and `thread_clearance` for modeled threads (for example 0.15 mm for FDM
+  printing). Modeled threads are checked for a valid solid and their swept volume.
+- A `thread` tool: cosmetic or modeled threads on a shaft, a pipe end or an existing bore, recorded in
+  a `CopilotThreads` property; threaded bores show on drawings like tapped holes. Like the standard-parts tools, the model loads it with `load_tools` when needed.
+- Assemblies: joint limits (`min_angle`, `max_angle`, `min_length`, `max_length`) on revolute, slider
+  and cylindrical joints, and screw and belt joints next to gears and rack-and-pinion. Gears and belt
+  joints need FreeCAD 1.1: they crash FreeCAD 1.0's solver, so they are refused there. `add_joint`
+  reports the joint's position on FreeCAD's scale.
+- `edit_joint`: change a joint's references, type, offset, angle, coupling values, limits, label or
+  suppression in place.
+- `motion_study`: drive a revolute or slider joint through a range in steps, check each step for
+  collisions and the minimum clearance, report the first colliding step, and optionally render frames
+  and an animated GIF (pure-Python encoder in `scene/gif.py`).
+- `explode_assembly`: an exploded copy of an assembly along automatic or chosen directions, for
+  screenshots and exploded drawings with balloons; `collapse=true` removes it. The original assembly
+  and its joints are not changed.
+- `add_standard_part`: screws (ISO 4762, 4017, 4014, 10642, 7380; M2 to M24 in the standards' preferred
+  lengths), ISO 4032 nuts, ISO 7089 / 7090 washers, ISO 8734 dowel pins, deep groove ball bearings, involute
+  spur gears and racks (`mesh_with` places one in mesh with another) and T-slot profiles, sized from tables
+  with their sources, labelled with their designation and steel (profiles aluminium) by default. See
+  [docs/standard-parts.md](docs/standard-parts.md).
+- `fasten`: puts matching screws, and washers and nuts if asked, into the holes the `hole` tool recorded,
+  seated on the counterbore floor, in the countersink or on the face, with the shortest preferred length that
+  clamps the part and holds; checks the result for collisions.
+- The bill of materials lists the designation of standard parts.
+- `run_variants`: design variants (configurations). A table of variants (name and parameter values) or a
+  sweep of one parameter; each variant is set in the parameter spreadsheet, recomputed, checked, measured
+  (size, volume, mass when a material is set) and optionally exported to STEP/STL/3MF/DXF files named
+  after it, then the original values are restored (or one variant is left applied). The table is stored
+  in the document as a "Variants" spreadsheet, so a later request can re-run or extend it. Loaded on
+  request (tool group `variants`). See [docs/variants.md](docs/variants.md).
+- `hardware_pocket`: pockets for 3D printed parts: holes for brass heat-set inserts (M2 to M8, ruthex / CNC
+  Kitchen sizes, L + 1 mm deep, optional chamfer), hexagon nut traps (open at the face, or buried with a slot to
+  slide the nut in) and disc magnet pockets, with print clearance. They are recorded (`CopilotPockets`), and
+  `fasten` puts in the inserts, nuts or magnets with matching screws. See
+  [docs/print-hardware.md](docs/print-hardware.md).
+- Inch fasteners in `add_standard_part` and `fasten`: ASME B18.3 socket head cap screws and flat head socket
+  cap screws, ASME B18.2.2 / B18.6.3 hex nuts and ASME B18.22.1 SAE and USS washers, #4 to 1/2 in, so holes
+  drilled for inch sizes can be fastened.
+- `add_text`: engrave or emboss text and logos on a face. Text in a font file (FreeCAD's osifont by
+  default, a family name looked up in the system's font folders, or a .ttf/.otf file) stays editable as a
+  ShapeString with a Pocket/Pad or Extrusion and Cut/Fuse; a built-in single-stroke font (Hershey Simplex)
+  cuts grooves of a given width for CNC engraving and needs no font file. Text wraps around the outside of
+  cylinders with a uniform depth; logos come from SVG or DXF files. Text that does not fit the face is
+  refused with the height that would fit, and strokes thinner than `min_feature` are flagged. See
+  [docs/text.md](docs/text.md).
+- Broken views: `create_drawing` with `break: true` (or `break_view` afterwards) shows a long part shortened
+  on its drawing, taking out stretches of constant cross-section (by default the middle of the longest),
+  with zigzag break lines; length dimensions across a break keep their true value in the PDF, SVG and DXF
+  writer and in FreeCAD's page. See [docs/drawings.md](docs/drawings.md).
+- Offset (stepped) and aligned section views: `add_section_view` takes the cutting line's corners as `points`;
+  the base view shows the chain line with its steps or bend, the section shows each leg's cut (an aligned
+  section's inclined leg revolved into the plane) hatched, in the PDF, SVG and DXF writer and in FreeCAD's page.
+  See [docs/drawings.md](docs/drawings.md).
+- GD&T on drawings: `add_gdt` puts datum feature symbols (ISO 5459 / ASME Y14.5), feature control frames
+  (all fourteen characteristics, Ø zones, Ⓜ / Ⓛ modifiers, up to three datum references) and surface
+  texture symbols (ISO 21920-1: material removal required or prohibited, Ra/Rz value, lay, method) on a
+  drawing, attached to a surface seen edge-on in a view or under a size dimension or hole callout. The
+  layout keeps room for them, the PDF, SVG and DXF exports draw them (DXF layers `GDT` and `SURFACE`),
+  FreeCAD's page shows them, and `get_drawing_info` lists them.
+- Sheet metal parts: the `sheet_metal` tool builds a bent part from a base, flanges, hems, jogs and cutouts
+  stored as a description on the document, with its flat pattern from the K-factor (given, from a bend
+  table, or from a chart by material). Four flanges close a box at the corners, and flanges that end
+  inside an edge get bend reliefs. Changing the part rebuilds the solid and the flat pattern. See
+  [docs/sheet-metal.md](docs/sheet-metal.md).
+- `export_flat_pattern` writes the flat pattern as DXF, with bend lines and bend notes on their own layers.
+- `unfold_sheet_metal` makes the flat pattern of a bent solid not made with `sheet_metal`: an imported STEP,
+  or a `sheet_metal` part changed with holes or cuts. It finds the thickness and the bends, takes the
+  K-factor from the given value, a bend table or the material, and refuses solids that are not a sheet of
+  constant thickness. `export_flat_pattern` writes its DXF.
+- `slice_for_print`: slices parts with the slicer installed on the computer (PrusaSlicer, OrcaSlicer, Bambu
+  Studio, ElegooSlicer; CuraEngine experimental), found on PATH, as an AppImage or in the usual install
+  folders on Linux, macOS and Windows, with the slicer's own profile for the printer named (layer height,
+  infill, supports, material, orientation from `check_printability`, copies). Saves G-code (`.bgcode` for
+  Prusa printers that use it, `.gcode.3mf` for Bambu) and a print-ready 3MF in the project, and reports print
+  time, filament length, weight and cost. Without a slicer it gives a rough estimate from the volume and
+  says how to install one. In the web app: **Slice** in the ribbon's Inspect group, and G-code downloads in
+  the file list. See docs/printing.md.
+- `check_printability` takes a `printer` (for example "Prusa MK4", "Bambu Lab P1S", "Elegoo Neptune 4
+  Plus") and checks its build volume.
+- Stress analysis: `analyze_stress` runs a linear static FEA of one solid (fixed faces, forces with a
+  direction or normal to faces, pressures, gravity) with Gmsh and CalculiX, the programs FreeCAD's FEM
+  workbench uses, and reports the peak von Mises stress and displacement with their location and faces,
+  the safety factor against yield, the support reaction as an equilibrium check, warnings (peaks at
+  supports, stress above yield, large deflection) and a colour plot of the stress or displacement.
+  `stress_results` returns the last result, which is stored in the document. A missing solver gives
+  install instructions. See [docs/fem.md](docs/fem.md).
+- Modal analysis: `analyze_stress` with `analysis: "modal"` finds the lowest natural frequencies and mode
+  shapes (CalculiX frequency step), with the effective mass each mode moves and, with `excitation_hz`, a
+  resonance check against that frequency and its double ("will it resonate at the motor's 50 Hz?").
+- The web app's 3D view colours the analysed part by the result (von Mises stress, displacement or the
+  mode's motion) in the plot's bands, with a legend, a marker at the maximum and a button to turn the
+  colours off; they go away when the part changes. `GET /api/projects/<id>/results` serves them.
+- The software renderer draws per-triangle colours (result plots) and reports its projection for overlays.
+- White oak has a Poisson's ratio in the materials table (USDA Wood Handbook, table 5-2).
+
+### Changed
+
+- `fasten` reads objects that carry several hole records (`{"holes": [...]}`), numbering their holes in
+  order across the records.
+- Modeled threads in a Body are a `PartDesign::SubtractiveHelix` after the hole (drilled at the tap drill)
+  instead of FreeCAD's `ModelThread`, so both workflows build the same thread.
+- `hole` no longer requires `positions` (radial holes use `radial_positions`); a hole's `CopilotHoles` record
+  gains keys for taper ports, modeled threads and radial holes, existing keys are unchanged.
+- An inch size that isn't in the tables names the UNC, UNF, UNEF and 8-UN series; a metric pitch that isn't
+  standard lists the fine pitches of that diameter.
+- Specialised tool groups can wait for `load_tools` with the full tool set too, not only with the lean one,
+  so new tools do not make every request longer. These groups are: drawings, assemblies, standard parts
+  (with the 3D printing hardware), sheet metal, printing (slicing), simulation (stress analysis), threads,
+  variants, CNC toolpaths (cam), cost estimates (costing) and feature recognition. The lean tool set
+  (small context windows) also defers reworking sketches and features (group `sketch_rework`).
+- `check_manufacturability` with `process: sheet_metal` reads a sheet metal part's description: it takes
+  the thickness from it and checks flange lengths, bend reliefs and cutouts near bends.
+- 3MF export keeps each object's name, colour and material, and writes an assembly as one object with
+  several parts, so PrusaSlicer, OrcaSlicer and Bambu Studio set the plate up as modelled.
+- Stop in the web app also stops a running slicer.
+- CI installs CalculiX and Gmsh in the FreeCAD jobs.
+
+### Fixed
+
+- The slicer finder reports a macOS app's profiles folder as it is spelt on disk (`Contents/Resources`):
+  on a case-insensitive disk the lowercase `resources` folder of other layouts also matched.
+- `generate_toolpaths` no longer cuts through the mouth of a pocket from below as if it were a cut-out, and no
+  longer mills the drilled holes along with the cut-outs.
+- MCP clients are told that `analyze_stress` runs other programs (Gmsh and CalculiX), as `slice_for_print`
+  does, and that `recompute` can change the model; it was announced as read-only.
+- The system prompt names the modeled-thread options of `hole` (`model_thread`, `thread_clearance`) and
+  `thread` (`modeled`, `clearance`) separately, and mentions `stress_results` for follow-up questions.
+
 ## [0.1.1] - 2026-12-20
 
 ### Added

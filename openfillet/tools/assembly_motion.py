@@ -1,0 +1,787 @@
+"""Assembly motion and exploded views.
+
+``motion_study`` drives one revolute, slider or cylindrical joint through a range of angles or lengths,
+solves the assembly at each step (so parts joined to the moving one follow), and checks the moving
+parts for collisions and clearance with the interference logic of ``check_interference``. The
+assembly is put back exactly as it was afterwards. FreeCAD 1.1's Simulation (Assembly_CreateSimulation)
+needs its GUI task panel and is not in FreeCAD 1.0, so the study solves step by step instead; see
+``assembly_api.JointDriver`` for how a joint is held at each value.
+
+``explode_assembly`` makes an exploded copy of an assembly: an ``App::Part`` of links to the same
+parts, each moved along its joint axis (or a direction you choose). The assembly and its joints are
+not touched; the copy is shown instead of it until ``collapse``. Drawings (``create_drawing``) and
+screenshots of the copy show the exploded view, and its parts list is the assembly's.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import time
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+
+from . import assembly_api as api
+from .assembly_tools import (
+    _bbox_gap,
+    find_assembly,
+    find_interferences,
+    find_joint,
+    leaf_shape,
+    part_in,
+    target_of,
+    walk,
+)
+from .fc import FreeCADContext, global_placement, is_link, r, rv
+from .io_tools import resolve_path
+from .registry import ToolError, ToolOutput, ToolRegistry, array, boolean, enum, integer, num, object_schema, string, vec3
+
+MAX_STEPS = 200
+MAX_FRAMES = 24
+ANGLE_INCREMENT = 15.0  # degrees: larger motions are solved in smaller increments, so the solver follows
+REACH_TOL_ANGLE = 0.05  # degrees
+REACH_TOL_LENGTH = 1e-3  # mm
+EXPLODED_PROP = "ExplodedFrom"  # on the exploded copy: Name of the assembly it shows
+STEPS_PROP = "ExplodeSteps"  # on the exploded copy: JSON of the moves
+PART_PROP = "ExplodedPart"  # on each link of the copy: Name of the assembly part it stands for
+MAX_CHECKED_PARTS = 120  # exploded views: check for remaining overlaps only up to this many parts
+
+
+# ----------------------------------------------------------------------
+# motion study
+# ----------------------------------------------------------------------
+
+def study_values(start: float, end: float, steps: int) -> List[float]:
+    """``steps`` + 1 evenly spaced values from ``start`` to ``end``."""
+    return [start + (end - start) * i / float(steps) for i in range(steps + 1)]
+
+
+def increments(frm: float, to: float, largest: float) -> List[float]:
+    """Intermediate values from ``frm`` (excluded) to ``to`` (included), at most ``largest`` apart."""
+    n = max(1, int(math.ceil(abs(to - frm) / largest - 1e-9))) if largest > 0 else 1
+    return [frm + (to - frm) * i / float(n) for i in range(1, n + 1)]
+
+
+def angle_diff(a: float, b: float) -> float:
+    """a - b in degrees, wrapped to -180..180."""
+    d = (a - b) % 360.0
+    return d - 360.0 if d > 180.0 else d
+
+
+def frame_steps(n_steps: int, frames: int, extra: Sequence[int] = ()) -> List[int]:
+    """Which of the steps 0..n_steps to render: ``frames`` evenly spaced ones, the first and the last
+    included, plus the ``extra`` ones (e.g. the first collision) in place of the nearest."""
+    if frames <= 0:
+        return []
+    frames = min(frames, n_steps + 1)
+    if frames == 1:
+        picked = [n_steps]
+    else:
+        picked = sorted({int(round(i * n_steps / float(frames - 1))) for i in range(frames)})
+    for e in extra:
+        if e in picked or not 0 <= e <= n_steps:
+            continue
+        inner = [p for p in picked if p not in (0, n_steps)] or picked
+        nearest = min(inner, key=lambda p: abs(p - e))
+        picked[picked.index(nearest)] = e
+        picked = sorted(set(picked))
+    return picked
+
+
+def min_clearance(moving: List[Tuple[str, str, Any]], others: List[Tuple[str, str, Any]], tol: float = 1e-6
+                  ) -> Optional[Dict[str, Any]]:
+    """The closest pair of a moving part and a part that stays put that do not touch: {"value", "between"}.
+    Moving parts are not measured against each other (most move together)."""
+    best: Optional[Dict[str, Any]] = None
+    seen: Set[Tuple[str, str]] = set()
+    pairs = []
+    for m in moving:
+        for o in others:
+            if o[0] == m[0] or (o[0], m[0]) in seen:
+                continue
+            seen.add((m[0], o[0]))
+            pairs.append((max(0.0, _bbox_gap(m[2].BoundBox, o[2].BoundBox)), m, o))
+    pairs.sort(key=lambda p: p[0])
+    for gap, m, o in pairs:
+        if best is not None and gap >= best["value"]:
+            break
+        try:
+            d = m[2].distToShape(o[2])[0]
+        except Exception:
+            continue
+        if d > tol and (best is None or d < best["value"]):
+            best = {"value": d, "between": [m[1], o[1]]}
+    return best
+
+
+def _leaf_items(asm, names: Optional[Set[str]] = None) -> List[Tuple[str, str, Any, str]]:
+    """(id, label, global shape, top-level part name) for every solid leaf of ``asm`` (or of its parts
+    named in ``names``)."""
+    out = []
+    for obj, path, _ in walk(asm):
+        top = path.split(".", 1)[0]
+        if names is not None and top not in names:
+            continue
+        try:
+            shape = leaf_shape(asm, path)
+        except Exception:
+            continue
+        if shape is None or shape.isNull() or not shape.Solids:
+            continue
+        out.append((path.rstrip("."), obj.Label, shape, top))
+    return out
+
+
+def _place(parts: Dict[str, Any], placements: Dict[str, Any]) -> None:
+    """Put the parts where a step recorded them (without solving)."""
+    for name, pl in placements.items():
+        part = parts.get(name)
+        if part is not None and not part.Placement.isSame(pl, 0.0):
+            part.Placement = pl
+
+
+def _describe(ctx: FreeCADContext, part, pl) -> Dict[str, Any]:
+    item: Dict[str, Any] = {"part": part.Name}
+    item.update(ctx.describe_placement(pl))
+    return item
+
+
+def _render_frames(ctx: FreeCADContext, asm, recorded: List[Dict[str, Any]], steps: List[int], view: str,
+                   size: Tuple[int, int]) -> List[bytes]:
+    """RGB frames of the given steps: each step's recorded part placements set (without solving), the
+    model rendered with one camera that fits every frame."""
+    parts = {p.Name: p for p in api.components(asm)}
+    shown = [(o, o.Visibility) for o in [asm] + exploded_copies(asm.Document, asm)]
+    try:
+        asm.Visibility = True  # an exploded view would hide the motion
+        for o, _ in shown[1:]:
+            o.Visibility = False
+        return _render(ctx, parts, recorded, steps, view, size)
+    finally:
+        for o, visible in shown:
+            if o.Visibility != visible:
+                o.Visibility = visible
+
+
+def _render(ctx: FreeCADContext, parts: Dict[str, Any], recorded: List[Dict[str, Any]], steps: List[int], view: str,
+            size: Tuple[int, int]) -> List[bytes]:
+    from ..scene.raster import Camera, _dot, render
+    from ..scene.tessellate import require_scene
+
+    cam = Camera.standard(view)
+    rgt, up, _ = cam.basis()
+    xs: List[float] = []
+    ys: List[float] = []
+    for s in steps:
+        _place(parts, recorded[s])
+        scene = require_scene(ctx)
+        for obj in scene.objects:
+            pts = obj.positions
+            for i in range(0, len(pts), 3):
+                p = (pts[i], pts[i + 1], pts[i + 2])
+                xs.append(_dot(p, rgt))
+                ys.append(_dot(p, up))
+    if not xs:
+        raise ToolError("nothing to render")
+    W, H = size
+    cx, cy = (min(xs) + max(xs)) / 2.0, (min(ys) + max(ys)) / 2.0
+    cam.height = max(max(ys) - min(ys), (max(xs) - min(xs)) * H / float(W), 1e-6) * 1.08
+    cam.center = tuple(cx * rgt[k] + cy * up[k] for k in range(3))  # type: ignore[assignment]
+    out = []
+    for s in steps:
+        _place(parts, recorded[s])
+        out.append(render(require_scene(ctx), cam, W, H, "white", time_limit=120.0))
+    return out
+
+
+# ----------------------------------------------------------------------
+# exploded views
+# ----------------------------------------------------------------------
+
+def _unit(v):
+    n = v.Length
+    if n < 1e-12:
+        return None
+    return v * (1.0 / n)
+
+
+def _interval(bb, d) -> Tuple[float, float]:
+    """The extent of a bounding box along the unit vector ``d`` (from its eight corners)."""
+    vals = []
+    for x in (bb.XMin, bb.XMax):
+        for y in (bb.YMin, bb.YMax):
+            for z in (bb.ZMin, bb.ZMax):
+                vals.append(x * d.x + y * d.y + z * d.z)
+    return min(vals), max(vals)
+
+
+def _moved_box(bb, v):
+    import FreeCAD  # type: ignore
+
+    return FreeCAD.BoundBox(bb.XMin + v.x, bb.YMin + v.y, bb.ZMin + v.z, bb.XMax + v.x, bb.YMax + v.y, bb.ZMax + v.z)
+
+
+def auto_explode(asm, shapes: Dict[str, Any], spacing: float = 1.0) -> Tuple[Dict[str, Any], Dict[str, str]]:
+    """Displacements (global vectors) of the assembly's direct parts for an automatic exploded view, and
+    how each was chosen ("joint <name>", "radial").
+
+    Starting from the grounded parts (else the biggest part), each part joined to an already placed part
+    moves along that joint's axis, away from it, far enough to clear it plus a gap, and with it whatever
+    the placed part moved. Parts moving off the same part in the same direction are stacked so they do
+    not end up inside each other. Parts no joint reaches move outwards from the assembly's centre.
+    """
+    import FreeCAD  # type: ignore
+
+    parts = [p for p in api.components(asm) if p.Name in shapes]
+    if not parts:
+        return {}, {}
+    total = None
+    for p in parts:
+        bb = shapes[p.Name].BoundBox
+        total = bb if total is None else total.united(bb)
+    center, size = total.Center, max(total.DiagonalLength, 1e-6)
+    by_name = {p.Name: p for p in parts}
+
+    edges: Dict[str, List[Tuple[str, Any]]] = {}
+    for j in api.joints(asm):
+        if not api.is_active(j) or api.joint_type(j) in ("RackPinion", "Screw", "Gears", "Belt"):
+            continue
+        pa, pb = api.joint_parts(asm, j)
+        if pa is None or pb is None or pa.Name not in by_name or pb.Name not in by_name or pa is pb:
+            continue
+        edges.setdefault(pa.Name, []).append((pb.Name, j))
+        edges.setdefault(pb.Name, []).append((pa.Name, j))
+
+    roots = [p.Name for p in api.grounded(asm) if p.Name in by_name]
+    if not roots:
+        roots = [max(parts, key=lambda p: _box_volume(shapes[p.Name].BoundBox)).Name]
+    disp: Dict[str, Any] = {n: FreeCAD.Vector() for n in roots}
+    how: Dict[str, str] = {n: "stays (grounded)" if api.grounded(asm) else "stays (largest part)" for n in roots}
+    queue = list(roots)
+    while queue:
+        q = queue.pop(0)
+        qbox = shapes[q].BoundBox
+        children = []
+        for p, j in edges.get(q, []):
+            if p in disp or any(p == c[0] for c in children):
+                continue
+            axis = _unit(api.jcs_global(asm, j, 1).Rotation.multVec(FreeCAD.Vector(0, 0, 1)))
+            if axis is None:
+                continue
+            pc = shapes[p].BoundBox.Center
+            s = pc.sub(qbox.Center).dot(axis)
+            if abs(s) < 1e-6 * size:
+                s = pc.sub(center).dot(axis)
+            d = axis if s >= -1e-6 * size else axis * -1.0
+            children.append((p, j, d, pc.dot(d)))
+        children.sort(key=lambda c: c[3])
+        placed: List[Tuple[Any, Any]] = []  # (direction, moved box) of this part's children
+        for p, j, d, _ in children:
+            pbox = shapes[p].BoundBox
+            p_lo, p_hi = _interval(pbox, d)
+            q_lo, q_hi = _interval(qbox, d)
+            gap = spacing * max(0.25 * (p_hi - p_lo), 0.05 * size)
+            dist = max(0.0, q_hi - p_lo) + gap
+            for sd, sbox in placed:  # stack on siblings going the same way
+                if sd.dot(d) < 0.999:
+                    continue
+                if _bbox_gap(_moved_box(pbox, d * dist), sbox) < 0:
+                    s_lo, s_hi = _interval(sbox, d)
+                    dist += max(0.0, s_hi - (p_lo + dist)) + gap
+            placed.append((d, _moved_box(pbox, d * dist)))
+            disp[p] = disp[q] + d * dist
+            how[p] = "joint %s" % j.Name
+            queue.append(p)
+    for p in parts:
+        if p.Name in disp:
+            continue
+        d = _unit(shapes[p.Name].BoundBox.Center.sub(center)) or FreeCAD.Vector(0, 0, 1)
+        disp[p.Name] = d * (spacing * 0.5 * size)
+        how[p.Name] = "radial"
+    return disp, how
+
+
+def _box_volume(bb) -> float:
+    return bb.XLength * bb.YLength * bb.ZLength
+
+
+def exploded_copies(doc, asm) -> List[Any]:
+    return [o for o in doc.Objects if getattr(o, EXPLODED_PROP, None) == asm.Name]
+
+
+def is_exploded_copy(obj) -> bool:
+    return bool(getattr(obj, EXPLODED_PROP, ""))
+
+
+def _add_prop(obj, kind: str, name: str, doc: str) -> None:
+    if not hasattr(obj, name):
+        obj.addProperty(kind, name, "Copilot", doc)
+
+
+# ----------------------------------------------------------------------
+# tools
+# ----------------------------------------------------------------------
+
+def register(reg: ToolRegistry) -> None:
+    @reg.tool(
+        "motion_study",
+        """
+        Drive a revolute, slider or cylindrical joint through a range in steps, solving at each step, and
+        check the moving parts for collisions and clearance ("does the lid open to 110 degrees without
+        hitting the hinge?"). Values are the joint's 'position' (degrees or mm) as add_joint reports it,
+        or offsets from the current position with relative=true; the default range is the joint's
+        limits. Returns each step's value, collisions, clearance and placements, and the first colliding
+        step; the assembly is left as it was. frames renders steps as one image; path writes a GIF.
+        """,
+        {
+            "joint": string("The joint (name or label)."),
+            "assembly": string("Assembly name (default: the joint's)."),
+            "start": num("First value. Default: the lower limit, else the current position."),
+            "end": num("Last value. Default: the upper limit."),
+            "relative": boolean("start and end are offsets from the current position.", default=False),
+            "steps": integer("Number of steps (default 12).", default=12, minimum=1, maximum=MAX_STEPS),
+            "motion": enum("Cylindrical joints: turn or slide.", ["turn", "slide"], default="turn"),
+            "clearance": num("Also report pairs closer than this (mm).", default=0.0, minimum=0),
+            "objects": array({"type": "string"}, "Check the moving parts only against these parts."),
+            "frames": integer("Steps to render as images (0-%d)." % MAX_FRAMES, default=0, minimum=0,
+                              maximum=MAX_FRAMES),
+            "view": enum("Camera for the frames.", ["iso", "front", "back", "top", "bottom", "left", "right"],
+                         default="iso"),
+            "path": string("Write an animated .gif here (12 frames unless 'frames' is set)."),
+            "overwrite": boolean("Replace an existing file.", default=False),
+            "also": array(object_schema({"joint": string("Another joint of the assembly."),
+                                         "start": num("Its first value (default: its lower limit, else its current value)."),
+                                         "end": num("Its last value."),
+                                         "relative": boolean("Values are offsets from its current position.")},
+                                        required=["joint", "end"]),
+                          "More joints driven together with 'joint' over the same steps, each from its start to "
+                          "its end (an XY stage, a two-joint arm)."),
+        },
+        required=["joint"],
+        category="assembly",
+    )
+    def motion_study(ctx: FreeCADContext, a: Dict[str, Any]):
+        started = time.time()
+        joint, asm = find_joint(ctx, a["joint"], a.get("assembly"))
+        main = _joint_range(asm, joint, a.get("start"), a.get("end"), bool(a["relative"]), a["motion"])
+        ftype, quantity, unit, current = main["type"], main["quantity"], main["unit"], main["current"]
+        limits, lo, hi, start, end = main["limits"], main["lo"], main["hi"], main["start"], main["end"]
+        extra = []
+        for k, item in enumerate(a.get("also") or []):
+            j2, asm2 = find_joint(ctx, item["joint"], asm.Name)
+            if asm2 is not asm:
+                raise ToolError("also[%d]: %s is not in %s" % (k, j2.Name, asm.Name))
+            if j2 is joint or any(e["joint"] is j2 for e in extra):
+                raise ToolError("also[%d]: %s is driven twice" % (k, j2.Name))
+            e = _joint_range(asm, j2, item.get("start"), item["end"], bool(item.get("relative")), a["motion"])
+            e["joint"] = j2
+            extra.append(e)
+        n = int(a["steps"])
+        values = study_values(start, end, n)
+        for e in extra:
+            e["values"] = study_values(e["start"], e["end"], n)
+        path = None
+        if a.get("path"):
+            path = resolve_path(ctx, a["path"])
+            if os.path.splitext(path)[1].lower() != ".gif":
+                raise ToolError("the animation is written as a .gif file")
+            if os.path.exists(path) and not a["overwrite"]:
+                raise ToolError("%s already exists; set overwrite=true to replace it" % path)
+        frames = int(a["frames"]) or (12 if path else 0)
+
+        static_names = None
+        if a.get("objects"):
+            static_names = {part_in(ctx, asm, name).Name for name in a["objects"]}
+        all_parts = {p.Name: p for p in api.components(asm)}
+        items_all = _leaf_items(asm)
+        driver = api.JointDriver(asm, joint, quantity)
+        drivers = [(driver, values, quantity)] + [(api.JointDriver(asm, e["joint"], e["quantity"]), e["values"],
+                                                   e["quantity"]) for e in extra]
+        out_steps: List[Dict[str, Any]] = []
+        recorded: List[Dict[str, Any]] = []
+        first_hit: Optional[Dict[str, Any]] = None
+        closest: Optional[Dict[str, Any]] = None
+        blocked = None
+        prev = [d.start for d, _v, _q in drivers]
+        try:
+            # 1. solve every step, recording where the parts are; every driven joint moves at once, in
+            # increments small enough for the solver to follow (15 degrees)
+            for i in range(len(values)):
+                targets = [vals[i] for _d, vals, _q in drivers]
+                parts_n = max(len(increments(p, t, ANGLE_INCREMENT if q == "angle" else abs(t - p) or 1))
+                              for p, t, (_d, _v, q) in zip(prev, targets, drivers))
+                code = 0
+                for j in range(1, parts_n + 1):
+                    for p, t, (d, _v, _q) in zip(prev, targets, drivers):
+                        d.hold(p + (t - p) * j / float(parts_n))
+                    code = api.solve(asm)
+                    if code not in (0, -2):
+                        break
+                prev = targets
+                for d, vals, q in drivers:
+                    reached = d.measure()
+                    miss = abs(angle_diff(reached, vals[i])) if q == "angle" else abs(reached - vals[i])
+                    if code in (0, -2) and miss <= (REACH_TOL_ANGLE if q == "angle" else REACH_TOL_LENGTH):
+                        continue
+                    blocked = {"step": i, q: r(vals[i], 3), "reason":
+                               "the solver failed (%s)" % api.SOLVE_ERRORS.get(code, "code %d" % code)
+                               if code not in (0, -2) else
+                               "the other joints hold the parts (%s reached %.4g %s)"
+                               % (d.joint.Label, reached, "deg" if q == "angle" else "mm")}
+                    if d is not driver:
+                        blocked["joint"] = d.joint.Name
+                    break
+                if blocked:
+                    break
+                recorded.append({name: p.Placement for name, p in all_parts.items()})
+            if blocked and blocked["step"] == 0 and not recorded:
+                coupled = _gear_couplings(asm, joint)
+                if coupled:
+                    raise ToolError(
+                        "FreeCAD's solver fails as soon as %s is held at a fixed angle while the %s joint %s "
+                        "couples its parts, so motion studies can't drive a mechanism through gears or belt "
+                        "joints yet. Suppress %s (edit_joint suppressed=true) to study the parts separately."
+                        % (joint.Label, api.joint_type(coupled[0]).lower(), coupled[0].Label, coupled[0].Label))
+            moving = {name for name in all_parts
+                      if any(not rec[name].isSame(recorded[0][name], 1e-7) for rec in recorded[1:])} if recorded else set()
+            others = [it[:3] for it in items_all if it[3] not in moving
+                      and (static_names is None or it[3] in static_names)]
+            # 2. check each step with the parts placed as solved
+            for i, rec in enumerate(recorded):
+                _place(all_parts, rec)
+                step: Dict[str, Any] = {"step": i, quantity: r(values[i], 3)}
+                if extra:
+                    step["also"] = [r(e["values"][i], 3) for e in extra]
+                if moving:
+                    moved_items = [it[:3] for it in _leaf_items(asm, moving)]
+                    pairs, _ = find_interferences(moved_items + others, float(a["clearance"]),
+                                                  only={it[0] for it in moved_items})
+                    hits = [p for p in pairs if p["status"] in ("interference", "clearance", "unknown")]
+                    if hits:
+                        step["collisions"] = [_pair_text(p) for p in hits[:4]]
+                        if len(hits) > 4:
+                            step["more_collisions"] = len(hits) - 4
+                        if first_hit is None:
+                            first_hit = {"step": i, quantity: r(values[i], 3), "pairs": step["collisions"]}
+                    near = min_clearance(moved_items, others)
+                    if near is not None:
+                        step["min_clearance"] = r(near["value"], 3)
+                        step["closest"] = near["between"]
+                        if closest is None or near["value"] < closest["value"]:
+                            closest = {"value": r(near["value"], 3), "step": i, "between": near["between"]}
+                    if n <= 40 or i in (0, len(recorded) - 1) or "collisions" in step:
+                        step["placements"] = [_describe(ctx, all_parts[name],
+                                                        api.global_placement_of(asm, all_parts[name]))
+                                              for name in sorted(moving)[:3]]
+                out_steps.append(step)
+            images: List[Any] = []
+            gif_info = None
+            if frames and recorded:
+                picked = frame_steps(len(recorded) - 1, frames, [first_hit["step"]] if first_hit else [])
+                size = (480, 360) if len(picked) <= 4 else (320, 240)
+                rgb = _render_frames(ctx, asm, recorded, picked, a["view"], size)
+                images = [_sheet_image(rgb, size)]
+                if path:
+                    from ..scene.gif import encode_gif
+
+                    folder = os.path.dirname(path)
+                    if folder and not os.path.isdir(folder):
+                        os.makedirs(folder, exist_ok=True)
+                    with open(path, "wb") as fh:
+                        fh.write(encode_gif(rgb, size[0], size[1], delay_ms=250))
+                    gif_info = path
+        finally:
+            for d, _v, _q in reversed(drivers):
+                d.restore()
+        restored = all(p.Placement.isSame(driver.parts[name], 1e-9) for name, p in all_parts.items())
+
+        out: Dict[str, Any] = {"joint": joint.Name, "label": joint.Label, "type": ftype.lower(), "moves": quantity,
+                               "unit": unit, "current": r(current, 3), "range": [r(start, 3), r(end, 3)]}
+        if limits:
+            out["limits"] = {k: r(v, 3) for k, v in limits.items()}
+            outside = [s["step"] for s in out_steps if (lo is not None and s[quantity] < lo - 1e-6)
+                       or (hi is not None and s[quantity] > hi + 1e-6)]
+            if outside:
+                out["beyond_limits"] = "steps %s are outside the joint's limits" % _ranges(outside)
+        if extra:
+            out["also"] = []
+            for e in extra:
+                item = {"joint": e["joint"].Name, "label": e["joint"].Label, "type": e["type"].lower(),
+                        "moves": e["quantity"], "unit": e["unit"], "current": r(e["current"], 3),
+                        "range": [r(e["start"], 3), r(e["end"], 3)]}
+                outside = [k for k, v in enumerate(e["values"]) if k < len(out_steps) and (
+                    (e["lo"] is not None and v < e["lo"] - 1e-6) or (e["hi"] is not None and v > e["hi"] + 1e-6))]
+                if outside:
+                    item["beyond_limits"] = "steps %s are outside its limits" % _ranges(outside)
+                out["also"].append(item)
+        out["moving_parts"] = [{"part": name, "label": all_parts[name].Label} for name in sorted(moving)]
+        if not moving:
+            out["note"] = "no part moved: check that the joint connects a free part"
+        out["first_collision"] = first_hit
+        if first_hit is not None and first_hit["step"] == 0:
+            out["note"] = "the parts already collide at the first step; collisions there may be modelled fits"
+        out["collision_free"] = first_hit is None and blocked is None
+        if closest is not None:
+            out["min_clearance"] = closest
+        if blocked is not None:
+            out["blocked"] = blocked
+        out["steps"] = out_steps
+        out["restored"] = restored
+        if frames and recorded:
+            out["frames"] = {"count": len(picked), "steps": picked}
+            if gif_info:
+                out["frames"]["gif"] = gif_info
+        out["seconds"] = round(time.time() - started, 2)
+        if images:
+            return ToolOutput(out, images)
+        return out
+
+    step_schema = object_schema({
+        "parts": array({"type": "string"}, "Parts to move."),
+        "direction": vec3("Direction (document coordinates)"),
+        "distance": num("mm."),
+    }, required=["parts", "direction", "distance"])
+
+    @reg.tool(
+        "explode_assembly",
+        """
+        Show an assembly exploded, for screenshots and drawings, without changing it or its joints: an
+        exploded copy (links to the same parts) is shown instead of it. By default each part moves along
+        the axis of the joint that holds it, far enough to clear its neighbour; or give explicit steps.
+        capture_view shows it; create_drawing draws it with a parts list and balloons. collapse=true
+        removes it. Running it again replaces the moves.
+        """,
+        {
+            "assembly": string("Assembly name (default: the document's only one)."),
+            "steps": array(step_schema, "Explicit moves, applied in order (they add up)."),
+            "auto": boolean("Explode along the joint axes (default: true without steps; with steps, both)."),
+            "spacing": num("Scale of the automatic gaps (default 1).", default=1.0, minimum=0),
+            "collapse": boolean("Remove the exploded view and show the assembly again.", default=False),
+        },
+        mutates=True,
+        category="assembly",
+    )
+    def explode_assembly(ctx: FreeCADContext, a: Dict[str, Any]):
+        doc = ctx.active_doc()
+        asm = _explode_target(ctx, a.get("assembly"))
+        copies = exploded_copies(doc, asm)
+        if a["collapse"]:
+            return _collapse(doc, asm, copies)
+        return make_exploded(ctx, asm, copies, a.get("steps") or [], a.get("auto"), float(a["spacing"]))
+
+
+def make_exploded(ctx: FreeCADContext, asm, copies: List[Any], steps: List[Dict[str, Any]], auto: Optional[bool],
+                  spacing: float, show: bool = True) -> Dict[str, Any]:
+    """Make (or redo) the exploded copy of ``asm``: explode_assembly's work. ``copies`` are its existing
+    exploded copies (the first is reused). With ``show`` the copy is shown instead of the assembly."""
+    doc = asm.Document
+    parts = api.components(asm)
+    if not parts:
+        raise ToolError("%s has no parts to explode" % asm.Name)
+    shapes: Dict[str, Any] = {}
+    for p in parts:
+        try:
+            s = leaf_shape(asm, p.Name + ".")
+        except Exception:
+            s = None
+        if s is not None and not s.isNull():
+            shapes[p.Name] = s
+    App = ctx.App
+    disp: Dict[str, Any] = {p.Name: App.Vector() for p in parts}
+    how: Dict[str, str] = {}
+    use_auto = auto
+    if use_auto is None:
+        use_auto = not steps
+    if use_auto:
+        auto, how = auto_explode(asm, shapes, spacing)
+        for name, v in auto.items():
+            disp[name] = v
+    for k, step in enumerate(steps):
+        d = _unit(App.Vector(*step["direction"]))
+        if d is None:
+            raise ToolError("steps[%d].direction is a zero vector" % k)
+        if not step["parts"]:
+            raise ToolError("steps[%d] names no parts" % k)
+        for name in step["parts"]:
+            p = part_in(ctx, asm, name)
+            disp[p.Name] = disp[p.Name] + d * float(step["distance"])
+            how[p.Name] = "steps" if how.get(p.Name, "").startswith("stays") or not how.get(p.Name) else (
+                how[p.Name] + " + steps")
+
+    asm_pl = global_placement(asm)
+    inv_rot = asm_pl.Rotation.inverted()
+    copy = copies[0] if copies else None
+    existing = {getattr(o, PART_PROP, ""): o for o in (copy.Group if copy is not None else [])}
+    new_parts = [p for p in parts if p.Name not in existing]
+    with ctx.link_creation_step(doc, "explode_assembly"):
+        if copy is None:
+            copy = doc.addObject("App::Part", "Exploded")
+            _add_prop(copy, "App::PropertyString", EXPLODED_PROP, "The assembly this exploded view shows")
+            _add_prop(copy, "App::PropertyString", STEPS_PROP, "The moves of the exploded view (JSON)")
+            setattr(copy, EXPLODED_PROP, asm.Name)
+        made = {}
+        for p in new_parts:
+            link = copy.newObject("App::Link", "Exploded_" + p.Name)
+            _add_prop(link, "App::PropertyString", PART_PROP, "The assembly part this link shows")
+            setattr(link, PART_PROP, p.Name)
+            made[p.Name] = link
+    for name, link in list(existing.items()):
+        if name not in {p.Name for p in parts}:
+            copy.removeObject(link)
+            doc.removeObject(link.Name)
+    existing.update(made)
+    copy.Label = "%s (exploded)" % asm.Label
+    copy.Placement = asm_pl
+    moves = []
+    for p in parts:
+        link = existing[p.Name]
+        src = target_of(p) if is_link(p) and not getattr(p, "ElementCount", 0) else p
+        if link.LinkedObject is not src:
+            link.LinkedObject = src
+        local = inv_rot.multVec(disp[p.Name])  # the move in the assembly's coordinates
+        pl = ctx.App.Placement(p.Placement)
+        pl.Base = pl.Base + local
+        link.Placement = pl
+        link.Label = "%s (exploded)" % p.Label
+        link.Visibility = True
+        dist = disp[p.Name].Length
+        item: Dict[str, Any] = {"part": p.Name, "label": p.Label, "distance": r(dist, 3)}
+        if dist > 1e-9:
+            item["direction"] = rv(disp[p.Name] * (1.0 / dist), 3)
+        if how.get(p.Name):
+            item["by"] = how[p.Name]
+        moves.append(item)
+    setattr(copy, STEPS_PROP, json.dumps({"auto": bool(use_auto), "spacing": spacing,
+                                          "steps": steps}))
+    asm.Visibility = not show
+    copy.Visibility = show
+    doc.recompute()
+
+    out: Dict[str, Any] = {"exploded": copy.Name, "label": copy.Label, "assembly": asm.Name, "moves": moves}
+    leaves = _leaf_items(copy)
+    if 1 < len(leaves) <= MAX_CHECKED_PARTS:
+        pairs, _ = find_interferences([it[:3] for it in leaves])
+        hits = [p for p in pairs if p["status"] == "interference"]
+        if hits:
+            out["still_overlapping"] = [_pair_text(p) for p in hits[:10]]
+            out["hint"] = "increase spacing, or move these parts with explicit steps"
+    bb = None
+    for it in leaves:
+        bb = it[2].BoundBox if bb is None else bb.united(it[2].BoundBox)
+    if bb is not None:
+        out["size"] = [r(bb.XLength, 3), r(bb.YLength, 3), r(bb.ZLength, 3)]
+    if show:
+        out["shown"] = "%s is shown and %s is hidden" % (copy.Name, asm.Name)
+    out["next"] = ("capture_view to look at it; create_drawing (objects=['%s'], views=['iso']) for an exploded "
+                   "drawing with a parts list and balloons; explode_assembly collapse=true to go back"
+                   % copy.Name)
+    return out
+
+
+def _joint_range(asm, joint, start: Optional[float], end: Optional[float], relative: bool,
+                 motion: str) -> Dict[str, Any]:
+    """What motion_study drives for one joint: its type, quantity (angle or length), unit, current value,
+    limits, and the range from start to end (defaults: the limits, else the current value)."""
+    ftype = api.joint_type(joint)
+    if ftype not in ("Revolute", "Slider", "Cylindrical"):
+        raise ToolError("motion_study drives revolute, slider and cylindrical joints; %s is a %s joint"
+                        % (joint.Name, ftype))
+    if not api.is_active(joint):
+        raise ToolError("%s is suppressed; make it active first (edit_joint suppressed=false)" % joint.Name)
+    quantity = "angle" if ftype == "Revolute" or (ftype == "Cylindrical" and motion == "turn") else "length"
+    unit = "deg" if quantity == "angle" else "mm"
+    current = api.joint_angle(asm, joint) if quantity == "angle" else api.joint_length(asm, joint)
+    limits = api.get_limits(joint)
+    lo, hi = limits.get("min_" + quantity), limits.get("max_" + quantity)
+    base = current if relative else 0.0
+    first = base + float(start) if start is not None else (lo if lo is not None and not relative else current)
+    if end is not None:
+        last = base + float(end)
+    elif hi is not None and not relative:
+        last = hi
+    else:
+        raise ToolError("pass 'end' for %s (the joint has no upper limit). Its %s is now %.4g %s; with "
+                        "relative=true, 'end' is measured from there." % (joint.Label, quantity, current, unit))
+    if quantity == "angle" and not relative:
+        # the path from the current position to 'start' and on to 'end' goes the short way round
+        shifted = current + angle_diff(first, current)
+        first, last = shifted, last + (shifted - first)
+    return {"type": ftype, "quantity": quantity, "unit": unit, "current": current, "limits": limits, "lo": lo,
+            "hi": hi, "start": first, "end": last}
+
+
+def _explode_target(ctx: FreeCADContext, ref: Optional[str]):
+    """The assembly to explode (an exploded copy named in ``ref`` stands for its assembly)."""
+    if ref:
+        obj = ctx.get(ref)
+        if is_exploded_copy(obj):
+            asm = ctx.active_doc().getObject(getattr(obj, EXPLODED_PROP))
+            if asm is not None:
+                return asm
+    return find_assembly(ctx, ref)
+
+
+def _gear_couplings(asm, driven) -> List[Any]:
+    """Active gears and belt joints of the assembly, other than the driven joint."""
+    return [j for j in api.joints(asm) if j is not driven and api.is_active(j)
+            and api.joint_type(j) in ("Gears", "Belt")]
+
+
+def _collapse(doc, asm, copies: List[Any]) -> Dict[str, Any]:
+    asm.Visibility = True
+    if not copies:
+        return {"collapsed": asm.Name, "note": "%s was not exploded" % asm.Name}
+    out: Dict[str, Any] = {"collapsed": asm.Name, "shown": asm.Name}
+    kept = []
+    for copy in copies:
+        users = [o for o in copy.InList if o.TypeId.startswith("TechDraw::")]
+        if users:
+            copy.Visibility = False
+            kept.append("%s (used by %s)" % (copy.Name, ", ".join(sorted({u.Name for u in users}))[:200]))
+            continue
+        name = copy.Name  # a deleted object has no name
+        for link_name in [link.Name for link in copy.Group]:
+            doc.removeObject(link_name)
+        doc.removeObject(name)
+        out.setdefault("removed", []).append(name)
+    if kept:
+        out["kept_hidden"] = kept
+        out["note"] = "a drawing shows the exploded view, so it is only hidden; delete the drawing to remove it"
+    return out
+
+
+def _pair_text(p: Dict[str, Any]) -> Dict[str, Any]:
+    out: Dict[str, Any] = {"parts": p["labels"], "status": p["status"]}
+    if p.get("overlap_volume") is not None:
+        out["overlap_volume"] = p["overlap_volume"]
+    if p.get("overlap_location"):
+        out["at"] = p["overlap_location"]
+    if p["status"] == "clearance":
+        out["min_clearance"] = p.get("min_clearance")
+    return out
+
+
+def _ranges(nums: List[int]) -> str:
+    """'0-3, 7, 9-10'."""
+    out = []
+    start = prev = nums[0]
+    for v in nums[1:] + [None]:  # type: ignore[list-item]
+        if v is not None and v == prev + 1:
+            prev = v
+            continue
+        out.append("%d" % start if start == prev else "%d-%d" % (start, prev))
+        if v is not None:
+            start = prev = v
+    return ", ".join(out)
+
+
+def _sheet_image(frames: List[bytes], size: Tuple[int, int]):
+    import base64
+
+    from ..llm.types import ImageBlock
+    from ..scene.gif import frame_sheet
+    from ..scene.png import encode_png
+
+    cols = 2 if len(frames) <= 4 else 3 if len(frames) <= 9 else 4
+    rgb, w, h = frame_sheet(frames, size[0], size[1], cols)
+    return ImageBlock(base64.b64encode(encode_png(w, h, rgb)).decode("ascii"), "image/png")

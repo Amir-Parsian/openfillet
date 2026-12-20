@@ -248,3 +248,48 @@ def test_assembly_is_drawn_with_every_part_in_place(run, doc, App):
     dims = run("add_dimensions", holes=False)
     overall = {d["role"]: d["value"] for d in dims["added"] if d["role"].startswith("overall:")}
     assert overall == {"overall:X": approx(40), "overall:Y": approx(30), "overall:Z": approx(30)}
+
+
+def test_external_thread_callout_and_iso_6410_lines(run, doc, App, ctx, tmp_path):
+    """A shaft threaded M8 at its top end by the thread tool: the side view gets a callout across the shaft,
+    the exported drawing thin lines at the minor diameter, the thread limit and a 3/4 circle seen end-on."""
+    from openfillet.tools import drawing_sheet as sheet
+    from openfillet.tools.drawing_pages import render_page
+
+    shaft = run("create_primitive", kind="cylinder", radius=4, height=40, label="Shaft")["created"]["name"]
+    face = run("get_topology", object=shaft, kind="faces", type_filter="Cylinder")["elements"][0]["name"]
+    top = run("get_topology", object=shaft, kind="faces", at="max_z")["elements"][0]["name"]
+    rec = run("thread", object=shaft, face=face, size="M8", length=15, start_face=top)
+    minor = rec["minor_diameter"]
+    page = run("create_drawing", sheet="A4", views=["front", "top"])
+    dims = run("add_dimensions", page=page["page"])
+    groups = {g["callout"]: g for g in dims["hole_groups"]}
+    assert groups["M8-6g × 15"]["status"] == "dimensioned"
+    front = next(v for v in page["views"] if v["role"] == "front")
+    assert groups["M8-6g × 15"]["view"] == front["name"]
+    thread_dims = [d for d in dims["added"] if d["role"].startswith("threads:")]
+    assert len(thread_dims) == 1 and thread_dims[0]["value"] == approx(8)
+
+    canvas = render_page(ctx, doc.getObject(page["page"]))
+    s = float(dims["scale"].split(":")[0]) / float(dims["scale"].split(":")[1])
+    lines, arcs = [], []
+    for it in canvas.items:
+        if it.get("layer") != "ANNOTATION" or it.get("kind") != "path":
+            continue
+        if "arc" in it:
+            arcs.append(it)
+        elif len(it["segs"]) == 2:
+            (_, x1, y1), (_, x2, y2) = it["segs"]
+            lines.append((x1, y1, x2, y2, it["width"]))
+    roots = [ln for ln in lines if ln[4] == sheet.THIN and abs(ln[0] - ln[2]) < 1e-6
+             and abs(abs(ln[1] - ln[3]) - 15 * s) < 1e-6]
+    assert len(roots) == 2 and abs(abs(roots[0][0] - roots[1][0]) - minor * s) < 1e-6
+    limits = [ln for ln in lines if ln[4] == sheet.THICK and abs(ln[1] - ln[3]) < 1e-6
+              and abs(abs(ln[0] - ln[2]) - 8 * s) < 1e-6]
+    assert len(limits) == 1
+    three_quarter = [a for a in arcs if abs(a["arc"][2] - minor / 2 * s) < 1e-6 and abs(a["arc"][4] - 270) < 1e-6]
+    assert len(three_quarter) == 1  # in the top view, which looks at the threaded end
+
+    svg = run("export_drawing", path=str(tmp_path / "shaft.svg"))
+    texts = " ".join(t.text or "" for t in ET.parse(svg["exported"]).getroot().iter("{http://www.w3.org/2000/svg}text"))
+    assert "M8-6g × 15" in texts

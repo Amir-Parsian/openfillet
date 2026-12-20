@@ -138,6 +138,36 @@
       vec3 c = base * (0.32 + 0.68 * diffuse) + vec3(spec);
       gl_FragColor = vec4(mix(c, u_tint, u_tint_amount), u_opacity);
     }`;
+  // A result of analyze_stress (von Mises stress, displacement or a mode shape) on the part: a value per
+  // vertex, coloured in the same bands as the tool's plot (u_bands, low to high between u_lo and u_hi).
+  const VS_RESULT = `
+    attribute vec3 a_pos; attribute vec3 a_nrm; attribute float a_val;
+    uniform mat4 u_mvp; uniform mat4 u_view;
+    varying vec3 v_nrm; varying vec3 v_vpos; varying vec3 v_world; varying float v_val;
+    void main() {
+      gl_Position = u_mvp * vec4(a_pos, 1.0);
+      v_nrm = mat3(u_view) * a_nrm;
+      v_vpos = (u_view * vec4(a_pos, 1.0)).xyz;
+      v_world = a_pos;
+      v_val = a_val;
+    }`;
+  const FS_RESULT = `
+    precision highp float;
+    uniform vec3 u_bands[12]; uniform float u_lo; uniform float u_hi; uniform float u_persp;
+    varying vec3 v_nrm; varying vec3 v_vpos; varying vec3 v_world; varying float v_val;
+    ${CLIP}
+    void main() {
+      if (clipped(v_world)) discard;
+      float t = u_hi > u_lo ? (v_val - u_lo) / (u_hi - u_lo) : 0.0;
+      float k = clamp(floor(t * 12.0), 0.0, 11.0);
+      vec3 c = u_bands[0];
+      for (int i = 1; i < 12; i++) { if (float(i) <= k) c = u_bands[i]; }
+      vec3 n = normalize(v_nrm);
+      vec3 eye = u_persp > 0.5 ? normalize(-v_vpos) : vec3(0.0, 0.0, 1.0);
+      if (dot(n, eye) < 0.0) n = -n;
+      float diffuse = max(dot(n, normalize(vec3(-0.28, 0.42, 1.0))), 0.0);
+      gl_FragColor = vec4(c * (0.6 + 0.4 * diffuse), 1.0);
+    }`;
   const VS_LINE = `
     attribute vec3 a_pos;
     uniform mat4 u_mvp; uniform vec2 u_offset;
@@ -205,7 +235,7 @@
     uniform vec3 u_top; uniform vec3 u_bottom; varying float v_t;
     void main() { gl_FragColor = vec4(mix(u_bottom, u_top, v_t), 1.0); }`;
 
-  const ATTR = { a_pos: 0, a_nrm: 1, a_id: 2, a_xy: 0, a_rgba: 1 };
+  const ATTR = { a_pos: 0, a_nrm: 1, a_id: 2, a_xy: 0, a_rgba: 1, a_val: 2 };
 
   // ------------------------------------------------------------------ the viewer
   class Viewer {
@@ -222,6 +252,8 @@
       this.hover = 0;
       this.hoverName = null; // an object highlighted from outside the view (the design tree)
       this.marks = new Map(); // object name -> Set of faces / edges shown in COLORS.marked (none: the whole object)
+      this.result = null; // an analysis result coloured on its part (setResults)
+      this.resultOn = true; // false: the user turned the colours off
       this.flash = new Map(); // object name -> start time
       this.camera = null;
       this.anim = null;
@@ -258,6 +290,7 @@
       this.buildTriad();
       this.buildSectionPanel();
       this.buildMeasurePanel();
+      this.buildResultPanel();
 
       this.dark = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
       if (this.dark && this.dark.addEventListener) this.dark.addEventListener("change", () => this.render());
@@ -288,6 +321,7 @@
         background: this.program(VS_BACKGROUND, FS_BACKGROUND),
         cap: this.program(VS_CAP, FS_CAP),
         grid: this.program(VS_GRID, FS_GRID),
+        result: this.program(VS_RESULT, FS_RESULT),
       };
       this.quad = this.buffer(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]));
       this.dynamic = { grid: gl.createBuffer(), cap: gl.createBuffer(), plane: gl.createBuffer() };
@@ -299,6 +333,7 @@
           this.lost = false;
           this.initGL();
           if (this.data) this.load(this.data, { keepCamera: true });
+          if (this.result) this.setResults(this.result.src);
         });
       }
     }
@@ -322,7 +357,7 @@
       const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
       for (let i = 0; i < n; i++) {
         const info = gl.getActiveUniform(p, i);
-        uniforms[info.name] = gl.getUniformLocation(p, info.name);
+        uniforms[info.name.replace("[0]", "")] = gl.getUniformLocation(p, info.name); // an array by its own name
       }
       return { p, u: uniforms };
     }
@@ -475,6 +510,7 @@
       this.hidden.clear();
       this.flash.clear();
       this.marks.clear();
+      this.setResults(null);
       this.hoverName = null;
       this.note.hidden = true;
       this.label.hidden = true;
@@ -841,7 +877,8 @@
           }
           const sel = this.selected.get(o.name);
           const whole = sel && !sel.elements.size;
-          this.drawSurface(o, 0, o.triCount, whole ? COLORS.selected : COLORS.changed, whole ? 0.55 : tint);
+          if (this.resultShown(o)) this.drawResult(m, clip);
+          else this.drawSurface(o, 0, o.triCount, whole ? COLORS.selected : COLORS.changed, whole ? 0.55 : tint);
           // highlighted faces on top (same depth, LEQUAL)
           if (sel) {
             for (const el of sel.elements) {
@@ -1447,6 +1484,140 @@
 
     /** Show faces and edges in a warning colour without selecting them, e.g. the faces of a
      *  manufacturability issue: {object name: ["Face3", "Edge7"]} ([]: the whole object); null clears. */
+    // -------------------------------------------------------------- analysis results
+    /** Colour a part by an analysis result (GET /results: {object, title, unit, lo, hi, bands, peak,
+     *  peak_label, positions, indices, values}), drawn in place of its surface; null takes it away. A new
+     *  result (another id) is shown even when the user turned the last one off. */
+    setResults(data) {
+      const gl = this.gl;
+      const old = this.result;
+      if (old && old.gl && gl && !this.lost) for (const b of Object.values(old.gl)) gl.deleteBuffer(b);
+      this.result = null;
+      if (data && gl && !this.lost) {
+        const pos = decode(data.positions, Float32Array);
+        const idx = decode(data.indices, Uint32Array);
+        const vals = decode(data.values, Float32Array);
+        if (this.uint32 || pos.length / 3 <= 65535) {
+          this.result = {
+            src: data, id: data.id, object: data.object, count: idx.length,
+            indexType: this.uint32 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT,
+            bands: new Float32Array([].concat(...data.bands)),
+            gl: {
+              pos: this.buffer(gl.ARRAY_BUFFER, pos),
+              nrm: this.buffer(gl.ARRAY_BUFFER, vertexNormals(pos, idx)),
+              val: this.buffer(gl.ARRAY_BUFFER, vals),
+              idx: this.buffer(gl.ELEMENT_ARRAY_BUFFER, this.uint32 ? idx : Uint16Array.from(idx)),
+            },
+          };
+        }
+      }
+      if (this.result && (!old || old.id !== this.result.id)) this.resultOn = true;
+      this.renderResultPanel();
+      this.render();
+    }
+
+    /** Show (true) or hide (false) the result colours; the part keeps its own colours while hidden. */
+    setResultsShown(on) {
+      this.resultOn = !!on;
+      this.renderResultPanel();
+      this.render();
+    }
+
+    resultShown(o) {
+      return !!(this.result && this.resultOn && this.result.object === o.name);
+    }
+
+    drawResult(m, clip) {
+      const gl = this.gl;
+      const r = this.result;
+      const P = this.programs.result;
+      gl.useProgram(P.p);
+      gl.uniformMatrix4fv(P.u.u_mvp, false, m.mvp);
+      gl.uniformMatrix4fv(P.u.u_view, false, m.view);
+      gl.uniform1f(P.u.u_persp, m.persp ? 1 : 0);
+      gl.uniform3fv(P.u.u_bands, r.bands);
+      gl.uniform1f(P.u.u_lo, r.src.lo);
+      gl.uniform1f(P.u.u_hi, r.src.hi);
+      this.setClip(P, clip);
+      gl.bindBuffer(gl.ARRAY_BUFFER, r.gl.pos);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, r.gl.nrm);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, r.gl.val);
+      gl.enableVertexAttribArray(2);
+      gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, r.gl.idx);
+      gl.drawElements(gl.TRIANGLES, r.count, r.indexType, 0);
+      gl.disableVertexAttribArray(1);
+      gl.disableVertexAttribArray(2);
+      gl.useProgram(this.programs.surface.p); // the other surfaces go on with theirs
+    }
+
+    buildResultPanel() {
+      const ui = {};
+      ui.panel = el("div", { class: "viewer-panel result-panel", role: "region", "aria-label": "Analysis result" });
+      ui.panel.hidden = true;
+      ui.title = el("span", { class: "vp-title" });
+      const close = el("button", { type: "button", class: "vp-icon", "aria-label": "Hide the result colours",
+        title: "Back to the part's own colours", text: "✕" });
+      close.addEventListener("click", () => this.setResultsShown(false));
+      ui.panel.append(el("div", { class: "vp-head" }, ui.title, close));
+      ui.what = el("div", { class: "vp-what" });
+      ui.scale = el("div", { class: "rp-scale" });
+      ui.panel.append(el("div", { class: "vp-body" }, ui.what, ui.scale));
+      ui.show = el("button", { type: "button", class: "vp-btn result-show" });
+      ui.show.hidden = true;
+      ui.show.addEventListener("click", () => this.setResultsShown(true));
+      this.hud.append(ui.panel, ui.show);
+      this.resultUI = ui;
+      this.peakLabel = el("div", { class: "viewer-peak" });
+      this.peakLabel.hidden = true;
+      this.container.append(this.peakLabel);
+    }
+
+    renderResultPanel() {
+      const ui = this.resultUI;
+      const r = this.result;
+      ui.panel.hidden = !r || !this.resultOn;
+      ui.show.hidden = !r || this.resultOn;
+      if (!r) return;
+      const d = r.src;
+      ui.show.textContent = `Show ${d.title.split(" (")[0]}`;
+      ui.show.title = `Colour ${d.label || d.object} by the last analysis again`;
+      ui.title.textContent = d.title;
+      ui.what.textContent = `${d.label || d.object}: ${d.peak_label}`;
+      ui.scale.textContent = "";
+      const n = d.bands.length;
+      for (let k = n - 1; k >= 0; k--) {
+        const a = d.lo + (d.hi - d.lo) * k / n;
+        const b = d.lo + (d.hi - d.lo) * (k + 1) / n;
+        const sw = el("span", { class: "rp-swatch" });
+        sw.style.background = `rgb(${d.bands[k].map((c) => Math.round(c * 255)).join(",")})`;
+        ui.scale.append(el("div", { class: "rp-row" }, sw, el("span", { text: `${formatResult(a)} – ${formatResult(b)}` })));
+      }
+      ui.scale.append(el("div", { class: "rp-unit", text: d.unit }));
+    }
+
+    /** The marker at the result's maximum (a ring and its value), where the part is shown. */
+    updateResultMarker(m) {
+      const r = this.result;
+      const o = r && this.objects.find((x) => x.name === r.object);
+      this.peakLabel.hidden = true;
+      if (!r || !this.resultOn || !r.src.peak || !o || this.hidden.has(o.name)) return;
+      const s = this.project(r.src.peak, m);
+      if (!s) return;
+      this.overlay.append(svg("circle", { cx: s[0].toFixed(1), cy: s[1].toFixed(1), r: 7, class: "rm-ring-halo" }));
+      this.overlay.append(svg("circle", { cx: s[0].toFixed(1), cy: s[1].toFixed(1), r: 7, class: "rm-ring" }));
+      this.overlay.append(svg("circle", { cx: s[0].toFixed(1), cy: s[1].toFixed(1), r: 2, class: "rm-dot" }));
+      this.peakLabel.textContent = r.src.peak_label;
+      this.peakLabel.classList.toggle("left", s[0] > this.canvas.clientWidth - 140);
+      this.peakLabel.style.left = `${s[0]}px`;
+      this.peakLabel.style.top = `${s[1]}px`;
+      this.peakLabel.hidden = false;
+    }
+
     setMarks(marks) {
       this.marks = new Map(Object.entries(marks || {}).map(([name, els]) => [name, new Set(els)]));
       this.render();
@@ -1686,6 +1857,7 @@
         this.overlay.textContent = "";
         this.dimLabel.hidden = true;
         this.snapLabel.hidden = true;
+        this.peakLabel.hidden = true;
         return;
       }
       this.updateCube(m);
@@ -1696,6 +1868,7 @@
         this.gridLabel.title = `Grid on the XY plane (z = 0): lines every ${VM.num(g.minor)} mm, darker every ${VM.num(g.major)} mm`;
       }
       this.updateMeasureOverlay(m);
+      this.updateResultMarker(m);
     }
 
     buildCube() {
@@ -2284,6 +2457,14 @@
   }
 
   /** A measured value for the panel: "≈ 42.426 mm", "90°", "(0, 0, 1)". */
+  /** A legend number: three significant figures. */
+  function formatResult(x) {
+    const a = Math.abs(x);
+    if (a === 0) return "0";
+    if (a >= 1e5 || a < 1e-3) return x.toExponential(2);
+    return String(Number(x.toPrecision(3)));
+  }
+
   function formatValue(row) {
     const prefix = row.approx ? "≈ " : "";
     if (Array.isArray(row.value)) return `(${row.value.map((x) => VM.num(x, 4)).join(", ")})`;

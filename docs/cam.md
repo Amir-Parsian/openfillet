@@ -1,0 +1,151 @@
+# CNC toolpaths (CAM)
+
+`generate_toolpaths` turns a solid part into a G-code program for a CNC mill or router. It mills the
+part from the top out of a block of stock around it, and optionally from the bottom in a second setup,
+using FreeCAD's CAM workbench. It
+writes the program for your controller into the project folder and reports the machining time per
+operation, the tools with their feeds and speeds, and warnings.
+
+Run `check_manufacturability` with the same tool diameter first and fix what it finds: sharp inside
+corners an end mill can't cut, pockets narrower than the tool, faces only reachable from the side (see
+[docs/dfm.md](dfm.md)). The toolpath tool repeats those warnings.
+
+## Using it
+
+In chat, ask in your own words:
+
+- *"Make G-code for this plate in aluminium with a 6 mm 2-flute carbide end mill, for my Grbl router."*
+- *"Toolpaths for the MDF panel with a 1/8" bit, LinuxCNC, and leave 4 tabs."*
+- *"How long would this take to mill in brass?"*
+
+Searching for "cnc", "gcode" or "toolpath" with Ctrl+K writes a starter request. The program shows in
+the project's file list for download, like other exports.
+
+The copilot loads the tool when a request needs it (`load_tools`, group `cam`), so its description
+doesn't lengthen every request.
+
+## What it machines
+
+The stock is the part's footprint plus `margin` on every side (default: tool diameter + 2 mm, at least
+5 mm), as thick as the part plus `stock_top`. The part sits on the stock's bottom: on a router's
+spoilboard, or on parallels in a vise.
+
+| Operation | What it does |
+| --- | --- |
+| `face` | Mills the stock above the part's top flat (only when `stock_top` is more than 0). |
+| `drill` | Drills the holes made by the `hole` tool from the top, one drill per diameter (the recorded drill size: tap drills for tapped holes). Through holes go through by `breakthrough` plus the drill's point; holes deeper than 3 x their diameter are pecked in metals. |
+| `pocket` | Clears every flat floor below the top (pockets, steps, counterbores, blind holes wide enough for the tool) down to its depth, one operation per depth. `strategy`: `offset` (default) or `adaptive` (constant tool load, kinder to small machines, slower to compute). |
+| `profile` | Cuts out the inner openings that go through the part (cut-outs and round holes the hole tool didn't make; not drilled holes, nor the mouth of a pocket from below), then the outline, `breakthrough` (default 0.2 mm) below the part, with `tabs` holding tabs (default 4, `tab_height` 2 mm) so the part stays in the sheet. |
+
+The operations run in that order: facing, drilling, pockets, profiles. Give `operations` to choose some
+of them.
+
+Depths come from the model, and the tool sets them on every operation. FreeCAD's defaults differ between
+releases: FreeCAD 1.0 stops a pocket a step above its floor.
+
+## Two setups: the bottom
+
+Features that only the bottom reaches (a pocket from below, a hole the `hole` tool drilled upwards from
+the bottom face) need the stock turned over. Without `flip` the tool says which there are. With `flip`
+it writes two programs, `<name>-top` and `<name>-bottom`:
+
+1. **Top setup**: the stock on its bottom; facing, drilling, pockets and cut-outs, as in one setup. The
+   outline is not cut yet, so the part stays in one piece with the stock.
+2. **Bottom setup**: turn the stock over and zero it again; then drilling and pockets from below, and
+   the outline with its tabs last.
+
+`flip` says how the stock turns over: `y` left to right (about the Y axis: the right edge comes to the
+left), `x` front to back (about the X axis). The bottom program's header and the result's `setups` say
+where to zero:
+
+- `zero: corner` (default): X0 Y0 on the front left corner again, which was the front right corner (`y`)
+  or the back left corner (`x`) in the top setup. The two sides line up only if the stock is exactly as
+  wide (`y`) or deep (`x`) as the program says: cut it to size, or use
+- `zero: center`: X0 Y0 on the stock's centre in both setups. Probe both edges in X and in Y and take the
+  middle; an error in the stock's size then cancels out. This is the better choice with `flip`.
+- Z0 is on the new top, the stock's old bottom (the part's bottom). The stock rests on its faced top, so
+  with `stock_top` the top setup must include `face`.
+
+The part rests on its flat top in the bottom setup. When that is less than a quarter of its footprint
+(a boss on a thin plate, a deeply pocketed top), or there is none, the tool warns: put packing or a
+fixture under it so the bottom cuts don't push it down. With `flip` the result has `files` and `setups`
+(each with its file, time, operations, zero and cut box) instead of `file`; `time` and `time_s` are the
+total of both programs. Drills keep the same tool number in both programs.
+
+## Tools, feeds and speeds
+
+Give the end mill's `tool_diameter` (default 6 mm), `flutes` (default 2) and `tool_material` (`carbide`
+or `hss`), and the stock's `material`. Without `material` the part's assigned material is used
+(`set_material`); with neither, the tool asks.
+
+| `material` | Cutting speed carbide / HSS (m/min) | Chip load at 6 mm (mm/tooth) | Depth per pass | Stepover |
+| --- | --- | --- | --- | --- |
+| aluminium | 200 / 60 | 0.04 | 0.25 x D | 0.4 x D |
+| steel (mild, carbon) | 100 / 25 | 0.03 | 0.15 x D | 0.4 x D |
+| stainless | 60 / 15 | 0.025 | 0.1 x D | 0.35 x D |
+| cast_iron | 90 / 20 | 0.03 | 0.15 x D | 0.4 x D |
+| titanium | 40 / 10 | 0.02 | 0.08 x D | 0.3 x D |
+| brass (and bronze) | 150 / 60 | 0.04 | 0.3 x D | 0.45 x D |
+| copper | 120 / 40 | 0.03 | 0.2 x D | 0.4 x D |
+| plastic (acrylic, POM, HDPE, PVC, nylon, PC) | 250 / 150 | 0.08 | 0.5 x D | 0.45 x D |
+| hardwood | 450 / 250 | 0.10 | 0.75 x D | 0.45 x D |
+| softwood | 550 / 300 | 0.12 | 1 x D | 0.45 x D |
+| sheet_wood (MDF, plywood) | 500 / 300 | 0.12 | 1 x D | 0.45 x D |
+
+- spindle speed = cutting speed x 1000 / (pi x D), capped at `max_rpm` (default 24000). When the cap
+  applies, the feed drops with it so the chip load stays the same. Below `min_rpm` the tool warns.
+- feed = rpm x flutes x chip load. The chip load scales with the diameter (between 1 and 16 mm) and is
+  20 % lower for HSS. Plunge feed = a third of the feed.
+- Drills are HSS, with a feed per revolution that scales with the diameter.
+
+Sources: the speeds and feeds tables in *Machinery's Handbook* (Industrial Press) for end milling and
+drilling, and the chip-load charts of end mill and router bit makers (Harvey Tool, Onsrud, Amana Tool).
+The values are the low end of those ranges, for light machines: hobby routers and benchtop mills. A
+rigid machine can go faster. Override any of them with `rpm`, `feed`, `plunge_feed` and
+`depth_per_pass`.
+
+## The program
+
+| `post` | Controller | File | Notes |
+| --- | --- | --- | --- |
+| `grbl` (default) | Grbl 1.1 (most hobby routers) | `.nc` | Drilling cycles written out as moves; a tool change stops with M0 and a comment. |
+| `linuxcnc` | LinuxCNC | `.ngc` | G81/G83 drilling cycles, `T.. M6` tool changes. |
+| `mach3`, `mach4` | Mach3 / Mach4 | `.tap` | As LinuxCNC, ends with M30. |
+| `marlin` | Marlin-firmware routers (MPCNC, LowRider) | `.gcode` | `;` comments, rapids with an explicit feed, M0 for tool changes. |
+
+- Units are millimetres, absolute coordinates.
+- X0 Y0 is the stock's front left corner and Z0 its top. Set your work zero there.
+- The program starts with comments naming the stock size, the material and every tool.
+- The machining time counts each move at its feed and rapids at `rapid_rate` (default 3000 mm/min),
+  without acceleration, so the real time is longer.
+- After writing the program, the tool reads it back. It warns if the tool would leave the stock or
+  go deeper than the stock's bottom plus `breakthrough`.
+
+OpenFillet writes the G-code itself from FreeCAD's toolpaths instead of using FreeCAD's
+post-processors, which changed between 1.0 and later releases. The program is the same on every FreeCAD.
+
+**Simulate every program before you run it** (CAMotics, your controller's preview, or an air cut above
+the stock), and check the feeds for your machine.
+
+## Safety
+
+The tool runs no program: FreeCAD computes the toolpaths in the same process, in a hidden scratch
+document that is closed afterwards, so your model gets no CAM objects. The output file goes into the
+project folder and replaces an existing file only with `overwrite`, like other exports.
+
+## Limits
+
+- Top and bottom only: faces that need the part clamped on its side are reported, not machined. The
+  bottom setup machines flat floors and holes. Chamfers on either side are not machined (they need a
+  chamfer tool, and FreeCAD's Deburr operation was not tested here on both 1.0 and 26.3); countersinks
+  are reported. There is no probing cycle in the programs: zero by hand or with your controller's probe
+  routine.
+- 2.5D only: flat floors and vertical walls. Slopes, fillets on floors and 3D surfaces need 3D
+  operations (FreeCAD's Surface and Waterline), which this tool doesn't offer yet.
+- Holes are drilled only when the `hole` tool made them. Other round holes that go through are milled
+  by the cut-out profile when they are larger than the tool, and reported when they are smaller.
+- Countersinks and counterbores: the counterbore's floor is pocketed, but a countersink needs a
+  countersink tool, so the tool warns. Threads are not milled: tap them after drilling.
+- One end mill per program, plus the drills.
+- Tested with FreeCAD 1.0 and 26.3 on Linux. The programs were checked by reading them back, not on
+  a machine.

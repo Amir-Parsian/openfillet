@@ -50,6 +50,10 @@
     ["White", [0.94, 0.94, 0.94]],
   ];
   const STORE_KEY = "openfillet.ribbon";
+  // suggestions for the Slice form's printer field; any printer the slicer has a profile for works
+  const SLICE_PRINTERS = ["Prusa MK4", "Prusa Core One", "Prusa MINI", "Prusa XL", "Bambu Lab X1 Carbon",
+    "Bambu Lab P1S", "Bambu Lab A1", "Bambu Lab A1 mini", "Elegoo Neptune 4", "Elegoo Neptune 4 Plus",
+    "Elegoo Neptune 4 Max", "Creality Ender-3 V3", "Creality K1", "Creality K1 Max", "Voron 2.4 300"];
 
   let host = null;
   const els = {};
@@ -537,7 +541,46 @@
           v.process === "cnc_milling" ? { tool_diameter: v.tool } : {},
           v.process === "injection_molding" ? { pull_direction: v.pull } : {}),
         done: show } },
+      sliceCommand(a),
     ];
+  }
+
+  /** Slice the selected parts (or every visible part) with the slicer installed on the engine's computer. */
+  function sliceCommand(a) {
+    const picked = a.objects.filter((o) => o.solid || o.mesh);
+    const label = picked.length ? names(picked.map((o) => o.label)) : "every visible part";
+    const sl = st.remembered.slice || {};
+    return { id: "slice", tool: "slice_for_print", label: "Slice", icon: "print",
+      why: a.objects.length && !picked.length ? "Only solids and meshes can be printed" : null,
+      title: `Slice ${label} for printing: G-code, print time, filament and cost`,
+      form: { title: "Slice for printing", subtitle: label, submit: "Slice", fields: [
+        { name: "printer", label: "Printer", type: "text", value: sl.printer || "", required: "Enter your printer",
+          placeholder: "e.g. Prusa MK4", list: SLICE_PRINTERS },
+        { name: "material", label: "Filament", type: "select", value: sl.material || "PLA",
+          options: ["PLA", "PETG", "ABS", "ASA", "TPU", "PA", "PC"] },
+        { name: "layer", label: "Layer", type: "number", unit: "mm", value: sl.layer ?? 0.2, positive: true },
+        { name: "infill", label: "Infill", type: "number", unit: "%", value: sl.infill ?? 15 },
+        { name: "supports", label: "Supports", type: "select", value: sl.supports || "none",
+          options: [["none", "None"], ["auto", "Where needed"], ["build_plate", "On the bed only"]] },
+        { name: "orientation", label: "Up", type: "select", value: sl.orientation || "as_modelled",
+          options: [["as_modelled", "As modelled"], ["auto", "Best orientation found"], "+Z", "-Z", "+X", "-X", "+Y", "-Y"] },
+        { name: "copies", label: "Copies", type: "number", value: sl.copies ?? 1, positive: true }],
+      note: "Uses PrusaSlicer, OrcaSlicer, Bambu Studio or ElegooSlicer if installed; otherwise a rough estimate.",
+      args: (v) => Object.assign({ printer: v.printer, material: v.material, layer_height: v.layer,
+        infill: Math.max(0, Math.min(100, v.infill)), supports: v.supports, orientation: v.orientation,
+        copies: Math.max(1, Math.round(v.copies)), overwrite: true },
+        picked.length ? { objects: picked.map((o) => o.name) } : {}),
+      done: (res) => {
+        const r = res.result || {};
+        const e = r.estimate || {};
+        const parts = [e.print_time, e.filament_g !== undefined ? `${num(e.filament_g, 1)} g ${e.filament || ""}`.trim() : "",
+          e.cost !== undefined ? `cost ${num(e.cost, 2)}` : ""].filter(Boolean).join(", ");
+        const files = (r.files || []).join(", ");
+        if (r.slicer) host.toast(`Sliced with ${r.slicer.slicer}: ${parts}. Saved ${files}.`, "ok", 9000);
+        else host.toast(`No slicer found on this computer, so this is a rough estimate: ${parts}. Saved ${files}. `
+          + "Install PrusaSlicer, OrcaSlicer, Bambu Studio or ElegooSlicer for G-code and real numbers.", "info", 15000);
+        if (host.filesChanged) host.filesChanged();
+      } } };
   }
 
   /** Requests about the selection, for the "Ask copilot" menu; they fill the message box. */

@@ -1,0 +1,2 @@
+{"type": "process", "name": "0.20mm Standard @Acme X2", "inherits": "fdm_process_acme_common", "from": "system",
+ "instantiation": "true", "compatible_printers": ["Acme X2 0.4 nozzle"]}

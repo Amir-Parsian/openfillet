@@ -175,7 +175,8 @@ the pair as one step, and if the tool fails, `invoke()` undoes the prepare step 
 
 ### Assemblies
 `tools/assembly_tools.py` holds the assembly tools (`create_assembly`, `add_part`, `add_joint`,
-`check_interference`, `bill_of_materials`); the user guide is [assemblies.md](assemblies.md). FreeCAD's
+`check_interference`, `bill_of_materials`, `edit_joint`), and `tools/assembly_motion.py` the motion study
+and exploded views; the user guide is [assemblies.md](assemblies.md). FreeCAD's
 Assembly workbench has no stable Python API: joints are Python feature objects from
 `Mod/Assembly/JointObject.py`, and after 1.0 their references moved from the assembly
 (`[assembly, ["Link001.Face3", ...]]`) to the part (`[link, ["Face3", ...]]`). Every call into the
@@ -188,6 +189,18 @@ Parts are `App::Link`s inside the assembly, so their shapes are in the assembly'
 links and objects in App::Part containers in document coordinates via `Part.getShape(root, "Sub.Path.")`;
 other objects keep `obj.Shape` as before. `add_joint` checks the solved result itself (joint origins and
 axes) besides the solver's return code, so a joint that conflicts with others is rolled back.
+
+`motion_study` drives a joint with `assembly_api.JointDriver`: it turns the joint temporarily into a
+Fixed joint whose first placement is detached and set to the target value, solves, and restores the
+joint and all part placements afterwards. FreeCAD's simulation object needs the GUI, so it isn't used.
+`explode_assembly` doesn't move the assembly's parts (the assembly solves on every recompute): it makes
+an `App::Part` of links with the exploded placements, marked by an `ExplodedFrom` property, which the
+assembly tools skip and drawings and screenshots use like any other object. `create_drawing` with
+`exploded` draws the copy in its isometric view and keeps the trails (in view coordinates) in the
+page's drawing settings for the built-in export.
+
+`tools/assembly_import.py` holds `import_assembly`; the matching of identical solids (principal axes of
+inertia, checked on the vertices) is plain Python in `tools/body_match.py`.
 
 ### Threading
 FreeCAD isn't thread-safe. The agent runs in a worker thread so the UI stays responsive during network
@@ -228,6 +241,12 @@ the web app, and the whole format layer is unit-tested without FreeCAD.
   run_python* in FreeCAD), because MCP clients approve tool calls in their own UI.
 - A refusal, an output cut off at `max_tokens`, or a cancelled turn always leaves a valid history.
   Tool calls in a truncated response are answered with an error instead of being run.
+- `slice_for_print` runs an installed slicer (`openfillet/slicing/`): only by absolute path, never from
+  the projects or document folder, without a shell, with a fixed argument list and a time limit, and with
+  every profile's `post_process` emptied. User text only picks a profile. See docs/printing.md.
+- `generate_toolpaths` runs no program: FreeCAD's CAM workbench computes the toolpaths in a hidden scratch
+  document that is closed afterwards, and `openfillet/cam/gcode.py` writes the G-code. The file goes
+  through `resolve_path` and replaces a file only with `overwrite`. See docs/cam.md.
 
 ### Holes and standard sizes
 - `tools/standards.py` holds the size tables as plain data, with their sources: coarse pitch, tap drills,
@@ -248,6 +267,81 @@ the web app, and the whole format layer is unit-tested without FreeCAD.
 - Results are checked. A hole that removes no material is an error (rolled back). The tool warns when it
   finds fewer new cylindrical faces of the drill radius than holes, when a head breaks out of the face,
   or when holes overlap.
+- `thread` (`tools/thread_tools.py`) puts a screw or pipe thread on a cylindrical face: cosmetic by default
+  (recorded as JSON in `CopilotThreads` for drawings and BOMs), or modeled. Modeled threads, from `thread`
+  and from `hole`, are one helical sweep of a planar profile (`tools/thread_geometry.py`): the ridge of
+  the mating bolt for internal threads, the groove of the mating nut for external ones, moved by the
+  `clearance` for 3D printing. In a Body that is a `PartDesign::SubtractiveHelix`, otherwise a `Part::Cut`
+  of a swept tool solid. The sweep's volume is known exactly (2π times the profile's first moment about
+  the axis, per turn), so the FreeCAD solid is checked against it.
+
+### Standard parts
+- `tools/part_tables.py` holds the catalogue tables (screws, nuts, washers, pins, bearings, T-slot profiles)
+  with their sources, and the rules that need no FreeCAD: designations, preferred lengths, involute tooth
+  points, gear and rack phasing for `mesh_with`, and `fastener_stack`, which chooses the screw, washers and
+  nut for one recorded hole and their depths along its axis. All of it is unit-tested; a pure-Python
+  polygon test rolls meshing gear outlines against each other.
+- `tools/standard_parts.py` builds the solids in a local frame (+Z is the part's axis) and registers
+  `add_standard_part` and `fasten`. Parts are plain `Part::Feature`s carrying `Designation` and a
+  `CopilotStandardPart` JSON record; `bom_rows` reads `Designation`.
+- `fasten` reads `CopilotHoles` from the object and its history, checks each hole on the geometry (the
+  axis is empty, material starts at the recorded seat) and measures the grip by intersecting a line just
+  outside the hole wall with the solid. Fasteners are `App::Link`s to one hidden source per designation,
+  all created in one `link_creation_step`, so FreeCAD < 1.1 gets a single prepare step. It finishes with
+  `find_interferences`, discounting the overlap a tapped hole's thread engagement (or a heat-set
+  insert's knurl) accounts for.
+- Inch fasteners use the same part types: `part_tables` keys its inch tables by nominal size and turns
+  a size into millimetres with `standards.nominal_diameter` / `pitch`, so `fastener_stack` and the
+  builders do not care which system a size is in.
+- `tools/print_pockets.py` registers `hardware_pocket`: one static tool solid per position (heat-set
+  insert hole, nut trap hexagon with its clearance hole and slot, magnet pocket), cut with
+  `PartDesign::Boolean` or `Part::Cut`, recorded as `CopilotPockets` (a separate property, so readers
+  of `CopilotHoles` such as drawings never see pockets). `part_tables.pocket_spec` sizes the pockets and
+  `pocket_stack` places the insert, nut, magnet and screw; `fasten` reads both records.
+
+### Text and logos
+`tools/text_tools.py` registers `add_text`; the user guide is [text.md](text.md). Text in a font file is
+a Draft ShapeString (created with `draftobjects.shapestring.ShapeString` directly, so no GUI selection
+or active document is involved) with `ScaleToSize` and `Justification`, so `Size` is the cap height and
+the text stays aligned on its anchor when its `String` changes. It becomes the profile of a Pocket/Pad
+in a Body, or of a `Part::Extrusion` cut from or fused to a Part solid. The single-stroke font
+(`tools/hershey.py`, Hershey Simplex in .jhf form) and text wrapped around a cylinder are static tool
+solids, cut or fused with `Part::Cut` / `Part::Fuse` or a `PartDesign::Boolean`. FreeCAD 1.0 moves a
+Boolean's tool into the Body (Body coordinates) and later versions leave it outside (document
+coordinates), so the tool's placement is set after `addObjects` from where it ended up. Font lookup
+(`tools/fonts.py`) reads the `name` table of TrueType/OpenType files with `struct`. Glyphs a font lacks
+are found by comparing each character's outline with the font's "missing glyph" box, because FreeType
+draws that box instead of failing.
+
+### Design variants
+`tools/variant_tools.py` registers `run_variants`; the user guide is [variants.md](variants.md). The
+variant table is a `Spreadsheet::Sheet` labelled `Variants` (names in column A, parameters in row 1,
+values stored as text with a leading `'`). A run writes each variant's values into the aliased cells of
+the parameter spreadsheet, recomputes, checks (`Shape.check` plus features newly in error) and measures
+(the `mass_properties` tool's function, when every part has a material), exports with
+`io_tools.export_objects` or `io2d.export_profile`, and puts the original cell contents back in a
+`finally` block. All of it is one undo transaction; the tool is in the `variants` group, loaded on
+request, and is marked destructive for MCP clients because it replaces its export files.
+
+### Sheet metal
+`tools/sheet_metal.py` plans a part from its JSON description (thickness, bend radius, K-factor or bend
+table, base, flanges, hems, jogs, cutouts) without FreeCAD: each flat segment's outline and removed
+regions in its own (u, v) coordinates, where it lies folded and flat, and each bend's zone and developed
+strip. `tools/sheet_metal_tools.py` (`sheet_metal`, `export_flat_pattern`, `unfold_sheet_metal`) builds the
+folded solid and the flat face from that plan and stores the description in `CopilotSheetMetal`, so an
+edit regenerates both. `tools/sheet_metal_unfold.py` flattens a bent solid made elsewhere by walking the
+sheet's skin from its largest flat face and unrolling each bend by its bend allowance; a solid that is
+not a sheet of constant thickness is refused. The user guide is [sheet-metal.md](sheet-metal.md).
+
+### Slicing for 3D printing
+`tools/print_tools.py` registers `slice_for_print`: it meshes and orients the parts, writes a 3MF
+(`slicing/threemf.py`, names, colours, materials, assemblies as multi-part objects) and slices it with an
+installed slicer. `slicing/finder.py` finds PrusaSlicer, OrcaSlicer and its forks or CuraEngine (only by
+absolute path); `slicing/profiles.py` flattens the slicer's bundled system profiles into one
+configuration without any `post_process` step; `slicing/driver.py` plans the command line (unit-tested
+without a slicer), runs it with a timeout and the web app's Stop, and `slicing/results.py` reads time,
+filament and cost from the output. Without a slicer, `slicing/printers.py` gives the bed sizes and a rough
+estimate. The user guide is [printing.md](printing.md).
 
 ### Materials and mass
 `tools/materials.py` holds the curated material table (with sources), name lookup, unit helpers and
@@ -272,6 +366,30 @@ the code that reads and writes an object's material. `tools/material_tools.py` r
 - **Maths:** per solid, `MatrixOfInertia` (unit density, mm^5, about the solid's centre of mass on the
   global axes) is scaled by density to kg*mm^2; tensors are combined with the parallel-axis theorem
   and diagonalised with a Jacobi solver in plain Python, so all of it is unit-tested without FreeCAD.
+
+### Stress analysis
+`tools/fem_tools.py` registers `analyze_stress` and `stress_results`; the user guide is [fem.md](fem.md).
+No FEM workbench objects are made: their API changed between FreeCAD 0.21, 1.0 and 1.1, and they would
+show in the design tree, exports and mass properties. Instead the solid is exported as BREP, Gmsh (`.geo`
+script, one physical surface per `FaceN`) writes a second-order tetrahedral mesh and CalculiX solves an
+input deck written by `tools/fem.py`, which also reads the `.msh`, `.frd` and `.dat` files, so all of it
+but the two programs is unit-tested without FreeCAD. Loads are consistent nodal forces; the support
+reaction must balance them or the solve is repeated once and then refused. The summary is stored as JSON
+in a hidden `CopilotStress` property with a fingerprint of the shape (volume, area, faces, size) to detect
+stale results (`CopilotModes` for a modal analysis, a `*FREQUENCY` step read from the `.dat` eigenvalue
+and effective-mass tables and one `.frd` block per mode). The plot is a `Scene` with per-triangle colour
+bands (`scene/fem_plot.py`) drawn by the software renderer, with the legend and markers drawn on the
+image. In the web app the tool also keeps the mesh boundary with a value per vertex in `ctx.state`
+(`fem_view`, with the object's `geometry_key`); `GET /results` serves it while the key still matches, and
+the viewer draws it with a banded shader in place of the part's surface, with a legend and a marker.
+
+### Manufacturing cost
+`tools/costing.py` holds the prices, rates and arithmetic (no FreeCAD, unit-tested); `tools/cost_tools.py`
+registers `estimate_cost` and measures the part: volume, area and tight bounding box; for milling the setups
+from `dfm.reachability` and `dfm.greedy_cover` (the ray-cast reach of `check_manufacturability`, without the
+raw block's faces); for sheet metal the flat pattern of `sheet_metal` or `unfold_sheet_metal`
+(`sheet_metal_tools.flat_source`), its edge lengths, contours and recorded bends. FDM reuses
+`slicing.results.rough_estimate`. The user guide is [part-cost.md](part-cost.md).
 
 ## Desktop app
 
@@ -542,7 +660,7 @@ is the same page the web app serves, so there is one UI to maintain.
 ## Drawings (TechDraw)
 
 `create_drawing`, `add_dimensions`, `add_section_view`, `add_detail_view`, `set_tolerance`,
-`update_drawing`, `export_drawing` and `get_drawing_info` make 2D drawings with TechDraw
+`update_drawing`, `export_drawing`, `get_drawing_info` and `add_gdt` make 2D drawings with TechDraw
 ([user guide](drawings.md)). They are split over these modules:
 
 | Module | What it does | Needs FreeCAD |
@@ -550,11 +668,16 @@ is the same page the web app serves, so there is one UI to maintain.
 | `drawing_sheet.py` | sheet sizes and scales, frame, zones and title-block template, view layout, dimension drawing (with stacked tolerances), the canvas with layers, SVG and PDF writer | no |
 | `drawing_annotations.py` | tolerance formats, centre marks and lines, bolt circles, detail outlines, balloons, parts list, notes | no |
 | `drawing_dxf.py` | the canvas as DXF R12 with layers, line types and DIMENSION blocks | no |
+| `drawing_gdt.py` | GD&T and surface texture specifications (checked against ISO 1101 / ASME Y14.5 rules), their drawing, placement beside a view and under dimensions | no |
 | `standards.py` | ISO 286 fits and ISO 2768 general tolerances (with the screw and hole tables) | no |
 | `drawing_geometry.py` | view edges and vertices, 3D-to-view mapping, hole detection and callouts, waiting for projections | inside functions |
 | `drawing_features.py` | centre lines and bolt circles of a view, detail scales, balloon anchors, parts-list rows, tolerances on dimensions | inside functions |
 | `drawing_pages.py` | page settings, layout of a page's views, dimension placement, automatic dimensions, built-in page renderer | inside functions |
 | `drawing_tools.py` | the tools | inside functions |
+| `drawing_sections.py` | offset and aligned sections: plans the cutting path, draws the cutting line (pure); builds the cut solid and finds its cut faces (FreeCAD, lazily) | inside functions |
+| `drawing_breaks.py` | broken views: plans the breaks, maps shortened to true lengths, draws break lines (pure); checks the cross-section and builds the shortened part (FreeCAD, lazily) | inside functions |
+| `drawing_break_tools.py` | `break_view` | inside functions |
+| `drawing_gdt_tools.py` | `add_gdt`: finds the view line that shows a face edge-on, or the dimension | inside functions |
 
 Design decisions, and the TechDraw behaviour behind them (checked on FreeCAD 1.0 and 26.3):
 
@@ -603,6 +726,30 @@ Design decisions, and the TechDraw behaviour behind them (checked on FreeCAD 1.0
   blocks reserved above the title block, which the layout keeps free. A detail view's size cannot
   be predicted from the model, so `settle()` waits for its edges to stop changing once and then
   remembers its inputs.
+- **GD&T.** The records (what, on which surface or dimension) are kept in the page's settings
+  (`gdt`); a surface is stored as the stretch of view outline that shows it edge-on and its outward
+  direction, in view coordinates. `arrange()` places the symbols in a band next to the outline (trying
+  points along the surface, away from extension lines and callout leaders), stores where (`gdt_place`,
+  relative to the view centre), and starts the dimension rows beyond the band; frames under a dimension
+  add to its row. The writer draws them as lines and text (no GD&T font), and each is mirrored as a
+  `DrawViewSymbol` with the same drawing, as the parts list is. TechDraw's `DrawLeaderLine` and
+  `DrawRichAnno` were not used: their look depends on the GUI's rendering and fonts, and the built-in
+  writer would have to interpret them anyway.
+- **Offset and aligned sections.** TechDraw's `DrawComplexSection` was not used: where it puts the
+  revolved pieces of an aligned section, and the coordinates of its result, would have to be matched
+  by the writer's hatching without a way to check them. OpenFillet cuts the part itself instead
+  (boxes removed behind each leg; for an aligned section the two slabs behind the legs, the inclined
+  one revolved about the bend) and keeps the solid in a hidden `Part::Feature` that an ordinary
+  `DrawViewPart` projects, so the hatching comes from the solid's faces on the cutting planes. The
+  path is kept in the page's settings (`sections`) with a signature of the part, and `arrange()` and
+  `export_drawing` cut again when it changes. The writer leaves out the view edges on the steps.
+- **Broken views.** As for offset sections, OpenFillet shortens the part itself (the pieces between the
+  breaks, moved together leaving a gap) into a hidden helper that the projection group and its views
+  project; TechDraw's `DrawBrokenView` would leave the writer to reproduce its gap placement. Each view
+  carries its break as JSON (`CopilotBreak`), so `dimension_geometry` maps a length measured in the
+  shortened view back to the true one wherever it is computed (layout, writer, tool results). FreeCAD's
+  own dimensions still measure the shortened view, so those spanning a gap get the true value as text,
+  marked (`CopilotBreakText`) so that they are not mistaken for text the user wrote.
 - **Context.** Pages appear in `<freecad_context>` and `get_document_info` as one line each
   ("A3 sheet, 1:1, 4 views, 12 dimensions"); their views, dimensions and templates are left out.
 

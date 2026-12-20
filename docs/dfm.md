@@ -111,7 +111,10 @@ Parameters and defaults:
 | `min_feature` (hole/pin ⌀) | 2 mm | 0.5 mm |
 | `build_volume` | 220 × 220 × 250 mm | 145 × 145 × 185 mm |
 
-These are generic defaults. Set them to your printer's values.
+These are generic defaults. Set them to your printer's values, or give `printer` ("Prusa MK4", "Bambu Lab
+P1S", "Elegoo Neptune 4 Plus", ...) to check that printer's build volume. The printers known by name are
+listed in [docs/printing.md](printing.md#printers-known-by-name), which also covers slicing the part once it
+passes.
 
 | check | method | severity |
 |---|---|---|
@@ -182,6 +185,9 @@ Limits:
 - "Standard" means the tables built into the copilot. Your shop may have other sizes, or ream or
   helically mill holes.
 
+Once the part passes, `generate_toolpaths` with the same `tool_diameter` makes the G-code
+([docs/cam.md](cam.md)).
+
 ## Sheet metal: `process: "sheet_metal"`
 
 The sheet thickness is the most common wall thickness, unless you give `sheet_thickness`.
@@ -198,7 +204,9 @@ Limits:
 
 - These are common rules of thumb. Your fabricator's rules depend on material, tooling and process
   (laser, punch, brake).
-- Flat patterns, bend reliefs, K-factors and grain direction are not checked.
+- Flat patterns, bend reliefs, K-factors and grain direction are not checked from the geometry alone. For
+  parts made with the `sheet_metal` tool, the check also reads their description: flange lengths, bend
+  reliefs and cutouts near bends ([sheet-metal.md](sheet-metal.md#manufacturability)).
 
 ## Injection moulding: `process: "injection_molding"`
 

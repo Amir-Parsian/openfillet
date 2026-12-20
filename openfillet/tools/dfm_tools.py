@@ -281,6 +281,8 @@ def register(reg: ToolRegistry) -> None:
             "max_bridge": num("Longest flat bridge FDM prints without support, mm (default 10).", minimum=0),
             "min_feature": num("Smallest hole or pin diameter, mm (default 2 for FDM, 0.5 for SLA).", minimum=0),
             "build_volume": vec3("Printer build volume in mm (default 220 x 220 x 250 FDM, 145 x 145 x 185 SLA)"),
+            "printer": string("Printer whose build volume to use instead, e.g. 'Prusa MK4', 'Bambu Lab P1S', "
+                              "'Elegoo Neptune 4 Plus', 'Creality K1', 'Voron 2.4 300'."),
         },
         required=["object"],
         category="inspect",
@@ -289,6 +291,17 @@ def register(reg: ToolRegistry) -> None:
         obj = _resolve(ctx, args["object"])
         process = args.get("process") or "FDM"
         defaults = dict(dfm.PRINT_DEFAULTS[process])
+        if args.get("printer"):
+            from ..slicing.printers import find_printer, printer_names
+
+            entry = find_printer(args["printer"])
+            if entry is None:
+                raise ToolError("unknown printer %r; known printers: %s (or give build_volume)"
+                                % (args["printer"], ", ".join(printer_names())))
+            if args.get("build_volume") is None:
+                defaults["build_volume"] = [float(v) for v in entry.volume]
+            if process == "FDM" and args.get("nozzle_diameter") is None:
+                defaults["nozzle_diameter"] = entry.nozzle
         if process == "FDM":
             nozzle = args.get("nozzle_diameter") or defaults["nozzle_diameter"]
             defaults["min_wall"] = 2 * nozzle
@@ -299,6 +312,8 @@ def register(reg: ToolRegistry) -> None:
             params.pop("max_bridge", None)
         params["process"] = process
         params["build_direction"] = args.get("build_direction") or "+Z"
+        if args.get("printer"):
+            params["printer"] = entry.name
         model = build_model(ctx, obj)
         issues, checks, extra = dfm.check_printability(model, params)
         shown = {k: v for k, v in params.items() if k != "process"}
@@ -315,8 +330,9 @@ def register(reg: ToolRegistry) -> None:
         their width, deep holes, hole diameters that are not standard drill sizes, walls thinner than
         min_wall, and faces a straight tool cannot reach from the allowed setup directions (undercuts),
         with the setups needed. sheet_metal: uniform thickness, bend radius against thickness, holes
-        smaller than the thickness or too close to edges and bends. injection_molding: faces without
-        enough draft along the pull direction, undercuts for a two-part mould, thin and uneven walls.
+        smaller than the thickness or too close to edges and bends, and for sheet_metal parts flange
+        lengths, bend reliefs and cutouts near bends. injection_molding: faces without enough draft along the pull direction, undercuts for a two-part
+        mould, thin and uneven walls.
         Returns the same structure as check_printability (verdict, summary, issues with faces and edges,
         checks). Heuristics on the geometry, not a CAM simulation.
         """,
@@ -359,6 +375,11 @@ def register(reg: ToolRegistry) -> None:
             issues, checks, extra = dfm.check_molding(model, params)
         else:
             params = _clean(args, ["sheet_thickness", "min_bend_radius_ratio"], defaults)
+            from .sheet_metal_tools import dfm_context
+
+            described = dfm_context(obj)  # a sheet_metal part: read its parameters too
+            if described is not None and params.get("sheet_thickness") is None:
+                params["sheet_thickness"] = described[1]["thickness"]
             shape = document_shape(obj)
             faces = shape.Faces
 
@@ -371,4 +392,10 @@ def register(reg: ToolRegistry) -> None:
             issues, checks, extra = dfm.check_sheet_metal(model, params, distance)
             if params.get("sheet_thickness") is None:
                 params.pop("sheet_thickness")
+            if described is not None:
+                from .sheet_metal import design_checks
+
+                more_issues, more_checks = design_checks(described[0])
+                issues, checks = issues + more_issues, checks + more_checks
+                extra["sheet_metal"] = described[1]
         return dfm.report("manufacturability", obj.Name, obj.Label, process, params, issues, checks, **extra)

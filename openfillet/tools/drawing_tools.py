@@ -26,11 +26,13 @@ waits for the projections, giving a headless FreeCAD the Qt event loop it needs.
 
 from __future__ import annotations
 
+import math
 import os
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from . import drawing_annotations as annot
 from . import drawing_features as feat
+from . import drawing_sections as sect
 from . import drawing_sheet as sheet
 from .drawing_budget import DEFAULT_TIME_BUDGET, DrawingBudget, iso_estimate
 from .drawing_dxf import to_dxf
@@ -40,10 +42,10 @@ from .drawing_geometry import (
     projected_bounds, scaled, set_enum, set_if_present, settle, source_shape, techdraw, unit2, view_axes, view_scale,
 )
 from .drawing_pages import (
-    ROLE_PROP, SECTION_MARGIN, add_dimension, arrange, default_projection, describe_dimension, describe_view,
-    find_view, foreign_objects, get_page, gui_export, layout_problems, load_meta, managed_balloons, model_size,
-    page_dimensions, page_summary, pages_in, part_views, plan_auto, relayout, render_page, save_meta,
-    sync_sheet_objects, template_file, title_defaults,
+    ROLE_PROP, SECTION_MARGIN, add_dimension, arrange, attach_break, default_projection, describe_dimension,
+    describe_view, find_view, foreign_objects, get_page, gui_export, layout_problems, load_meta, make_break,
+    managed_balloons, model_size, page_dimensions, page_summary, pages_in, part_views, plan_auto, refresh_break,
+    refresh_sections, relayout, render_page, save_meta, sync_sheet_objects, template_file, title_defaults,
 )
 from .fc import FreeCADContext
 from .io_tools import exportable_objects, resolve_path
@@ -89,7 +91,66 @@ def _letters_used(page: Any) -> set:
     for v in part_views(page):
         used.add(str(getattr(v, "SectionSymbol", "") or ""))
         used.add(str(getattr(v, "Reference", "") or ""))
+    names = {v.Name for v in part_views(page)}
+    for name, rec in (load_meta(page).get("sections") or {}).items():
+        if name in names:
+            used.add(rec.get("letter", ""))
     return used - {""}
+
+
+def _complex_section(ctx: FreeCADContext, page: Any, meta: Dict[str, Any], base: Any, shape: Any,
+                     normal: Any, axes: Any, direction: str, xdir: Any, a: Dict[str, Any]) -> Dict[str, Any]:
+    """An offset or aligned section: the cut solid in a hidden helper, projected by an ordinary view."""
+    _bx, _by, bd = axes
+    fr = sect.frame(normal, bd)
+    points = [tuple(float(c) for c in p) for p in a["points"]]
+    if any(len(p) != 3 for p in points):
+        raise ToolError("each of 'points' is a model point [x, y, z]")
+    plan = sect.plan_path([sect.to_plane(p, fr) for p in points])
+    used = _letters_used(page)
+    letter = (a.get("label") or next(c for c in LETTERS if c not in used)).strip()[:3]
+    solid = sect.cut_solid(ctx, shape, plan, fr)
+    doc = ctx.active_doc()
+    helper = doc.addObject("Part::Feature", "SectionCut")
+    helper.Shape = solid
+    helper.Label = "Section %s-%s cut (drawing helper)" % (letter, letter)
+    add_string_property(helper, ROLE_PROP, "section_cut", "The solid OpenFillet's section view shows")
+    try:
+        helper.Visibility = False
+    except Exception:
+        pass
+    sec = doc.addObject("TechDraw::DrawViewPart", "Section")
+    page.addView(sec)
+    sec.Source = [helper]
+    sec.Direction = ctx.App.Vector(*normal)
+    sec.XDirection = ctx.App.Vector(*xdir)
+    set_if_present(sec, "HardHidden", False)  # a section shows no hidden lines
+    sec.Label = "Section %s-%s" % (letter, letter)
+    meta["views"][sec.Name] = "section"
+    meta["margins"][sec.Name] = [sheet.DEFAULT_MARGIN, sheet.DEFAULT_MARGIN, SECTION_MARGIN, sheet.DEFAULT_MARGIN]
+    meta.setdefault("sections", {})[sec.Name] = sect.record(plan, points, normal, bd, base.Name, helper.Name,
+                                                           letter, sect.signature(shape))
+    x0, x1, y0, y1 = projected_bounds(ctx, solid, view_axes(normal, xdir))
+    others = {v.Name: ViewGeom(v).size for v in part_views(page) if v.Name != sec.Name}
+    relayout(ctx, page, meta, dict(others, **{sec.Name: (x1 - x0, y1 - y0)}))
+    doc.recompute()
+    res = arrange(ctx, page, meta)
+    save_meta(page, meta)
+    doc.recompute()
+    settle(ctx, part_views(page))
+    out = {"created": describe_view(sec, meta), "base_view": base.Name, "symbol": letter, "kind": plan["kind"],
+           "points": [[round(c, 3) for c in p] for p in points], "normal": [round(c, 4) for c in normal],
+           "scale": sheet.format_scale(res.get("scale", 1.0))}
+    if plan["kind"] == "offset":
+        out["note"] = "%d cutting planes joined by %d steps; the steps are not drawn in the section" % (
+            len(plan["legs"]), len(plan["steps"]))
+    else:
+        out["note"] = "the inclined leg is revolved %.1f° about the bend into the plane of the other" % abs(
+            math.degrees(plan["alpha"]))
+    problems = layout_problems(page, meta)
+    if problems:
+        out["layout_problems"] = problems
+    return out
 
 
 def _apply_title_block(ctx: FreeCADContext, page: Any, meta: Dict[str, Any], values: Dict[str, Any]) -> None:
@@ -127,7 +188,12 @@ def _add_balloons(ctx: FreeCADContext, page: Any, meta: Dict[str, Any], view_ref
         raise ToolError("the drawing has no view to put balloons on")
     settle(ctx, [view])
     rows = feat.parts_rows(asm)
-    anchors = feat.balloon_anchors(ctx, view, ViewGeom(view), asm, rows)
+    ex = meta.get("exploded") or {}
+    copy = page.Document.getObject(ex.get("copy", "")) if ex.get("view") == view.Name else None
+    if copy is not None:  # the exploded view: the same parts, at the exploded copy's links
+        anchors = feat.balloon_anchors(ctx, view, ViewGeom(view), copy, exploded_rows(copy, rows))
+    else:
+        anchors = feat.balloon_anchors(ctx, view, ViewGeom(view), asm, rows)
     doc = page.Document
     made = []
     for row in rows:
@@ -149,6 +215,74 @@ def _add_balloons(ctx: FreeCADContext, page: Any, meta: Dict[str, Any], view_ref
     missing = [r["item"] for r in rows if r["item"] not in anchors]
     if missing:
         out["not_visible"] = missing
+    return out
+
+
+def _exploded_source(ctx: FreeCADContext, objs: List[Any]) -> Tuple[List[Any], Dict[str, Any]]:
+    """For an exploded drawing: the objects with the assembly in place of its exploded copy, and
+    {assembly, copy}: the assembly's exploded copy, made (hidden) if it has none."""
+    from .assembly_motion import EXPLODED_PROP, exploded_copies, is_exploded_copy, make_exploded
+
+    doc = ctx.active_doc()
+    asm = copy = None
+    for o in objs:
+        if is_exploded_copy(o):
+            copy, asm = o, doc.getObject(getattr(o, EXPLODED_PROP))
+            break
+    if asm is None:
+        asm = feat.assembly_of(objs)
+    if asm is None:
+        raise ToolError("exploded needs an assembly among the drawn objects")
+    objs = [asm if o is copy else o for o in objs]
+    if copy is None:
+        copies = exploded_copies(doc, asm)
+        if copies:
+            copy = copies[0]
+        else:
+            made = make_exploded(ctx, asm, [], [], None, 1.0, show=False)
+            copy = doc.getObject(made["exploded"])
+    return list({o.Name: o for o in objs}.values()), {"assembly": asm, "copy": copy}
+
+
+def exploded_rows(copy: Any, rows: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Parts-list rows whose instance paths ('Link001', 'Sub.Link002') point into the exploded copy:
+    the first name becomes the copy's link that shows that part."""
+    from .assembly_motion import PART_PROP
+
+    links = {getattr(o, PART_PROP, ""): o.Name for o in getattr(copy, "Group", []) or []}
+    out = []
+    for row in rows:
+        paths = []
+        for inst in row.get("instances") or []:
+            head, _, rest = inst.partition(".")
+            if head in links:
+                paths.append(links[head] + ("." + rest if rest else ""))
+        out.append(dict(row, instances=paths))
+    return out
+
+
+def _explode_trails(ctx: FreeCADContext, view: Any, explode: Dict[str, Any]) -> List[List[float]]:
+    """Chain lines of an exploded view (view coordinates, model mm): from each moved part's centre back
+    to where it sits in the assembly."""
+    from .assembly_motion import PART_PROP
+    from .assembly_tools import leaf_shape
+
+    asm, copy = explode["assembly"], explode["copy"]
+    pr = Projector(ctx, view, ViewGeom(view), source_shape(ctx, [copy]))
+    out = []
+    for link in getattr(copy, "Group", []) or []:
+        name = getattr(link, PART_PROP, "")
+        try:
+            a = leaf_shape(asm, name + ".").BoundBox.Center
+            b = leaf_shape(copy, link.Name + ".").BoundBox.Center
+        except Exception:
+            continue
+        if (a - b).Length < 1e-6:
+            continue
+        p, q = pr((b.x, b.y, b.z)), pr((a.x, a.y, a.z))
+        if math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-6:  # moved along the line of sight
+            continue
+        out.append([round(p[0], 4), round(p[1], 4), round(q[0], 4), round(q[1], 4)])
     return out
 
 
@@ -193,7 +327,12 @@ def register(reg: ToolRegistry) -> None:
             "parts_list": boolean("Parts list (item, part, qty, material, mass) above the title block. Default: "
                                   "on when the drawing shows an assembly."),
             "balloons": boolean("Item balloons pointing at each part (default: on with a parts list)."),
+            "exploded": boolean("The isometric view shows the assembly exploded (explode_assembly; an existing "
+                                "exploded view is reused), with the balloons; the other views show it assembled."),
+            "trails": boolean("With exploded: thin chain lines along the explode directions.", default=True),
             "label": string("Label for the drawing page."),
+            "break": boolean("Show a long part shortened, with break lines and true length dimensions "
+                             "(see break_view); its views then only need to fit shortened."),
             "time_budget": num("Seconds the drawing may take (default %g; 0 = no limit). For heavy models the "
                                "isometric view is left out (and reported under 'skipped') when projecting it "
                                "would exceed the budget." % DEFAULT_TIME_BUDGET,
@@ -217,14 +356,31 @@ def register(reg: ToolRegistry) -> None:
             if not objs:
                 raise ToolError("nothing to draw: the document has no visible solids; pass 'objects'")
         views = list(dict.fromkeys(a.get("views") or ["front", "top", "right", "iso"]))
+        explode = None
+        if a.get("exploded"):
+            objs, explode = _exploded_source(ctx, objs)
+            if "iso" not in views:
+                views.append("iso")
         try:
             scale = sheet.parse_scale(a["scale"])
         except ValueError:
             raise ToolError("scale must be 'auto' or a ratio such as '1:2' or '2:1', got %r" % a["scale"])
         projection = a.get("projection") or default_projection(ctx)
         width, height = sheet.sheet_size(a["sheet"], a["orientation"])
-        shape = source_shape(ctx, objs)
+        drawn = objs
+        broken = None
+        if a.get("break"):
+            if _parts_list(objs) is not None:
+                raise ToolError("broken views are for single long parts, not assemblies")
+            whole = source_shape(ctx, objs).BoundBox
+            axis_name = max((("X", whole.XLength), ("Y", whole.YLength), ("Z", whole.ZLength)),
+                            key=lambda t: t[1])[0]
+            broken = make_break(ctx, doc, objs, axis_name, None)
+            drawn = [broken[0]]
+        shape = source_shape(ctx, drawn)
         sizes = {role: model_size(ctx, shape, role) for role in views}
+        if explode is not None:
+            sizes["iso"] = model_size(ctx, source_shape(ctx, [explode["copy"]]), "iso")
         techdraw()  # loads TechDraw's document object types
         page = doc.addObject("TechDraw::DrawPage", "Page")
         fields = title_defaults(ctx, objs)
@@ -256,7 +412,7 @@ def register(reg: ToolRegistry) -> None:
         if "front" in ortho:
             grp = doc.addObject("TechDraw::DrawProjGroup", "ProjGroup")
             page.addView(grp)
-            grp.Source = objs
+            grp.Source = drawn
             set_if_present(grp, "AutoDistribute", False)  # placed by our layout, also without the GUI
             set_enum(grp, "ProjectionType", projection.replace("_", " "))
             # the group's scale before its views exist: changing it later projects all of them at once
@@ -273,7 +429,7 @@ def register(reg: ToolRegistry) -> None:
         def add_view(role: str) -> Any:
             v = doc.addObject("TechDraw::DrawViewPart", "View")
             page.addView(v)
-            v.Source = objs
+            v.Source = [explode["copy"]] if role == "iso" and explode is not None else drawn
             if role == "iso":
                 direction, xdir = ISO_AXES
             else:
@@ -295,6 +451,8 @@ def register(reg: ToolRegistry) -> None:
         for role in views:
             if role not in created and role != "iso":
                 created[role] = add_view(role)
+        if broken is not None:
+            attach_break(page, meta, broken[0], broken[1], objs, axis_name, broken[2])
         # Every view is projected once (hidden-line removal is what takes the time): the orthographic
         # views first, with room kept for the isometric view, then the isometric view if the time budget
         # allows. relayout only sets what changes, so laying the views out again projects nothing again.
@@ -314,7 +472,7 @@ def register(reg: ToolRegistry) -> None:
                                       timeout=min(2.0 * ortho_time + 0.5, max(0.5, budget.remaining())))
         if reserve:
             estimate = iso_estimate(ortho_time, len(shape.Edges))
-            if not created or budget.allows(estimate):
+            if not created or budget.allows(estimate) or explode is not None:
                 v = created["iso"] = add_view("iso")
                 reserve = {}
                 relayout(ctx, page, meta, {o.Name: sizes[role] for role, o in created.items()}, strict=True)
@@ -328,6 +486,13 @@ def register(reg: ToolRegistry) -> None:
         relayout(ctx, page, meta, {v.Name: ViewGeom(v).size for v in created.values()}, strict=scale is not None,
                  reserve=reserve)
         meta["margins"].pop("iso", None)
+        if explode is not None and "iso" in created:
+            iso = created["iso"]
+            iso.Label = "Exploded isometric"
+            doc.recompute()
+            settle(ctx, [iso])
+            meta["exploded"] = {"view": iso.Name, "copy": explode["copy"].Name, "assembly": explode["assembly"].Name,
+                                "trails": _explode_trails(ctx, iso, explode) if a["trails"] else []}
         balloons = None
         if parts is not None and a.get("balloons") is not False:
             doc.recompute()
@@ -346,6 +511,9 @@ def register(reg: ToolRegistry) -> None:
         if balloons and balloons.get("not_visible"):
             out["balloons_missing"] = "items %s are hidden in %s and have no balloon" % (
                 ", ".join(str(i) for i in balloons["not_visible"]), balloons["view"])
+        if meta.get("exploded"):
+            out["exploded"] = {"view": meta["exploded"]["view"], "copy": meta["exploded"]["copy"],
+                               "trails": len(meta["exploded"]["trails"])}
         out["next"] = "add_dimensions, then export_drawing (PDF, SVG or DXF)"
         return out
 
@@ -474,13 +642,18 @@ def register(reg: ToolRegistry) -> None:
         the side the normal points to (that side is removed). The plane must be seen edge-on in the
         base view, so 'normal' runs along the base view's horizontal or vertical direction (e.g.
         [1,0,0] or [0,0,1] for the front view). The cutting line with arrows and the label (A-A)
-        appear on the base view; the cut face is hatched.
+        appear on the base view; the cut face is hatched. Give 'points' instead of 'point' for an
+        offset section (legs perpendicular to 'normal' joined by right-angled steps) or an aligned one
+        (3 points: two legs meeting at a bend, one perpendicular to 'normal'; the other is revolved
+        into its plane).
         """,
         {
             "page": string("Drawing page (default: the only page)."),
             "base_view": string("View to cut: name, label or role (front, top ...)."),
             "point": vec3("A point on the cutting plane in model coordinates (default: the part's centre)"),
             "normal": vec3("Cutting plane normal, pointing towards the viewer of the section"),
+            "points": array(array({"type": "number"}, "[x, y, z]", minItems=3, maxItems=3),
+                            "Corners of a stepped or bent cutting line in model coordinates, in order"),
             "label": string("Section letter (default: the next free letter A, B, ...)."),
         },
         required=["base_view", "normal"],
@@ -491,7 +664,7 @@ def register(reg: ToolRegistry) -> None:
         page = get_page(ctx, a.get("page"))
         meta = load_meta(page)
         base = find_view(page, a["base_view"], meta)
-        if base.TypeId == "TechDraw::DrawViewSection":
+        if base.TypeId == "TechDraw::DrawViewSection" or base.Name in (meta.get("sections") or {}):
             raise ToolError("cut an ordinary view, not another section")
         settle(ctx, part_views(page))
         normal = normalized(tuple(float(c) for c in a["normal"]))  # type: ignore[arg-type]
@@ -507,6 +680,9 @@ def register(reg: ToolRegistry) -> None:
             raise ToolError("the normal must run along the horizontal %s or vertical %s direction of %s "
                             "(aligned sections are not supported)" % (fmt_vec(bx), fmt_vec(by), base.Label))
         shape = source_shape(ctx, list(base.Source))
+        if a.get("points"):
+            return _complex_section(ctx, page, meta, base, shape, normal, (bx, by, bd), direction,
+                                    xdirs[direction], a)
         bb = shape.BoundBox
         point = tuple(float(c) for c in a["point"]) if a.get("point") is not None else \
             (bb.Center.x, bb.Center.y, bb.Center.z)
@@ -812,6 +988,12 @@ def register(reg: ToolRegistry) -> None:
         views = part_views(page)
         if not views:
             raise ToolError("%s has no views; create the drawing with create_drawing" % page.Label)
+        meta = load_meta(page)
+        if refresh_sections(ctx, page, meta) | refresh_break(ctx, page, meta):  # the part changed
+            save_meta(page, meta)
+            ctx.active_doc().recompute()
+            settle(ctx, views)
+            sync_sheet_objects(ctx, page, meta)
         ctx.active_doc().recompute()
         settle(ctx, views)
         folder = os.path.dirname(path)

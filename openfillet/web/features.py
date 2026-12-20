@@ -82,11 +82,28 @@ FEATURES: Tuple[Feature, ...] = (
        "bevel bevelled edge break corner", "chamfer",
        "Chamfer the top edges by 1 mm."),
     _f("holes", "Holes for screws", "Modify",
-       "Clearance, tapped, counterbored and countersunk holes for metric screws M1.6 to M24 and inch screws "
-       "#0 to 1\" (UNC, UNF, UNEF).",
+       "Clearance, tapped, counterbored and countersunk holes for metric screws M1.6 to M24 (coarse and fine), "
+       "inch screws #0 to 2\" (UNC, UNF, UNEF, 8-UN) and pipe threads (G, Rp, Rc, NPT); also cross holes in "
+       "shafts and tubes.",
        "hole drill drilled thread threaded tap tapped metric bolt screw counterbore counterbored countersink "
-       "countersunk cbore csk m3 m4 m5 m6 m8 iso inch imperial unc unf unef 1/4-20 #10-32 asme", "hole",
+       "countersunk cbore csk m3 m4 m5 m6 m8 iso inch imperial unc unf unef 1/4-20 #10-32 asme fine m8x1 pipe "
+       "bsp bspp bspt npt port cross radial shaft", "hole",
        "Add four M5 through holes, 8 mm from each corner of the top face."),
+    _f("thread", "Thread a shaft or bore", "Modify",
+       "Put a metric, inch or pipe thread on a shaft end or into an existing bore: cosmetic for drawings, or "
+       "modeled for 3D printing.",
+       "thread threaded external male bolt stud rod shaft pin pipe nipple tap tapped bore helix helical modeled "
+       "printed print clearance m8 m10 1/4-20 g1/2 npt", "thread",
+       "Thread the end of the selected shaft M8, 15 mm long."),
+    _f("text", "Engrave or emboss text", "Modify",
+       "Cut text into a face or raise it: part numbers, labels, version marks, also around a knob or a pipe.",
+       "text engrave engraving emboss embossed raised lettering letters label part number serial font marking "
+       "deboss stamp cnc v-bit single-stroke hershey", "add_text",
+       "Engrave the part number PN-1042 1 mm deep in the middle of the top face."),
+    _f("logo", "Engrave or emboss a logo", "Modify",
+       "Put a logo from an SVG or DXF file on a face, engraved or raised, scaled to a size.",
+       "logo emblem brand badge svg dxf engrave emboss raised marking", "add_text",
+       "Emboss the uploaded logo.svg 30 mm wide and 1 mm high on the lid."),
     _f("pocket", "Pocket (cut a sketch)", "Modify",
        "Cut a sketch into the part: recesses, slots, windows.",
        "cut recess slot cavity window depression subtract", "pocket",
@@ -145,6 +162,11 @@ FEATURES: Tuple[Feature, ...] = (
        "Drive dimensions from named parameters in a spreadsheet, or from formulas.",
        "parametric spreadsheet variable formula expression driven design table", "set_parameters set_expression",
        "Put the length, width and thickness in a parameter spreadsheet so I can change them later."),
+    _f("variants", "Design variants", "Modify",
+       "Run a table of sizes or a sweep of one parameter: check, measure and export every variant.",
+       "variant variants configuration configurations family sizes design table sweep range s m l "
+       "batch export each size", "run_variants",
+       "Make variants S, M and L with width 20, 30 and 40 mm, and export a STEP file of each."),
     # -- inspect -----------------------------------------------------------------------------------
     _f("overview", "Describe the model", "Inspect",
        "What the model is made of: its objects, their sizes and how they were built.",
@@ -162,6 +184,19 @@ FEATURES: Tuple[Feature, ...] = (
        "Check that a part is one valid, closed solid.",
        "validate valid error errors broken solid closed watertight repair", "check_geometry",
        "Check that the part is one valid solid."),
+    _f("recognize-features", "Recognise features of an imported part", "Inspect",
+       "Find the holes (with their screw sizes and patterns), fillets, chamfers, pockets, slots and bosses of a "
+       "STEP part without history.",
+       "recognize recognise features step import holes hole sizes pattern pcd fillets chamfers pockets slots "
+       "bosses thin walls dumb solid",
+       "recognize_features",
+       "What holes and pockets does the imported part have?"),
+    _f("record-holes", "Make imported holes known to fasten and drawings", "Modify",
+       "Record the recognised holes of an imported part like holes made with the hole tool, so screws can be "
+       "put in and drawings call them out.",
+       "record recognised holes imported step fasten screws hole callouts metadata",
+       "record_recognized_holes",
+       "Record the holes of the imported plate and put M6 screws into the counterbored ones."),
     _f("material", "Assign a material", "Inspect",
        "Make parts from steel, aluminium, plastics or woods, from a built-in table or FreeCAD's library.",
        "steel aluminium aluminum stainless brass copper titanium plastic abs pla petg nylon wood density",
@@ -181,6 +216,30 @@ FEATURES: Tuple[Feature, ...] = (
        "cnc mill milling machining machinable machinability manufacturability dfm undercut corner radius drill "
        "draft injection molding moulding mould sheet metal bend", "check_manufacturability",
        "Check the part for 3-axis CNC milling with a 6 mm end mill and fix the problems."),
+    _f("slice", "Slice for printing", "Inspect",
+       "Slice with PrusaSlicer, OrcaSlicer, Bambu Studio or ElegooSlicer: G-code, print time, filament and cost.",
+       "slice slicer slicing gcode g-code bgcode print printer 3d time filament weight cost estimate prusa "
+       "prusaslicer orca orcaslicer bambu elegoo cura neptune ender voron 3mf plate", "slice_for_print",
+       "Slice the part for my Prusa MK4 in PETG with 20% infill and tell me the print time and cost."),
+    _f("cam", "CNC toolpaths (G-code)", "Inspect",
+       "Facing, pockets, drilling and profiles with tabs for a CNC mill or router: G-code and machining time.",
+       "cam cnc gcode g-code toolpath toolpaths mill milling router routing machining machine time grbl linuxcnc "
+       "mach3 mach4 marlin end mill feeds speeds pocket profile tabs facing drilling spoilboard flip "
+       "two-sided second setup bottom", "generate_toolpaths",
+       "Make CNC toolpaths for the part in aluminium with a 6 mm 2-flute end mill, as grbl G-code."),
+    _f("part-cost", "Manufacturing cost estimate", "Inspect",
+       "A rough price per part and per batch (1, 10, 100) for 3D printing, CNC milling or laser-cut sheet metal, "
+       "with material, machine time and setup costs; every rate can be changed.",
+       "cost price estimate quote how much budget cheap expensive manufacturing per part batch quantity "
+       "machining cnc milling setup laser cutting sheet metal bend 3d print fdm sla resin material eur euro",
+       "estimate_cost", "What would 10 of these brackets cost to mill in aluminium, and to print in PETG?"),
+    _f("stress", "Stress analysis (FEA)", "Inspect",
+       "Check whether a part holds under a load: stress, deflection and safety factor, coloured on the part; "
+       "or its natural frequencies, to avoid resonance.",
+       "fea fem finite element stress strain strength load force pressure deflection displacement safety factor "
+       "yield break hold calculix simulation modal natural frequency vibration resonance eigenfrequency hz rpm",
+       "analyze_stress stress_results",
+       "Fix the bottom face, put 500 N down on the top face and check the safety factor."),
     # -- meshes (STL, OBJ, 3MF) -----------------------------------------------------------------------
     _f("mesh-repair", "Repair a mesh (STL, OBJ, 3MF)", "Meshes",
        "Fix an imported mesh: holes, flipped or duplicate triangles, non-manifold parts, self-intersections.",
@@ -224,6 +283,26 @@ FEATURES: Tuple[Feature, ...] = (
        "dxf svg 2d laser cut cutting waterjet plasma cnc router flat profile outline section projection",
        "export_2d",
        "Export the top face as a DXF for laser cutting."),
+    _f("sheet-metal", "Sheet metal part (bent bracket, enclosure)", "Create",
+       "A bent sheet metal part from a base and flanges, hems and jogs, with holes on any face.",
+       "sheet metal bend bent bracket enclosure cover chassis box flange hem jog brake k-factor u channel "
+       "l bracket", "sheet_metal",
+       "Make a U bracket 50 wide and 30 high from 2 mm aluminium, 40 deep, with an M5 hole in each side."),
+    _f("sheet-metal-edit", "Change a sheet metal part", "Modify",
+       "Change the thickness, bend radius, a flange's height or angle, and add flanges or holes.",
+       "sheet metal thickness gauge bend radius flange height angle k-factor regenerate", "sheet_metal",
+       "Make the sheet metal part from 1.5 mm steel and the flanges 25 mm high."),
+    _f("flat-pattern", "Flat pattern DXF with bend lines", "Files",
+       "Unfold a sheet metal part into a DXF blank for laser cutting, with bend lines and bend notes.",
+       "flat pattern unfold blank dxf laser bend lines bend allowance developed length sheet metal",
+       "export_flat_pattern",
+       "Export the flat pattern of the bracket as a DXF for the laser."),
+    _f("unfold-sheet-metal", "Unfold an imported sheet metal part", "Modify",
+       "Flatten a bent sheet metal part from a STEP file: thickness and bends are found, the flat pattern uses "
+       "the K-factor.",
+       "unfold flatten imported step sheet metal bent part flat pattern k-factor bend allowance",
+       "unfold_sheet_metal",
+       "Unfold the imported bracket into a flat pattern."),
     # -- drawings ----------------------------------------------------------------------------------
     _f("drawing", "Engineering drawing (PDF, SVG, DXF)", "Drawings",
        "A dimensioned drawing on an ISO sheet with a title block, in first- or third-angle projection.",
@@ -238,6 +317,10 @@ FEATURES: Tuple[Feature, ...] = (
        "Add a view of the part cut by a plane to a drawing.",
        "section cross-section cut view a-a drawing", "add_section_view",
        "Add a section view through the middle of the part to the drawing."),
+    _f("broken-view", "Broken view", "Drawings",
+       "Show a long part shortened on its drawing, with break lines; lengths stay true.",
+       "break broken view shorten long shaft rail extrusion drawing", "break_view",
+       "Show the shaft shortened on the drawing with a break."),
     _f("detail-view", "Detail view", "Drawings",
        "Show a small region of a view enlarged, e.g. DETAIL A (2:1), circled and lettered on its view.",
        "detail view enlarged zoom magnified close-up region circle drawing", "add_detail_view",
@@ -247,6 +330,13 @@ FEATURES: Tuple[Feature, ...] = (
        "tolerance tolerances fit fits iso 286 h7 g6 deviation limits plus minus basic gd&t precision",
        "set_tolerance",
        "Give the bore an H7 fit and the overall length ±0.1."),
+    _f("gdt", "GD&T and surface finish symbols", "Drawings",
+       "Datum symbols, feature control frames (position, flatness, perpendicularity ...) and surface "
+       "texture symbols (Ra 3.2) on a drawing.",
+       "gd&t gdt geometric tolerance tolerancing datum feature control frame position flatness "
+       "perpendicularity parallelism runout profile mmc surface finish roughness ra texture symbol",
+       "add_gdt",
+       "Datum A on the bottom face, position Ø0.1 Ⓜ A on the holes, flatness 0.05 on the top, Ra 1.6 on top."),
     _f("drawing-sheet", "Title block, notes and parts list", "Drawings",
        "Fill in the title block (general tolerance, surface finish, approval), notes, centre lines, "
        "and the parts list with balloons for assemblies.",
@@ -270,6 +360,44 @@ FEATURES: Tuple[Feature, ...] = (
        "List an assembly's parts with quantities, materials and masses.",
        "bom parts list quantity quantities count", "bill_of_materials",
        "Make a bill of materials for the assembly."),
+    _f("joint-edit", "Edit joints and limits", "Assemblies",
+       "Change a joint in place: references, offset, angle, type, or its angle and length limits.",
+       "edit joint change joint limit limits range stop travel min max angle length suppress screw belt",
+       "edit_joint", "Limit the lid's hinge to 0 to 110 degrees."),
+    _f("motion", "Motion study", "Assemblies",
+       "Turn a hinge or move a slider through its range and find where parts collide; optional animation.",
+       "motion study simulate simulation animate animation kinematics range of motion open close sweep "
+       "travel collision gif frames", "motion_study",
+       "Does the lid open to 110 degrees without hitting the hinge?"),
+    _f("explode", "Exploded view", "Assemblies",
+       "Move an assembly's parts apart for screenshots and exploded drawings with balloons, and back.",
+       "explode exploded view disassemble apart spread collapse assembly drawing balloons",
+       "explode_assembly", "Show the assembly exploded and make an exploded drawing with balloons."),
+    _f("step-assembly", "Assembly from a STEP file", "Assemblies",
+       "Turn a multi-body STEP (IGES, BREP) file into an assembly, one part per solid; identical solids are "
+       "counted together.",
+       "import step assembly multi body bodies solids another cad solidworks inventor fusion onshape product "
+       "structure identical parts bom", "import_assembly",
+       "Import gearbox.step as an assembly and list its parts."),
+    # -- standard parts ----------------------------------------------------------------------------
+    _f("standard-parts", "Screws, nuts, bearings, gears and other standard parts", "Standard parts",
+       "Catalogue parts from ISO tables: socket head, hex, countersunk and button head screws, nuts, washers, "
+       "dowel pins, ball bearings, involute spur gears and racks, T-slot aluminium profiles.",
+       "standard part parts library catalogue catalog fastener screw bolt nut washer dowel pin bearing 608 6204 "
+       "gear spur involute rack pinion module teeth extrusion profile t-slot tslot 2020 4040 iso 4762 4017 4032 "
+       "7089 8734 din 912 933 m3 m4 m5 m6 m8 mcmaster inch shcs 1/4-20 #10-32 sae uss asme", "add_standard_part",
+       "Add a 6204 ball bearing and a 20-tooth module 2 spur gear meshing with a 31-tooth one."),
+    _f("fasten", "Put screws in the holes", "Standard parts",
+       "Fill drilled holes with matching screws (and washers and nuts): size, seat and length from the holes.",
+       "fasten fastener fasteners screws bolts bolt up mounting holes counterbore countersink nut washer length "
+       "grip insert populate", "fasten",
+       "Put M4 screws in all the mounting holes of the plate, with nuts underneath."),
+    _f("print-hardware", "Heat-set inserts, nut traps and magnet pockets", "Standard parts",
+       "Pockets for 3D printed parts: holes for brass heat-set inserts, captive nut traps (with a slot to slide "
+       "the nut in) and magnet pockets, sized with print clearance; fasten then puts the hardware in.",
+       "3d print printing printed heat set heat-set threaded insert inserts ruthex cnc kitchen nut trap captive "
+       "nut hex pocket slot magnet magnets neodymium pocket press fit clearance maker", "hardware_pocket",
+       "Add M3 heat-set inserts at the four corners of the lid and 6x3 magnet pockets in the base."),
     # -- advanced ----------------------------------------------------------------------------------
     _f("python", "Run Python in FreeCAD", "Advanced",
        "For anything the other tools cannot do; asks you before it runs.",

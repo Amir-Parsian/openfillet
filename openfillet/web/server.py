@@ -31,6 +31,9 @@ JSON API (all paths under ``/api``)::
     GET    /projects/<id>/properties?object=Pad[&element=Face3]
                                            what the Properties panel shows for an object or one of its
                                            faces and edges (openfillet/scene/properties.py)
+    GET    /projects/<id>/results             the last stress or modal analysis (analyze_stress) coloured
+                                           on its part for the 3D view: {result: null | {object, title,
+                                           unit, lo, hi, peak, positions, indices, values, ...}}; ETag
     POST   /projects/<id>/attachments?name=F  an image (PNG, JPEG, WebP, GIF) or PDF for the next chat
                                            message (raw request body) -> {id, media_type, name, size, ...}
     GET    /projects/<id>/attachments/<aid>   an attachment of the conversation (thumbnails)
@@ -145,6 +148,7 @@ ROUTES: List[Tuple[str, "re.Pattern[str]", str]] = [
         ("GET", r"/api/projects/%s/mesh" % _PID, "mesh"),
         ("GET", r"/api/projects/%s/tree" % _PID, "tree"),
         ("GET", r"/api/projects/%s/properties" % _PID, "properties"),
+        ("GET", r"/api/projects/%s/results" % _PID, "results"),
         ("POST", r"/api/projects/%s/attachments" % _PID, "attach"),
         ("GET", r"/api/projects/%s/attachments/(?P<aid>[0-9a-f]{24})" % _PID, "attachment"),
         ("POST", r"/api/projects/%s/chat" % _PID, "chat"),
@@ -633,6 +637,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def h_properties(self, pid: str) -> None:
         self._json(self.svc.properties(pid, self.query.get("object") or "", self.query.get("element") or ""))
+
+    def h_results(self, pid: str) -> None:
+        result = self.svc.results(pid)
+        etag = '"r%s-%s"' % (result["id"], result["object"]) if result else '"none"'
+        headers = {"Cache-Control": "no-cache", "ETag": etag}
+        if etag in [t.strip() for t in (self.headers.get("If-None-Match") or "").split(",")]:
+            self._headers(304, "application/json; charset=utf-8", None, headers)
+            return
+        body = json.dumps({"result": result}, separators=(",", ":")).encode("utf-8")
+        self._headers(200, "application/json; charset=utf-8", len(body), headers)
+        self.wfile.write(body)
 
     def h_attach(self, pid: str) -> None:
         if self.headers.get("Content-Length") is None:

@@ -1,0 +1,821 @@
+"""CNC toolpaths (CAM) for 2.5D milling and routing: ``generate_toolpaths``.
+
+The part is milled from the top (+Z) out of a block of stock around it that sits on the machine bed
+(a sheet on a router's spoilboard, a block in a vise); with ``flip`` the stock is then turned over and
+the bottom is milled in a second setup, with its own program. The toolpaths come from
+FreeCAD's CAM workbench, run without its GUI in a temporary document, so the user's model gets no CAM
+objects:
+
+- facing: the stock above the part's top (MillFace);
+- pockets: every upward flat face below the top, one operation per depth (PocketShape, or Adaptive
+  clearing);
+- drilling: the holes the ``hole`` tool recorded (``CopilotHoles``), drilled from the top with a drill
+  of the recorded diameter; written here, not by FreeCAD, so it is the same on every release;
+- profile: through cut-outs, then the outline, with holding tabs (Profile + the Tags dress-up). With
+  ``flip`` the outline is cut last, in the bottom setup, so the part stays in the stock until then.
+
+The bottom setup machines the part rotated 180 degrees about the X or Y axis through its centre: the
+same operations, on the features only the bottom reaches (floors facing down, holes drilled upwards).
+
+Depths are set on every operation: FreeCAD's defaults differ between releases (1.0 stops a pocket a
+step above its floor). The G-code is written by :mod:`openfillet.cam.gcode` for the chosen controller,
+with X0 Y0 at the stock's front left corner and Z0 on its top. Nothing is run outside this process.
+"""
+
+from __future__ import annotations
+
+import math
+import os
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+from ..cam import feeds, gcode
+from .fc import FreeCADContext, document_shape
+from .io_tools import resolve_path
+from .registry import ToolError, ToolRegistry, array, boolean, enum, integer, num, string
+
+OPERATIONS = ["face", "pocket", "drill", "profile"]
+STRATEGIES = ["offset", "adaptive"]
+FLIPS = ["none", "x", "y"]
+ZEROS = ["corner", "center"]
+REST_SHARE = 0.25  # in the bottom setup, warn when the part rests on less of its footprint than this
+EPS = 1e-4
+CLEARANCE = 5.0  # mm above the stock for moves between operations
+RETRACT = 2.0  # mm above the stock: the drilling retract plane
+DRILL_POINT = 0.3  # a 118 degree drill's tip is 0.3 x its diameter long
+MAX_WARNINGS = 8
+
+
+# ----------------------------------------------------------------------
+# what to machine
+# ----------------------------------------------------------------------
+
+def _horizontal(face, up: bool) -> bool:
+    try:
+        if face.Surface.__class__.__name__ != "Plane":
+            return False
+        u0, u1, v0, v1 = face.ParameterRange
+        n = face.normalAt((u0 + u1) / 2.0, (v0 + v1) / 2.0)
+    except Exception:
+        return False
+    return n.z > 1 - 1e-6 if up else n.z < -1 + 1e-6
+
+
+def pocket_floors(shape, holes: Sequence[Dict[str, Any]]) -> Dict[float, List[str]]:
+    """Upward flat faces strictly between the part's bottom and top, by height: what pocketing clears
+    to. Floors of recorded holes (a disk where a hole is drilled) are left to the drill."""
+    bb = shape.BoundBox
+    out: Dict[float, List[str]] = {}
+    for i, f in enumerate(shape.Faces):
+        z = f.BoundBox.ZMax
+        if abs(f.BoundBox.ZMin - z) > EPS or not (bb.ZMin + EPS < z < bb.ZMax - EPS) or not _horizontal(f, True):
+            continue
+        if _is_hole_floor(f, holes):
+            continue
+        out.setdefault(round(z, 4), []).append("Face%d" % (i + 1))
+    return out
+
+
+def _is_hole_floor(face, holes: Sequence[Dict[str, Any]]) -> bool:
+    if len(face.Wires) != 1 or len(face.Edges) != 1:
+        return False
+    c = face.BoundBox.Center
+    radius = (face.BoundBox.XMax - face.BoundBox.XMin) / 2.0
+    for h in holes:
+        if math.hypot(c.x - h["x"], c.y - h["y"]) < 0.05 and abs(radius - h["diameter"] / 2.0) < 0.05:
+            return True
+    return False
+
+
+def top_faces(shape) -> List[str]:
+    bb = shape.BoundBox
+    return ["Face%d" % (i + 1) for i, f in enumerate(shape.Faces)
+            if abs(f.BoundBox.ZMin - bb.ZMax) < EPS and _horizontal(f, True)]
+
+
+def bottom_face(shape) -> Optional[str]:
+    bb = shape.BoundBox
+    best, area = None, 0.0
+    for i, f in enumerate(shape.Faces):
+        if abs(f.BoundBox.ZMax - bb.ZMin) < EPS and _horizontal(f, False) and f.Area > area:
+            best, area = "Face%d" % (i + 1), f.Area
+    return best
+
+
+def through_openings(shape, through_xy: Sequence[Tuple[float, float]], tool_d: float) -> Tuple[List[Any], List[str]]:
+    """Inner outlines of the bottom face that go through the part, that no recorded through hole
+    explains (cut-outs, and round holes made some other way), and that the tool fits; and warnings for
+    those too small. A bottom pocket's mouth is an inner outline too, but material covers it."""
+    import FreeCAD  # type: ignore
+    import Part  # type: ignore
+
+    name = bottom_face(shape)
+    if name is None:
+        return [], []
+    face = shape.getElement(name)
+    bb = shape.BoundBox
+    found, warnings = [], []
+    outer = face.OuterWire
+    for w in face.Wires:
+        if w.isSame(outer):
+            continue
+        wb = w.BoundBox
+        c = wb.Center
+        size = min(wb.XLength, wb.YLength)
+        if any(math.hypot(c.x - x, c.y - y) < 0.05 for x, y in through_xy):
+            continue
+        try:
+            prism = Part.Face(w).extrude(FreeCAD.Vector(0, 0, bb.ZLength))
+            if shape.common(prism).Volume > 1e-6 * max(prism.Volume, 1.0):
+                continue  # covered: the mouth of a pocket from below, not a cut-out
+        except Exception:
+            continue
+        if size < tool_d * 1.05:
+            warnings.append("an opening of %s mm at X%s Y%s is too small for the %s mm tool; drill it with the hole "
+                            "tool, or use a smaller tool" % (_n(size), _n(c.x), _n(c.y), _n(tool_d)))
+            continue
+        found.append(w)
+    return found, warnings
+
+
+def hole_records(ctx: FreeCADContext, obj) -> List[Dict[str, Any]]:
+    """The holes the hole tool recorded on obj: {ref, position, axis (the drilling direction), record}."""
+    from .standard_parts import recorded_holes
+
+    try:
+        return [{"ref": r["ref"], "position": tuple(r["position"]), "axis": tuple(r["axis"]), "record": r["record"]}
+                for r in recorded_holes(ctx, obj)]
+    except ToolError:
+        return []
+
+
+def flip_point(p: Sequence[float], center: Sequence[float], axis: str) -> Tuple[float, float, float]:
+    """A point after turning the part 180 degrees about the X or Y axis through ``center``."""
+    x, y, z = p
+    cx, cy, cz = center
+    return (x, 2 * cy - y, 2 * cz - z) if axis == "x" else (2 * cx - x, y, 2 * cz - z)
+
+
+def flip_vector(v: Sequence[float], axis: str) -> Tuple[float, float, float]:
+    return (v[0], -v[1], -v[2]) if axis == "x" else (-v[0], v[1], -v[2])
+
+
+def flip_shape(App, shape, axis: str):
+    out = shape.copy()
+    out.rotate(shape.BoundBox.Center, App.Vector(1, 0, 0) if axis == "x" else App.Vector(0, 1, 0), 180)
+    return out
+
+
+def drillable(recs: Sequence[Dict[str, Any]], bottom: float) -> Tuple[List[Dict[str, Any]], List[str], List[str]]:
+    """Recorded holes drilled straight down, as {ref, x, y, z_top, depth, diameter, through, thread}; the
+    refs of the others (another side); and warnings about the drillable ones."""
+    out, other, warnings = [], [], []
+    for r in recs:
+        rec, p, axis = r["record"], r["position"], r["axis"]
+        if not (abs(axis[0]) < 1e-6 and abs(axis[1]) < 1e-6 and axis[2] < 0):
+            other.append(r["ref"])
+            continue
+        d = float(rec.get("drill_diameter") or 0)
+        if not d:
+            continue
+        through = rec.get("depth") == "through_all"
+        z_top = float(p[2])
+        if through:
+            depth = z_top - bottom
+        else:
+            depth = float(rec.get("depth") or 0)
+            if rec.get("drill_point", "angled") == "angled":
+                depth += DRILL_POINT * d
+            else:
+                warnings.append("hole %s has a flat bottom: it is drilled to its depth, so its last %s mm narrow to "
+                                "the drill's point; finish it with a flat-bottom drill or end mill if that matters"
+                                % (r["ref"], _n(DRILL_POINT * d)))
+        head = rec.get("head") or {}
+        if head.get("type") == "countersink":
+            warnings.append("hole %s has a countersink: the drilling makes the hole only; cut the countersink with "
+                            "a countersink or chamfer tool" % r["ref"])
+        out.append({"ref": r["ref"], "x": float(p[0]), "y": float(p[1]), "z_top": z_top, "depth": depth,
+                    "diameter": d, "through": through, "thread": bool(rec.get("thread"))})
+    return out, other, warnings
+
+
+def flat_area(shape, names: Sequence[str]) -> float:
+    return sum(shape.getElement(n).Area for n in names)
+
+
+# ----------------------------------------------------------------------
+# FreeCAD's CAM workbench
+# ----------------------------------------------------------------------
+
+def _set_depths(op, start: float, final: float, step: Optional[float] = None) -> None:
+    props = [("StartDepth", start), ("FinalDepth", final)] + ([("StepDown", step)] if step else [])
+    for prop, value in props:
+        if hasattr(op, prop):
+            try:
+                op.setExpression(prop, None)
+            except Exception:
+                pass
+            setattr(op, prop, value)
+
+
+def _set(obj, prop: str, value) -> bool:
+    if hasattr(obj, prop):
+        try:
+            setattr(obj, prop, value)
+            return True
+        except Exception:
+            return False
+    return False
+
+
+def _commands(op) -> List[Tuple[str, Dict[str, float]]]:
+    """An operation's toolpath as (G-word, parameters) with feeds in mm/min."""
+    out = []
+    path = getattr(op, "Path", None)
+    for c in (path.Commands if path is not None else []):
+        params = {k.upper(): float(v) for k, v in c.Parameters.items()}
+        if "F" in params:
+            params["F"] = params["F"] * 60.0  # FreeCAD keeps feeds in mm/s
+            if params["F"] <= 0:
+                del params["F"]
+        out.append((c.Name, params))
+    return out
+
+
+def _moves(cmds: Sequence[Tuple[str, Dict[str, float]]]) -> int:
+    return sum(1 for name, _ in cmds if name in ("G1", "G2", "G3", "G01", "G02", "G03"))
+
+
+def _drill_commands(holes: Sequence[Dict[str, Any]], retract: float, feed: float, peck: float,
+                    breakthrough: float) -> List[Tuple[str, Dict[str, float]]]:
+    cmds: List[Tuple[str, Dict[str, float]]] = [("G98", {})]
+    for h in holes:
+        bottom = h["z_top"] - h["depth"]
+        if h["through"]:
+            bottom -= breakthrough + DRILL_POINT * h["diameter"]
+        p = {"X": h["x"], "Y": h["y"], "Z": bottom, "R": retract, "F": feed}
+        if peck and h["depth"] > 3 * h["diameter"]:
+            p["Q"] = peck
+            cmds.append(("G83", p))
+        else:
+            cmds.append(("G81", p))
+    return cmds
+
+
+class _Doc:
+    """A hidden scratch document for the CAM job; the active document comes back afterwards."""
+
+    def __init__(self, App):
+        self.App = App
+        self.before = App.ActiveDocument
+        try:
+            self.doc = App.newDocument("OpenFilletCAM", hidden=True)
+        except TypeError:  # pragma: no cover - older signature
+            self.doc = App.newDocument("OpenFilletCAM")
+        App.setActiveDocument(self.doc.Name)
+
+    def close(self) -> None:
+        try:
+            self.App.closeDocument(self.doc.Name)
+        finally:
+            if self.before is not None:
+                try:
+                    self.App.setActiveDocument(self.before.Name)
+                except Exception:
+                    pass
+
+
+def _cancelled(ctx: FreeCADContext) -> bool:
+    flag = getattr(ctx, "state", {}).get("cancel") if isinstance(getattr(ctx, "state", None), dict) else None
+    try:
+        return bool(flag is not None and (flag.is_set() if hasattr(flag, "is_set") else flag()))
+    except Exception:
+        return False
+
+
+def _job(PathJob, doc, name: str, models, plan: Dict[str, Any]):
+    """A CAM job on models, with the stock and the end mill's tool controller set from the plan."""
+    job = PathJob.Create(name, models, None)
+    m = plan["margin"]
+    for prop, v in (("ExtXneg", m), ("ExtXpos", m), ("ExtYneg", m), ("ExtYpos", m), ("ExtZneg", 0.0),
+                    ("ExtZpos", plan["stock_top"])):
+        _set(job.Stock, prop, v)
+    tc = job.Tools.Group[0]
+    tool, sp = plan["tool"], plan["speeds"]
+    tc.Label = "T1: %s" % tool.describe()
+    _set(tc.Tool, "Diameter", tool.diameter)
+    _set(tc.Tool, "Flutes", tool.flutes)
+    _set(tc, "ToolNumber", 1)
+    tc.HorizFeed = "%s mm/min" % sp.feed
+    tc.VertFeed = "%s mm/min" % sp.plunge
+    tc.SpindleSpeed = float(sp.rpm)
+    doc.recompute()
+    return job
+
+
+def build_operations(ctx: FreeCADContext, shape, plan: Dict[str, Any]) -> Tuple[List[gcode.Operation], List[str]]:
+    """Make the job in a scratch document and return the operations' toolpaths, in machining order."""
+    App = ctx.App
+    scratch = _Doc(App)
+    warnings: List[str] = []
+    try:
+        doc = scratch.doc
+        part = doc.addObject("Part::Feature", "Part")
+        part.Shape = shape.copy()
+        doc.recompute()
+        from Path.Main import Job as PathJob  # type: ignore
+
+        job = _job(PathJob, doc, "Job", [part], plan)
+        model = job.Model.Group[0]
+        tool, sp = plan["tool"], plan["speeds"]
+
+        top, bottom = plan["top"], plan["bottom"]
+        stock_top = top + plan["stock_top"]
+        step = sp.depth_per_pass
+        stepover = max(5.0, min(90.0, sp.stepover / tool.diameter * 100.0))
+        made: List[Tuple[str, Any, str]] = []  # (label, op, kind)
+
+        if "face" in plan["operations"] and plan["stock_top"] > EPS and plan["top_faces"]:
+            import Path.Op.MillFace as MillFace  # type: ignore
+
+            op = MillFace.Create("Facing", parentJob=job)
+            op.Label = "Facing to Z%s" % _n(top)
+            op.Base = [(model, plan["top_faces"])]  # FreeCAD 1.0 faces nothing without them
+            _set(op, "BoundaryShape", "Stock")
+            _set(op, "StepOver", stepover)
+            _set_depths(op, stock_top, top, min(step, plan["stock_top"]) if plan["stock_top"] > step else None)
+            made.append((op.Label, op, "face"))
+
+        if "pocket" in plan["operations"]:
+            for z in sorted(plan["floors"], reverse=True):
+                if _cancelled(ctx):
+                    raise ToolError("stopped")
+                faces = plan["floors"][z]
+                if plan["strategy"] == "adaptive":
+                    import Path.Op.Adaptive as Adaptive  # type: ignore
+
+                    op = Adaptive.Create("Adaptive", parentJob=job)
+                    _set(op, "StepOver", min(stepover, 40.0))
+                else:
+                    import Path.Op.PocketShape as PocketShape  # type: ignore
+
+                    op = PocketShape.Create("Pocket", parentJob=job)
+                    _set(op, "StepOver", stepover)
+                op.Base = [(model, faces)]
+                op.Label = "Pocket to Z%s on %s" % (_n(z), " ".join(faces))
+                _set_depths(op, stock_top, z, step)
+                made.append((op.Label, op, "pocket"))
+
+        profile_end = bottom - plan["breakthrough"]
+        if "profile" in plan["operations"]:
+            import Path.Op.Profile as Profile  # type: ignore
+
+            if plan["cutouts"]:
+                # each cut-out as a prism in a job of its own, profiled inside its top face: only the
+                # openings found, not pocket mouths or drilled holes on the same face
+                import Part  # type: ignore
+
+                height = App.Vector(0, 0, top - bottom)
+                template = doc.addObject("Part::Feature", "CutOuts")
+                template.Shape = Part.makeCompound([Part.Face(w).extrude(height) for w in plan["cutouts"]])
+                doc.recompute()
+                cut_job = _job(PathJob, doc, "CutOutJob", [template], plan)
+                cut_model = cut_job.Model.Group[0]
+                faces = ["Face%d" % (i + 1) for i, f in enumerate(cut_model.Shape.Faces)
+                         if abs(f.BoundBox.ZMin - top) < EPS and _horizontal(f, True)]
+                op = Profile.Create("ProfileInside", parentJob=cut_job)
+                op.Label = "Profile of the cut-outs"
+                op.Base = [(cut_model, faces)]
+                _set(op, "Side", "Inside")
+                _set(op, "processPerimeter", True)
+                _set(op, "processHoles", False)
+                _set(op, "processCircles", False)
+                _set_depths(op, stock_top, profile_end, step)
+                made.append((op.Label, op, "profile"))
+            if plan["outline"]:
+                op = Profile.Create("Profile", parentJob=job)
+                op.Label = "Profile of the outline"
+                _set(op, "Side", "Outside")
+                _set(op, "processPerimeter", True)
+                _set(op, "processHoles", False)
+                _set(op, "processCircles", False)
+                _set_depths(op, stock_top, profile_end, step)
+                made.append((op.Label, op, "outline"))
+        doc.recompute()
+
+        if plan["tabs"] and any(kind == "outline" for _, _, kind in made):
+            import Path.Dressup.Tags as Tags  # type: ignore
+
+            label, base, _ = made[-1]
+            tags = Tags.Create(base)
+            if tags is None:
+                warnings.append("FreeCAD could not add holding tabs to the outline")
+            else:
+                tags.Height = plan["tab_height"]
+                tags.Width = plan["tab_width"]
+                proxy = tags.Proxy
+                count = int(plan["tabs"])
+                proxy.minCount = proxy.maxCount = float(count)
+                proxy.setup(tags)
+                try:
+                    proxy.generateTags(tags)  # 1.1 and later read the count set above
+                except TypeError:
+                    proxy.generateTags(tags, count)  # 1.0
+                doc.recompute()
+                made[-1] = ("%s, %d tabs %s mm high" % (label, len(tags.Positions), _n(plan["tab_height"])), tags,
+                            "outline")
+        doc.recompute()
+
+        ops: List[gcode.Operation] = []
+        for label, op, kind in made:
+            cmds = _commands(op)
+            if not _moves(cmds):
+                warnings.append("%s: FreeCAD made no toolpath (is the %s mm tool too big for it?)"
+                                % (label, _n(tool.diameter)))
+                continue
+            ops.append(gcode.Operation(label, tool, sp.rpm, cmds))
+        if plan["holes"]:
+            drills = plan["drills"]
+            at = 1 if ops and made and made[0][2] == "face" and ops[0].label == made[0][0] else 0
+            used = [d for d in sorted(drills) if any(abs(h["diameter"] - d) < 1e-6 for h in plan["holes"])]
+            for i, d in enumerate(used):
+                dtool, dspeeds = drills[d]
+                holes = [h for h in plan["holes"] if abs(h["diameter"] - d) < 1e-6]
+                cmds = _drill_commands(holes, stock_top + RETRACT, dspeeds.feed, dspeeds.depth_per_pass,
+                                       plan["breakthrough"])
+                label = "Drill %d hole%s, %s mm" % (len(holes), "" if len(holes) == 1 else "s", _n(d))
+                ops.insert(at + i, gcode.Operation(label, dtool, dspeeds.rpm, cmds))
+        return ops, warnings
+    finally:
+        scratch.close()
+
+
+# ----------------------------------------------------------------------
+# the tool
+# ----------------------------------------------------------------------
+
+def _n(v: float) -> str:
+    return ("%.3f" % v).rstrip("0").rstrip(".")
+
+
+def _material(ctx: FreeCADContext, obj, given: Optional[str]) -> feeds.Cutting:
+    if given:
+        m = feeds.find(given)
+        if m is None:
+            raise ToolError("unknown stock material %r; use one of %s" % (given, ", ".join(feeds.names())))
+        return m
+    try:
+        from .materials import object_material
+
+        assigned = object_material(obj)
+    except Exception:
+        assigned = None
+    if assigned is not None:
+        mat = getattr(assigned, "material", None)
+        for text in (getattr(mat, "category", ""), getattr(mat, "name", ""), getattr(assigned, "name", "")):
+            m = feeds.find(feeds.CATEGORY.get(text, text)) if text else None
+            if m is not None:
+                return m
+    raise ToolError("say what the stock is made of: 'material' (%s), or assign the part a material"
+                    % ", ".join(feeds.names()))
+
+
+def _dfm_warnings(ctx: FreeCADContext, obj, tool_d: float, setups: Sequence[str]) -> List[str]:
+    """check_manufacturability's milling findings for these setups: corners the tool cannot reach,
+    narrow or deep pockets, undercuts."""
+    try:
+        from . import dfm
+        from .dfm_tools import build_model
+
+        params = dict(dfm.MACHINING_DEFAULTS["cnc_milling"], tool_diameter=tool_d, setups=list(setups))
+        issues, _, _ = dfm.check_milling(build_model(ctx, obj), params)
+    except Exception:
+        return []
+    groups: Dict[str, List[Dict[str, Any]]] = {}
+    for i in issues:
+        if i.get("severity") in ("error", "warning") and i.get("check") != "hole_size":
+            groups.setdefault(i.get("check", ""), []).append(i)
+    out = []
+    for found in groups.values():
+        plural = found[0].get("plural")
+        if len(found) > 1 and plural:
+            try:
+                out.append(plural % len(found))
+                continue
+            except (TypeError, ValueError):
+                pass
+        out.append(found[0].get("message", "") + ("" if len(found) == 1 else " (and %d more)" % (len(found) - 1)))
+    return out
+
+
+def _output(ctx: FreeCADContext, a: Dict[str, Any], stem: str, ext: str, suffix: str = "") -> str:
+    if a.get("path"):
+        path = resolve_path(ctx, a["path"])
+        base, given = os.path.splitext(path)
+        return base + suffix + (given or ext)
+    safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in stem) or "part"
+    return resolve_path(ctx, safe + suffix + ext)
+
+
+def flip_note(axis: str, zero: str, size: Tuple[float, float]) -> str:
+    """How to turn the stock over and set the work zero again for the bottom setup."""
+    if axis == "y":
+        turn = "Turn the stock over left to right, about the Y axis: the right edge is now on the left"
+        mirrored, length = "X", size[0]
+        corner = "the old front right corner"
+    else:
+        turn = "Turn the stock over front to back, about the X axis: the back edge is now at the front"
+        mirrored, length = "Y", size[1]
+        corner = "the old back left corner"
+    if zero == "center":
+        where = ("Zero X Y on the stock's centre again (probe both edges in X and in Y and take the middle); "
+                 "this cancels any error in the stock's size")
+    else:
+        where = ("Zero X Y on the front left corner again (%s). The stock must be exactly %s mm in %s for the "
+                 "two sides to line up; zero='center' does not need that"
+                 % (corner, _n(length), mirrored))
+    return ("%s. %s. Zero Z on the new top (the stock's old bottom). Rest the stock on the faced top and "
+            "clamp it on the margin around the part." % (turn, where))
+
+
+def _program(name: str, ops: List[gcode.Operation], post_name: str, origin: Tuple[float, float, float],
+             notes: List[str], rapid: float, floor: float, size: Tuple[float, float],
+             shift: Tuple[float, float]) -> Tuple[str, Dict[str, Any], List[str]]:
+    """Post one setup's operations and read them back: (text, analysis, warnings)."""
+    warnings: List[str] = []
+    program = gcode.Program(name, post_name, ops, origin=origin, safe_z=origin[2] + CLEARANCE,
+                            rapid_feed=rapid, notes=notes)
+    try:
+        text, dropped = gcode.post(program)
+    except ValueError as e:
+        raise ToolError("could not write the G-code: %s" % e)
+    if dropped:
+        warnings.append("left out of the G-code: %s" % ", ".join("%s (x%d)" % kv for kv in sorted(dropped.items())))
+    report = gcode.analyze(text, rapid, top=0.0)
+    # the tool must stay over the stock (plus its radius around the outline) and above the bed
+    box = report.get("cut_box")
+    if box:
+        lo = [box["min"][0] + shift[0], box["min"][1] + shift[1], box["min"][2]]
+        hi = [box["max"][0] + shift[0], box["max"][1] + shift[1], box["max"][2]]
+        if lo[0] < -1e-3 or lo[1] < -1e-3 or hi[0] > size[0] + 1e-3 or hi[1] > size[1] + 1e-3:
+            warnings.append("the tool leaves the stock (cuts between X%s..%s, Y%s..%s; the stock is %s x %s mm)"
+                            % (_n(box["min"][0]), _n(box["max"][0]), _n(box["min"][1]), _n(box["max"][1]),
+                               _n(size[0]), _n(size[1])))
+        if lo[2] < floor - 1e-3:
+            warnings.append("the tool goes %s mm below the stock's bottom" % _n(floor - lo[2]))
+    return text, report, warnings
+
+
+def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]:
+    obj = ctx.get(a["object"])
+    try:
+        shape = document_shape(obj)
+    except Exception:
+        shape = getattr(obj, "Shape", None)
+    if shape is None or not shape.Solids:
+        raise ToolError("%s is not a solid; CNC toolpaths need a solid part" % obj.Name)
+    bb = shape.BoundBox
+    post_name = a.get("post") or "grbl"
+    ext = gcode.extension(post_name)
+    flip = a.get("flip") or "none"
+    if flip not in FLIPS:
+        raise ToolError("flip is none, x or y")
+    zero = a.get("zero") or "corner"
+    suffixes = ["-top", "-bottom"] if flip != "none" else [""]
+    paths = [_output(ctx, a, obj.Label, ext, sfx) for sfx in suffixes]
+    for path in paths:
+        if os.path.exists(path) and not a.get("overwrite"):
+            raise ToolError("%s already exists; set overwrite=true to replace it, or give another path"
+                            % (a.get("path") if len(paths) == 1 and a.get("path") else os.path.basename(path)))
+
+    material = _material(ctx, obj, a.get("material"))
+    d = float(a.get("tool_diameter") or 6.0)
+    flutes = int(a.get("flutes") or 2)
+    tool_mat = a.get("tool_material") or "carbide"
+    max_rpm = float(a.get("max_rpm") or 24000)
+    min_rpm = float(a.get("min_rpm") or 0)
+    try:
+        sp = feeds.end_mill(material.key, d, flutes, tool_mat, max_rpm, min_rpm)
+    except ValueError as e:
+        raise ToolError(str(e))
+    if a.get("rpm"):
+        sp.rpm = int(a["rpm"])
+    if a.get("feed"):
+        sp.feed = float(a["feed"])
+        sp.plunge = sp.feed / 3.0
+    if a.get("plunge_feed"):
+        sp.plunge = float(a["plunge_feed"])
+    if a.get("depth_per_pass"):
+        sp.depth_per_pass = float(a["depth_per_pass"])
+    tool = gcode.Tool(1, d, "end mill", flutes, tool_mat)
+
+    operations = a.get("operations") or OPERATIONS
+    unknown = [o for o in operations if o not in OPERATIONS]
+    if unknown:
+        raise ToolError("unknown operation %s; use %s" % (unknown[0], ", ".join(OPERATIONS)))
+    thickness = bb.ZMax - bb.ZMin
+    stock_top = float(a["stock_top"]) if a.get("stock_top") is not None else 0.0
+    if flip != "none" and stock_top > EPS and "face" not in operations:
+        raise ToolError("with flip the stock rests on its faced top in the second setup: add 'face' to the "
+                        "operations, or set stock_top to 0")
+    margin = float(a["margin"]) if a.get("margin") is not None else max(d + 2.0, 5.0)
+    if margin < d + 1.0 and "profile" in operations:
+        raise ToolError("a %s mm margin is too small for the %s mm tool to cut around the part; use at least %s mm"
+                        % (_n(margin), _n(d), _n(d + 1.0)))
+    tabs = int(a["tabs"]) if a.get("tabs") is not None else 4
+    tab_height = float(a.get("tab_height") or min(2.0, thickness / 3.0))
+    breakthrough = float(a["breakthrough"]) if a.get("breakthrough") is not None else 0.2
+    sx, sy = bb.XLength + 2 * margin, bb.YLength + 2 * margin
+    center = (bb.Center.x, bb.Center.y, bb.Center.z)
+
+    # the two sides: the part as it is, and turned over (always looked at, to say what the top misses)
+    warnings: List[str] = []
+    recs = hole_records(ctx, obj) if "drill" in operations else []
+    under = flip_shape(ctx.App, shape, flip if flip != "none" else "y")
+    under_axis = flip if flip != "none" else "y"
+    under_recs = [dict(r, position=flip_point(r["position"], center, under_axis), axis=flip_vector(r["axis"], under_axis))
+                  for r in recs]
+    top_holes, other, top_hole_warnings = drillable(recs, bb.ZMin)
+    bottom_holes, _, bottom_hole_warnings = drillable(under_recs, bb.ZMin)
+    bottom_refs = {h["ref"] for h in bottom_holes}
+    under_floors = pocket_floors(under, bottom_holes)
+    warnings += top_hole_warnings
+    if flip != "none":
+        warnings += bottom_hole_warnings
+    for r in recs:
+        if r["ref"] in other and (flip == "none" or r["ref"] not in bottom_refs):
+            from_below = r["ref"] in bottom_refs
+            warnings.append("hole %s is drilled from %s: %s" % (
+                r["ref"], "the bottom" if from_below else "the side, along %s" % [round(v, 3) for v in r["axis"]],
+                "set flip to x or y to drill it in a second setup" if from_below else "it needs another setup"))
+    n_under = sum(len(v) for v in under_floors.values())
+    if flip == "none" and n_under:
+        warnings.append("%s down (pockets from below): set flip to x or y to mill %s in a second setup" % (
+            "1 flat floor faces" if n_under == 1 else "%d flat floors face" % n_under, "it" if n_under == 1 else "them"))
+
+    drills: Dict[float, Tuple[gcode.Tool, feeds.Speeds]] = {}
+    used = top_holes + (bottom_holes if flip != "none" else [])
+    for number, dia in enumerate(sorted({h["diameter"] for h in used}), start=2):  # T2, T3 ... smallest first
+        ds = feeds.drill(material.key, dia, "hss", max_rpm, min_rpm)
+        drills[dia] = (gcode.Tool(number, dia, "drill", 2, "hss"), ds)
+    through_xy = [(h["x"], h["y"]) for h in top_holes if h["through"]]
+    through_xy += [flip_point((h["x"], h["y"], 0), center, under_axis)[:2] for h in bottom_holes
+                   if h["through"] and flip != "none"]
+    cutouts, opening_warnings = (through_openings(shape, through_xy, d) if "profile" in operations else ([], []))
+    warnings += opening_warnings
+
+    common = {"operations": operations, "top": bb.ZMax, "bottom": bb.ZMin, "margin": margin, "tool": tool,
+              "speeds": sp, "strategy": a.get("strategy") or "offset", "tabs": tabs, "tab_height": tab_height,
+              "tab_width": float(a.get("tab_width") or max(6.0, 2 * d)), "breakthrough": breakthrough,
+              "drills": drills}
+    setups = [dict(common, name="top", shape=shape, stock_top=stock_top, floors=pocket_floors(shape, top_holes),
+                   top_faces=top_faces(shape), cutouts=cutouts, outline=flip == "none", holes=top_holes)]
+    if flip != "none":
+        setups.append(dict(common, name="bottom", shape=under, stock_top=0.0, floors=under_floors, top_faces=[],
+                           cutouts=[], outline=True, holes=bottom_holes))
+        # in the second setup the stock rests on the part's top: say when that is little or nothing
+        rest = flat_area(shape, top_faces(shape))
+        footprint = bb.XLength * bb.YLength
+        if rest <= EPS:
+            warnings.append("the part has no flat top to rest on in the bottom setup: only the stock around it holds "
+                            "it; support it with a fixture or packing, and cut lightly")
+        elif rest < REST_SHARE * footprint:
+            warnings.append("in the bottom setup the part rests on its flat top, %d %% of its footprint: put packing "
+                            "or a fixture under the rest so the bottom cuts do not push it down"
+                            % round(100 * rest / footprint))
+        if not bottom_face(shape):
+            warnings.append("the part has no flat bottom: zero Z of the bottom setup on the stock around the part")
+
+    rapid = float(a.get("rapid_rate") or 3000)
+    if zero == "center":
+        shift = (sx / 2.0, sy / 2.0)
+        where = "top of the stock, at its centre"
+    else:
+        shift = (0.0, 0.0)
+        where = "top of the stock, at its front left corner"
+    results = []
+    for i, setup in enumerate(setups):
+        sbb = setup["shape"].BoundBox
+        ops, cam_warnings = build_operations(ctx, setup["shape"], setup)
+        warnings += cam_warnings
+        if not ops:
+            if flip != "none":
+                warnings.append("nothing to machine in the %s setup: no program for it" % setup["name"])
+                continue
+            raise ToolError("no toolpaths: %s" % ("; ".join(warnings) or "nothing to machine from the top"))
+        origin = (sbb.XMin - margin + shift[0], sbb.YMin - margin + shift[1], sbb.ZMax + setup["stock_top"])
+        notes = [where]
+        if flip != "none":
+            notes.append("Setup %d of 2, %s: %s" % (i + 1, setup["name"], "the stock on its bottom" if i == 0
+                                                     else flip_note(flip, zero, (sx, sy))))
+        notes += ["Stock %s x %s x %s mm, %s" % (_n(sx), _n(sy), _n(thickness + setup["stock_top"]),
+                                                 "the part sits on its bottom" if i == 0 else "turned over"),
+                  "Material %s" % material.name]
+        holes = setup["holes"]
+        floor = -(thickness + setup["stock_top"]) - breakthrough - max([DRILL_POINT * h["diameter"] for h in holes] or [0])
+        name = obj.Label if flip == "none" else "%s, %s setup" % (obj.Label, setup["name"])
+        text, report, more = _program(name, ops, post_name, origin, notes, rapid, floor, (sx, sy), shift)
+        warnings += more
+        results.append((setup, paths[i], text, report))
+
+    if not results:
+        raise ToolError("no toolpaths: %s" % "; ".join(warnings))
+    setups_used = ["+Z"] + (["-Z"] if flip != "none" else [])
+    warnings += ["check_manufacturability: " + w for w in _dfm_warnings(ctx, obj, d, setups_used)]
+    if sp.notes:
+        warnings += sp.notes
+    for _, (_, ds) in sorted(drills.items()):
+        warnings += [n for n in ds.notes if n not in warnings]
+
+    root = getattr(ctx, "file_root", None)
+    shown = []
+    for _, path, text, _ in results:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+        shown.append(os.path.relpath(path, os.path.realpath(root)).replace(os.sep, "/") if root else path)
+    tools = [{"number": 1, "tool": tool.describe(), **sp.as_dict()}]
+    for dia, (dt, ds) in sorted(drills.items()):
+        tools.append({"number": dt.number, "tool": dt.describe(), "rpm": ds.rpm, "feed_mm_min": round(ds.feed),
+                      "peck_mm": round(ds.depth_per_pass, 2) or None})
+    origin_text = "X0 Y0 at the stock's %s, Z0 on its top" % ("centre" if zero == "center" else "front left corner")
+    out: Dict[str, Any] = {"post": post_name, "material": material.name}
+    total = sum(r["time_s"] for _, _, _, r in results)
+    if flip == "none":
+        _, _, text, report = results[0]
+        out.update({"file": shown[0], "time": report["time"], "time_s": report["time_s"],
+                    "operations": report["operations"], "cut_box_mm": report.get("cut_box"),
+                    "lines": text.count("\n")})
+    else:
+        out.update({"files": shown, "time": gcode.format_duration(total), "time_s": round(total, 1),
+                    "operations": [dict(o, setup=s["name"]) for s, _, _, r in results for o in r["operations"]],
+                    "setups": [{"setup": s["name"], "file": f, "time": r["time"], "time_s": r["time_s"],
+                                "operations": [o["operation"] for o in r["operations"]],
+                                "zero": origin_text if s["name"] == "top" else flip_note(flip, zero, (sx, sy)),
+                                "cut_box_mm": r.get("cut_box"), "lines": t.count("\n")}
+                               for (s, _, t, r), f in zip(results, shown)]})
+    out["tools"] = tools
+    out["stock"] = {"size_mm": [round(sx, 3), round(sy, 3), round(thickness + stock_top, 3)], "origin": origin_text}
+    out["warnings"] = warnings[:MAX_WARNINGS] + (["and %d more" % (len(warnings) - MAX_WARNINGS)]
+                                                 if len(warnings) > MAX_WARNINGS else [])
+    out["note"] = ("Time counts feeds and rapids at %s mm/min without acceleration, so the machine takes longer. "
+                   "Feeds and speeds are starting values for light machines (%s); check them for your machine "
+                   "and simulate the program before running it." % (_n(rapid), feeds.SOURCES.split(";")[0]))
+    return out
+
+
+def register(reg: ToolRegistry) -> None:
+    @reg.tool(
+        "generate_toolpaths",
+        """
+        CNC toolpaths for 2.5D milling or routing of a solid part from the top, with FreeCAD's CAM
+        workbench; writes G-code for grbl, linuxcnc, mach3/mach4 or marlin into the project folder. With
+        flip, a second setup and program mills the bottom after the stock is turned over.
+        Operations: face (stock above the part), pocket (every flat floor below the top), drill (holes
+        made by the hole tool), profile (cut-outs, then the outline with holding tabs). Feeds and speeds
+        come from the stock material and the end mill. Returns machining time per operation, tools,
+        and warnings (corners the tool cannot reach, holes it cannot cut, features only the bottom reaches).
+        X0 Y0 is the stock's front left corner (or centre), Z0 its top. Run check_manufacturability with the
+        same tool_diameter first.
+        """,
+        {
+            "object": string("The part to machine."),
+            "material": string("Stock material: aluminium, steel, stainless, brass, copper, plastic (acrylic, "
+                               "POM, HDPE), hardwood, softwood, sheet_wood (MDF, plywood), cast_iron, titanium "
+                               "(default: the part's assigned material)."),
+            "tool_diameter": num("End mill diameter in mm (default 6).", minimum=0.1, maximum=50),
+            "flutes": integer("End mill flutes (default 2).", minimum=1, maximum=8),
+            "tool_material": enum("carbide (default) or hss.", list(feeds.TOOL_MATERIALS)),
+            "operations": array({"type": "string", "enum": OPERATIONS},
+                                "Which operations (default all); they run as face, drill, pocket, profile."),
+            "strategy": enum("Pocket clearing: offset (default) or adaptive (constant tool load, slower to "
+                             "compute).", STRATEGIES),
+            "post": enum("Controller dialect (default grbl).", list(gcode.POSTS)),
+            "stock_top": num("Extra stock above the part's top in mm, removed by facing (default 0).", minimum=0),
+            "margin": num("Stock around the part on each side in mm (default tool diameter + 2, at least 5).",
+                          minimum=0),
+            "tabs": integer("Holding tabs on the outline (default 4; 0 for none).", minimum=0, maximum=20),
+            "tab_height": num("Tab height in mm (default 2, at most a third of the thickness).", minimum=0.1),
+            "tab_width": num("Tab width in mm (default 2 x tool diameter, at least 6).", minimum=0.5),
+            "breakthrough": num("How far the outline cut and through holes go below the part, into the "
+                                "spoilboard, in mm (default 0.2).", minimum=0, maximum=5),
+            "max_rpm": num("Spindle's maximum speed (default 24000).", minimum=100),
+            "min_rpm": num("Spindle's minimum speed (default 0).", minimum=0),
+            "rpm": num("Override the spindle speed.", minimum=100),
+            "feed": num("Override the cutting feed, mm/min.", minimum=1),
+            "plunge_feed": num("Override the plunge feed, mm/min.", minimum=1),
+            "depth_per_pass": num("Override the depth of cut per pass, mm.", minimum=0.01),
+            "rapid_rate": num("Rapid speed for the time estimate, mm/min (default 3000).", minimum=100),
+            "flip": enum("Second setup from the bottom: none (default), x (turn the stock over front to back) "
+                         "or y (left to right). Mills floors facing down and holes drilled from below, and "
+                         "cuts the outline last; writes <name>-top and <name>-bottom programs.", FLIPS),
+            "zero": enum("Work zero in X Y: corner (default, front left) or center (best with flip: it "
+                         "cancels an error in the stock's size).", ZEROS),
+            "path": string("Output file (default: the part's name with the post's extension, in the project "
+                           "folder); with flip, -top and -bottom are added to its name."),
+            "overwrite": boolean("Replace an existing file.", default=False),
+        },
+        required=["object"],
+        category="io",
+    )
+    def _generate(ctx: FreeCADContext, a: Dict[str, Any]):
+        return generate_toolpaths(ctx, a)

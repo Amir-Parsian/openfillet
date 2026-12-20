@@ -45,6 +45,7 @@ MODEL_KINDS = ("freecad", "cad", "mesh")
 # PDF drawing sheets written by export_drawing: listed and downloaded, never imported. (Its DXF and
 # SVG sheets are 2D files like any other.)
 SHEET_FORMATS = {".pdf"}
+PRINT_FORMATS = {".gcode", ".bgcode", ".gco", ".nc", ".ngc", ".tap"}  # G-code (slicing, CNC): downloaded, never imported
 
 _ID = re.compile(r"^[0-9a-f]{12}$")
 # FreeCAD's backups of model.FCStd: model.<time>.FCBak, model.FCBak, model1.FCBak or model.FCStd1, by its preferences
@@ -94,6 +95,8 @@ class Project:
 
 def file_kind(name: str) -> str:
     ext = os.path.splitext(name)[1].lower()
+    if ext in PRINT_FORMATS or name.lower().endswith(".gcode.3mf"):
+        return "print"
     if ext in FREECAD_FORMATS:
         return "freecad"
     if ext in CAD_FORMATS:
