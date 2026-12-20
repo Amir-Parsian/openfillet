@@ -8,6 +8,25 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ## [Unreleased]
 
+### Added
+
+- `slice_for_print`: slices parts with the slicer installed on the computer (PrusaSlicer, OrcaSlicer, Bambu
+  Studio, ElegooSlicer; CuraEngine experimental), found on PATH, as an AppImage or in the usual install
+  folders on Linux, macOS and Windows, with the slicer's own profile for the printer named (layer height,
+  infill, supports, material, orientation from `check_printability`, copies). Saves G-code (`.bgcode` for
+  Prusa printers that use it, `.gcode.3mf` for Bambu) and a print-ready 3MF in the project, and reports print
+  time, filament length, weight and cost. Without a slicer it gives a rough estimate from the volume and
+  says how to install one. In the web app: **Slice** in the ribbon's Inspect group, and G-code downloads in
+  the file list. See docs/printing.md.
+- `check_printability` takes a `printer` (for example "Prusa MK4", "Bambu Lab P1S", "Elegoo Neptune 4
+  Plus") and checks its build volume.
+
+### Changed
+
+- 3MF export keeps each object's name, colour and material, and writes an assembly as one object with
+  several parts, so PrusaSlicer, OrcaSlicer and Bambu Studio set the plate up as modelled.
+- Stop in the web app also stops a running slicer.
+
 ## [0.1.1] - 2026-12-20
 
 ### Added

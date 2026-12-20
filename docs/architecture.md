@@ -228,6 +228,9 @@ the web app, and the whole format layer is unit-tested without FreeCAD.
   run_python* in FreeCAD), because MCP clients approve tool calls in their own UI.
 - A refusal, an output cut off at `max_tokens`, or a cancelled turn always leaves a valid history.
   Tool calls in a truncated response are answered with an error instead of being run.
+- `slice_for_print` runs an installed slicer (`openfillet/slicing/`): only by absolute path, never from
+  the projects or document folder, without a shell, with a fixed argument list and a time limit, and with
+  every profile's `post_process` emptied. User text only picks a profile. See docs/printing.md.
 
 ### Holes and standard sizes
 - `tools/standards.py` holds the size tables as plain data, with their sources: coarse pitch, tap drills,
