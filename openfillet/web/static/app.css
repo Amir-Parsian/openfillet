@@ -869,6 +869,21 @@ body.resizing .viewer-canvas { pointer-events: none; }
   background: var(--panel); border: 1px solid #e0620c;
 }
 .viewer-snap.left { transform: translate(calc(-100% - 10px), 6px); }
+/* an analysis result coloured on the part (viewer.setResults): its legend and the marker at the maximum */
+.result-panel { width: 210px; }
+.rp-scale { font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.rp-row { display: flex; align-items: center; gap: 6px; line-height: 15px; }
+.rp-swatch { width: 18px; height: 13px; border: 1px solid rgba(0, 0, 0, 0.15); flex: none; }
+.rp-unit { margin-top: 2px; color: var(--muted); }
+.viewer-peak {
+  position: absolute; pointer-events: none; white-space: nowrap; transform: translate(12px, -135%);
+  padding: 1px 7px; border-radius: 10px; background: #1e222a; color: #fff; font-size: 12px; font-weight: 600;
+  font-variant-numeric: tabular-nums; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+}
+.viewer-peak.left { transform: translate(calc(-100% - 12px), -135%); }
+.rm-ring { fill: none; stroke: #1e222a; stroke-width: 2; }
+.rm-ring-halo { fill: none; stroke: #fff; stroke-width: 5; stroke-opacity: 0.8; }
+.rm-dot { fill: #1e222a; }
 .mo-dim { stroke: #e0620c; stroke-width: 2; }
 .mo-dim-halo { stroke: #fff; stroke-width: 5; stroke-opacity: 0.75; }
 .mo-end, .mo-pick { fill: #e0620c; stroke: #fff; stroke-width: 1.5; }

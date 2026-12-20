@@ -185,6 +185,24 @@ class ShapesBackend(FakeBackend):
         return scene
 
 
+class ResultsBackend(ShapesBackend):
+    """The stand-in engine with an analysis result on the block: a value growing with x (0 to 40)."""
+
+    def results(self, ctx):
+        from array import array
+
+        from openfillet.scene.fem_plot import BANDS
+        from openfillet.scene.model import b64
+
+        if "block.step" not in self.docs[self.active]["objects"]:
+            return None
+        o = box_object("block.step", "Block", (40.0, 30.0, 10.0))
+        return {"id": 7, "object": "block.step", "label": "Block", "title": "Von Mises stress", "unit": "MPa",
+                "lo": 0.0, "hi": 40.0, "bands": [list(c) for c in BANDS], "peak": [40.0, 0.0, 10.0],
+                "peak_label": "max 40 MPa", "positions": b64(o.positions), "indices": b64(o.indices),
+                "values": b64(array("f", o.positions[0::3])), "triangles": o.triangles}
+
+
 def measuring_registry(disabled=()):
     """The test registry with a stand-in for FreeCAD's measure tool (the values a real FreeCAD gives)."""
     reg = make_registry(disabled)
@@ -201,9 +219,9 @@ def measuring_registry(disabled=()):
 
 
 @pytest.fixture
-def shapes(tmp_path, monkeypatch):
+def shapes(tmp_path, monkeypatch, request):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    backend = ShapesBackend()
+    backend = getattr(request, "param", ShapesBackend)()
     worker = FreeCADWorker()
     worker.start()
     settings = Settings(profiles=[Profile.from_preset("ollama")])
@@ -293,3 +311,30 @@ def test_view_tools_in_the_browser(shapes, tmp_path):
     assert sb["folded"]["width"] <= 40 and sb["reloaded"]["width"] <= 40 and sb["unfolded"]["width"] >= 200
     assert sb["viewer"]["width"] > r["layout1440"]["viewer"]["width"] + 150
     assert sb["focus"] == "sidebar-collapse"
+
+
+@pytest.mark.skipif(not have_playwright(), reason="Playwright for node is not installed")
+@pytest.mark.parametrize("shapes", [ResultsBackend], indirect=True)
+def test_stress_result_colours_in_the_browser(shapes, tmp_path):
+    """An analysis result colours its part in bands with a legend and a marker at the maximum, and can be
+    turned off (and on again)."""
+    base, c = shapes
+    pid = new_project(c, "Block")
+    c.upload(pid, "block.step", b"STEP")
+    out = tmp_path / "shots"
+    out.mkdir()
+    r = run_browser(base, pid, out, "results")
+    assert not r["errors"], r["errors"]
+    assert r["result"] == {"object": "block.step", "on": True}
+    assert r["legend"].startswith("Von Mises stress") and "Block: max 40 MPa" in r["legend"]
+    assert "36.7 – 40" in r["legend"] and "0 – 3.33" in r["legend"] and r["legend"].rstrip().endswith("MPa")
+    assert r["peak"] == "max 40 MPa"
+    # the top face near x = 40 is in the top band (dark red), near x = 0 in the lowest (dark blue)
+    hot, cold = r["colors"]["hot"], r["colors"]["cold"]
+    assert hot[0] > 100 and hot[0] > 3 * hot[2], r["colors"]
+    assert cold[2] > cold[0] and cold[1] < 80, r["colors"]
+    # turned off: the part's own grey-blue, a button to show the result again, no marker
+    off = r["colors"]["off"]
+    assert abs(off[0] - off[1]) < 40 and off[2] > off[0], r["colors"]
+    assert r["off"] == {"panel": False, "show": "Show Von Mises stress", "peak": False}
+    assert r["colors"]["again"] == hot and r["again"] is True

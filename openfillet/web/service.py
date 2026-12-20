@@ -279,6 +279,13 @@ class FreeCADBackend:
             raise ToolError("%s is not in the model any more" % name)
         return object_properties(obj, element, cache=ctx.state)
 
+    def results(self, ctx: Any) -> Optional[Dict[str, Any]]:
+        """The last stress or modal analysis coloured on its part for the 3D view, or None (none yet, or
+        the part has changed since); see openfillet/tools/fem_tools.py."""
+        from ..tools.fem_tools import view_result
+
+        return view_result(ctx)
+
     def check_selection(self, ctx: Any, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """Selected objects and elements as {object, label, elements}; ToolError if one does not exist."""
         from ..scene.tessellate import element_counts
@@ -1055,6 +1062,18 @@ class ProjectService:
         if rt.model_notices:  # e.g. the model was restored from a backup when it was opened for this tree
             data = dict(data, notices=list(rt.model_notices))
         return data
+
+    def results(self, pid: str) -> Optional[Dict[str, Any]]:
+        """The last analysis result to colour in the 3D view (analyze_stress), or None. It lives as long
+        as the project is open in this server, and goes when its part changes."""
+        rt = self._rt(pid)
+        get = getattr(self.backend, "results", None)
+        if get is None:
+            return None
+        try:
+            return self.in_project(rt, lambda: get(rt.ctx))
+        except ToolError as exc:
+            raise StoreError(str(exc), 409)
 
     def properties(self, pid: str, name: str, element: str = "") -> Dict[str, Any]:
         """What the Properties panel shows for an object, or for one of its faces or edges:
