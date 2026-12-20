@@ -85,7 +85,7 @@ installing anything else.
 - **Streaming chat.** Replies stream in. Each tool call shows as a line you can click to expand, and
   Stop cancels mid-reply. The copilot's screenshots show under their step (click to enlarge), every
   message and code block has a copy button, and **Retry** and **Edit** run a request again.
-- **66 CAD tools**:
+- **67 CAD tools**:
   - inspect: document overview, object details, topology with geometric filters (for example "top
     edges"), selection, measure, geometry check, mass properties (mass, centre of mass, inertia)
   - materials: a built-in table of common metals, plastics and woods, plus FreeCAD's own material
@@ -103,6 +103,9 @@ installing anything else.
     racks, T-slot profiles, labelled with their designation; `fasten` puts matching screws (and washers
     and nuts) into drilled holes, seated and with the right length. See
     [docs/standard-parts.md](docs/standard-parts.md).
+  - text and logos: engrave or emboss part numbers and labels on flat faces or around cylinders, in
+    any installed font or a built-in single-stroke font for CNC, and logos from SVG or DXF files; the
+    text stays editable. See [docs/text.md](docs/text.md).
   - parametric: parameter spreadsheets and expressions
   - assemblies: add parts as links, mate them with joints (FreeCAD's Assembly workbench), check for
     collisions and clearances, bill of materials
@@ -164,7 +167,7 @@ installing anything else.
 OpenFillet is at 0.1, its first public release. This is what to expect; each guide in [docs](docs/) lists
 its own limits in more detail.
 
-**Tested.** CI builds parts with the 66 tools in FreeCAD 1.0 and the latest FreeCAD release, on Linux: each
+**Tested.** CI builds parts with the 67 tools in FreeCAD 1.0 and the latest FreeCAD release, on Linux: each
 of the 47 benchmark tasks has a reference solution that must pass its geometric checks, and the README demo
 runs there as a test. The unit tests and the installers also run on macOS and Windows. FreeCAD 0.21 is
 supported on a best-effort basis.
@@ -183,6 +186,8 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
   offset sections ([drawings](docs/drawings.md#limits)).
 - Holes: fine metric and pipe threads (NPT, BSP), inch sizes over 1 in, holes on curved faces
   ([holes](docs/holes.md#not-yet-supported)).
+- Text: several lines in one call, text inside bores or on cones and spheres, logos on curved faces
+  ([text](docs/text.md#limits)).
 - Assemblies: joint limits, screw and belt joints, and editing a joint in place
   ([assemblies](docs/assemblies.md#limits)).
 - Standard parts: modelled threads, inch fasteners, helical and bevel gears; bearings and T-slot profiles

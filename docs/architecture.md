@@ -264,6 +264,20 @@ the web app, and the whole format layer is unit-tested without FreeCAD.
   all created in one `link_creation_step`, so FreeCAD < 1.1 gets a single prepare step. It finishes with
   `find_interferences`, discounting the overlap a tapped hole's thread engagement accounts for.
 
+### Text and logos
+`tools/text_tools.py` registers `add_text`; the user guide is [text.md](text.md). Text in a font file is
+a Draft ShapeString (created with `draftobjects.shapestring.ShapeString` directly, so no GUI selection
+or active document is involved) with `ScaleToSize` and `Justification`, so `Size` is the cap height and
+the text stays aligned on its anchor when its `String` changes. It becomes the profile of a Pocket/Pad
+in a Body, or of a `Part::Extrusion` cut from or fused to a Part solid. The single-stroke font
+(`tools/hershey.py`, Hershey Simplex in .jhf form) and text wrapped around a cylinder are static tool
+solids, cut or fused with `Part::Cut` / `Part::Fuse` or a `PartDesign::Boolean`. FreeCAD 1.0 moves a
+Boolean's tool into the Body (Body coordinates) and later versions leave it outside (document
+coordinates), so the tool's placement is set after `addObjects` from where it ended up. Font lookup
+(`tools/fonts.py`) reads the `name` table of TrueType/OpenType files with `struct`. Glyphs a font lacks
+are found by comparing each character's outline with the font's "missing glyph" box, because FreeType
+draws that box instead of failing.
+
 ### Materials and mass
 `tools/materials.py` holds the curated material table (with sources), name lookup, unit helpers and
 the code that reads and writes an object's material. `tools/material_tools.py` registers

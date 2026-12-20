@@ -33,6 +33,8 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
     "standard_parts": ("catalogue parts from ISO tables (screws, nuts, washers, dowel pins, ball bearings, spur gears, "
                        "racks, T-slot profiles) and screws put into drilled holes (fasten)",
                        ("add_standard_part", "fasten")),
+    "text_and_logos": ("engraved or embossed text (part numbers, labels; flat faces and cylinders) and logos "
+                       "from SVG/DXF files", ("add_text",)),
 }
 
 
