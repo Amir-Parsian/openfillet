@@ -184,6 +184,19 @@ FEATURES: Tuple[Feature, ...] = (
        "Check that a part is one valid, closed solid.",
        "validate valid error errors broken solid closed watertight repair", "check_geometry",
        "Check that the part is one valid solid."),
+    _f("recognize-features", "Recognise features of an imported part", "Inspect",
+       "Find the holes (with their screw sizes and patterns), fillets, chamfers, pockets, slots and bosses of a "
+       "STEP part without history.",
+       "recognize recognise features step import holes hole sizes pattern pcd fillets chamfers pockets slots "
+       "bosses thin walls dumb solid",
+       "recognize_features",
+       "What holes and pockets does the imported part have?"),
+    _f("record-holes", "Make imported holes known to fasten and drawings", "Modify",
+       "Record the recognised holes of an imported part like holes made with the hole tool, so screws can be "
+       "put in and drawings call them out.",
+       "record recognised holes imported step fasten screws hole callouts metadata",
+       "record_recognized_holes",
+       "Record the holes of the imported plate and put M6 screws into the counterbored ones."),
     _f("material", "Assign a material", "Inspect",
        "Make parts from steel, aluminium, plastics or woods, from a built-in table or FreeCAD's library.",
        "steel aluminium aluminum stainless brass copper titanium plastic abs pla petg nylon wood density",

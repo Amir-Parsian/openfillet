@@ -10,6 +10,14 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- `recognize_features`: the features of a solid without history (a STEP import), by face: holes (through or
+  blind; simple, counterbored, countersunk, with drill points and entry chamfers) matched to the ISO and ASME
+  hole tables ("M6 clearance (normal)", "M8 tap drill", "1/4-20 UNC tap drill") and grouped with their
+  pattern (row, grid, PCD); fillets and chamfers with their sizes; pockets, slots, through cut-outs and
+  bosses with depth and floor face; walls thinner than `min_wall`. See
+  [docs/feature-recognition.md](docs/feature-recognition.md).
+- `record_recognized_holes`: records the recognised holes as the hole tool's `CopilotHoles` records on the
+  object, without changing its geometry, so `fasten` puts screws into them and drawings call them out.
 - Fine metric threads (ISO 261/262, `M3x0.35` to `M24x2`) with ISO 2306 tap drills and the ISO 965-1 6H minor
   diameter range, for `hole` and drawings (`M8×1`).
 - Inch threads over 1 in to 2 in (ASME B1.1): UNC to 2-4 1/2, UNF to 1 1/2, UNEF to 1 5/8 and the 8-UN series,
@@ -109,6 +117,8 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Changed
 
+- `fasten` reads objects that carry several hole records (`{"holes": [...]}`), numbering their holes in
+  order across the records.
 - Modeled threads in a Body are a `PartDesign::SubtractiveHelix` after the hole (drilled at the tap drill)
   instead of FreeCAD's `ModelThread`, so both workflows build the same thread.
 - `hole` no longer requires `positions` (radial holes use `radial_positions`); a hole's `CopilotHoles` record
