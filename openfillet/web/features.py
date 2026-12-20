@@ -224,7 +224,8 @@ FEATURES: Tuple[Feature, ...] = (
     _f("cam", "CNC toolpaths (G-code)", "Inspect",
        "Facing, pockets, drilling and profiles with tabs for a CNC mill or router: G-code and machining time.",
        "cam cnc gcode g-code toolpath toolpaths mill milling router routing machining machine time grbl linuxcnc "
-       "mach3 mach4 marlin end mill feeds speeds pocket profile tabs facing drilling spoilboard", "generate_toolpaths",
+       "mach3 mach4 marlin end mill feeds speeds pocket profile tabs facing drilling spoilboard flip "
+       "two-sided second setup bottom", "generate_toolpaths",
        "Make CNC toolpaths for the part in aluminium with a 6 mm 2-flute end mill, as grbl G-code."),
     _f("part-cost", "Manufacturing cost estimate", "Inspect",
        "A rough price per part and per batch (1, 10, 100) for 3D printing, CNC milling or laser-cut sheet metal, "
