@@ -19,7 +19,7 @@ def test_registered_as_modifying_tool():
     tool = build_registry().get("hole")
     assert tool.mutates and not tool.risky and tool.category == "modify"
     props = tool.parameters["properties"]
-    assert tool.parameters["required"] == ["object", "face", "positions"]
+    assert tool.parameters["required"] == ["object", "face"]  # positions or radial_positions
     assert props["size"]["type"] == "string" and "1/4-20 UNC" in props["size"]["description"]
     assert props["units"]["enum"] == ["mm", "in"]
     assert props["positions"]["items"]["minItems"] == 3
@@ -84,7 +84,7 @@ def test_counterbore_and_countersink():
     (dict(size="M3"), "give a depth"),
     (dict(size="M3", depth=0), "depth must be positive"),
     (dict(size="M7", depth=5), "unknown size 'M7'"),
-    (dict(size="M8x1", depth=5), "only coarse threads"),
+    (dict(size="M8x0.5", depth=5), "the fine pitches 0.75, 1 mm"),
     (dict(depth=5), "give 'diameter'"),
     (dict(size="custom", depth=5), "give 'diameter'"),
     (dict(kind="tapped", diameter=4, depth=5), "need a standard size"),

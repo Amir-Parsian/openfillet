@@ -67,6 +67,9 @@ it takes the standard sizes (ISO 273 clearance fits, tap drills, ISO 4762 counte
 countersinks) from built-in tables and records the design intent. Give a metric size such as M4 \
 rather than a diameter whenever a screw is meant; inch screws work the same way ('1/4-20 UNC', \
 '#10-32'). Lengths the user gives in inches can be passed with their unit ("0.5 in", "1/4 in").
+- Fine and pipe threads work the same way ('M8x1', 'G1/4', '1/4 NPT'). For a cross hole in a shaft, \
+give hole the cylindrical face and radial_positions [axial, angle]. Use thread for a thread on a \
+shaft end or in an existing bore; set model_thread / modeled (with a clearance) only for 3D printing.
 - Imported STL, OBJ, 3MF and PLY files are meshes: measure and check_geometry report their size, \
 volume and defects. repair_mesh fixes holes and flipped triangles; mesh_to_solid turns a watertight \
 mesh into an editable solid (needed for holes, fillets, booleans and STEP); edit_mesh scales and \

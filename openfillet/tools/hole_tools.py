@@ -5,6 +5,11 @@ Sizes come from :mod:`standards`. Inside a PartDesign Body the tool creates a re
 solids it cuts an equivalent revolved tool solid with ``Part::Cut``. Both record the design intent
 as JSON in a ``CopilotHoles`` property, for drawings and BOMs.
 
+Holes go into a planar face, or radially into the outside of a cylinder (a cross hole in a shaft or a
+tube; one feature per drilling direction). Taper pipe threads (Rc, NPT) get a bore that narrows 1 in 16.
+Modeled threads are cut with a helical sweep of the thread profile (:mod:`thread_geometry`): a
+``PartDesign::SubtractiveHelix`` in a Body, a fused tool solid in the Part workflow.
+
 :func:`resolve_spec` turns the tool arguments into concrete dimensions; it is pure Python so the
 rules can be unit-tested without FreeCAD.
 """
@@ -13,7 +18,7 @@ from __future__ import annotations
 
 import json
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Dict, List, Optional, Sequence
 
 from . import standards
@@ -27,9 +32,11 @@ KINDS = ["clearance", "tapped", "plain"]
 HEADS = ["none", "counterbore", "countersink"]
 DRILL_POINTS = ["flat", "angled"]
 UNITS = ["mm", "in"]
-LENGTH_ARGS = ("diameter", "depth", "head_diameter", "head_depth", "thread_depth")
+LENGTH_ARGS = ("diameter", "depth", "head_diameter", "head_depth", "thread_depth", "thread_clearance")
 INTENT_PROPERTY = "CopilotHoles"
 PLANE_TOLERANCE = 0.05  # mm: how far a position may be off the face's plane (rounding)
+CURVED_LEAD = 0.5  # mm: holes into a curved face start this far outside it (no tangent contact)
+TAPER_ANGLE = math.degrees(math.atan(standards.PIPE_TAPER / 2.0))  # half angle of a 1:16 taper, 1.7899 deg
 
 # FreeCAD's names for the ISO 273 fits: 0.21 / 1.0 use Close/Standard/Wide, later releases Fine/Medium/Coarse.
 _FIT_ENUMS = {"close": ["Close", "Fine"], "normal": ["Standard", "Medium", "Normal"], "loose": ["Wide", "Coarse", "Loose"]}
@@ -58,6 +65,9 @@ class HoleSpec:
     thread_depth: Optional[float] = None  # tapped blind holes: thread shorter than the drilled depth
     units: str = "mm"  # units the hole was given in (inch sizes and units='in' also report inches)
     drill_name: Optional[str] = None  # stock drill of an inch size, e.g. '#7' or 'F'
+    taper: bool = False  # taper pipe thread (Rc, NPT): the bore narrows 1 in 16 from bore_diameter at the face
+    bore_diameter: Optional[float] = None  # taper threads: bore diameter at the face (minor dia at the gauge plane)
+    thread_clearance: float = 0.0  # modeled threads: radial clearance added to the thread (3D printing)
 
     @property
     def inch(self) -> bool:
@@ -68,8 +78,26 @@ class HoleSpec:
         return self.kind == "tapped"
 
     @property
+    def top_diameter(self) -> float:
+        """Diameter of the cylindrical (or tapered) part where it starts below the face or head."""
+        return self.bore_diameter if self.taper and self.bore_diameter else self.drill
+
+    def bore_diameter_at(self, depth: float) -> float:
+        """Diameter of the bore ``depth`` below the face (taper threads narrow 1 in 16)."""
+        if not self.taper:
+            return self.drill
+        return self.top_diameter - standards.PIPE_TAPER * depth
+
+    def thread_geometry(self) -> Dict[str, float]:
+        """Modeled internal thread: major / minor diameter and pitch of the thread that is cut."""
+        prof = standards.thread_profile(self.size)
+        c = self.thread_clearance
+        return {"major_diameter": r(prof["major"] + 2 * c), "minor_diameter": r(self.drill + 2 * c),
+                "pitch": r(prof["pitch"])}
+
+    @property
     def outer_radius(self) -> float:
-        return (self.head_diameter if self.head != "none" else self.drill) / 2.0
+        return (self.head_diameter if self.head != "none" else self.top_diameter) / 2.0
 
     @property
     def point_height(self) -> float:
@@ -98,6 +126,21 @@ class HoleSpec:
             tpi = standards.threads_per_inch(self.size)
             if tpi:
                 out["thread"]["tpi"] = tpi
+            family = standards.thread_family(self.size)
+            if family not in ("metric", "unified"):
+                out["thread"]["series"] = standards.thread_series(self.size)
+            if self.model_thread:
+                out["thread"].update(self.thread_geometry())
+                out["thread"]["clearance"] = r(self.thread_clearance)
+            if self.taper:
+                out["thread"]["taper"] = "1:16"
+                gauge = standards.gauge_length(self.size)
+                if gauge:
+                    out["thread"]["gauge_length"] = r(gauge)
+                bore: Dict[str, Any] = {"diameter_at_face": r(self.top_diameter)}
+                if not self.through_all and self.depth:
+                    bore["diameter_at_depth"] = r(self.bore_diameter_at(self.depth))
+                out["bore"] = bore
         if self.head != "none":
             head: Dict[str, Any] = {"type": self.head, "diameter": r(self.head_diameter or 0)}
             if self.head == "counterbore":
@@ -149,7 +192,7 @@ class HoleSpec:
                     "angle": self.countersink_angle}
         thread = None
         if self.threaded and self.size:
-            thread = standards.thread_designation(self.size) if self.inch else standards.normalize_size(self.size)
+            thread = standards.thread_designation(self.size) if self.inch else standards.thread_label(self.size)
         return hole_callout(1, self.drill, thread, self.through_all, self.depth, head, self.thread_depth, self.inch)
 
 
@@ -180,7 +223,8 @@ def resolve_spec(a: Dict[str, Any]) -> HoleSpec:
             size = standards.normalize_size(raw_size)
         except ValueError as exc:
             raise ToolError("%s, or size='custom' with a diameter" % exc)
-    kind = a.get("kind") or ("plain" if size is None else "clearance")
+    pipe = size is not None and standards.is_pipe(size)
+    kind = a.get("kind") or ("plain" if size is None else "tapped" if pipe else "clearance")
     if kind not in KINDS:
         raise ToolError("unknown kind %r; use one of %s" % (kind, ", ".join(KINDS)))
     diameter = a.get("diameter")
@@ -193,6 +237,11 @@ def resolve_spec(a: Dict[str, Any]) -> HoleSpec:
         if size is None:
             raise ToolError("tapped holes need a standard size such as M5 or 1/4-20 UNC (custom thread sizes are "
                             "not supported)")
+        if not standards.can_tap(size):
+            base = size[1:]
+            raise ToolError("%s is an external taper pipe thread (ISO 7-1 R); a tapped hole for it is Rc%s (taper) or "
+                            "Rp%s (parallel). Put R threads on a pipe or fitting with the thread tool"
+                            % (size, base, base))
         drill = standards.tap_drill(size)
         drill_standard = standards.tap_drill_standard(size)
         drill_name = standards.tap_drill_name(size)
@@ -209,6 +258,9 @@ def resolve_spec(a: Dict[str, Any]) -> HoleSpec:
         if drill <= 0:
             raise ToolError("diameter must be positive")
     else:  # clearance hole for a screw
+        if pipe:
+            raise ToolError("%s is a pipe thread; pipe threads have no clearance hole. Use kind='tapped' for a threaded "
+                            "port, or kind='plain' with a diameter" % size)
         fit = a.get("fit") or "normal"
         if fit not in standards.FITS:
             raise ToolError("unknown fit %r; use one of %s" % (fit, ", ".join(standards.FITS)))
@@ -226,6 +278,19 @@ def resolve_spec(a: Dict[str, Any]) -> HoleSpec:
 
     if a.get("model_thread") and kind != "tapped":
         raise ToolError("model_thread only applies to kind='tapped'")
+    taper = kind == "tapped" and size is not None and standards.is_taper(size)
+    if taper and a.get("model_thread"):
+        raise ToolError("%s is a taper pipe thread; modeled threads are parallel threads only. Leave model_thread "
+                        "false: the hole gets a bore with the 1:16 taper and the thread is recorded" % size)
+    clearance = a.get("thread_clearance")
+    if clearance is not None:
+        if not a.get("model_thread"):
+            raise ToolError("thread_clearance only applies with model_thread=true")
+        clearance = float(clearance)
+        P = standards.pitch(size)
+        if clearance < 0 or clearance > 0.4 * P + 1e-9:
+            raise ToolError("thread_clearance must be between 0 and %s (0.4 x the %s pitch); 0.1 to 0.2 mm suits most "
+                            "FDM printers" % (_both(0.4 * P, inch or units == "in"), size))
 
     through_all = bool(a.get("through_all"))
     depth: Optional[float] = None
@@ -257,7 +322,12 @@ def resolve_spec(a: Dict[str, Any]) -> HoleSpec:
     spec = HoleSpec(kind=kind, size=size, fit=fit, drill=drill, drill_standard=drill_standard, head="none",
                     through_all=through_all, depth=depth, drill_point=drill_point,
                     model_thread=bool(a.get("model_thread")), thread_depth=thread_depth, units=units,
-                    drill_name=drill_name)
+                    drill_name=drill_name, thread_clearance=float(clearance or 0.0))
+    if taper:
+        spec.taper = True
+        spec.bore_diameter = standards.taper_bore_diameter(size)
+        if spec.drill_point != "flat":
+            raise ToolError("taper pipe thread holes have a flat bottom here; leave drill_point flat")
     _resolve_head(spec, a)
     return spec
 
@@ -321,12 +391,13 @@ def _resolve_head(spec: HoleSpec, a: Dict[str, Any]) -> None:
             raise ToolError("countersink_angle must be between 0 and 180 degrees")
         if table2 is not None and hd is None and angle is None:
             spec.head_standard = standards.countersink_standard(spec.size)
-    if spec.head_diameter <= spec.drill:
-        raise ToolError("head_diameter (%s) must be larger than the drill diameter (%s)"
-                        % (_both(spec.head_diameter, spec.inch), _both(spec.drill, spec.inch)))
+    if spec.head_diameter <= spec.top_diameter:
+        raise ToolError("head_diameter (%s) must be larger than the %s (%s)"
+                        % (_both(spec.head_diameter, spec.inch), "bore at the face" if spec.taper else "drill diameter",
+                           _both(spec.top_diameter, spec.inch)))
     if head == "countersink":
         half = math.radians(spec.countersink_angle / 2.0)
-        spec.head_depth = (spec.head_diameter - spec.drill) / 2.0 / math.tan(half)
+        spec.head_depth = (spec.head_diameter - spec.top_diameter) / 2.0 / math.tan(half)
     if not spec.through_all and spec.depth is not None and spec.head_depth >= spec.depth:
         raise ToolError("the %s is %s deep, but the hole is only %s deep; increase depth or use through_all"
                         % (head, _both(spec.head_depth, spec.inch), _both(spec.depth, spec.inch)))
@@ -371,6 +442,16 @@ def _count_cylinders(shape, radius: float) -> int:
     return n
 
 
+def _count_taper_cones(shape) -> int:
+    """Conical faces with the 1:16 pipe taper."""
+    n = 0
+    for f in shape.Faces:
+        s = f.Surface
+        if type(s).__name__ == "Cone" and abs(abs(math.degrees(s.SemiAngle)) - TAPER_ANGLE) < 0.01:
+            n += 1
+    return n
+
+
 def _perpendicular(App, w):
     ref = App.Vector(1, 0, 0) if abs(w.x) < 0.9 else App.Vector(0, 1, 0)
     u = w.cross(ref)
@@ -378,60 +459,104 @@ def _perpendicular(App, w):
     return u
 
 
-def hole_solid(App, Part, center, w, spec: HoleSpec, length: float):
-    """Solid removed by one hole: a revolved profile starting at ``center`` and going along ``w``."""
+def hole_solid(App, Part, center, w, spec: HoleSpec, length: float, lead: float = 0.0):
+    """Solid removed by one hole: a revolved profile starting at ``center`` and going along ``w``.
+
+    ``lead`` > 0 starts the solid that far outside the face (holes into curved faces), at the full width of
+    the head or the hole. Taper threads (spec.taper) narrow 1 in 16 below the face."""
     u = _perpendicular(App, w)
 
     def P(radial: float, down: float):
         return center + u * radial + w * down
 
-    rad = spec.drill / 2.0
-    pts = [P(0, 0)]
+    rad = spec.top_diameter / 2.0
+    pts = [P(0, -lead)]
     if spec.head == "counterbore":
         R = spec.head_diameter / 2.0
-        pts += [P(R, 0), P(R, spec.head_depth), P(rad, spec.head_depth)]
+        pts += [P(R, -lead), P(R, spec.head_depth), P(spec.bore_diameter_at(spec.head_depth) / 2.0, spec.head_depth)]
     elif spec.head == "countersink":
-        pts += [P(spec.head_diameter / 2.0, 0), P(rad, spec.head_depth)]
+        R = spec.head_diameter / 2.0
+        if lead:
+            pts.append(P(R, -lead))
+        pts += [P(R, 0), P(spec.bore_diameter_at(spec.head_depth) / 2.0, spec.head_depth)]
     else:
-        pts += [P(rad, 0)]
-    pts.append(P(rad, length))
+        if lead:
+            pts.append(P(rad, -lead))
+        if not lead or spec.taper:
+            pts.append(P(rad, 0))
+    pts.append(P(spec.bore_diameter_at(length) / 2.0, length))
     pts.append(P(0, length + spec.point_height))
     pts.append(pts[0])
     face = Part.Face(Part.makePolygon(pts))
     return face.revolve(center, w, 360)
 
 
+def _thread_span(spec: HoleSpec, length: float):
+    """(start, end) of a modeled internal thread below the face."""
+    end = length
+    if not spec.through_all:
+        end = spec.thread_depth if spec.thread_depth is not None else spec.depth
+    return 0.0, end
+
+
+def _internal_thread_plan(spec: HoleSpec, length: float):
+    """(profile points, pitch, z0, height) of the helical ridge that cuts a modeled internal thread."""
+    from . import thread_geometry as tg
+
+    prof = standards.thread_profile(spec.size)
+    pts = tg.internal_cutter_profile(prof, spec.thread_clearance)
+    start, end = _thread_span(spec, length)
+    z0, height = tg.plan_sweep(pts, prof["pitch"], start, end)
+    if height < prof["pitch"]:
+        raise ToolError("the thread is too short to model (%s deep, pitch %s); give a deeper hole or thread_depth"
+                        % (_both(end, spec.inch), _both(prof["pitch"], spec.inch)))
+    return pts, prof["pitch"], z0, height
+
+
 def register(reg: ToolRegistry) -> None:
     @reg.tool(
         "hole",
         """
-        Drill holes into a planar face: clearance holes for screws (close/normal/loose fit per ISO 273
-        or, for inch screws, ASME B18.2.8), tapped holes (standard tap drill, cosmetic thread unless
-        model_thread) or plain holes of any diameter, each optionally counterbored (socket head cap
-        screw defaults: ISO 4762 / ASME B18.3) or countersunk (ISO 10642 90 deg / ASME B18.3 flat
-        head 82 deg). Holes go along the face's inward normal; depth is measured from the face to the
-        end of the cylindrical part (an angled drill point adds a 118 deg cone below). Inside a
-        PartDesign Body this creates a PartDesign::Hole; for Part solids it cuts an equivalent solid.
-        Use it instead of sketch + pocket for screw holes. Find the face and points on it with
-        get_topology or measure. Sizes: metric M1.6 to M24 (coarse) and inch #0 to 1 in, UNC, UNF and
-        UNEF ('1/4-20 UNC', '#10-32', '1/2-13'). Lengths are mm unless units='in' (positions are
-        always document coordinates in mm); a value may also carry its unit, e.g. depth '0.5 in'.
-        The result gives the drawing callout and, for inch holes, the sizes in inches.
+        Drill holes into a planar face, or radially into the outside of a cylinder (cross holes in shafts and
+        tubes): clearance holes for screws (close/normal/loose fit per ISO 273 or, for inch screws, ASME
+        B18.2.8), tapped holes (standard tap drill, cosmetic thread unless model_thread) or plain holes of
+        any diameter, each optionally counterbored (socket head cap screw defaults: ISO 4762 / ASME B18.3)
+        or countersunk (ISO 10642 90 deg / ASME B18.3 flat head 82 deg). Holes go along the face's inward
+        normal (towards the axis on a cylinder); depth is measured from the face to the end of the
+        cylindrical part (an angled drill point adds a 118 deg cone below). Inside a PartDesign Body this
+        creates a PartDesign::Hole; for Part solids it cuts an equivalent solid. Use it instead of sketch +
+        pocket for screw holes. Find the face and points on it with get_topology or measure. Sizes: metric
+        M1.6 to M24 coarse and fine ('M8x1', 'M12x1.5'), inch #0 to 2 in, UNC, UNF, UNEF and 8-UN
+        ('1/4-20 UNC', '#10-32', '1 1/4-7'), and tapped pipe threads 'G1/4' / 'Rp1/2' (parallel), 'Rc1/2'
+        and '1/4 NPT' (taper: the bore narrows 1:16). model_thread cuts the real helical thread (both
+        workflows; thread_clearance loosens it for 3D printing). Lengths are mm unless units='in'
+        (positions are always document coordinates in mm); a value may also carry its unit, e.g. depth
+        '0.5 in'. The result gives the drawing callout and, for inch holes, the sizes in inches.
         """,
         {
             "object": string("Body, PartDesign feature or Part solid to drill into."),
-            "face": string("Planar face to drill into, e.g. Face6 (see get_topology)."),
+            "face": string("Planar face, or cylindrical face (outside of a shaft or tube), to drill into, e.g. Face6 "
+                           "(see get_topology)."),
             "positions": array(
                 array({"type": "number"}, "Point [x, y, z]", minItems=3, maxItems=3),
                 "Hole centers on the face, e.g. [[5, 5, 10], [55, 5, 10]], in the coordinates get_topology "
-                "and measure report for 'object'. Within 0.05 mm of the face's plane.",
+                "and measure report for 'object'. Within 0.05 mm of the face's plane (or cylinder surface).",
                 minItems=1,
             ),
-            "size": string("Screw size: metric M1.6 to M24 (e.g. 'M5'), inch #0 to 1 in as '1/4-20 UNC', "
-                           "'#10-32 UNF', '1/2-13' or '3/8 UNF' (UNC if no pitch or series is given), or 'custom' "
-                           "with 'diameter'."),
-            "kind": enum("clearance (screw passes through; default with a size), tapped (threaded) or plain "
-                         "(uses 'diameter'; default without a size).", KINDS),
+            "radial_positions": array(
+                array({"type": "number"}, "[axial, angle]", minItems=2, maxItems=2),
+                "Cylindrical faces only, instead of positions: [axial distance from the face's lower end along "
+                "its axis (mm, or in with units='in'), angle in degrees around the axis], e.g. [[10, 0], "
+                "[10, 90]]. Angle 0 points along +X (axis Z), +Y (axis X) or +Z (axis Y); 90 is a right-handed "
+                "quarter turn about the axis.",
+                minItems=1,
+            ),
+            "size": string("Screw size: metric M1.6 to M24 (e.g. 'M5') or fine 'M8x1', inch #0 to 2 in as "
+                           "'1/4-20 UNC', '#10-32 UNF', '1/2-13', '1 1/4-7' or '3/8 UNF' (UNC if no pitch or series "
+                           "is given), pipe threads 'G1/4', 'Rp1/2', 'Rc1/2', '1/4 NPT' (tapped holes), or "
+                           "'custom' with 'diameter'."),
+            "kind": enum("clearance (screw passes through; default with a screw size), tapped (threaded; default "
+                         "with a pipe thread) or plain (uses 'diameter'; default without a size).", KINDS),
             "fit": enum("Clearance fit per ISO 273 / ASME B18.2.8 (clearance holes only).", standards.FITS,
                         default="normal"),
             "diameter": num("Hole diameter for kind=plain or size=custom (mm, or inches with units='in').",
@@ -440,8 +565,8 @@ def register(reg: ToolRegistry) -> None:
                          minimum=0),
             "thread_depth": num("Tapped blind holes: thread depth, when shorter than the drilled depth (mm, or "
                                 "inches with units='in').", minimum=0),
-            "units": enum("Units of diameter, depth, thread_depth, head_diameter and head_depth: mm (default) or "
-                          "in.", UNITS, default="mm"),
+            "units": enum("Units of diameter, depth, thread_depth, head_diameter, head_depth, thread_clearance and "
+                          "the axial radial_positions: mm (default) or in.", UNITS, default="mm"),
             "through_all": boolean("Drill through the whole part.", default=False),
             "head": enum("Counterbore or countersink for the screw head; dimensions default from the size.",
                          HEADS, default="none"),
@@ -449,18 +574,24 @@ def register(reg: ToolRegistry) -> None:
             "head_depth": num("Override: counterbore depth (mm, or in).", minimum=0),
             "countersink_angle": num("Override: countersink included angle in degrees (default 90; 82 for inch "
                                      "sizes).", minimum=0),
-            "model_thread": boolean("Tapped holes: model the real thread geometry (slow) instead of a cosmetic "
-                                    "thread. PartDesign only.", default=False),
+            "model_thread": boolean("Tapped holes: cut the real helical thread instead of a cosmetic one (slower; "
+                                    "for 3D printing). Parallel threads only.", default=False),
+            "thread_clearance": num("Modeled threads: radial clearance added to the thread, e.g. 0.15 mm for FDM "
+                                    "printing (default 0).", minimum=0),
             "drill_point": enum("Bottom of blind holes: flat, or angled (118 deg drill point).", DRILL_POINTS,
                                 default="flat"),
             "label": string("Label for the new feature."),
         },
-        required=["object", "face", "positions"],
+        required=["object", "face"],
         mutates=True,
         category="modify",
     )
     def hole(ctx: FreeCADContext, a: Dict[str, Any]):
         spec = resolve_spec(a)
+        if spec.taper and spec.through_all:
+            raise ToolError("taper pipe threads need a depth (the standard thread length of %s is %s); for a hole "
+                            "through a wall give the wall thickness as depth"
+                            % (spec.size, _both(standards.thread_length(spec.size), spec.inch)))
         obj = ctx.get_shape_obj(a["object"])
         if obj.TypeId.startswith("Sketcher::") or not obj.Shape.Solids:
             raise ToolError("%s is not a solid; give a Body or a solid object" % obj.Name)
@@ -472,31 +603,75 @@ def register(reg: ToolRegistry) -> None:
             face = shape.getElement(face_name)
         except Exception:
             raise ToolError("%s has no %s (it has %d faces; see get_topology)" % (obj.Name, face_name, len(shape.Faces)))
-        if type(face.Surface).__name__ != "Plane":
-            raise ToolError("%s of %s is a %s; holes need a planar face" % (face_name, obj.Name, type(face.Surface).__name__))
-        normal, points = _points_on_face(ctx, obj, face, face_name, a["positions"])
+        surface = type(face.Surface).__name__
+        if a.get("positions") and a.get("radial_positions"):
+            raise ToolError("give positions or radial_positions, not both")
+        cyl = None
+        if surface == "Plane":
+            if a.get("radial_positions"):
+                raise ToolError("radial_positions are for cylindrical faces; %s of %s is planar: give positions "
+                                "[[x, y, z], ...] on it" % (face_name, obj.Name))
+            if not a.get("positions"):
+                raise ToolError("give positions: the hole centers [[x, y, z], ...] on %s" % face_name)
+            normal, points = _points_on_face(ctx, obj, face, face_name, a["positions"])
+            groups = [(normal, points)]
+        elif surface == "Cylinder":
+            cyl = _cylinder_info(ctx, obj, face, face_name)
+            groups = _points_on_cylinder(ctx, obj, face, face_name, cyl, a, spec)
+        else:
+            raise ToolError("%s of %s is a %s; holes need a planar face or the outside of a cylinder"
+                            % (face_name, obj.Name, surface))
         notes: List[str] = []
-        axis = normal * -1.0
-        warnings = _breakout_warnings(face, face_name, points, spec)
+        points_all = [p for _n, pts in groups for p in pts]
+        warnings = _breakout_warnings(face, face_name, points_all, spec, cyl)
 
         body, base = pd_base_feature(ctx, obj)
+        outs = []
         if body is not None and (obj.TypeId == "PartDesign::Body" or is_partdesign_feature(obj)):
-            out = _partdesign_hole(ctx, a, spec, obj, body, base, face_name, points, normal, warnings, notes)
+            for normal, points in groups:
+                out = _partdesign_hole(ctx, a, spec, obj, body, base, face_name, points, normal, warnings, notes,
+                                       curved=cyl is not None)
+                outs.append((normal, points, out))
+                base = body.Tip
         else:
-            if spec.model_thread:
-                raise ToolError("modeled threads need a PartDesign Body; %s is a Part solid. Leave model_thread "
-                                "false (the thread is recorded as cosmetic) or drill into a Body" % obj.Name)
             ctx.check_not_replaced(obj)
-            out = _part_hole(ctx, a, spec, obj, points, axis, warnings)
+            target = obj
+            for normal, points in groups:
+                out = _part_hole(ctx, a, spec, target, points, normal * -1.0, warnings, curved=cyl is not None)
+                outs.append((normal, points, out))
+                target = out["_feature"]
 
-        intent = spec.summary()
-        intent.update({"object": obj.Name, "face": face_name, "axis": rv(axis), "positions": [rv(p) for p in points]})
-        _store_intent(out.pop("_feature"), intent)
-        result: Dict[str, Any] = {"created": out.pop("created"), "workflow": out.pop("workflow"), "count": len(points)}
+        for normal, points, out in outs:
+            intent = spec.summary()
+            intent.update({"object": obj.Name, "face": face_name, "axis": rv(normal * -1.0),
+                           "positions": [rv(p) for p in points]})
+            if cyl is not None:
+                intent["surface"] = "cylinder"
+                intent["radial_positions"] = [cyl["radial"](p) for p in points]
+            for feat in out.pop("_features"):
+                _store_intent(feat, intent)
+            out.pop("_feature")
+        last = outs[-1][2]
+        names = [o["created"]["name"] for _n, _p, o in outs]
+        result: Dict[str, Any] = {"created": last.pop("created"), "workflow": last.pop("workflow"),
+                                  "count": len(points_all)}
         result.update(spec.summary())
-        result["axis"] = rv(axis)
-        result["positions"] = [rv(p) for p in points]
-        result.update(out)
+        result["axis"] = rv(outs[0][0] * -1.0)
+        if len(outs) > 1:
+            result["axes"] = [rv(n * -1.0) for n, _p, _o in outs]
+            result["features"] = names
+        result["positions"] = [rv(p) for p in points_all]
+        if cyl is not None:
+            result["radial_positions"] = [cyl["radial"](p) for p in points_all]
+            result["cylinder"] = {"diameter": r(2 * cyl["radius"]), "axis": rv(cyl["axis"]),
+                                  "length": r(cyl["t1"] - cyl["t0"])}
+        for key in ("removed_volume", "new_cylindrical_faces"):
+            values = [o[key] for _n, _p, o in outs if key in o]
+            if values:
+                result[key] = r(sum(values), 3) if key == "removed_volume" else sum(values)
+        for key, value in last.items():
+            if key not in result and key not in ("removed_volume", "new_cylindrical_faces"):
+                result[key] = value
         if notes:
             result["notes"] = notes
         if warnings:
@@ -541,7 +716,125 @@ def _points_on_face(ctx: FreeCADContext, obj, face, face_name: str, positions: L
     return normal, points
 
 
-def _breakout_warnings(face, face_name: str, points, spec: HoleSpec) -> List[str]:
+def _cylinder_info(ctx: FreeCADContext, obj, face, face_name: str, allow_inside: bool = False) -> Dict[str, Any]:
+    """Axis (canonical sign), a point on it, radius, axial extent and the angle reference of a cylindrical face,
+    plus functions between (axial, angle) and points. Refuses the inside of a bore unless ``allow_inside``
+    ('inside' tells which it is)."""
+    App = ctx.App
+    surf = face.Surface
+    axis = App.Vector(surf.Axis)
+    axis.normalize()
+    for c in (axis.x, axis.y, axis.z):  # first clearly non-zero component positive, as drawings report it
+        if abs(c) > 1e-6:
+            if c < 0:
+                axis = axis * -1.0
+            break
+    c0 = App.Vector(surf.Center)
+    R = surf.Radius
+    u0, u1, v0, v1 = face.ParameterRange
+    um, vm = (u0 + u1) / 2.0, (v0 + v1) / 2.0
+    pm, nm = face.valueAt(um, vm), face.normalAt(um, vm)
+    rel = pm - c0
+    radial = rel - axis * rel.dot(axis)
+    inside = nm.dot(radial) <= 0
+    if inside and not allow_inside:
+        raise ToolError("%s of %s is the inside of a bore (dia %s); holes go into the outside of a cylinder (a shaft "
+                        "or tube) or into a planar face" % (face_name, obj.Name, _mm(2 * R)))
+    ts = []
+    for e in face.Edges:
+        for q in e.discretize(24):
+            ts.append((q - c0).dot(axis))
+    t0, t1 = min(ts), max(ts)
+    if abs(axis.z) > 0.9:
+        ref = App.Vector(1, 0, 0)
+    elif abs(axis.x) > 0.9:
+        ref = App.Vector(0, 1, 0)
+    elif abs(axis.y) > 0.9:
+        ref = App.Vector(0, 0, 1)
+    else:
+        ref = App.Vector(1, 0, 0) if abs(axis.x) < 0.9 else App.Vector(0, 1, 0)
+    e1 = ref - axis * ref.dot(axis)
+    e1.normalize()
+    e2 = axis.cross(e1)
+
+    def direction(angle: float):
+        a = math.radians(angle)
+        return e1 * math.cos(a) + e2 * math.sin(a)
+
+    def point(axial: float, angle: float):
+        return c0 + axis * (t0 + axial) + direction(angle) * R
+
+    def radial_of(p) -> List[float]:
+        rel = p - c0
+        t = rel.dot(axis)
+        d = rel - axis * t
+        ang = math.degrees(math.atan2(d.dot(e2), d.dot(e1)))
+        ang = 0.0 if abs(ang) < 1e-9 else ang % 360.0
+        return [r(t - t0), r(ang, 3)]
+
+    return {"axis": axis, "center": c0, "radius": R, "t0": t0, "t1": t1, "direction": direction, "point": point,
+            "radial": radial_of, "inside": inside}
+
+
+def _points_on_cylinder(ctx: FreeCADContext, obj, face, face_name: str, cyl: Dict[str, Any], a: Dict[str, Any],
+                        spec: HoleSpec):
+    """Hole entry points on the outside of a cylindrical face, grouped by drilling direction:
+    [(outward normal, [points])]."""
+    App = ctx.App
+    R, axis, c0 = cyl["radius"], cyl["axis"], cyl["center"]
+    length = cyl["t1"] - cyl["t0"]
+    tol = max(1e-4, face.BoundBox.DiagonalLength * 1e-7)
+    span = ("%s of %s is a dia %s cylinder, axis %s, %s long (axial 0 at %s)"
+            % (face_name, obj.Name, _mm(2 * R), rv(axis, 3), _mm(length), rv(c0 + axis * cyl["t0"], 3)))
+    points = []
+    if a.get("radial_positions"):
+        scale = MM_PER_INCH if (a.get("units") or "mm") == "in" else 1.0
+        for i, (axial, angle) in enumerate(a["radial_positions"], start=1):
+            axial = float(axial) * scale
+            if axial < -1e-6 or axial > length + 1e-6:
+                raise ToolError("radial position %d: axial %s mm is off the cylinder; %s"
+                                % (i, _mm(axial), span))
+            points.append((i, cyl["point"](axial, float(angle))))
+    elif a.get("positions"):
+        for i, pos in enumerate(a["positions"], start=1):
+            p = ctx.vec(pos)
+            rel = p - c0
+            d = rel - axis * rel.dot(axis)
+            if abs(d.Length - R) > PLANE_TOLERANCE or d.Length < 1e-9:
+                raise ToolError("position %d %s is %s mm from the surface of %s, so it is not on that face. Use "
+                                "radial_positions [[axial, angle]] for a cylinder, or look the face up again with "
+                                "get_topology." % (i, rv(p, 3), _mm(abs(d.Length - R)), span))
+            d.normalize()
+            points.append((i, c0 + axis * rel.dot(axis) + d * R))
+    else:
+        raise ToolError("give radial_positions [[axial, angle], ...] (or points on the surface as positions) for "
+                        "holes into the cylindrical %s" % face_name)
+    if 2 * spec.outer_radius >= 2 * R - 1e-6:
+        raise ToolError("a dia %s hole does not fit across the dia %s cylinder %s"
+                        % (_mm(2 * spec.outer_radius), _mm(2 * R), face_name))
+    groups: List[Any] = []
+    seen: List[Any] = []
+    for i, q in points:
+        if not face.isInside(q, tol, True):
+            raise ToolError("position %d %s is not on %s (that part of the cylinder is cut away); %s"
+                            % (i, rv(q, 3), face_name, span))
+        for j, other in seen:
+            if (q - other).Length < tol:
+                raise ToolError("positions %d and %d are the same point" % (j, i))
+        seen.append((i, q))
+        rel = q - c0
+        n = rel - axis * rel.dot(axis)
+        n.normalize()
+        for g in groups:
+            if (g[0] - n).Length < 1e-6:
+                g[1].append(q)
+                break
+        else:
+            groups.append((App.Vector(n), [q]))
+    return groups
+
+
+def _breakout_warnings(face, face_name: str, points, spec: HoleSpec, cyl: Optional[Dict[str, Any]] = None) -> List[str]:
     import Part  # type: ignore
 
     out = []
@@ -549,11 +842,15 @@ def _breakout_warnings(face, face_name: str, points, spec: HoleSpec) -> List[str
     what = "%s %s" % ("counterbore" if spec.head == "counterbore" else "countersink" if spec.head == "countersink" else "hole",
                       "(dia %s)" % _mm(2 * R))
     for i, p in enumerate(points, start=1):
-        vert = Part.Vertex(p)
-        try:
-            d = min(vert.distToShape(w)[0] for w in face.Wires)
-        except Exception:
-            continue
+        if cyl is not None:  # a cylinder: only its ends are edges a hole can run over (not the seam)
+            t = (p - cyl["center"]).dot(cyl["axis"])
+            d = min(t - cyl["t0"], cyl["t1"] - t)
+        else:
+            vert = Part.Vertex(p)
+            try:
+                d = min(vert.distToShape(w)[0] for w in face.Wires)
+            except Exception:
+                continue
         if d < R - 1e-6:
             out.append("hole %d: its %s reaches %s mm past the edge of %s" % (i, what, _mm(R - d), face_name))
     for i in range(len(points)):
@@ -578,6 +875,16 @@ def _verify(before, after, spec: HoleSpec, n: int, warnings: List[str]) -> Dict[
                         "are inside it")
     out: Dict[str, Any] = {"removed_volume": r(removed, 3)}
     if spec.model_thread:
+        if not after.isValid():
+            raise ToolError("the modeled thread made an invalid solid; try a cosmetic thread (model_thread false) or "
+                            "a different thread_depth")
+        return out
+    if spec.taper:
+        new = _count_taper_cones(after) - _count_taper_cones(before)
+        out["new_taper_faces"] = new
+        if new < n:
+            warnings.append("expected %d new 1:16 taper faces but found %d: some holes may break out of the part or "
+                            "merge" % (n, new))
         return out
     rad = spec.drill / 2.0
     new = _count_cylinders(after, rad) - _count_cylinders(before, rad)
@@ -588,23 +895,69 @@ def _verify(before, after, spec: HoleSpec, n: int, warnings: List[str]) -> Dict[
     return out
 
 
-def _partdesign_hole(ctx: FreeCADContext, a, spec: HoleSpec, obj, body, base, face_name, points, normal, warnings, notes):
+def _lifted(spec: HoleSpec, lead: float) -> HoleSpec:
+    """The spec of a PartDesign hole whose sketch is ``lead`` outside the face: depths grow by lead, a countersink
+    and a taper bore start wider."""
+    if not lead:
+        return spec
+    out = replace(spec)
+    if out.depth is not None:
+        out.depth = spec.depth + lead
+    if out.thread_depth is not None:
+        out.thread_depth = spec.thread_depth + lead
+    if spec.head == "counterbore":
+        out.head_depth = spec.head_depth + lead
+    elif spec.head == "countersink":
+        half = math.radians(spec.countersink_angle / 2.0)
+        out.head_diameter = spec.head_diameter + 2 * lead * math.tan(half)
+        out.head_depth = spec.head_depth + lead
+    if spec.taper:
+        out.bore_diameter = spec.top_diameter + standards.PIPE_TAPER * lead
+    return out
+
+
+def _placement_from_axes(App, origin, x, y):
+    """Placement whose local X and Y axes are ``x`` and ``y`` (unit, perpendicular) at ``origin``."""
+    z = x.cross(y)
+    m = App.Matrix(x.x, y.x, z.x, 0, x.y, y.y, z.y, 0, x.z, y.z, z.z, 0, 0, 0, 0, 1)
+    pl = App.Placement(m)
+    pl.Base = origin
+    return pl
+
+
+def _partdesign_hole(ctx: FreeCADContext, a, spec: HoleSpec, obj, body, base, face_name, points, normal, warnings, notes,
+                     curved: bool = False):
     import Part  # type: ignore
     import Sketcher  # type: ignore
 
     App = ctx.App
     doc = ctx.active_doc()
     sk = body.newObject("Sketcher::SketchObject", "HoleSketch")
-    setattr(sk, _support_prop(sk), (base, [face_name]))
-    sk.MapMode = "FlatFace"
+    to_body = frame_placement(body).inverse()  # document -> Body coordinates
+    lead = CURVED_LEAD if curved else 0.0
+    if curved:
+        # a sketch on the plane tangent to the cylinder along the holes, lead outside it; the sketch X axis runs
+        # along the cylinder (all holes of one direction lie on that line)
+        _pick_enum(sk, "MapMode", ["Deactivated"])
+        n_body = to_body.Rotation.multVec(normal)
+        if len(points) > 1:
+            xdir = to_body.Rotation.multVec(points[-1] - points[0])
+            xdir.normalize()
+        else:
+            xdir = _perpendicular(App, n_body)
+        ydir = n_body.cross(xdir)
+        sk.Placement = _placement_from_axes(App, to_body.multVec(points[0] + normal * lead), xdir, ydir)
+    else:
+        setattr(sk, _support_prop(sk), (base, [face_name]))
+        sk.MapMode = "FlatFace"
     doc.recompute()  # places the sketch on the face
 
-    to_body = frame_placement(body).inverse()  # document -> Body coordinates
+    pd_spec = _lifted(spec, lead)
     inv = sk.Placement.inverse()
     rad = spec.drill / 2.0
     V = App.Vector
     for p in points:
-        q = to_body.multVec(p)
+        q = to_body.multVec(p + normal * lead)
         loc = inv.multVec(q)
         x = 0.0 if abs(loc.x) < 1e-9 else loc.x
         y = 0.0 if abs(loc.y) < 1e-9 else loc.y
@@ -616,37 +969,158 @@ def _partdesign_hole(ctx: FreeCADContext, a, spec: HoleSpec, obj, body, base, fa
 
     feat = body.newObject("PartDesign::Hole", "Hole")
     feat.Profile = sk
-    _configure_pd_hole(feat, spec, notes)
+    native = _configure_pd_hole(feat, pd_spec, notes)
     # The hole cuts against the sketch normal; make sure that is into the material.
     sk_normal = sk.Placement.Rotation.multVec(V(0, 0, 1))
     face_normal = to_body.Rotation.multVec(normal)
     if sk_normal.dot(face_normal) < 0:
         _set_if(feat, "Reversed", True)
     ctx.hide(sk)
-    _label(feat, a.get("label"))
     doc.recompute()
     if feat.BaseFeature is None:
         raise ToolError("the new hole has no base feature in %s" % body.Name)
-    out = {"created": ctx.describe(feat, detail=True), "workflow": "PartDesign", "sketch": sk.Name, "_feature": feat}
-    out.update(_verify(feat.BaseFeature.Shape, feat.Shape, spec, len(points), warnings))
+    if spec.taper:
+        _make_taper(ctx, feat, pd_spec, spec, len(points), native, warnings)
+    features = [feat]
+    last = feat
+    if spec.model_thread:
+        length = (feat.BaseFeature.Shape.BoundBox.DiagonalLength + 1.0) if spec.through_all else None
+        for p in points:
+            last = _pd_thread_helix(ctx, body, spec, p, normal * -1.0, length)
+            features.append(last)
+    _label(last, a.get("label"))
+    doc.recompute()
+    out = {"created": ctx.describe(last, detail=True), "workflow": "PartDesign", "sketch": sk.Name, "_feature": last,
+           "_features": [feat]}
+    if len(features) > 1:
+        out["hole_feature"] = feat.Name
+        out["thread_features"] = [f.Name for f in features[1:]]
+    out.update(_verify(feat.BaseFeature.Shape, last.Shape, spec, len(points), warnings))
     return out
 
 
-def _configure_pd_hole(feat, spec: HoleSpec, notes: List[str]) -> None:
-    """Set PartDesign::Hole properties. Names and enumeration values differ between FreeCAD versions."""
+def _make_taper(ctx: FreeCADContext, feat, pd_spec: HoleSpec, spec: HoleSpec, n: int, native: bool,
+                warnings: List[str]) -> None:
+    """Make the PartDesign::Hole a 1:16 taper bore. FreeCAD's TaperedAngle convention and its own pipe thread
+    tables differ between releases, so each way is checked against the expected cone and volume."""
+    doc = ctx.active_doc()
+    expected = n * analytic_volume(spec)
+
+    def ok() -> bool:
+        if feat.Shape.isNull() or feat.BaseFeature is None:
+            return False
+        if _count_taper_cones(feat.Shape) - _count_taper_cones(feat.BaseFeature.Shape) < 1:
+            return False
+        removed = feat.BaseFeature.Shape.Volume - feat.Shape.Volume
+        return bool(warnings) or abs(removed - expected) <= 0.01 * expected
+
+    attempts = []
+    if native:
+        attempts.append(("native", None))
+    attempts += [("plain", 90.0 - TAPER_ANGLE), ("plain", 90.0 + TAPER_ANGLE)]
+    for how, angle in attempts:
+        if how == "plain":
+            _pick_enum(feat, "ThreadType", ["None"])
+            _set_if(feat, "Threaded", False)
+            feat.Diameter = pd_spec.top_diameter
+        if angle is not None or not getattr(feat, "Tapered", False):
+            _set_if(feat, "Tapered", True)
+            _set_if(feat, "TaperedAngle", angle if angle is not None else 90.0 - TAPER_ANGLE)
+        doc.recompute()
+        if ok():
+            return
+    raise ToolError("this FreeCAD could not make the 1:16 taper bore of %s with a PartDesign Hole; drill it into a "
+                    "Part solid instead" % spec.size)
+
+
+def _pd_thread_helix(ctx: FreeCADContext, body, spec: HoleSpec, point, w, through_length: Optional[float]):
+    """A PartDesign::SubtractiveHelix that cuts the modeled internal thread of the hole at ``point`` (document
+    coordinates), drilled along ``w``."""
+    from . import thread_geometry as tg
+
+    doc = ctx.active_doc()
+    length = through_length if through_length is not None else spec.depth
+    pts, P, z0, height = _internal_thread_plan(spec, length)
+    sk = _pd_profile_sketch(ctx, body, point, w, pts, z0, "ThreadSketch")
+    helix = body.newObject("PartDesign::SubtractiveHelix", "Thread")
+    helix.Profile = sk
+    helix.ReferenceAxis = (sk, ["V_Axis"])
+    _pick_enum(helix, "Mode", ["pitch-height-angle"])
+    helix.Pitch = P
+    helix.Height = height
+    _set_if(helix, "Angle", 0.0)
+    _set_if(helix, "LeftHanded", False)
+    _set_if(helix, "Reversed", False)
+    ctx.hide(sk)
+    doc.recompute()
+    _check_helix(ctx, body, helix, point, w, z0, height, tg.sweep_volume(pts, P, height))
+    return helix
+
+
+def _pd_profile_sketch(ctx: FreeCADContext, body, point, w, pts, z0: float, name: str):
+    """A sketch in the plane through the thread axis: sketch X radial, sketch Y (V_Axis) along ``w`` from ``point``,
+    holding the closed profile ``pts`` (r, z) shifted by z0."""
+    import Part  # type: ignore
+
+    App = ctx.App
+    V = App.Vector
+    to_body = frame_placement(body).inverse()
+    wb = to_body.Rotation.multVec(w)
+    wb.normalize()
+    ub = _perpendicular(App, wb)
+    sk = body.newObject("Sketcher::SketchObject", name)
+    _pick_enum(sk, "MapMode", ["Deactivated"])
+    sk.Placement = _placement_from_axes(App, to_body.multVec(point), ub, wb)
+    corners = [V(rr, z + z0, 0) for rr, z in pts]
+    for i in range(len(corners)):
+        sk.addGeometry(Part.LineSegment(corners[i], corners[(i + 1) % len(corners)]), False)
+    ctx.active_doc().recompute()
+    return sk
+
+
+def _check_helix(ctx: FreeCADContext, body, helix, point, w, z0: float, height: float, expected: float) -> None:
+    """Check the helix feature's tool shape (AddSubShape): the expected swept volume, running from the face into
+    the material. FreeCAD's helix direction convention has changed between releases: flip it if needed."""
+    doc = ctx.active_doc()
+    to_body = frame_placement(body).inverse()
+    o = to_body.multVec(point)
+    wb = to_body.Rotation.multVec(w)
+    want = z0 + height / 2.0
+
+    def tool():
+        sh = getattr(helix, "AddSubShape", None)
+        return sh if sh is not None and not sh.isNull() else None
+
+    sh = tool()
+    if sh is not None and abs((sh.CenterOfMass - o).dot(wb) - want) > height / 4.0:
+        helix.Reversed = not helix.Reversed
+        doc.recompute()
+        sh = tool()
+    if sh is None or helix.Shape.isNull():
+        raise ToolError("FreeCAD could not sweep the thread of %s (PartDesign Helix failed); try a cosmetic thread or "
+                        "the Part workflow" % helix.Name)
+    if abs(sh.Volume - expected) > 0.01 * expected or abs((sh.CenterOfMass - o).dot(wb) - want) > height / 4.0:
+        raise ToolError("the PartDesign Helix for the thread came out wrong (volume %s instead of %s mm^3); try a "
+                        "cosmetic thread or the Part workflow" % (_mm(sh.Volume), _mm(expected)))
+
+
+def _configure_pd_hole(feat, spec: HoleSpec, notes: List[str]) -> bool:
+    """Set PartDesign::Hole properties. Names and enumeration values differ between FreeCAD versions.
+    Returns whether FreeCAD's own thread table has the size."""
     metric = spec.size is not None and spec.kind in ("clearance", "tapped")  # a standard size (metric or inch)
     if metric:
-        thread_type, thread_size = standards.freecad_thread(spec.size)
-        if not _pick_enum(feat, "ThreadType", [thread_type]) or not _pick_enum(feat, "ThreadSize", [thread_size],
-                                                                              prefix=thread_type.startswith("ISO")):
-            notes.append("this FreeCAD has no %s in its hole table, so the hole was made as a plain dia %s mm hole "
-                         "(the %s intent is kept in %s)" % (spec.size, _mm(spec.drill), spec.kind, INTENT_PROPERTY))
+        types, sizes, prefix = standards.freecad_thread_candidates(spec.size)
+        if not _pick_enum(feat, "ThreadType", types) or not _pick_enum(feat, "ThreadSize", sizes, prefix=prefix):
+            if not standards.is_pipe(spec.size):
+                notes.append("this FreeCAD has no %s in its hole table, so the hole was made as a plain dia %s mm hole "
+                             "(the %s intent is kept in %s)" % (spec.size, _mm(spec.drill), spec.kind, INTENT_PROPERTY))
             metric = False
     if metric:
         _set_if(feat, "Threaded", spec.threaded)
         if spec.threaded:
             _pick_enum(feat, "ThreadClass", [standards.thread_class(spec.size)])
-            _set_if(feat, "ModelThread", spec.model_thread) or _set_if(feat, "ModelActualThread", spec.model_thread)
+            # modeled threads are cut by a helix feature of their own; the hole keeps a cosmetic thread record
+            _set_if(feat, "ModelThread", False) or _set_if(feat, "ModelActualThread", False)
             _set_if(feat, "CosmeticThread", not spec.model_thread)
             if spec.thread_depth is not None and hasattr(feat, "ThreadDepth"):
                 if _pick_enum(feat, "ThreadDepthType", ["Dimension"]):
@@ -658,7 +1132,7 @@ def _configure_pd_hole(feat, spec: HoleSpec, notes: List[str]) -> None:
     else:
         _pick_enum(feat, "ThreadType", ["None"])
         _set_if(feat, "Threaded", False)
-        feat.Diameter = spec.drill
+        feat.Diameter = spec.top_diameter
 
     if spec.head == "counterbore":
         _pick_enum(feat, "HoleCutType", ["Counterbore"])
@@ -681,13 +1155,18 @@ def _configure_pd_hole(feat, spec: HoleSpec, notes: List[str]) -> None:
     _set_if(feat, "DrillForDepth", False)
     _set_if(feat, "Tapered", False)
     # Last: FreeCAD recomputes the diameter from its own tables when the thread, fit or hole cut changes (its
-    # inch clearances are rounded to 0.1 mm). Keep the tool's tables authoritative.
-    if metric and not spec.model_thread and abs(feat.Diameter.Value - spec.drill) > 1e-6:
-        feat.Diameter = spec.drill
+    # inch clearances are rounded to 0.1 mm). Keep the tool's tables authoritative. A modeled thread's core is
+    # the tap drill plus the clearance.
+    want = spec.top_diameter + (2 * spec.thread_clearance if spec.model_thread else 0.0)
+    if metric and abs(feat.Diameter.Value - want) > 1e-6:
+        feat.Diameter = want
+    return metric
 
 
-def _part_hole(ctx: FreeCADContext, a, spec: HoleSpec, target, points, axis, warnings):
+def _part_hole(ctx: FreeCADContext, a, spec: HoleSpec, target, points, axis, warnings, curved: bool = False):
     import Part  # type: ignore
+
+    from . import thread_geometry as tg
 
     App = ctx.App
     doc = ctx.active_doc()
@@ -695,8 +1174,20 @@ def _part_hole(ctx: FreeCADContext, a, spec: HoleSpec, target, points, axis, war
         length = target.Shape.BoundBox.DiagonalLength + 1.0
     else:
         length = spec.depth
-    solids = [hole_solid(App, Part, p, axis, spec, length) for p in points]
+    lead = CURVED_LEAD if curved else 0.0
+    core = replace(spec, drill=spec.drill + 2 * spec.thread_clearance) if spec.model_thread else spec
+    solids = [hole_solid(App, Part, p, axis, core, length, lead) for p in points]
+    if spec.model_thread:
+        pts, P, z0, height = _internal_thread_plan(spec, length)
+        for p in points:
+            try:
+                solids.append(tg.helical_solid(App, pts, P, height, z0, p, axis))
+            except RuntimeError as exc:
+                raise ToolError("could not model the %s thread: %s. Try a cosmetic thread (model_thread false)"
+                                % (spec.size, exc))
     shape = solids[0] if len(solids) == 1 else solids[0].fuse(solids[1:])
+    if spec.model_thread:
+        shape = shape.removeSplitter() if hasattr(shape, "removeSplitter") else shape
     # The holes are in document coordinates; cut them where the target is, in its container.
     frame = feature_frame(target)
     shape.Placement = frame_placement(frame).inverse().multiply(shape.Placement)
@@ -706,25 +1197,33 @@ def _part_hole(ctx: FreeCADContext, a, spec: HoleSpec, target, points, axis, war
     cut = doc.addObject("Part::Cut", "Holes")
     cut.Base, cut.Tool = _input_in(ctx, target, frame), tools
     add_to_frame(cut, frame)
-    _set_if(cut, "Refine", True)
+    _set_if(cut, "Refine", not spec.model_thread)
     ctx.hide(target, tools)
     _label(cut, a.get("label"))
     doc.recompute()
-    out = {"created": ctx.describe(cut, detail=True), "workflow": "Part", "tool_shape": tools.Name, "_feature": cut}
+    out = {"created": ctx.describe(cut, detail=True), "workflow": "Part", "tool_shape": tools.Name, "_feature": cut,
+           "_features": [cut]}
     out.update(_verify(cut.Base.Shape, cut.Shape, spec, len(points), warnings))
     return out
+
+
+def _frustum(r1: float, r2: float, h: float) -> float:
+    return math.pi * h / 3.0 * (r1 * r1 + r1 * r2 + r2 * r2)
 
 
 def analytic_volume(spec: HoleSpec, length: Optional[float] = None) -> float:
     """Volume removed by one hole drilled ``length`` deep (default: spec.depth) into solid material."""
     L = spec.depth if length is None else length
-    rad = spec.drill / 2.0
-    v = math.pi * rad * rad * L
+
+    def rad(depth: float) -> float:
+        return spec.bore_diameter_at(depth) / 2.0
+
+    v = _frustum(rad(0), rad(L), L)
     if spec.head == "counterbore":
-        R = spec.head_diameter / 2.0
-        v += math.pi * (R * R - rad * rad) * spec.head_depth
+        R, h = spec.head_diameter / 2.0, spec.head_depth
+        v += math.pi * R * R * h - _frustum(rad(0), rad(h), h)
     elif spec.head == "countersink":
         R, h = spec.head_diameter / 2.0, spec.head_depth
-        v += math.pi * h / 3.0 * (R * R + R * rad + rad * rad) - math.pi * rad * rad * h
-    v += math.pi * rad * rad * spec.point_height / 3.0
+        v += _frustum(R, rad(h), h) - _frustum(rad(0), rad(h), h)
+    v += math.pi * rad(L) ** 2 * spec.point_height / 3.0
     return v
