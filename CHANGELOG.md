@@ -8,6 +8,18 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ## [Unreleased]
 
+### Added
+
+- `motion_study` follows bevel gears: a `gears` joint between gears whose axes meet (right-angle drives, bevel
+  differentials with spider gears on pins in the carrier) turns each gear about its own joint's axis by the
+  ratio of the pitch radii. Crossed or hypoid axes, and belts between axes at an angle, are refused with an
+  explanation.
+
+### Changed
+
+- Placements are reported the short way round: a rotation angle of at most 180 degrees, with the axis
+  flipped if need be (90 about -Z rather than 270 about +Z), whichever way FreeCAD stored the turn.
+
 ## [0.2.0] - 2026-12-20
 
 ### Added

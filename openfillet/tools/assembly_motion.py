@@ -757,29 +757,14 @@ def follow_couplings(asm, driven: List[Tuple[Any, List[float], float]]
     relative to the part that holds their axes. That part is the frame for a fixed axis (gear trains)
     and the carrier (arm) for a planet gear, so planetary trains are followed too: with the sun driven
     and the ring held, the carrier and planets turn; with the carrier driven, the sun turns; and so on.
-    Each driven joint gives one more equation; the system is solved for every step.
+    Bevel gears (axes that meet) turn by the same ratio about their axes pointing away from where the
+    axes meet, so right-angle drives and bevel differentials are followed as well. Each driven joint
+    gives one more equation; the system is solved for every step.
     """
     couplings = [c for c in api.joints(asm) if api.is_active(c) and api.joint_type(c) in COUPLED_TYPES]
     if not couplings:
         return [], [], []
-    groups: List[Tuple[Any, List[Any]]] = []  # couplings whose axes are parallel are solved together
-    for c in couplings:
-        z = _z_axis(asm, c, 1)
-        for axis, members in groups:
-            if _parallel(axis, z):
-                members.append(c)
-                break
-        else:
-            groups.append((z, [c]))
-    extra: List[Tuple[Any, List[float], float]] = []
-    info: List[Dict[str, Any]] = []
-    idle: List[Any] = []
-    for axis, members in groups:
-        e, i, n = _follow_about(asm, axis, members, couplings, driven)
-        extra += e
-        info += i
-        idle += n
-    return extra, info, idle
+    return _follow(asm, couplings, driven)
 
 
 def _bodies(asm, driven: Sequence[str]) -> Tuple[Dict[str, str], set]:
@@ -816,20 +801,33 @@ def _coaxial(asm, j1, j2, u0) -> bool:
     return d.dot(d) - along * along < 1e-6
 
 
-def _follow_about(asm, u0, members: List[Any], couplings: List[Any], driven: List[Tuple[Any, List[float], float]]):
-    """follow_couplings for the couplings ``members``, all turning about ``u0``."""
+def _apex(p1, d1, p2, d2):
+    """Where two lines (point, direction) come closest: (the midpoint, the gap between them)."""
+    w = p1.sub(p2)
+    a, b, c, d, e = d1.dot(d1), d1.dot(d2), d2.dot(d2), d1.dot(w), d2.dot(w)
+    den = a * c - b * b
+    t, s = (b * e - c * d) / den, (a * e - b * d) / den
+    q1, q2 = p1 + d1 * t, p2 + d2 * s
+    gap = q1.sub(q2)
+    return (q1 + q2) * 0.5, gap.dot(gap) ** 0.5
+
+
+def _follow(asm, members: List[Any], driven: List[Tuple[Any, List[float], float]]):
+    """follow_couplings for the active couplings ``members``.
+
+    Each body that turns has one unknown: its turn about its own joint's axis relative to the body
+    holding it (its frame). Each driven joint and each coupling gives one linear equation in those."""
     all_driven = {j.Name for j, _v, _c in driven}
     bodies, fixed = _bodies(asm, all_driven)
 
     def B(p) -> Optional[str]:  # the body a part belongs to
         return None if p is None else bodies.get(p.Name, p.Name)
 
-    drv = [(j, vals, cur) for j, vals, cur in driven
-           if api.joint_type(j) in CARRIER_TYPES and _parallel(_z_axis(asm, j, 1), u0)]
+    drv = [(j, vals, cur) for j, vals, cur in driven if api.joint_type(j) in CARRIER_TYPES]
     drv_names = {j.Name for j, _v, _c in drv}
     steps = len(driven[0][1]) if driven else 0
-    mounts = [j for j in api.joints(asm) if j not in couplings and api.is_active(j)
-              and api.joint_type(j) in CARRIER_TYPES and _parallel(_z_axis(asm, j, 1), u0)]
+    mounts = [j for j in api.joints(asm) if j not in members and api.is_active(j)
+              and api.joint_type(j) in CARRIER_TYPES]
 
     # the bodies that turn: the coupled ones, the ones holding their axes, and so on
     parts: Dict[str, Any] = {}  # body -> a part of it, for its label
@@ -841,12 +839,16 @@ def _follow_about(asm, u0, members: List[Any], couplings: List[Any], driven: Lis
             order.append(B(p))
 
     sides: Dict[str, Tuple[Any, Any]] = {}
+    gear_axis: Dict[str, Any] = {}  # coupled body -> the axis its coupling turns it about
     for c in members:
         sides[c.Name] = (api.ref_part(asm, c.Reference1), api.ref_part(asm, c.Reference2))
-        for p in sides[c.Name]:
+        for side, p in enumerate(sides[c.Name], 1):
             add(p)
+            if p is not None and B(p) not in fixed:
+                gear_axis.setdefault(B(p), _z_axis(asm, c, side))
     mounting: Dict[str, Any] = {}  # body -> the joint it turns on
     frame: Dict[str, Optional[str]] = {}  # body -> the moving body holding it (None: the ground)
+    axis: Dict[str, Any] = {}  # body -> the axis of its turn (its joint's first Z axis)
     used = set()
     k = 0
     while k < len(order):
@@ -859,6 +861,8 @@ def _follow_about(asm, u0, members: List[Any], couplings: List[Any], driven: Lis
             a, b = api.joint_parts(asm, j)
             if a is None or b is None or B(a) == B(b) or name not in (B(a), B(b)):
                 continue
+            if name in gear_axis and not _parallel(_z_axis(asm, j, 1), gear_axis[name]):
+                continue  # not the joint the gear turns on
             other = b if B(a) == name else a
             rank = 0 if j.Name in drv_names else (1 if B(other) in fixed else 2)
             if best is None or rank < best[0]:
@@ -868,29 +872,59 @@ def _follow_about(asm, u0, members: List[Any], couplings: List[Any], driven: Lis
             used.add(j.Name)
             mounting[name] = j
             frame[name] = None if B(other) in fixed else B(other)
+            axis[name] = _z_axis(asm, j, 1)
+            if B(other) not in fixed and B(other) not in parts:
+                axis.setdefault(B(other), axis[name])  # until its own joint is found
             add(other)
+        elif name in gear_axis:
+            axis[name] = gear_axis[name]
         for j, _v, _c in drv:
             a, b = api.joint_parts(asm, j)
             if a is not None and b is not None and name in (B(a), B(b)):
-                add(a)
-                add(b)
+                for p in (a, b):
+                    if B(p) not in fixed and B(p) not in parts:
+                        axis.setdefault(B(p), _z_axis(asm, j, 1))
+                    add(p)
     idx = {name: n for n, name in enumerate(order)}
     nv, nd = len(order), len(drv)
 
-    # one equation per driven joint and per coupling: coefficients of the bodies' turns about u0 and of
-    # the driven joints' moves
+    def chain(name) -> List[str]:
+        out: List[str] = []
+        while name is not None:
+            if name in out:
+                raise ToolError("nothing holds %s: its joints only join it to parts that turn with it; ground "
+                                "one of them or join it to the frame" % parts[name].Label)
+            out.append(name)
+            name = frame.get(name)
+        return out
+
+    def rel(x, c, about, what) -> List[float]:
+        """Coefficients of the turn of body ``x`` relative to body ``c`` (None: the ground) about
+        ``about``: the turns along the way from one to the other, which must all be about that axis."""
+        cx, cc = chain(x), chain(c)
+        coef = [0.0] * nv
+        for path, sign in ((cx, 1.0), (cc, -1.0)):
+            for name in path:
+                if name in cx and name in cc:
+                    break
+                if not _parallel(axis[name], about):
+                    raise ToolError("%s turns %s about an axis at an angle to %s's, which the study can't "
+                                    "follow; check the joints that hold the gears" % (
+                                        what, parts[name].Label, parts[x or c].Label))
+                coef[idx[name]] += sign * axis[name].dot(about)
+        return coef
+
+    # one equation per driven joint and per coupling: coefficients of the bodies' turns and of the
+    # driven joints' moves
     rows: List[Tuple[List[float], List[float]]] = []
     for d, (j, _vals, _cur) in enumerate(drv):
         a, b = api.joint_parts(asm, j)
         if B(a) == B(b) or not (B(a) in idx or B(b) in idx):
             continue
-        coef, rhs = [0.0] * nv, [0.0] * nd
-        if B(b) in idx:
-            coef[idx[B(b)]] += 1.0
-        if B(a) in idx:
-            coef[idx[B(a)]] -= 1.0
-        rhs[d] = _z_axis(asm, j, 1).dot(u0)  # the joint's angle: side 2's turn about side 1's Z
-        rows.append((coef, rhs))
+        rhs = [0.0] * nd
+        rhs[d] = 1.0  # the joint's angle: side 2's turn about side 1's Z
+        rows.append((rel(B(b) if B(b) in idx else None, B(a) if B(a) in idx else None, _z_axis(asm, j, 1),
+                         j.Label), rhs))
     centre: Dict[str, Optional[str]] = {}
     ratios: Dict[str, float] = {}
     live = []
@@ -901,7 +935,7 @@ def _follow_about(asm, u0, members: List[Any], couplings: List[Any], driven: Lis
         da, db = api._number(c.Distance), api._number(c.Distance2)
         if abs(da) < _EPS or abs(db) < _EPS:
             raise ToolError("%s has no pitch radius on one side; set radius and radius_b with edit_joint" % c.Label)
-        ratio = (-1.0 if api.joint_type(c) == "Gears" else 1.0) * da / db  # B's turn per A's, relative to C
+        za, zb = _z_axis(asm, c, 1), _z_axis(asm, c, 2)
         fa = frame.get(B(pa)) if B(pa) in idx else None
         fb = frame.get(B(pb)) if B(pb) in idx else None
         if fa == fb or fb is None:
@@ -914,7 +948,8 @@ def _follow_about(asm, u0, members: List[Any], couplings: List[Any], driven: Lis
             # stage's carrier axis)
             def on_axis(p, f):
                 m, mf = mounting.get(B(p)), mounting.get(f)
-                return m is not None and mf is not None and _coaxial(asm, m, mf, u0)
+                return (m is not None and mf is not None and _parallel(axis[B(p)], axis[f])
+                        and _coaxial(asm, m, mf, axis[B(p)]))
 
             if on_axis(pa, fb):
                 hold = fb
@@ -925,14 +960,30 @@ def _follow_about(asm, u0, members: List[Any], couplings: List[Any], driven: Lis
                                 "neither gear turns about the other part's axis, so the gears would not stay in "
                                 "mesh; check the joints that hold them" % (
                                     c.Label, pa.Label, pb.Label, parts[fa].Label, parts[fb].Label))
-        # turn(B) - turn(C) = ratio * (turn(A) - turn(C))
-        coef = [0.0] * nv
-        if B(pb) in idx:
-            coef[idx[B(pb)]] += 1.0
-        if B(pa) in idx:
-            coef[idx[B(pa)]] -= ratio
-        if hold is not None:
-            coef[idx[hold]] += ratio - 1.0
+        ta = rel(B(pa) if B(pa) in idx else None, hold, za, c.Label)  # each gear's turn relative to the
+        tb = rel(B(pb) if B(pb) in idx else None, hold, zb, c.Label)  # carrier, about its own axis
+        if _parallel(za, zb):
+            # turn(B) - turn(C) = ratio * (turn(A) - turn(C)), about A's axis
+            ratio = (-1.0 if api.joint_type(c) == "Gears" else 1.0) * da / db
+            coef = [zb.dot(za) * y - ratio * x for x, y in zip(ta, tb)]
+        else:
+            # bevel gears: about axes pointing away from where the axes meet, B turns -rA/rB times A
+            if api.joint_type(c) != "Gears":
+                raise ToolError("%s is a belt between parts whose axes are not parallel; motion studies follow "
+                                "belts on parallel axes only" % c.Label)
+            pa_at, pb_at = api.jcs_global(asm, c, 1).Base, api.jcs_global(asm, c, 2).Base
+            apex, gap = _apex(pa_at, za, pb_at, zb)
+            if gap > 1e-3:
+                raise ToolError("the axes of %s's gears don't meet (they pass %.3g mm apart): motion studies "
+                                "follow bevel gears, not crossed or hypoid gears" % (c.Label, gap))
+            oa, ob = pa_at.sub(apex).dot(za), pb_at.sub(apex).dot(zb)
+            if abs(oa) < 1e-6 or abs(ob) < 1e-6:
+                raise ToolError("%s's references sit where the gears' axes meet, so the study can't tell which "
+                                "side the gears are on; reference a face or edge of each gear (edit_joint)"
+                                % c.Label)
+            ratio = -da / db
+            sa, sb = (1.0 if oa > 0 else -1.0), (1.0 if ob > 0 else -1.0)
+            coef = [sb * y - ratio * sa * x for x, y in zip(ta, tb)]
         rows.append((coef, [0.0] * nd))
         centre[c.Name], ratios[c.Name] = hold, ratio
         live.append(c)
@@ -1014,10 +1065,10 @@ def _follow_about(asm, u0, members: List[Any], couplings: List[Any], driven: Lis
                                 api.joint_type(c).lower().rstrip("s") if c is not None else "gear"))
         if j.Name in all_driven:
             continue
-        a, b = api.joint_parts(asm, j)
-        s = _z_axis(asm, j, 1).dot(u0)
+        _a, b = api.joint_parts(asm, j)
+        s = 1.0 if B(b) == name else -1.0  # the joint's angle is side 2's turn relative to side 1
         current = api.joint_angle(asm, j)
-        extra.append((j, [current + s * (turn(B(b), i) - turn(B(a), i)) for i in range(steps)], current))
+        extra.append((j, [current + s * turn(name, i) for i in range(steps)], current))
 
     # what to report: which part each coupling turns (the one farther from the driven joints)
     near: Dict[str, int] = {}

@@ -676,3 +676,47 @@ def test_motion_study_follows_a_stepped_planet(App, doc, run, solver):
         assert planet2 == pytest.approx(planet, abs=0.05) and close(at2, at, 1e-4)  # one body
     assert n["Ring"] not in {p["part"] for p in study["moving_parts"]}
     assert study["restored"] is True
+
+
+def test_motion_study_follows_bevel_gears(App, doc, run, solver):
+    """A right-angle drive: a pinion (r 10) turning about X in a bracket, meshing a wheel (r 20) turning
+    about Z; the axes meet at (0, 0, 20), the pinion beside it, the wheel below."""
+    import Part
+
+    if tuple(int(v) for v in App.Version()[:2]) < (1, 1):
+        pytest.skip("FreeCAD 1.0 has no working gear joints")
+    bracket = Part.makeBox(5, 20, 30, App.Vector(38, -10, 0)).cut(
+        Part.makeCylinder(2, 5, App.Vector(38, 0, 20), App.Vector(1, 0, 0)))
+    feature(doc, "Plate", Part.makeBox(100, 100, 5, App.Vector(-50, -50, -5)).fuse(bracket))
+    feature(doc, "Wheel", Part.makeCylinder(20, 8))
+    feature(doc, "Pinion", Part.makeCylinder(10, 8, App.Vector(30, 0, 20), App.Vector(1, 0, 0)))
+    doc.recompute()
+    run("create_assembly", label="RightAngle")
+    n = {k: run("add_part", source=k)["added"]["name"] for k in ("Plate", "Wheel", "Pinion")}
+
+    def circle(obj, radius, test):
+        return local_element(doc.getObject(obj), "Edge", lambda e: type(e.Curve).__name__ == "Circle"
+                             and abs(e.Curve.Radius - radius) < 1e-9 and test(e.BoundBox))
+
+    run("add_joint", type="revolute", a=n["Plate"], b=n["Wheel"], label="Output")
+    run("add_joint", type="revolute", a="%s:%s" % (n["Plate"], circle("Plate", 2, lambda b: b.XMax < 38.5)),
+        b="%s:%s" % (n["Pinion"], circle("Pinion", 10, lambda b: b.XMin > 37.5)), orientation="aligned",
+        label="Motor")
+    assert close(bb_list(bbox(doc.getObject(n["Pinion"]))), [30, -10, 10, 38, 10, 30])  # nothing moved
+    run("add_joint", type="gears", a="%s:%s" % (n["Pinion"], circle("Pinion", 10, lambda b: b.XMax < 30.5)),
+        b="%s:%s" % (n["Wheel"], circle("Wheel", 20, lambda b: b.ZMin > 7.5)), radius=10, radius_b=20,
+        label="Mesh")
+    assert close(bb_list(bbox(doc.getObject(n["Wheel"]))), [-20, -20, 0, 20, 20, 8])
+    study = run("motion_study", joint="Motor", end=90, relative=True, steps=6)
+    assert "blocked" not in study, study
+    assert study["couplings"] == [{"coupling": "Mesh", "type": "gears", "turns": doc.getObject(n["Wheel"]).Label,
+                                   "on": "Output", "ratio": -0.5}]
+    for i, s in enumerate(study["steps"]):
+        pl = {p["part"]: p for p in s["placements"]}[n["Pinion"]]
+        pinion = pl["rotation_angle_deg"] * (1 if pl["rotation_axis"][0] >= 0 else -1)  # about +X
+        wheel, at = turned(s, n["Wheel"])
+        assert abs(pinion) == pytest.approx(15 * i, abs=0.05)
+        # the pinion beside the meeting point and the wheel below it: the wheel turns half as far,
+        # the same way about +Z as the pinion about +X
+        assert wheel == pytest.approx(0.5 * pinion, abs=0.05) and close(at, [0, 0, 0], 1e-4)
+    assert study["restored"] is True

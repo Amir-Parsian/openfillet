@@ -446,11 +446,13 @@ class FreeCADContext(ToolContext):
         return p
 
     def describe_placement(self, pl) -> Dict[str, Any]:
-        axis = pl.Rotation.Axis
+        axis, angle = pl.Rotation.Axis, math.degrees(pl.Rotation.Angle)
+        if angle > 180.0:  # the same turn the short way round: 270 about +Z is 90 about -Z
+            axis, angle = axis * -1.0, 360.0 - angle
         return {
             "position": rv(pl.Base),
             "rotation_axis": rv(axis),
-            "rotation_angle_deg": r(math.degrees(pl.Rotation.Angle)),
+            "rotation_angle_deg": r(angle),
         }
 
     def shape_summary(self, shape) -> Dict[str, Any]:
