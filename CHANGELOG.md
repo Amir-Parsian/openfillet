@@ -10,6 +10,13 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- `estimate_cost`: a rough manufacturing cost per part and per batch (quantities 1, 10, 100 by default), with
+  the breakdown, for FDM and SLA printing (filament and time from the slicer's rough model or from
+  `slice_for_print`'s numbers), CNC milling (bounding-box stock, removal and finishing rates by material class,
+  setups from the axis directions a cutter reaches) and sheet metal (laser cut length and pierces from the flat
+  pattern, bends, nested sheet). Every rate is a parameter with a documented default; prices per kg for the
+  material table. Labelled an estimate, not a quote. In the on-request group `costing`. See
+  [docs/part-cost.md](docs/part-cost.md).
 - Fine metric threads (ISO 261/262, `M3x0.35` to `M24x2`) with ISO 2306 tap drills and the ISO 965-1 6H minor
   diameter range, for `hole` and drawings (`M8×1`).
 - Inch threads over 1 in to 2 in (ASME B1.1): UNC to 2-4 1/2, UNF to 1 1/2, UNEF to 1 5/8 and the 8-UN series,
