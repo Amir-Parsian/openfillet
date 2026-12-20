@@ -8,6 +8,8 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-20
+
 ### Added
 
 - `estimate_assembly_cost`: a rough cost of a whole assembly per unit and per batch of assemblies, from its bill
@@ -22,7 +24,6 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   sun turns the carrier and planets, and driving the carrier turns the sun. Compound trains too: stepped
   planets of gears fixed together, stages in series, and a sun turning on another stage's carrier.
   Before, the study refused them, because FreeCAD's solver fails when a coupled joint is held.
-
 - `generate_toolpaths` mills the bottom in a second setup (`flip`: `x` or `y`): floors facing down and holes
   drilled from below, then the outline last, in a second program, with how to turn the stock over and zero
   it again (`zero`: `corner` or `center`), and a warning when the part has little flat top to rest on.
@@ -360,7 +361,8 @@ For anyone who used the project from GitHub before this release:
 - `openfillet serve` needs a session token too, and a profile's saved API key is dropped when its address
   moves to another server.
 
-[Unreleased]: https://github.com/Amir-Parsian/openfillet/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/Amir-Parsian/openfillet/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/Amir-Parsian/openfillet/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/Amir-Parsian/openfillet/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/Amir-Parsian/openfillet/releases/tag/v0.1.0
 [#1]: https://github.com/Amir-Parsian/openfillet/pull/1
