@@ -51,6 +51,26 @@ def test_cnc_one_setup_for_a_top_pocket(run, doc):
     _check_totals(out)
 
 
+def test_cnc_time_from_toolpaths(run, doc, tmp_path):
+    pytest.importorskip("Path.Op.PocketShape", reason="FreeCAD has no CAM workbench")
+    run.ctx.file_root = str(tmp_path)
+    _block(run)
+    run("create_primitive", kind="box", length=30, width=20, height=10, position=[15, 10, 10], label="Cavity")
+    run("boolean", operation="cut", base="Block", tools=["Cavity"], label="Housing")
+    run("set_material", objects=["Housing"], material="aluminium 6082")
+    name = doc.getObjectsByLabel("Housing")[0].Name
+    rough = run("estimate_cost", object=name)
+    cam = run("generate_toolpaths", object=name, material="aluminium", tool_diameter=6, path="housing.nc")
+    minutes = cam["time_s"] / 60.0
+    timed = run("estimate_cost", object=name, machining_time_min=minutes)
+    assert timed["details"]["cutting_basis"] == "toolpaths" and rough["details"]["cutting_basis"] != "toolpaths"
+    assert timed["details"]["cutting_minutes"] == approx(minutes, abs=0.051)
+    assert timed["per_part_costs"]["machine_time"] == approx((minutes + 2) / 60 * 60.0, abs=0.01)
+    assert timed["per_part_costs"]["material"] == rough["per_part_costs"]["material"]
+    assert any("from the toolpaths" in n for n in timed["notes"])
+    _check_totals(timed)
+
+
 def test_cnc_side_hole_adds_a_setup_and_rates_change_it(run, doc):
     _block(run)
     run("create_primitive", kind="cylinder", radius=4, height=80, position=[-10, 20, 10], rotation_axis=[0, 1, 0],

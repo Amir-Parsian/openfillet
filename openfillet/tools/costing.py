@@ -243,21 +243,27 @@ def setup_summary(directions: Sequence[str], unreachable_share: float) -> Dict[s
 
 
 def cnc(volume: float, area: float, bbox: Sequence[float], density: float, price: float, mclass: str,
-        setup_info: Dict[str, Any], r: Dict[str, float], qs: Sequence[int], currency: str = "EUR") -> Dict[str, Any]:
+        setup_info: Dict[str, Any], r: Dict[str, float], qs: Sequence[int], currency: str = "EUR",
+        machining_time_min: Optional[float] = None) -> Dict[str, Any]:
     """Milling from a block: stock = bounding box + allowance per side; roughing time = removed volume /
-    removal rate; finishing time = surface area / finishing rate; setups from the faces' directions."""
+    removal rate; finishing time = surface area / finishing rate; setups from the faces' directions.
+    ``machining_time_min`` (e.g. generate_toolpaths' time) replaces the rough cutting time."""
     a = r["stock_allowance"]
     stock_dims = [x + 2 * a for x in bbox]
     stock = stock_dims[0] * stock_dims[1] * stock_dims[2]
     removed = max(0.0, stock - volume)
     mrr, finish = REMOVAL.get(mclass, REMOVAL["aluminium"])
     n_setups = int(setup_info["count"])
-    minutes = removed / 1000.0 / mrr + area / 100.0 / finish
+    rough_minutes = removed / 1000.0 / mrr + area / 100.0 / finish
+    minutes = rough_minutes if machining_time_min is None else float(machining_time_min)
     handling = r["handling_minutes"] * n_setups
     part = {"material": stock * density * 1e-9 * price,
             "machine_time": (minutes + handling) / 60.0 * r["machine_rate"]}
     batch = {"programming": r["programming"], "setups": n_setups * r["setup_cost"]}
     notes = []
+    if machining_time_min is not None:
+        notes.append("cutting time %s min from the toolpaths (the rough model gives %s min); it counts only the "
+                     "machined setups, without acceleration" % (_fmt(round(minutes, 1)), _fmt(round(rough_minutes, 1))))
     if setup_info.get("angled"):
         notes.append("%d %% of the surface is not reachable along an axis: one more setup is counted (a 4/5-axis "
                      "machine or an angled fixture); check_manufacturability shows where" % int(round(
@@ -268,7 +274,9 @@ def cnc(volume: float, area: float, bbox: Sequence[float], density: float, price
     details = {"stock_mm": [round(x, 1) for x in stock_dims], "stock_kg": round(stock * density * 1e-9, 3),
                "removed_cm3": round(removed / 1000.0, 1), "machining_class": mclass,
                "removal_rate_cm3_min": mrr, "finishing_rate_cm2_min": finish,
-               "cutting_minutes": round(minutes, 1), "setups": n_setups,
+               "cutting_minutes": round(minutes, 1),
+               "cutting_basis": "toolpaths" if machining_time_min is not None else "removal and finishing rates",
+               "setups": n_setups,
                "setup_directions": setup_info["directions"], "price_per_kg": price}
     return _result("cnc", currency, part, batch, qs, details,
                    _pick(r, ("stock_allowance", "machine_rate", "setup_cost", "programming", "handling_minutes")),
