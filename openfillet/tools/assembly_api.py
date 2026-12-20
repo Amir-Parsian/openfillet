@@ -268,6 +268,24 @@ def new_joint(asm, ftype: str, label: str = "", gui: bool = False):
     return joint
 
 
+def fix_in_place(asm, part_a, part_b, label: str = "", gui: bool = False, joint=None):
+    """A Fixed joint (``joint``, else a new one) that holds ``part_b`` where it is now relative to
+    ``part_a``: both references are the parts' origins, and b's coordinate system is detached and
+    placed where a's is."""
+    if joint is None:
+        joint = new_joint(asm, "Fixed", label, gui)
+    keep = {p.Name: p.Placement for p in (part_a, part_b)}
+    connect(joint, make_ref(asm, part_a, ""), make_ref(asm, part_b, ""))
+    for p in (part_a, part_b):  # connecting may have pre-positioned a part
+        p.Placement = keep[p.Name]
+    side_a = side_of(asm, joint, part_a)
+    side_b = 3 - side_a
+    setattr(joint, "Detach%d" % side_b, True)
+    there = global_placement_of(asm, part_a).multiply(getattr(joint, "Placement%d" % side_a))
+    setattr(joint, "Placement%d" % side_b, global_placement_of(asm, part_b).inverse().multiply(there))
+    return joint
+
+
 def set_values(joint, distance: Optional[float] = None, angle: Optional[float] = None,
                distance2: Optional[float] = None) -> None:
     """The joint's own parameters: Distance (distance, pitch radius), Distance2, and Angle (degrees)."""

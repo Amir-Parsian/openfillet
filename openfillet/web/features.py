@@ -208,6 +208,17 @@ FEATURES: Tuple[Feature, ...] = (
        "slice slicer slicing gcode g-code bgcode print printer 3d time filament weight cost estimate prusa "
        "prusaslicer orca orcaslicer bambu elegoo cura neptune ender voron 3mf plate", "slice_for_print",
        "Slice the part for my Prusa MK4 in PETG with 20% infill and tell me the print time and cost."),
+    _f("cam", "CNC toolpaths (G-code)", "Inspect",
+       "Facing, pockets, drilling and profiles with tabs for a CNC mill or router: G-code and machining time.",
+       "cam cnc gcode g-code toolpath toolpaths mill milling router routing machining machine time grbl linuxcnc "
+       "mach3 mach4 marlin end mill feeds speeds pocket profile tabs facing drilling spoilboard", "generate_toolpaths",
+       "Make CNC toolpaths for the part in aluminium with a 6 mm 2-flute end mill, as grbl G-code."),
+    _f("part-cost", "Manufacturing cost estimate", "Inspect",
+       "A rough price per part and per batch (1, 10, 100) for 3D printing, CNC milling or laser-cut sheet metal, "
+       "with material, machine time and setup costs; every rate can be changed.",
+       "cost price estimate quote how much budget cheap expensive manufacturing per part batch quantity "
+       "machining cnc milling setup laser cutting sheet metal bend 3d print fdm sla resin material eur euro",
+       "estimate_cost", "What would 10 of these brackets cost to mill in aluminium, and to print in PETG?"),
     _f("stress", "Stress analysis (FEA)", "Inspect",
        "Check whether a part holds under a load: stress, deflection and safety factor, coloured on the part; "
        "or its natural frequencies, to avoid resonance.",
@@ -344,6 +355,12 @@ FEATURES: Tuple[Feature, ...] = (
        "Move an assembly's parts apart for screenshots and exploded drawings with balloons, and back.",
        "explode exploded view disassemble apart spread collapse assembly drawing balloons",
        "explode_assembly", "Show the assembly exploded and make an exploded drawing with balloons."),
+    _f("step-assembly", "Assembly from a STEP file", "Assemblies",
+       "Turn a multi-body STEP (IGES, BREP) file into an assembly, one part per solid; identical solids are "
+       "counted together.",
+       "import step assembly multi body bodies solids another cad solidworks inventor fusion onshape product "
+       "structure identical parts bom", "import_assembly",
+       "Import gearbox.step as an assembly and list its parts."),
     # -- standard parts ----------------------------------------------------------------------------
     _f("standard-parts", "Screws, nuts, bearings, gears and other standard parts", "Standard parts",
        "Catalogue parts from ISO tables: socket head, hex, countersunk and button head screws, nuts, washers, "

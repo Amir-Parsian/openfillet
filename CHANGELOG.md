@@ -22,6 +22,28 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   (`openfillet.bench.solution_tools`); new suite checks `parts_at`, `thread_record`, `engraved`,
   `flat_pattern_dxf`, `gear_pair` and `points_inside`.
 
+- `import_assembly`: a multi-body STEP (IGES, BREP) file becomes an assembly with one part per solid where
+  the file puts it, grounded at the first; identical solids (found by their inertia and vertices, also at
+  other orientations) become links to one part, so the bill of materials counts them.
+- `create_drawing` `exploded=true`: an exploded isometric view of an assembly next to the assembled
+  orthographic views, with the parts list, balloons on the exploded view and chain-line trails along the
+  explode directions (`trails`).
+- `fasten` on a part in an assembly joins each fastener to the part with a Fixed joint, so the screws move
+  with it; naming the part's source fastens its instance in the assembly.
+- `generate_toolpaths`: CNC toolpaths for 2.5D milling and routing of a part from the top with FreeCAD's CAM
+  workbench (1.0 and later): facing, pockets (offset or adaptive clearing), drilling of the holes the hole tool
+  recorded, cut-outs and the outline with holding tabs. Feeds and speeds come from a small table by stock
+  material and tool (Machinery's Handbook and tool makers' chip-load charts, low end of their ranges). Writes
+  G-code for Grbl, LinuxCNC, Mach3/4 or Marlin and returns the machining time per operation, the tools and
+  warnings (corners the tool cannot reach, from check_manufacturability). Loaded on request (group `cam`).
+  See docs/cam.md.
+- `estimate_cost`: a rough manufacturing cost per part and per batch (quantities 1, 10, 100 by default), with
+  the breakdown, for FDM and SLA printing (filament and time from the slicer's rough model or from
+  `slice_for_print`'s numbers), CNC milling (bounding-box stock, removal and finishing rates by material class,
+  setups from the axis directions a cutter reaches) and sheet metal (laser cut length and pierces from the flat
+  pattern, bends, nested sheet). Every rate is a parameter with a documented default; prices per kg for the
+  material table. Labelled an estimate, not a quote. In the on-request group `costing`. See
+  [docs/part-cost.md](docs/part-cost.md).
 - Fine metric threads (ISO 261/262, `M3x0.35` to `M24x2`) with ISO 2306 tap drills and the ISO 965-1 6H minor
   diameter range, for `hole` and drawings (`M8×1`).
 - Inch threads over 1 in to 2 in (ASME B1.1): UNC to 2-4 1/2, UNF to 1 1/2, UNEF to 1 5/8 and the 8-UN series,
@@ -132,16 +154,23 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 - An inch size that isn't in the tables names the UNC, UNF, UNEF and 8-UN series; a metric pitch that isn't
   standard lists the fine pitches of that diameter.
 - Specialised tool groups can wait for `load_tools` with the full tool set too, not only with the lean one,
-  so new tools do not make every request longer. The drawing and standard-parts tools are such groups.
+  so new tools do not make every request longer. These groups are: drawings, assemblies, standard parts
+  (with the 3D printing hardware), sheet metal, printing (slicing), simulation (stress analysis), threads,
+  variants, CNC toolpaths (cam) and cost estimates (costing). The lean tool set (small context windows)
+  also defers reworking sketches and features (group `sketch_rework`).
 - `check_manufacturability` with `process: sheet_metal` reads a sheet metal part's description: it takes
   the thickness from it and checks flange lengths, bend reliefs and cutouts near bends.
-  so new tools do not make every request longer. The standard-parts tools are such a group.
 - 3MF export keeps each object's name, colour and material, and writes an assembly as one object with
   several parts, so PrusaSlicer, OrcaSlicer and Bambu Studio set the plate up as modelled.
 - Stop in the web app also stops a running slicer.
-  so new tools do not make every request longer. The standard-parts and stress analysis tools are
-  such groups.
 - CI installs CalculiX and Gmsh in the FreeCAD jobs.
+
+### Fixed
+
+- MCP clients are told that `analyze_stress` runs other programs (Gmsh and CalculiX), as `slice_for_print`
+  does, and that `recompute` can change the model; it was announced as read-only.
+- The system prompt names the modeled-thread options of `hole` (`model_thread`, `thread_clearance`) and
+  `thread` (`modeled`, `clearance`) separately, and mentions `stress_results` for follow-up questions.
 
 ## [0.1.1] - 2026-12-20
 

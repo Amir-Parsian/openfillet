@@ -138,12 +138,15 @@ What this shows, plainly:
   cache is rebuilt once. It is off by default because a model has to know to ask; the system prompt
   is unchanged. A profile whose declared context window is small (a local model: 32k tokens by
   default) gets it whatever the setting says, when every tool definition would take more than half of
-  that window.
+  that window. The lean set also defers a few groups that the full set keeps: imported meshes, text and
+  logos, the cutting files and manufacturing checks, and reworking sketches and features (re-attach,
+  offset, trim, reorder).
 - **Specialised groups on request.** Some groups wait for `load_tools` with the full tool set too
   (`ON_REQUEST` in `openfillet/agent/toolsets.py`: drawings, assemblies, standard parts, external threads,
-  sheet metal, slicing for printing and stress analysis): work that most conversations never need, so
-  their definitions do not cost every request. The `load_tools` description lists them with their tools,
-  and the model loads one when the request calls for it.
+  sheet metal, slicing for printing, stress analysis, design variants, CNC toolpaths and part cost
+  estimates): work that most conversations never need, so their definitions do not cost every request. The
+  `load_tools` description lists them with their tools, and the model loads one when the request calls for
+  it.
 - **Budgets are checked before compaction too**, so a summary request is not sent once a budget is
   used up.
 

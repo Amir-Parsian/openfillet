@@ -1,0 +1,328 @@
+"""Rough manufacturing cost estimates: 3D printing (FDM, SLA), CNC milling and laser-cut, bent sheet
+metal. Plain data and arithmetic, no FreeCAD, so every rule is unit-tested; ``cost_tools`` measures the
+part and calls these.
+
+Every rate is a parameter with a default below. The defaults are typical of a small European job shop
+or print service in 2025 and are meant to give the order of magnitude and the split between material,
+machine time and setup, not a price: real quotes depend on the shop, the tolerances, finishes,
+inspection and the market. Results always say so.
+
+Sources and basis of the defaults:
+
+* Material prices (``PRICE_PER_KG``): indicative small-quantity prices, late 2025, as published in
+  the public price lists of European metal and plastics stockholders (bar and plate, cut to size) and
+  filament makers (1 kg spools). They move with the market (aluminium and copper especially).
+* Metal removal rates (``REMOVAL``): conservative roughing rates for a 3-axis machining centre with
+  solid carbide end mills, from the cutting data of tooling catalogues (chip load x spindle speed x
+  width x depth), lowered for small parts and averaged with finishing passes.
+* Laser cutting speeds (``LASER_SPEED``): fibre laser (3 to 6 kW) cutting speeds as published by
+  laser makers, for nitrogen (stainless, aluminium) and oxygen (mild steel) cutting, rounded down.
+* Printing: the slicer module's rough model (``slicing.results.rough_estimate``: shell, infill,
+  supports, flow rates) for FDM; SLA from the layer count and a typical layer time.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+PROCESSES = ["fdm", "sla", "cnc", "sheet_metal"]
+DEFAULT_QUANTITIES = [1, 10, 100]
+DISCLAIMER = ("A rough estimate from the geometry and the rates listed, not a quote: real prices depend on the "
+              "shop, tolerances, finishes, inspection and the market. Ask a supplier for a quote.")
+
+# material key (materials.MATERIALS): price per kg, EUR (stock for metals, wood, POM, PEEK; filament for the
+# printing plastics)
+PRICE_PER_KG: Dict[str, float] = {
+    "al-6061-t6": 7.0, "al-6082-t6": 6.0, "al-7075-t6": 14.0,
+    "steel-s235": 1.6, "steel-s355": 1.9, "steel-1018": 2.2,
+    "ss-304": 6.0, "ss-316": 8.0,
+    "brass-c36000": 9.5, "copper-c11000": 12.0,
+    "ti-6al-4v": 45.0, "cast-iron-gjl-250": 2.5,
+    "pla": 22.0, "petg": 24.0, "abs": 22.0, "asa": 30.0, "pa12": 60.0, "pc": 35.0,
+    "pom-c": 12.0, "peek": 160.0,
+    "oak-white": 4.0, "pine-scots": 1.2, "mdf": 0.8,
+}
+# by material category, when the material is not in the table above
+PRICE_BY_CATEGORY: Dict[str, float] = {"aluminium": 7.0, "steel": 1.8, "stainless steel": 7.0, "copper alloy": 10.0,
+                                       "titanium": 45.0, "cast iron": 2.5, "plastic": 25.0, "wood": 2.0}
+RESIN_PRICE_PER_KG = 60.0  # standard SLA resin, 1 kg bottles
+RESIN_DENSITY = 1150.0  # kg/m^3
+
+# machining class: (roughing removal rate cm^3/min, finishing rate cm^2/min)
+REMOVAL: Dict[str, Tuple[float, float]] = {
+    "aluminium": (25.0, 30.0), "copper alloy": (15.0, 25.0), "plastic": (30.0, 40.0), "wood": (60.0, 60.0),
+    "steel": (8.0, 15.0), "cast iron": (8.0, 15.0), "stainless steel": (4.0, 10.0), "titanium": (2.0, 6.0),
+}
+
+# laser: thickness mm -> cutting speed mm/min, mild steel; other classes scale it
+LASER_SPEED: List[Tuple[float, float]] = [(0.5, 20000.0), (1.0, 12000.0), (2.0, 6000.0), (3.0, 4000.0),
+                                          (4.0, 3000.0), (5.0, 2400.0), (6.0, 2000.0), (8.0, 1400.0),
+                                          (10.0, 1000.0), (12.0, 800.0), (15.0, 600.0), (20.0, 400.0)]
+LASER_FACTOR: Dict[str, float] = {"steel": 1.0, "stainless steel": 0.8, "aluminium": 0.9, "copper alloy": 0.5,
+                                  "titanium": 0.5}
+
+# every rate a caller may change, with its default and meaning (also the docs' table)
+RATES: Dict[str, Tuple[float, str]] = {
+    # printing
+    "printer_rate": (3.0, "FDM printer time, per hour (machine, power, wear)"),
+    "sla_printer_rate": (5.0, "SLA printer time, per hour"),
+    "infill_percent": (15.0, "FDM infill density, %"),
+    "layer_height": (0.2, "FDM layer height, mm"),
+    "support_percent": (10.0, "support allowance: FDM support volume / SLA extra resin, % of the part's volume"),
+    "sla_layer_height": (0.05, "SLA layer height, mm"),
+    "sla_seconds_per_layer": (10.0, "SLA time per layer, s"),
+    "resin_price": (RESIN_PRICE_PER_KG, "SLA resin, per kg"),
+    "print_setup": (10.0, "printing: preparing the job and taking parts off, per batch"),
+    "print_post": (1.0, "printing: removing supports and cleaning, per part (SLA: washing and curing too)"),
+    # milling
+    "stock_allowance": (3.0, "CNC: stock added to each side of the bounding box, mm"),
+    "machine_rate": (60.0, "CNC machine time, per hour, with the operator"),
+    "setup_cost": (40.0, "CNC: one setup (fixturing, zeroing, first-off check), per setup per batch"),
+    "programming": (60.0, "CNC: CAM programming, per batch"),
+    "handling_minutes": (2.0, "CNC: loading and unloading, per part per setup, minutes"),
+    # sheet metal
+    "laser_rate": (90.0, "laser cutter time, per hour"),
+    "pierce_seconds": (1.0, "laser: time to pierce each contour, s"),
+    "laser_setup": (20.0, "laser: loading the program and the sheet, per batch"),
+    "bend_cost": (0.5, "press brake: one bend on one part"),
+    "bend_setup": (30.0, "press brake: tooling and the first bend of each angle, per batch"),
+    "nesting_scrap_percent": (20.0, "sheet: material lost around the parts when nesting, %"),
+}
+
+
+def rates(overrides: Optional[Dict[str, Any]] = None) -> Dict[str, float]:
+    """The defaults with ``overrides`` applied. Raises ValueError for unknown names or negative values."""
+    out = {k: v[0] for k, v in RATES.items()}
+    for key, value in (overrides or {}).items():
+        if key not in RATES:
+            raise ValueError("unknown rate %r; rates: %s" % (key, ", ".join(sorted(RATES))))
+        try:
+            x = float(value)
+        except (TypeError, ValueError):
+            raise ValueError("rate %s must be a number" % key)
+        if x < 0 or math.isnan(x):
+            raise ValueError("rate %s cannot be negative" % key)
+        out[key] = x
+    return out
+
+
+def quantities(values: Optional[Sequence[Any]]) -> List[int]:
+    qs = list(values) if values else list(DEFAULT_QUANTITIES)
+    out = []
+    for q in qs:
+        n = int(q)
+        if n < 1 or n != float(q):
+            raise ValueError("quantities are whole numbers of parts, 1 or more")
+        if n not in out:
+            out.append(n)
+    return sorted(out)
+
+
+def price_per_kg(key: Optional[str], category: Optional[str]) -> Optional[float]:
+    if key and key in PRICE_PER_KG:
+        return PRICE_PER_KG[key]
+    if category and category.lower() in PRICE_BY_CATEGORY:
+        return PRICE_BY_CATEGORY[category.lower()]
+    return None
+
+
+def machining_class(category: Optional[str], name: str = "") -> str:
+    """The removal-rate class of a material: a REMOVAL key (aluminium by default)."""
+    c = (category or "").lower()
+    if c in REMOVAL:
+        return c
+    text = ("%s %s" % (c, name)).lower()
+    for word, cls in (("stainless", "stainless steel"), ("titan", "titanium"), ("alumin", "aluminium"),
+                      ("brass", "copper alloy"), ("copper", "copper alloy"), ("bronze", "copper alloy"),
+                      ("cast iron", "cast iron"), ("steel", "steel"), ("wood", "wood"), ("mdf", "wood"),
+                      ("plastic", "plastic"), ("pom", "plastic"), ("peek", "plastic"), ("nylon", "plastic")):
+        if word in text:
+            return cls
+    return "aluminium"
+
+
+def _money(x: float) -> float:
+    return round(x, 2)
+
+
+def batches(fixed: float, per_part: float, qs: Sequence[int]) -> List[Dict[str, Any]]:
+    """Per batch: total = fixed + quantity x per_part; and the price of one part in that batch."""
+    out = []
+    for q in qs:
+        total = fixed + q * per_part
+        out.append({"quantity": q, "per_part": _money(total / q), "total": _money(total),
+                    "setup_share_per_part": _money(fixed / q)})
+    return out
+
+
+def _result(process: str, currency: str, part_items: Dict[str, float], batch_items: Dict[str, float],
+            qs: Sequence[int], details: Dict[str, Any], used: Dict[str, float], notes: List[str]) -> Dict[str, Any]:
+    per_part = sum(part_items.values())
+    fixed = sum(batch_items.values())
+    return {
+        "estimate_only": DISCLAIMER, "process": process, "currency": currency,
+        "per_part_costs": {k: _money(v) for k, v in part_items.items()},
+        "per_batch_costs": {k: _money(v) for k, v in batch_items.items()},
+        "batches": batches(fixed, per_part, qs),
+        "details": details, "rates": used, "notes": notes,
+    }
+
+
+# --------------------------------------------------------------------------------------------
+# 3D printing
+# --------------------------------------------------------------------------------------------
+
+def fdm(volume: float, area: float, height: float, density: float, price: float, r: Dict[str, float],
+        qs: Sequence[int], currency: str = "EUR", print_time_h: Optional[float] = None,
+        filament_g: Optional[float] = None) -> Dict[str, Any]:
+    """FDM: filament from the slicer's rough model (shell, infill, supports) or the slicer's own numbers.
+    ``volume`` mm^3, ``area`` mm^2, ``height`` mm (as printed), ``density`` kg/m^3, ``price`` per kg."""
+    from ..slicing import results
+
+    notes: List[str] = []
+    est = results.rough_estimate(volume, area, height, layer_height=r["layer_height"] or 0.2,
+                                 infill=r["infill_percent"], support_volume=volume * r["support_percent"] / 100.0,
+                                 density=density / 1000.0, price_per_kg=price)
+    grams = est.get("filament_g") or 0.0
+    hours = (est.get("print_time_s") or 0) / 3600.0
+    source = "rough model (shell, %s%% infill, supports)" % _fmt(r["infill_percent"])
+    if filament_g is not None or print_time_h is not None:
+        source = "slicer"
+        if filament_g is not None:
+            grams = float(filament_g)
+        if print_time_h is not None:
+            hours = float(print_time_h)
+        if filament_g is None or print_time_h is None:
+            source = "slicer and rough model"
+    else:
+        notes.append("material and time are from a rough model (about +-30 % material, +-50 % time); slice the part "
+                     "with slice_for_print and pass its print time and filament for better numbers")
+    part = {"material": grams / 1000.0 * price, "machine_time": hours * r["printer_rate"],
+            "post_processing": r["print_post"]}
+    details = {"filament_g": round(grams, 1), "print_time_h": round(hours, 2), "price_per_kg": price,
+               "basis": source}
+    if "breakdown_cm3" in est and source != "slicer":
+        details["filament_cm3"] = est["breakdown_cm3"]
+    return _result("fdm", currency, part, {"setup": r["print_setup"]}, qs, details,
+                   _pick(r, ("printer_rate", "infill_percent", "layer_height", "support_percent", "print_setup",
+                             "print_post")), notes)
+
+
+def sla(volume: float, height: float, r: Dict[str, float], qs: Sequence[int], currency: str = "EUR",
+        density: float = RESIN_DENSITY) -> Dict[str, Any]:
+    """SLA: resin = volume plus the support allowance; time = layers x seconds per layer, one part per build."""
+    resin_g = volume * (1 + r["support_percent"] / 100.0) * density * 1e-6
+    layers = int(math.ceil(height / r["sla_layer_height"])) if r["sla_layer_height"] > 0 else 0
+    hours = layers * r["sla_seconds_per_layer"] / 3600.0
+    part = {"material": resin_g / 1000.0 * r["resin_price"], "machine_time": hours * r["sla_printer_rate"],
+            "post_processing": r["print_post"]}
+    notes = ["time is for one part per build; an SLA printer prints a full plate in about the same time, so "
+             "batches that share a build cost less machine time per part"]
+    details = {"resin_g": round(resin_g, 1), "layers": layers, "print_time_h": round(hours, 2),
+               "resin_price_per_kg": r["resin_price"]}
+    return _result("sla", currency, part, {"setup": r["print_setup"]}, qs, details,
+                   _pick(r, ("sla_printer_rate", "sla_layer_height", "sla_seconds_per_layer", "support_percent",
+                             "resin_price", "print_setup", "print_post")), notes)
+
+
+# --------------------------------------------------------------------------------------------
+# CNC milling
+# --------------------------------------------------------------------------------------------
+
+ANGLED_SHARE = 0.02  # share of the surface no axis reaches before an angled setup is counted
+
+
+def setup_summary(directions: Sequence[str], unreachable_share: float) -> Dict[str, Any]:
+    """Setups from the axis directions that reach the machined surface (dfm.greedy_cover over ray-cast
+    samples) and the share of the surface no axis direction reaches (one more, angled setup when it
+    is more than ANGLED_SHARE)."""
+    angled = unreachable_share > ANGLED_SHARE
+    return {"directions": list(directions), "angled": angled, "unreachable_share": round(unreachable_share, 3),
+            "count": max(1, len(directions) + (1 if angled else 0))}
+
+
+def cnc(volume: float, area: float, bbox: Sequence[float], density: float, price: float, mclass: str,
+        setup_info: Dict[str, Any], r: Dict[str, float], qs: Sequence[int], currency: str = "EUR") -> Dict[str, Any]:
+    """Milling from a block: stock = bounding box + allowance per side; roughing time = removed volume /
+    removal rate; finishing time = surface area / finishing rate; setups from the faces' directions."""
+    a = r["stock_allowance"]
+    stock_dims = [x + 2 * a for x in bbox]
+    stock = stock_dims[0] * stock_dims[1] * stock_dims[2]
+    removed = max(0.0, stock - volume)
+    mrr, finish = REMOVAL.get(mclass, REMOVAL["aluminium"])
+    n_setups = int(setup_info["count"])
+    minutes = removed / 1000.0 / mrr + area / 100.0 / finish
+    handling = r["handling_minutes"] * n_setups
+    part = {"material": stock * density * 1e-9 * price,
+            "machine_time": (minutes + handling) / 60.0 * r["machine_rate"]}
+    batch = {"programming": r["programming"], "setups": n_setups * r["setup_cost"]}
+    notes = []
+    if setup_info.get("angled"):
+        notes.append("%d %% of the surface is not reachable along an axis: one more setup is counted (a 4/5-axis "
+                     "machine or an angled fixture); check_manufacturability shows where" % int(round(
+                         100 * setup_info["unreachable_share"])))
+    if removed > 0.8 * stock:
+        notes.append("%d %% of the stock is cut away: a casting, a weldment or a part made from plate and "
+                     "profiles might cost less" % int(round(100 * removed / stock)))
+    details = {"stock_mm": [round(x, 1) for x in stock_dims], "stock_kg": round(stock * density * 1e-9, 3),
+               "removed_cm3": round(removed / 1000.0, 1), "machining_class": mclass,
+               "removal_rate_cm3_min": mrr, "finishing_rate_cm2_min": finish,
+               "cutting_minutes": round(minutes, 1), "setups": n_setups,
+               "setup_directions": setup_info["directions"], "price_per_kg": price}
+    return _result("cnc", currency, part, batch, qs, details,
+                   _pick(r, ("stock_allowance", "machine_rate", "setup_cost", "programming", "handling_minutes")),
+                   notes)
+
+
+# --------------------------------------------------------------------------------------------
+# sheet metal
+# --------------------------------------------------------------------------------------------
+
+def laser_speed(thickness: float, mclass: str) -> float:
+    """Cutting speed in mm/min, interpolated in thickness."""
+    pts = LASER_SPEED
+    if thickness <= pts[0][0]:
+        v = pts[0][1]
+    elif thickness >= pts[-1][0]:
+        v = pts[-1][1] * pts[-1][0] / thickness
+    else:
+        v = pts[-1][1]
+        for (t0, v0), (t1, v1) in zip(pts, pts[1:]):
+            if t0 <= thickness <= t1:
+                v = v0 + (v1 - v0) * (thickness - t0) / (t1 - t0)
+                break
+    return v * LASER_FACTOR.get(mclass, 1.0)
+
+
+def sheet_metal(cut_length: float, contours: int, bends: int, bend_angles: int, flat_box: Sequence[float],
+                thickness: float, density: float, price: float, mclass: str, r: Dict[str, float],
+                qs: Sequence[int], currency: str = "EUR") -> Dict[str, Any]:
+    """Laser cut and bent: cut time = cut length / speed + a pierce per contour; bends x cost per bend;
+    sheet = the flat pattern's bounding rectangle plus nesting scrap x thickness x density x price."""
+    speed = laser_speed(thickness, mclass)
+    minutes = cut_length / speed + contours * r["pierce_seconds"] / 60.0
+    sheet_area = flat_box[0] * flat_box[1] * (1 + r["nesting_scrap_percent"] / 100.0)
+    kg = sheet_area * thickness * density * 1e-9
+    part = {"material": kg * price, "laser_time": minutes / 60.0 * r["laser_rate"], "bending": bends * r["bend_cost"]}
+    batch = {"laser_setup": r["laser_setup"]}
+    if bends:
+        batch["bend_setup"] = r["bend_setup"] * max(1, bend_angles)
+    details = {"cut_length_mm": round(cut_length, 1), "contours": contours, "laser_speed_mm_min": round(speed),
+               "cutting_minutes": round(minutes, 2), "bends": bends, "thickness_mm": round(thickness, 3),
+               "sheet_area_mm2": round(sheet_area, 1), "sheet_kg": round(kg, 3), "price_per_kg": price,
+               "laser_class": mclass}
+    notes = []
+    if mclass not in LASER_FACTOR:
+        notes.append("no laser speed for %s; mild steel speeds were used" % mclass)
+    return _result("sheet_metal", currency, part, batch, qs, details,
+                   _pick(r, ("laser_rate", "pierce_seconds", "laser_setup", "bend_cost", "bend_setup",
+                             "nesting_scrap_percent")), notes)
+
+
+def _pick(r: Dict[str, float], keys: Sequence[str]) -> Dict[str, float]:
+    return {k: r[k] for k in keys}
+
+
+def _fmt(x: float) -> str:
+    return ("%.2f" % x).rstrip("0").rstrip(".")

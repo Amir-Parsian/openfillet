@@ -129,7 +129,11 @@ second plate under the first one).
 
 Repeated fasteners are links to one hidden source object per designation and material, so the bill of
 materials counts them. If the part is in an assembly (or you pass `assembly`), the fasteners are added
-to it; otherwise they are links at the top of the document. A hole that already holds a screw is
+to it; otherwise they are links at the top of the document. In an assembly, each fastener gets a Fixed
+joint that holds it to the drilled part where it is, so the screws move with the part (when it is
+dragged, driven by a motion study or moved by a joint). Naming the part's source (the Body the
+assembly links to) fastens its instance in the assembly; if the assembly uses it more than once,
+name the instance (the link). A hole that already holds a screw is
 skipped, so running `fasten` again only fills the new holes. If any hole can't be fastened, nothing is
 added and the error says why for each hole.
 

@@ -85,7 +85,7 @@ installing anything else.
 - **Streaming chat.** Replies stream in. Each tool call shows as a line you can click to expand, and
   Stop cancels mid-reply. The copilot's screenshots show under their step (click to enlarge), every
   message and code block has a copy button, and **Retry** and **Edit** run a request again.
-- **80 CAD tools**:
+- **83 CAD tools**:
   - inspect: document overview, object details, topology with geometric filters (for example "top
     edges"), selection, measure, geometry check, mass properties (mass, centre of mass, inertia)
   - materials: a built-in table of common metals, plastics and woods, plus FreeCAD's own material
@@ -135,11 +135,18 @@ installing anything else.
   - manufacturing checks: 3D printing (FDM/SLA overhangs, bridges, thin walls, small holes, build volume,
     print orientation) and CNC milling, sheet metal and injection moulding (corner radii, undercuts, drill
     sizes, draft); the web app highlights each issue's faces. See [docs/dfm.md](docs/dfm.md).
+  - CNC toolpaths: facing, pockets (offset or adaptive), drilling of the holes the hole tool made, and
+    cut-outs and the outline with holding tabs, milled from the top with FreeCAD's CAM workbench; feeds
+    and speeds from the stock material and the end mill; G-code for Grbl, LinuxCNC, Mach3/4 or Marlin
+    with the machining time. See [docs/cam.md](docs/cam.md).
   - slicing for 3D printing: G-code (or Prusa binary G-code, or a Bambu .gcode.3mf) from the slicer you
     have installed (PrusaSlicer, OrcaSlicer, Bambu Studio, ElegooSlicer; CuraEngine experimental) with its
     profile for your printer, with print time, filament and cost, and a bed-size check for common printers;
     a rough estimate when no slicer is installed. 3MF exports keep names, colours, materials and
     assemblies as multi-part objects. See [docs/printing.md](docs/printing.md).
+  - manufacturing cost estimates: a rough price per part and per batch (1, 10, 100) for 3D printing, CNC
+    milling or laser-cut, bent sheet metal, with material, machine time and setup costs and every rate
+    adjustable; an estimate, not a quote. See [docs/part-cost.md](docs/part-cost.md).
   - stress analysis (FEA): will the part hold? Fixed faces, forces, pressures and its own weight;
     peak von Mises stress and deflection with where they are, the safety factor against yield and a
     colour stress plot (also on the part in the web app's 3D view), solved with Gmsh and CalculiX like
@@ -190,7 +197,7 @@ installing anything else.
 OpenFillet is at 0.1, its first public release. This is what to expect; each guide in [docs](docs/) lists
 its own limits in more detail.
 
-**Tested.** CI builds parts with the 80 tools in FreeCAD 1.0 and the latest FreeCAD release, on Linux: each
+**Tested.** CI builds parts with the 83 tools in FreeCAD 1.0 and the latest FreeCAD release, on Linux: each
 of the 52 benchmark tasks has a reference solution that must pass its geometric checks, and the README demo
 runs there as a test. The unit tests and the installers also run on macOS and Windows. FreeCAD 0.21 is
 supported on a best-effort basis.
@@ -215,17 +222,19 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
   ([text](docs/text.md#limits)).
 - Sheet metal: flanges on a flange's side edges, forms such as louvres, unfolding parts with rounded
   edges ([sheet metal](docs/sheet-metal.md#limits)).
-- Assemblies: motion studies of more than one driven joint, time- or force-based simulation, and
-  FreeCAD's own exploded-view objects ([assemblies](docs/assemblies.md#limits)).
+- Assemblies: motion studies of more than one driven joint or through gear and belt couplings, time- or
+  force-based simulation, and FreeCAD's own exploded-view objects ([assemblies](docs/assemblies.md#limits)).
 - Design variants: features switched on or off per variant; variants change parameter values only
   ([variants](docs/variants.md#limits)).
-- Standard parts: modelled threads, inch hex and button head screws, helical and bevel gears; bearings and T-slot
-  profiles are simplified inside ([standard parts](docs/standard-parts.md#limits)).
+- Standard parts: threads on screws and nuts (plain shanks and bores), inch hex and button head screws,
+  helical and bevel gears; bearings and T-slot profiles are simplified inside ([standard parts](docs/standard-parts.md#limits)).
+- Stress analysis: one solid at a time, fixed supports only, no contact, plasticity, buckling or fatigue;
+  modal analysis without damping or amplitudes ([stress analysis](docs/fem.md#limits)).
+- CNC: more than one setup, 3D surfaces (only flat floors and vertical walls), more than one end mill per
+  program ([CAM](docs/cam.md#limits)).
 - The add-on's panel has no version history; its **Undo turn** goes back one request at a time
   ([history](docs/history.md)).
 - FreeCAD from Flatpak or snap cannot be the engine (see [Install and start](#install-and-start)).
-- Stress analysis: one solid at a time, fixed supports only, no contact, plasticity, buckling or fatigue;
-  modal analysis without damping or amplitudes ([stress analysis](docs/fem.md#limits)).
 
 **Check before you make a part.** The manufacturing checks are heuristics that catch common mistakes; they
 don't promise that a part will print or machine ([docs/dfm.md](docs/dfm.md)). Mass assumes a uniform, solid

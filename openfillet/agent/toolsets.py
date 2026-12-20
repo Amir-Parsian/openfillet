@@ -26,9 +26,9 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
                  ("create_drawing", "add_dimensions", "add_section_view", "add_detail_view", "set_tolerance",
                   "update_drawing", "export_drawing", "get_drawing_info", "add_gdt")),
     "assemblies": ("assemblies of several parts: parts, joints and their limits, interference checks, bill of "
-                   "materials, motion studies, exploded views",
+                   "materials, motion studies, exploded views, multi-body STEP files as assemblies",
                    ("create_assembly", "add_part", "add_joint", "check_interference", "bill_of_materials",
-                    "edit_joint", "motion_study", "explode_assembly")),
+                    "edit_joint", "motion_study", "explode_assembly", "import_assembly")),
     "cutting_files": ("1:1 DXF/SVG outlines of a face, section or projection (export_2d)", ("export_2d",)),
     "manufacturing_checks": ("printability (FDM/SLA) and manufacturability (CNC, sheet metal, moulding) checks",
                              ("check_printability", "check_manufacturability")),
@@ -40,6 +40,9 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
                        ("add_standard_part", "fasten", "hardware_pocket")),
     "meshes": ("imported STL/OBJ/3MF/PLY meshes: repair, convert to an editable solid, scale and combine",
                ("repair_mesh", "mesh_to_solid", "edit_mesh")),
+    "sketch_rework": ("rework existing sketches and features: re-attach a sketch to another face, offset or trim "
+                      "sketch geometry, reorder a Body's features", ("reattach_sketch", "offset_sketch", "trim_sketch",
+                                                                     "reorder_feature")),
     "text_and_logos": ("engraved or embossed text (part numbers, labels; flat faces and cylinders) and logos "
                        "from SVG/DXF files", ("add_text",)),
     "sheet_metal": ("bent sheet metal parts (brackets, enclosures, covers) with flanges, hems and jogs, their flat "
@@ -47,16 +50,20 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
                     ("sheet_metal", "unfold_sheet_metal", "export_flat_pattern")),
     "printing": ("slice for a 3D printer with the installed slicer: G-code, print time, filament and cost",
                  ("slice_for_print",)),
+    "cam": ("CNC milling and routing toolpaths: facing, pockets, drilling, profiles with tabs, G-code for "
+            "grbl, LinuxCNC, Mach3/4 or Marlin, with machining time", ("generate_toolpaths",)),
     "simulation": ("structural FEA: will a part hold under loads (stress, deflection, safety factor)",
                    ("analyze_stress", "stress_results")),
     "variants": ("design variants / configurations: run a table of parameter sets or a sweep, check, measure "
                  "and export each, stored in the document", ("run_variants",)),
+    "costing": ("rough manufacturing cost per part and per batch (3D printing, CNC milling, sheet metal), with "
+                "the breakdown", ("estimate_cost",)),
 }
 
 
 # Groups that wait for ``load_tools`` with every tool set (see the module's docstring).
 ON_REQUEST: Tuple[str, ...] = ("drawings", "assemblies", "standard_parts", "sheet_metal", "printing", "simulation",
-                               "threads", "variants")
+                               "threads", "variants", "cam", "costing")
 
 
 def group_of(tool: str) -> str:

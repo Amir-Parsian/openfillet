@@ -1,0 +1,230 @@
+"""CNC milling without FreeCAD: feeds and speeds, the G-code post-processor for each controller, and
+reading G-code back (machining time, depths, the region the tool cuts in)."""
+
+import math
+import os
+
+import pytest
+
+from openfillet.cam import feeds, gcode
+
+DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "cam")
+
+
+# ----------------------------------------------------------------------
+# feeds and speeds
+# ----------------------------------------------------------------------
+
+@pytest.mark.parametrize("name, key", [
+    ("aluminium", "aluminium"), ("Aluminum", "aluminium"), ("Aluminium 6061-T6", "aluminium"), ("7075", "aluminium"),
+    ("Structural steel S235", "steel"), ("Stainless steel 316", "stainless"), ("inox", "stainless"),
+    ("Grey cast iron EN-GJL-250", "cast_iron"), ("Titanium Ti-6Al-4V (Grade 5)", "titanium"),
+    ("Brass C36000 (free-cutting)", "brass"), ("Copper C11000 (Cu-ETP)", "copper"), ("Acetal POM-C (copolymer)", "plastic"),
+    ("acrylic", "plastic"), ("Oak (white)", "hardwood"), ("Pine (Scots)", "softwood"), ("MDF", "sheet_wood"),
+    ("plywood", "sheet_wood"), ("sheet_wood", "sheet_wood"),
+])
+def test_material_groups(name, key):
+    assert feeds.find(name).key == key
+
+
+def test_unknown_materials():
+    assert feeds.find("unobtainium") is None and feeds.find("") is None
+    with pytest.raises(ValueError, match="unknown workpiece material"):
+        feeds.end_mill("unobtainium", 6)
+
+
+def test_end_mill_in_aluminium():
+    s = feeds.end_mill("aluminium", 6, 2)
+    # 200 m/min / (pi x 6 mm) = 10610 rpm; 0.04 mm/tooth x 2 flutes
+    assert s.rpm == 10610 and s.feed == pytest.approx(10610.33 * 2 * 0.04, rel=1e-3)
+    assert s.plunge == pytest.approx(s.feed / 3) and s.depth_per_pass == pytest.approx(1.5) and s.stepover == pytest.approx(2.4)
+    assert s.notes == []
+    hss = feeds.end_mill("aluminium", 6, 2, "hss")
+    assert hss.rpm == round(60000 / (math.pi * 6)) and hss.chip_load == pytest.approx(0.032)
+
+
+def test_spindle_limits_keep_the_chip_load():
+    s = feeds.end_mill("mdf", 3.175, 2, max_rpm=18000)
+    assert s.rpm == 18000 and s.feed == pytest.approx(18000 * 2 * s.chip_load)
+    assert "maximum of 18000 rpm" in s.notes[0]
+    slow = feeds.end_mill("titanium", 12, 4, max_rpm=24000, min_rpm=8000)
+    assert slow.rpm == 8000 and "below the spindle's minimum" in slow.notes[0]
+
+
+def test_chip_load_scales_with_diameter():
+    small, large = feeds.end_mill("plastic", 3, 2), feeds.end_mill("plastic", 12, 2)
+    assert small.chip_load == pytest.approx(0.04) and large.chip_load == pytest.approx(0.16)
+    assert feeds.end_mill("plastic", 40, 2).chip_load == pytest.approx(feeds.end_mill("plastic", 16, 2).chip_load)
+
+
+def test_drills_peck_in_metal_only():
+    d = feeds.drill("steel", 5)
+    assert d.rpm == round(25000 / (math.pi * 5)) and d.depth_per_pass == 5
+    assert d.feed == pytest.approx(d.rpm * 0.08 * 5 / 6, rel=1e-3)
+    assert feeds.drill("mdf", 5).depth_per_pass == 0
+
+
+def test_bad_tools():
+    with pytest.raises(ValueError, match="positive"):
+        feeds.end_mill("aluminium", 0)
+    with pytest.raises(ValueError, match="flute"):
+        feeds.end_mill("aluminium", 6, 0)
+    with pytest.raises(ValueError, match="tool material"):
+        feeds.end_mill("aluminium", 6, 2, "diamond")
+
+
+def test_project_material_categories_all_map():
+    from openfillet.tools.materials import MATERIALS
+
+    for m in MATERIALS:
+        assert feeds.find(feeds.CATEGORY.get(m.category, m.category)) or feeds.find(m.name), m.name
+
+
+# ----------------------------------------------------------------------
+# writing G-code
+# ----------------------------------------------------------------------
+
+MILL = gcode.Tool(1, 6)
+DRILL = gcode.Tool(2, 5, "drill", material="hss")
+
+
+def program(dialect, ops=None):
+    ops = ops or [
+        gcode.Operation("Pocket", MILL, 12000, [
+            ("(Pocket)", {}), ("G0", {"Z": 16}), ("G0", {"X": 20, "Y": 20}), ("G1", {"Z": 6, "F": 300}),
+            ("G1", {"X": 30, "F": 900}), ("G2", {"X": 30, "Y": 30, "I": 0, "J": 5}), ("G1", {"X": 20}),
+            ("G0", {"Z": 16}), ("M7", {})]),
+        gcode.Operation("Drill", DRILL, 3000, [
+            ("G98", {}), ("G81", {"X": 60, "Y": 30, "Z": 0, "R": 13, "F": 240}),
+            ("G83", {"X": 70, "Y": 30, "Z": 0, "R": 13, "Q": 4, "F": 240}), ("G0", {"Z": 16})]),
+    ]
+    # the stock's top is at Z 11 and its front left corner at (-1, -1): those become X0 Y0 Z0
+    return gcode.Program("Plate", dialect, ops, origin=(-1, -1, 11), safe_z=16, rapid_feed=2500,
+                         notes=["top of the stock, at its front left corner"])
+
+
+def lines(text):
+    return [l for l in text.splitlines() if l and not l.startswith(("(", ";"))]
+
+
+def test_linuxcnc_program():
+    text, dropped = gcode.post(program("linuxcnc"))
+    code = lines(text)
+    assert dropped == {"M7": 1}
+    assert code[0] == "G21 G90 G17 G94 G40 G49 G80" and code[1:4] == ["T1 M6", "S12000 M3", "G4 P2"]
+    assert "G0 X21 Y21" in code and "G1 Z-5 F300" in code and "G1 X31 F900" in code
+    assert "G2 X31 Y31 I0 J5" in code
+    i = code.index("T2 M6")
+    assert code[i - 1] == "M5" and code[i - 2] == "G0 Z5" and code[i + 1] == "S3000 M3"  # already at the safe height
+    assert "G81 X61 Y31 Z-11 R2 F240" in code and "G83 X71 Y31 Z-11 R2 Q4 F240" in code
+    assert code.index("G80") > code.index("G83 X71 Y31 Z-11 R2 Q4 F240")
+    assert code[-3:] == ["G0 Z5", "M5", "M2"]
+    assert "(OP 1: Pocket, T1)" in text and "(T2: 5 mm HSS drill)" in text
+
+
+def test_mach3_ends_with_m30_and_has_no_dwell():
+    code = lines(gcode.post(program("mach3"))[0])
+    assert code[-1] == "M30" and not any(l.startswith("G4") for l in code)
+
+
+def test_grbl_expands_drilling_and_pauses_for_tool_changes():
+    text, _ = gcode.post(program("grbl"))
+    code = lines(text)
+    assert not any(l.split()[0] in ("G81", "G83", "G80", "G98", "M6") for l in code)
+    assert "M0" in code and "(Change to tool 2: 5 mm HSS drill, then resume)" in text
+    assert "(Load T1 before starting)" in text
+    i = code.index("G0 X61 Y31")
+    assert code[i:i + 4] == ["G0 X61 Y31", "G0 Z2", "G1 Z-11 F240", "G0 Z5"]  # G98: back to the starting height
+    peck = code[code.index("G0 X71 Y31"):]
+    assert peck[:5] == ["G0 X71 Y31", "G0 Z2", "G1 Z-2", "G0 Z2", "G0 Z-1.5"]
+    assert peck.count("G0 Z2") == 4 and "G1 Z-11" in peck  # down to R, then out after the pecks to -2, -6, -10
+    assert code[-2:] == ["M5", "M2"]
+
+
+def test_marlin_uses_semicolons_and_feeds_on_rapids():
+    text, _ = gcode.post(program("marlin"))
+    assert all(l.startswith(";") for l in text.splitlines() if "OpenFillet" in l or "OP " in l)
+    assert "(" not in text
+    code = lines(text)
+    assert code[:2] == ["G21", "G90"] and "G4 S2" in code and "M0" in code and code[-1] == "M5"
+    assert "G0 Z5 F2500" in code
+    first_cut = next(l for l in code if l.startswith("G1"))
+    assert first_cut == "G1 Z-5 F300"
+    after_rapid = code[code.index("G0 Z5 F2500") + 1:]
+    assert all(" F" in l for l in after_rapid if l.startswith("G1") and l == next(
+        x for x in after_rapid if x.startswith("G1")))  # a cut after a rapid sets its feed again
+
+
+def test_programs_need_feeds_and_absolute_moves():
+    with pytest.raises(ValueError, match="feed rate"):
+        gcode.post(program("grbl", [gcode.Operation("X", MILL, 1000, [("G1", {"X": 1})])]))
+    with pytest.raises(ValueError, match="G91"):
+        gcode.post(program("grbl", [gcode.Operation("X", MILL, 1000, [("G91", {})])]))
+    with pytest.raises(ValueError, match="unknown post"):
+        gcode.post(program("fanuc"))
+
+
+def test_extensions():
+    assert [gcode.extension(d) for d in gcode.POSTS] == [".nc", ".ngc", ".tap", ".tap", ".gcode"]
+
+
+# ----------------------------------------------------------------------
+# reading G-code
+# ----------------------------------------------------------------------
+
+def test_time_of_simple_moves():
+    text = "G21 G90\nG0 X0 Y0 Z5\nG0 X100\nG1 Z0 F100\nG1 Y100 F1000\n"
+    a = gcode.analyze(text, rapid_rate=6000, top=1)
+    # rapids: 5 + 100 mm at 6000 mm/min = 1.05 s; plunge 5 mm at 100 = 3 s; 100 mm at 1000 = 6 s
+    assert a["time_s"] == pytest.approx(10.1, abs=0.06) and a["cut_length_mm"] == 105
+    assert a["cut_box"] == {"min": [100.0, 0.0, 0.0], "max": [100.0, 100.0, 0.0]}  # below the top only
+
+
+def test_arcs_and_helices():
+    full = gcode.parse("G0 X10 Y0 Z0\nG3 X10 Y0 I-10 J0 F600\n")
+    assert full[-1].length == pytest.approx(2 * math.pi * 10)
+    quarter = gcode.parse("G0 X10 Y0 Z0\nG3 X0 Y10 I-10 J0 F600\n")
+    assert quarter[-1].length == pytest.approx(math.pi * 5)
+    cw = gcode.parse("G0 X10 Y0 Z0\nG2 X0 Y10 I-10 J0 F600\n")  # the long way round
+    assert cw[-1].length == pytest.approx(1.5 * math.pi * 10)
+    helix = gcode.parse("G0 X10 Y0 Z0\nG3 X10 Y0 Z-2 I-10 J0 F600\n")
+    assert helix[-1].length == pytest.approx(math.hypot(2 * math.pi * 10, 2))
+    box = gcode.analyze("G0 X10 Y0 Z1\nG1 Z-1 F100\nG3 X10 Y0 I-10 J0 F600\n")["cut_box"]
+    assert box["min"][0] == pytest.approx(-10) and box["max"][1] == pytest.approx(10)
+
+
+def test_canned_cycles_and_their_expansion_agree():
+    canned = gcode.analyze(gcode.post(program("linuxcnc"))[0], rapid_rate=2500)
+    expanded = gcode.analyze(gcode.post(program("grbl"))[0], rapid_rate=2500)
+    assert [o["min_z"] for o in canned["operations"]] == [o["min_z"] for o in expanded["operations"]] == [-5, -11]
+    assert canned["time_s"] == pytest.approx(expanded["time_s"], abs=0.5)
+    assert canned["cut_length_mm"] == pytest.approx(expanded["cut_length_mm"], abs=0.01)
+
+
+def test_g99_retracts_to_r_and_cycles_repeat():
+    segs = gcode.parse("G0 X0 Y0 Z10\nG99 G81 X5 Y5 Z-3 R1 F60\nX15\nG80\n")
+    feeds_ = [s for s in segs if s.kind == "feed"]
+    assert [(s.end[0], s.end[2]) for s in feeds_] == [(5, -3), (15, -3)]
+    assert segs[-1].end[2] == 1  # back to R, not to 10
+    assert sum(s.seconds for s in feeds_) == pytest.approx(8.0)  # 2 x 4 mm at 60 mm/min
+
+
+def test_dwells_and_operation_names():
+    a = gcode.analyze("(OP 1: Face, T1)\nG0 X0 Y0 Z1\nG4 P2\n; OP 2: Pocket, T1\nG1 Z-1 F60\n")
+    assert [(o["operation"], o["time_s"]) for o in a["operations"]] == [("Face", 2.0), ("Pocket", 2.0)]
+
+
+def test_a_program_from_freecad():
+    """A plate milled in FreeCAD 26.3 (facing, two drills, a pocket, the outline with three tabs)."""
+    with open(os.path.join(DATA, "plate-freecad-26.3-linuxcnc.ngc"), encoding="utf-8") as fh:
+        text = fh.read()
+    a = gcode.analyze(text)
+    ops = {o["operation"]: o for o in a["operations"]}
+    assert ops["Facing to Z10"]["min_z"] == -1  # 1 mm of stock above the part
+    assert ops["Pocket to Z5 on Face14"]["min_z"] == -6
+    assert ops["Drill 2 holes, 5.5 mm"]["min_z"] == -12.85  # through, 0.2 mm into the spoilboard and the drill's point
+    assert ops["Profile of the outline, 3 tabs 2 mm high"]["min_z"] == -11.2
+    assert a["cut_box"]["min"][:2] == [3, 3] and a["cut_box"]["max"][:2] == [93, 73]  # inside the 96 x 76 stock
+    assert 380 < a["time_s"] < 470
+    outline = text[text.index("(OP 5"):]
+    assert outline.count("Z-9.2") >= 6  # the tool rides over the tabs, 2 mm above the cut's bottom

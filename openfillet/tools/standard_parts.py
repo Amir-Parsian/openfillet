@@ -373,15 +373,20 @@ def _find_assembly(ctx: FreeCADContext, ref: Optional[str]):
     return find_assembly(ctx, ref)
 
 
-def _place_links(ctx: FreeCADContext, tool: str, container, items: List[Tuple[Any, Any, str]]) -> List[Any]:
+def _place_links(ctx: FreeCADContext, tool: str, container, items: List[Tuple[Any, Any, str]],
+                 joints: Optional[List[Any]] = None) -> List[Any]:
     """Links to (source, global placement, label) items, in ``container`` (an assembly) or at the top
-    level. All links are created in one link-creation step (see FreeCADContext.link_creation_step)."""
+    level. All links are created in one link-creation step (see FreeCADContext.link_creation_step),
+    and, if ``joints`` is a list, one Fixed joint per link (unconnected) appended to it."""
     doc = ctx.active_doc()
     with ctx.link_creation_step(doc, tool):
         links = []
         for _source, _pl, label in items:
             name = _object_name(label)
             links.append(container.newObject("App::Link", name) if container is not None else doc.addObject("App::Link", name))
+        if joints is not None:
+            for label in [lb for _s, _p, lb in items]:
+                joints.append(api.new_joint(container, "Fixed", "Fastened %s" % label, ctx.gui_available))
     inv = global_placement(container).inverse() if container is not None else None
     for link, (source, pl, label) in zip(links, items):
         link.LinkedObject = source
@@ -757,6 +762,8 @@ def register(reg: ToolRegistry) -> None:
         later = final_results(obj)
         if len(later) == 1 and not is_link(obj):
             obj = later[0]  # a hidden base: the holes are in the feature that replaced it
+        if not is_link(obj) and not a.get("assembly"):
+            obj = _assembly_instance(ctx, obj)  # a part used in an assembly: fasten it there
         target, to_global = _drilled(ctx, obj)
         holes = recorded_holes(ctx, target, a.get("holes"))
         size_filter = None
@@ -768,6 +775,7 @@ def register(reg: ToolRegistry) -> None:
         asm = _find_assembly(ctx, a.get("assembly"))
         if asm is None and is_link(obj) and api.is_container(geo_parent(obj)):
             asm = geo_parent(obj)
+        fixed = asm is not None and api.has_solver(asm) and is_link(obj) and geo_parent(obj) is asm
         shape = ctx.shape_of(obj)
         if not shape.Solids:
             raise ToolError("%s has no solid" % obj.Name)
@@ -857,7 +865,8 @@ def register(reg: ToolRegistry) -> None:
             label = labels[spec["designation"]][used[spec["designation"]]]
             used[spec["designation"]] += 1
             items.append((spec, pl, label))
-        links = _place_links(ctx, "fasten", asm, [(None, pl, label) for _s, pl, label in items])
+        joints: Optional[List[Any]] = [] if fixed else None
+        links = _place_links(ctx, "fasten", asm, [(None, pl, label) for _s, pl, label in items], joints)
         made: List[Any] = []
         sources: Dict[str, Any] = {}
         for (spec, _pl, _label), link in zip(items, links):
@@ -867,6 +876,17 @@ def register(reg: ToolRegistry) -> None:
                 src = sources[spec["designation"]] = _source_for(ctx, spec, None if own else a.get("material"), made)
             link.LinkedObject = src
         doc.recompute()
+        moved = []
+        if joints:
+            # held to the drilled part where they are, so they move with it (joints, motion studies)
+            for link, joint in zip(links, joints):
+                api.fix_in_place(asm, obj, link, joint=joint)
+            keep = {p.Name: p.Placement for p in api.components(asm)}
+            api.solve(asm)
+            moved = [p.Name for p in api.components(asm) if not p.Placement.isSame(keep[p.Name], 1e-6)]
+            for p in api.components(asm):  # nothing should move; if the solver did, put it back
+                p.Placement = keep[p.Name]
+            doc.recompute()
 
         # check like check_interference: the part and every fastener
         check_items = [(obj.Name, obj.Label, shape)]
@@ -882,6 +902,13 @@ def register(reg: ToolRegistry) -> None:
                                "interference_check": check}
         if asm is not None:
             out["assembly"] = asm.Name
+            if joints:
+                out["joints"] = "%d Fixed joints hold the fasteners to %s" % (len(joints), obj.Name)
+                if moved:
+                    out["joint_warning"] = "the solver moved %s; they were put back" % ", ".join(moved[:8])
+            elif api.has_solver(asm):
+                out["note"] = ("%s is not a part of %s, so the fasteners are not joined to it; ground them or "
+                               "add joints" % (obj.Name, asm.Name))
         if skipped:
             out["skipped"] = skipped
         if not check["ok"]:
@@ -982,6 +1009,27 @@ def _same_size(hole_size: str, wanted: str) -> bool:
         return standards.nominal_size(hole_size) == standards.nominal_size(wanted)
     except ValueError:
         return False
+def _assembly_instance(ctx: FreeCADContext, obj):
+    """The link that puts ``obj`` (or its Body) into an assembly, if there is exactly one; ``obj``
+    itself if there is none. Several: ToolError, name the instance."""
+    wanted = {obj.Name}
+    body = ctx.body_of(obj)
+    if body is not None:
+        wanted.add(body.Name)
+    found = []
+    for o in ctx.active_doc().Objects:
+        if not is_link(o) or not api.is_container(geo_parent(o)):
+            continue
+        try:
+            t = o.getLinkedObject(True)
+        except Exception:
+            continue
+        if t is not None and t.Name in wanted:
+            found.append(o)
+    if len(found) > 1:
+        raise ToolError("%s is in assemblies %d times (%s): name the instance to fasten as 'object'"
+                        % (obj.Name, len(found), ", ".join(sorted(o.Name for o in found))[:300]))
+    return found[0] if found else obj
 
 
 def _screws_in_document(ctx: FreeCADContext) -> List[Tuple[Any, Any, str]]:

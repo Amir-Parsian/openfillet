@@ -195,7 +195,12 @@ Fixed joint whose first placement is detached and set to the target value, solve
 joint and all part placements afterwards. FreeCAD's simulation object needs the GUI, so it isn't used.
 `explode_assembly` doesn't move the assembly's parts (the assembly solves on every recompute): it makes
 an `App::Part` of links with the exploded placements, marked by an `ExplodedFrom` property, which the
-assembly tools skip and drawings and screenshots use like any other object.
+assembly tools skip and drawings and screenshots use like any other object. `create_drawing` with
+`exploded` draws the copy in its isometric view and keeps the trails (in view coordinates) in the
+page's drawing settings for the built-in export.
+
+`tools/assembly_import.py` holds `import_assembly`; the matching of identical solids (principal axes of
+inertia, checked on the vertices) is plain Python in `tools/body_match.py`.
 
 ### Threading
 FreeCAD isn't thread-safe. The agent runs in a worker thread so the UI stays responsive during network
@@ -239,6 +244,9 @@ the web app, and the whole format layer is unit-tested without FreeCAD.
 - `slice_for_print` runs an installed slicer (`openfillet/slicing/`): only by absolute path, never from
   the projects or document folder, without a shell, with a fixed argument list and a time limit, and with
   every profile's `post_process` emptied. User text only picks a profile. See docs/printing.md.
+- `generate_toolpaths` runs no program: FreeCAD's CAM workbench computes the toolpaths in a hidden scratch
+  document that is closed afterwards, and `openfillet/cam/gcode.py` writes the G-code. The file goes
+  through `resolve_path` and replaces a file only with `overwrite`. See docs/cam.md.
 
 ### Holes and standard sizes
 - `tools/standards.py` holds the size tables as plain data, with their sources: coarse pitch, tap drills,
@@ -259,6 +267,13 @@ the web app, and the whole format layer is unit-tested without FreeCAD.
 - Results are checked. A hole that removes no material is an error (rolled back). The tool warns when it
   finds fewer new cylindrical faces of the drill radius than holes, when a head breaks out of the face,
   or when holes overlap.
+- `thread` (`tools/thread_tools.py`) puts a screw or pipe thread on a cylindrical face: cosmetic by default
+  (recorded as JSON in `CopilotThreads` for drawings and BOMs), or modeled. Modeled threads, from `thread`
+  and from `hole`, are one helical sweep of a planar profile (`tools/thread_geometry.py`): the ridge of
+  the mating bolt for internal threads, the groove of the mating nut for external ones, moved by the
+  `clearance` for 3D printing. In a Body that is a `PartDesign::SubtractiveHelix`, otherwise a `Part::Cut`
+  of a swept tool solid. The sweep's volume is known exactly (2π times the profile's first moment about
+  the axis, per turn), so the FreeCAD solid is checked against it.
 
 ### Standard parts
 - `tools/part_tables.py` holds the catalogue tables (screws, nuts, washers, pins, bearings, T-slot profiles)
@@ -308,6 +323,26 @@ the parameter spreadsheet, recomputes, checks (`Shape.check` plus features newly
 `finally` block. All of it is one undo transaction; the tool is in the `variants` group, loaded on
 request, and is marked destructive for MCP clients because it replaces its export files.
 
+### Sheet metal
+`tools/sheet_metal.py` plans a part from its JSON description (thickness, bend radius, K-factor or bend
+table, base, flanges, hems, jogs, cutouts) without FreeCAD: each flat segment's outline and removed
+regions in its own (u, v) coordinates, where it lies folded and flat, and each bend's zone and developed
+strip. `tools/sheet_metal_tools.py` (`sheet_metal`, `export_flat_pattern`, `unfold_sheet_metal`) builds the
+folded solid and the flat face from that plan and stores the description in `CopilotSheetMetal`, so an
+edit regenerates both. `tools/sheet_metal_unfold.py` flattens a bent solid made elsewhere by walking the
+sheet's skin from its largest flat face and unrolling each bend by its bend allowance; a solid that is
+not a sheet of constant thickness is refused. The user guide is [sheet-metal.md](sheet-metal.md).
+
+### Slicing for 3D printing
+`tools/print_tools.py` registers `slice_for_print`: it meshes and orients the parts, writes a 3MF
+(`slicing/threemf.py`, names, colours, materials, assemblies as multi-part objects) and slices it with an
+installed slicer. `slicing/finder.py` finds PrusaSlicer, OrcaSlicer and its forks or CuraEngine (only by
+absolute path); `slicing/profiles.py` flattens the slicer's bundled system profiles into one
+configuration without any `post_process` step; `slicing/driver.py` plans the command line (unit-tested
+without a slicer), runs it with a timeout and the web app's Stop, and `slicing/results.py` reads time,
+filament and cost from the output. Without a slicer, `slicing/printers.py` gives the bed sizes and a rough
+estimate. The user guide is [printing.md](printing.md).
+
 ### Materials and mass
 `tools/materials.py` holds the curated material table (with sources), name lookup, unit helpers and
 the code that reads and writes an object's material. `tools/material_tools.py` registers
@@ -347,6 +382,14 @@ bands (`scene/fem_plot.py`) drawn by the software renderer, with the legend and 
 image. In the web app the tool also keeps the mesh boundary with a value per vertex in `ctx.state`
 (`fem_view`, with the object's `geometry_key`); `GET /results` serves it while the key still matches, and
 the viewer draws it with a banded shader in place of the part's surface, with a legend and a marker.
+
+### Manufacturing cost
+`tools/costing.py` holds the prices, rates and arithmetic (no FreeCAD, unit-tested); `tools/cost_tools.py`
+registers `estimate_cost` and measures the part: volume, area and tight bounding box; for milling the setups
+from `dfm.reachability` and `dfm.greedy_cover` (the ray-cast reach of `check_manufacturability`, without the
+raw block's faces); for sheet metal the flat pattern of `sheet_metal` or `unfold_sheet_metal`
+(`sheet_metal_tools.flat_source`), its edge lengths, contours and recorded bends. FDM reuses
+`slicing.results.rough_estimate`. The user guide is [part-cost.md](part-cost.md).
 
 ## Desktop app
 

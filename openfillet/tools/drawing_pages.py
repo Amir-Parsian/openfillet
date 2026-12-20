@@ -784,6 +784,14 @@ def render_page(ctx: FreeCADContext, page: Any) -> sheet.Canvas:
         elif v.TypeId == "TechDraw::DrawViewDetail":
             with canvas.on("ANNOTATION"):
                 _draw_detail(canvas, v, g, geoms)
+    ex = meta.get("exploded") or {}
+    trail_view = next((v for v in views if v.Name == ex.get("view") and getattr(v, "Visibility", True)), None)
+    if trail_view is not None and ex.get("trails"):
+        ox, oy = view_origin(trail_view)
+        s = view_scale(trail_view)
+        with canvas.on("CENTER"):  # explode trails: thin chain lines (ISO 128 type 04.1)
+            for x1, y1, x2, y2 in ex["trails"]:
+                canvas.line(ox + s * x1, oy + s * y1, ox + s * x2, oy + s * y2, sheet.THIN, sheet.CHAIN_DASH)
     with canvas.on("DIMENSIONS"):
         for d in page_dimensions(page):
             try:
