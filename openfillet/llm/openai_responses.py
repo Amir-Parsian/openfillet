@@ -239,10 +239,12 @@ class OpenAIResponsesProvider(OpenAICompatProvider):
 
     @staticmethod
     def _usage(u: Dict[str, Any]) -> Usage:
-        cached = int((u.get("input_tokens_details") or {}).get("cached_tokens") or 0)
+        details = u.get("input_tokens_details") or {}
+        cached = int(details.get("cached_tokens") or 0)
+        written = int(details.get("cache_write_tokens") or 0)  # GPT-5.6 and later; part of input_tokens
         total = int(u.get("input_tokens") or 0)
-        return Usage(input_tokens=max(total - cached, 0), output_tokens=int(u.get("output_tokens") or 0),
-                     cache_read_tokens=cached)
+        return Usage(input_tokens=max(total - cached - written, 0), output_tokens=int(u.get("output_tokens") or 0),
+                     cache_read_tokens=cached, cache_write_tokens=written)
 
     def _stream(
         self,

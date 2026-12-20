@@ -83,7 +83,8 @@ million tokens:
             "price_cached_per_mtok": 0.3, "price_cache_write_per_mtok": 3.75}
 ```
 
-Cache prices you leave out fall back to the input price. `results.json` records the prices used.
+Cache prices you leave out fall back to the input price. The report adds up a run's tokens, so it leaves out
+the higher prices some models have for long prompts; `--budget` counts them. `results.json` records the prices used.
 
 ## Tasks
 

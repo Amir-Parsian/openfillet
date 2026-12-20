@@ -268,11 +268,13 @@ class OpenAICompatProvider(Provider):
     def _usage(u: Dict[str, Any]) -> Usage:
         details = u.get("prompt_tokens_details") or {}
         cached = int(details.get("cached_tokens") or 0)
+        written = int(details.get("cache_write_tokens") or 0)  # OpenAI from GPT-5.6 on; OpenRouter
         prompt = int(u.get("prompt_tokens") or 0)
         return Usage(
-            input_tokens=max(prompt - cached, 0),
+            input_tokens=max(prompt - cached - written, 0),
             output_tokens=int(u.get("completion_tokens") or 0),
             cache_read_tokens=cached,
+            cache_write_tokens=written,
         )
 
     def _stream(

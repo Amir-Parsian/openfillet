@@ -88,7 +88,7 @@ class Tally:
         if price is None:
             t.unpriced = t.tokens
         else:
-            t.cost = price.cost(t.input, t.cached, t.cache_write, t.output)
+            t.cost = price.for_prompt(t.input_total).cost(t.input, t.cached, t.cache_write, t.output)
         return t
 
     def cost_text(self) -> str:
