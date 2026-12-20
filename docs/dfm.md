@@ -111,7 +111,10 @@ Parameters and defaults:
 | `min_feature` (hole/pin ⌀) | 2 mm | 0.5 mm |
 | `build_volume` | 220 × 220 × 250 mm | 145 × 145 × 185 mm |
 
-These are generic defaults. Set them to your printer's values.
+These are generic defaults. Set them to your printer's values, or give `printer` ("Prusa MK4", "Bambu Lab
+P1S", "Elegoo Neptune 4 Plus", ...) to check that printer's build volume. The printers known by name are
+listed in [docs/printing.md](printing.md#printers-known-by-name), which also covers slicing the part once it
+passes.
 
 | check | method | severity |
 |---|---|---|

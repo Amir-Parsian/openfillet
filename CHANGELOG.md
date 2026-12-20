@@ -38,6 +38,16 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   inside an edge get bend reliefs. Changing the part rebuilds the solid and the flat pattern. See
   [docs/sheet-metal.md](docs/sheet-metal.md).
 - `export_flat_pattern` writes the flat pattern as DXF, with bend lines and bend notes on their own layers.
+- `slice_for_print`: slices parts with the slicer installed on the computer (PrusaSlicer, OrcaSlicer, Bambu
+  Studio, ElegooSlicer; CuraEngine experimental), found on PATH, as an AppImage or in the usual install
+  folders on Linux, macOS and Windows, with the slicer's own profile for the printer named (layer height,
+  infill, supports, material, orientation from `check_printability`, copies). Saves G-code (`.bgcode` for
+  Prusa printers that use it, `.gcode.3mf` for Bambu) and a print-ready 3MF in the project, and reports print
+  time, filament length, weight and cost. Without a slicer it gives a rough estimate from the volume and
+  says how to install one. In the web app: **Slice** in the ribbon's Inspect group, and G-code downloads in
+  the file list. See docs/printing.md.
+- `check_printability` takes a `printer` (for example "Prusa MK4", "Bambu Lab P1S", "Elegoo Neptune 4
+  Plus") and checks its build volume.
 
 ### Changed
 
@@ -45,6 +55,10 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   so new tools do not make every request longer. The drawing and standard-parts tools are such groups.
 - `check_manufacturability` with `process: sheet_metal` reads a sheet metal part's description: it takes
   the thickness from it and checks flange lengths, bend reliefs and cutouts near bends.
+  so new tools do not make every request longer. The standard-parts tools are such a group.
+- 3MF export keeps each object's name, colour and material, and writes an assembly as one object with
+  several parts, so PrusaSlicer, OrcaSlicer and Bambu Studio set the plate up as modelled.
+- Stop in the web app also stops a running slicer.
 
 ## [0.1.1] - 2026-12-20
 

@@ -190,6 +190,11 @@ FEATURES: Tuple[Feature, ...] = (
        "cnc mill milling machining machinable machinability manufacturability dfm undercut corner radius drill "
        "draft injection molding moulding mould sheet metal bend", "check_manufacturability",
        "Check the part for 3-axis CNC milling with a 6 mm end mill and fix the problems."),
+    _f("slice", "Slice for printing", "Inspect",
+       "Slice with PrusaSlicer, OrcaSlicer, Bambu Studio or ElegooSlicer: G-code, print time, filament and cost.",
+       "slice slicer slicing gcode g-code bgcode print printer 3d time filament weight cost estimate prusa "
+       "prusaslicer orca orcaslicer bambu elegoo cura neptune ender voron 3mf plate", "slice_for_print",
+       "Slice the part for my Prusa MK4 in PETG with 20% infill and tell me the print time and cost."),
     # -- meshes (STL, OBJ, 3MF) -----------------------------------------------------------------------
     _f("mesh-repair", "Repair a mesh (STL, OBJ, 3MF)", "Meshes",
        "Fix an imported mesh: holes, flipped or duplicate triangles, non-manifold parts, self-intersections.",

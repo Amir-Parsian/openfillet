@@ -85,7 +85,7 @@ installing anything else.
 - **Streaming chat.** Replies stream in. Each tool call shows as a line you can click to expand, and
   Stop cancels mid-reply. The copilot's screenshots show under their step (click to enlarge), every
   message and code block has a copy button, and **Retry** and **Edit** run a request again.
-- **70 CAD tools**:
+- **71 CAD tools**:
   - inspect: document overview, object details, topology with geometric filters (for example "top
     edges"), selection, measure, geometry check, mass properties (mass, centre of mass, inertia)
   - materials: a built-in table of common metals, plastics and woods, plus FreeCAD's own material
@@ -127,6 +127,11 @@ installing anything else.
   - manufacturing checks: 3D printing (FDM/SLA overhangs, bridges, thin walls, small holes, build volume,
     print orientation) and CNC milling, sheet metal and injection moulding (corner radii, undercuts, drill
     sizes, draft); the web app highlights each issue's faces. See [docs/dfm.md](docs/dfm.md).
+  - slicing for 3D printing: G-code (or Prusa binary G-code, or a Bambu .gcode.3mf) from the slicer you
+    have installed (PrusaSlicer, OrcaSlicer, Bambu Studio, ElegooSlicer; CuraEngine experimental) with its
+    profile for your printer, with print time, filament and cost, and a bed-size check for common printers;
+    a rough estimate when no slicer is installed. 3MF exports keep names, colours, materials and
+    assemblies as multi-part objects. See [docs/printing.md](docs/printing.md).
   - view: screenshots for vision models (rendered on the server when FreeCAD runs without its GUI)
   - escape hatch: `run_python` (asks for your approval) and `inspect_api` for FreeCAD API lookup
 - **Works with both FreeCAD workflows.** Tools detect Part (CSG) versus PartDesign (Body and feature
@@ -172,10 +177,14 @@ installing anything else.
 OpenFillet is at 0.1, its first public release. This is what to expect; each guide in [docs](docs/) lists
 its own limits in more detail.
 
-**Tested.** CI builds parts with the 70 tools in FreeCAD 1.0 and the latest FreeCAD release, on Linux: each
+**Tested.** CI builds parts with the 71 tools in FreeCAD 1.0 and the latest FreeCAD release, on Linux: each
 of the 47 benchmark tasks has a reference solution that must pass its geometric checks, and the README demo
 runs there as a test. The unit tests and the installers also run on macOS and Windows. FreeCAD 0.21 is
 supported on a best-effort basis.
+
+**Slicing.** `slice_for_print` has been run here with PrusaSlicer 2.7 on Linux. OrcaSlicer, Bambu Studio,
+ElegooSlicer and CuraEngine (experimental) are tested against captured output, not the real programs yet
+([docs/printing.md](docs/printing.md#limits)).
 
 **Depends on the model.** The tools are the same for every model, but how well a part comes out is up to
 the model you choose. Models with tool calling and vision do best. No benchmark results for real models are

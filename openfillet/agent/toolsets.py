@@ -37,11 +37,13 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
                        "from SVG/DXF files", ("add_text",)),
     "sheet_metal": ("bent sheet metal parts (brackets, enclosures, covers) with flanges, hems and jogs, and their "
                     "flat pattern DXF with bend lines", ("sheet_metal", "export_flat_pattern")),
+    "printing": ("slice for a 3D printer with the installed slicer: G-code, print time, filament and cost",
+                 ("slice_for_print",)),
 }
 
 
 # Groups that wait for ``load_tools`` with every tool set (see the module's docstring).
-ON_REQUEST: Tuple[str, ...] = ("drawings", "standard_parts", "sheet_metal")
+ON_REQUEST: Tuple[str, ...] = ("drawings", "standard_parts", "sheet_metal", "printing")
 
 
 def group_of(tool: str) -> str:

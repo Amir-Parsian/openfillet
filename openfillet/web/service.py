@@ -1347,6 +1347,8 @@ class ProjectService:
         if turn.attachments:
             user["attachments"] = [block_meta(b) for b in turn.attachments]
         turn.emit(user)
+        if rt.ctx is not None:  # long tools (slice_for_print) stop when the user presses Stop
+            rt.ctx.state["cancel"] = turn.cancel
         try:
             status = agent.run(turn.text, images=turn.attachments, on_event=forward, cancel=turn.cancel).status
         except Exception as exc:  # never let a turn die silently

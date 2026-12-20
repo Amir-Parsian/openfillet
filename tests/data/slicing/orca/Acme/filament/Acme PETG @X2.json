@@ -1,0 +1,3 @@
+{"type": "filament", "name": "Acme PETG @X2", "inherits": "fdm_filament_common", "from": "system",
+ "instantiation": "true", "filament_type": ["PETG"], "filament_density": ["1.27"],
+ "compatible_printers": ["Acme X2 0.4 nozzle"]}
