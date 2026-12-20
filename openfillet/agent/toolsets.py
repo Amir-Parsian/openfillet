@@ -43,13 +43,16 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
                     "flat pattern DXF with bend lines", ("sheet_metal", "export_flat_pattern")),
     "printing": ("slice for a 3D printer with the installed slicer: G-code, print time, filament and cost",
                  ("slice_for_print",)),
+    "cam": ("CNC milling and routing toolpaths: facing, pockets, drilling, profiles with tabs, G-code for "
+            "grbl, LinuxCNC, Mach3/4 or Marlin, with machining time", ("generate_toolpaths",)),
     "simulation": ("structural FEA: will a part hold under loads (stress, deflection, safety factor)",
                    ("analyze_stress", "stress_results")),
 }
 
 
 # Groups that wait for ``load_tools`` with every tool set (see the module's docstring).
-ON_REQUEST: Tuple[str, ...] = ("drawings", "standard_parts", "sheet_metal", "printing", "simulation", "threads")
+ON_REQUEST: Tuple[str, ...] = ("drawings", "standard_parts", "sheet_metal", "printing", "simulation", "threads",
+                               "cam")
 
 
 def group_of(tool: str) -> str:

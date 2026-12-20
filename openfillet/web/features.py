@@ -203,6 +203,11 @@ FEATURES: Tuple[Feature, ...] = (
        "slice slicer slicing gcode g-code bgcode print printer 3d time filament weight cost estimate prusa "
        "prusaslicer orca orcaslicer bambu elegoo cura neptune ender voron 3mf plate", "slice_for_print",
        "Slice the part for my Prusa MK4 in PETG with 20% infill and tell me the print time and cost."),
+    _f("cam", "CNC toolpaths (G-code)", "Inspect",
+       "Facing, pockets, drilling and profiles with tabs for a CNC mill or router: G-code and machining time.",
+       "cam cnc gcode g-code toolpath toolpaths mill milling router routing machining machine time grbl linuxcnc "
+       "mach3 mach4 marlin end mill feeds speeds pocket profile tabs facing drilling spoilboard", "generate_toolpaths",
+       "Make CNC toolpaths for the part in aluminium with a 6 mm 2-flute end mill, as grbl G-code."),
     _f("stress", "Stress analysis (FEA)", "Inspect",
        "Check whether a part holds under a load: stress, deflection and safety factor, with a colour plot.",
        "fea fem finite element stress strain strength load force pressure deflection displacement safety factor "
