@@ -10,6 +10,15 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- `add_standard_part`: screws (ISO 4762, 4017, 4014, 10642, 7380; M2 to M24 in the standards' preferred
+  lengths), ISO 4032 nuts, ISO 7089 / 7090 washers, ISO 8734 dowel pins, deep groove ball bearings, involute
+  spur gears and racks (`mesh_with` places one in mesh with another) and T-slot profiles, sized from tables
+  with their sources, labelled with their designation and steel (profiles aluminium) by default. See
+  [docs/standard-parts.md](docs/standard-parts.md).
+- `fasten`: puts matching screws, and washers and nuts if asked, into the holes the `hole` tool recorded,
+  seated on the counterbore floor, in the countersink or on the face, with the shortest preferred length that
+  clamps the part and holds; checks the result for collisions.
+- The bill of materials lists the designation of standard parts.
 - `add_text`: engrave or emboss text and logos on a face. Text in a font file (FreeCAD's osifont by
   default, a family name looked up in the system's font folders, or a .ttf/.otf file) stays editable as a
   ShapeString with a Pocket/Pad or Extrusion and Cut/Fuse; a built-in single-stroke font (Hershey Simplex)
@@ -17,6 +26,11 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   cylinders with a uniform depth; logos come from SVG or DXF files. Text that does not fit the face is
   refused with the height that would fit, and strokes thinner than `min_feature` are flagged. See
   [docs/text.md](docs/text.md).
+
+### Changed
+
+- Specialised tool groups can wait for `load_tools` with the full tool set too, not only with the lean one,
+  so new tools do not make every request longer. The standard-parts tools are such a group.
 
 ## [0.1.1] - 2026-12-20
 

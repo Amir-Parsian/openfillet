@@ -263,6 +263,21 @@ coordinates), so the tool's placement is set after `addObjects` from where it en
 are found by comparing each character's outline with the font's "missing glyph" box, because FreeType
 draws that box instead of failing.
 
+### Standard parts
+- `tools/part_tables.py` holds the catalogue tables (screws, nuts, washers, pins, bearings, T-slot profiles)
+  with their sources, and the rules that need no FreeCAD: designations, preferred lengths, involute tooth
+  points, gear and rack phasing for `mesh_with`, and `fastener_stack`, which chooses the screw, washers and
+  nut for one recorded hole and their depths along its axis. All of it is unit-tested; a pure-Python
+  polygon test rolls meshing gear outlines against each other.
+- `tools/standard_parts.py` builds the solids in a local frame (+Z is the part's axis) and registers
+  `add_standard_part` and `fasten`. Parts are plain `Part::Feature`s carrying `Designation` and a
+  `CopilotStandardPart` JSON record; `bom_rows` reads `Designation`.
+- `fasten` reads `CopilotHoles` from the object and its history, checks each hole on the geometry (the
+  axis is empty, material starts at the recorded seat) and measures the grip by intersecting a line just
+  outside the hole wall with the solid. Fasteners are `App::Link`s to one hidden source per designation,
+  all created in one `link_creation_step`, so FreeCAD < 1.1 gets a single prepare step. It finishes with
+  `find_interferences`, discounting the overlap a tapped hole's thread engagement accounts for.
+
 ### Materials and mass
 `tools/materials.py` holds the curated material table (with sources), name lookup, unit helpers and
 the code that reads and writes an object's material. `tools/material_tools.py` registers

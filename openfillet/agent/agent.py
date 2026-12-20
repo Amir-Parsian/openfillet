@@ -43,7 +43,7 @@ from ..untrusted import clean
 from . import compaction
 from .compaction import Checkpoint, build_view, estimate_message, estimate_messages, estimate_text, estimate_tools
 from .guard import GuardSettings, LoopGuard, nudge_text, stop_text
-from .toolsets import LOAD_TOOL, GROUPS, lean_specs, requested_groups, used_groups
+from .toolsets import LOAD_TOOL, GROUPS, ON_REQUEST, lean_specs, requested_groups, used_groups
 from .usage import CostMeter
 
 # After a compaction the request should be at most this share of the threshold, so that the
@@ -189,10 +189,10 @@ class Agent:
         if not self.provider.supports_images:
             disabled.add("capture_view")
         specs = [s for s in specs if s.name not in disabled]
-        self._lean = self.settings.tool_set == "lean" or self._small_window(specs)
-        if self._lean:
-            specs = lean_specs(specs, self.loaded_groups | used_groups(self.messages))
-        return specs
+        loaded = self.loaded_groups | used_groups(self.messages)
+        full = lean_specs(specs, loaded, ON_REQUEST)
+        self._lean = self.settings.tool_set == "lean" or self._small_window(full)
+        return lean_specs(specs, loaded) if self._lean else full
 
     def _small_window(self, specs: Sequence[ToolSpec]) -> bool:
         """True when the system prompt and every tool definition would fill more than half of the
@@ -594,7 +594,7 @@ class Agent:
         started = time.time()
         tool = self.registry.get(call.name)
         emit(AgentEvent("tool_start", {"call": call, "risky": bool(tool and tool.risky)}))
-        if tool is None and call.name == LOAD_TOOL and self._lean:
+        if tool is None and call.name == LOAD_TOOL:
             res = self._load_tools(call)
             emit(AgentEvent("tool_end", {"call": call, "result": res, "duration": time.time() - started}))
             return res
