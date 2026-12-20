@@ -443,6 +443,12 @@ class JointDriver:
     def drive(self, value: float) -> int:
         """Solve with the joint at ``value`` (degrees or mm, unwrapped: 270 is three quarters of a turn
         from 0). Returns the solver's code."""
+        self.hold(value)
+        return solve(self.asm)
+
+    def hold(self, value: float) -> None:
+        """Set the joint to hold ``value`` at the next solve (several drivers can hold their joints
+        before one solve)."""
         App = _app()
         delta = float(value) - self.start
         if self.quantity == "angle":
@@ -454,7 +460,6 @@ class JointDriver:
             set_type(self.joint, "Fixed")
             self.active = True
         self.joint.Placement1 = self.base.multiply(move.multiply(self.rel))
-        return solve(self.asm)
 
     def measure(self) -> float:
         """The joint's current value, measured with its own first coordinate system (not the driven one)."""

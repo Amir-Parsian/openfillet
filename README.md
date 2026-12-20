@@ -216,8 +216,8 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
   ([text](docs/text.md#limits)).
 - Sheet metal: flanges on a flange's side edges, forms such as louvres, unfolding parts with rounded
   edges ([sheet metal](docs/sheet-metal.md#limits)).
-- Assemblies: motion studies of more than one driven joint, time- or force-based simulation, and
-  FreeCAD's own exploded-view objects ([assemblies](docs/assemblies.md#limits)).
+- Assemblies: time- or force-based simulation (motion studies step the joints), and FreeCAD's own
+  exploded-view objects ([assemblies](docs/assemblies.md#limits)).
 - Design variants: features switched on or off per variant; variants change parameter values only
   ([variants](docs/variants.md#limits)).
 - Standard parts: modelled threads, inch hex and button head screws, helical and bevel gears; bearings and T-slot

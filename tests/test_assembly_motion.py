@@ -407,6 +407,27 @@ def test_joint_driver_turns_about_the_joint_axis_and_restores(monkeypatch):
     assert joint.Placement1.isSame(P(V(0, 0, 10), R(V(0, 0, 1), 30)), 1e-12) and lid.Placement.isSame(before, 0.0)
 
 
+def test_joint_driver_holds_without_solving(monkeypatch):
+    """Several joints are held first and solved once: hold() sets the target, the next solve moves."""
+    asm, joint, base, lid = _fake_mechanism(monkeypatch)
+    driver = api.JointDriver(asm, joint, "angle")
+    before = lid.Placement
+    driver.hold(driver.start + 40)
+    assert lid.Placement.isSame(before, 0.0) and joint.JointType == "Fixed"
+    api.solve(asm)
+    assert angle_diff(driver.measure(), driver.start + 40) == pytest.approx(0, abs=1e-9)
+    driver.restore()
+    assert joint.JointType == "Revolute" and lid.Placement.isSame(before, 0.0)
+
+
+def test_motion_study_takes_more_joints():
+    from openfillet.tools import build_registry
+
+    spec = next(s for s in build_registry(()).specs(gui_available=False) if s.name == "motion_study")
+    also = spec.parameters["properties"]["also"]["items"]
+    assert also["required"] == ["joint", "end"] and set(also["properties"]) == {"joint", "start", "end", "relative"}
+
+
 def test_joint_driver_slides_along_the_joint_axis(monkeypatch):
     asm, joint, base, lid = _fake_mechanism(monkeypatch)
     joint.JointType = "Slider"

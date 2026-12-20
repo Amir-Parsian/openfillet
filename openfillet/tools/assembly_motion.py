@@ -349,6 +349,13 @@ def register(reg: ToolRegistry) -> None:
                          default="iso"),
             "path": string("Write an animated .gif here (12 frames unless 'frames' is set)."),
             "overwrite": boolean("Replace an existing file.", default=False),
+            "also": array(object_schema({"joint": string("Another joint of the assembly."),
+                                         "start": num("Its first value (default: its lower limit, else its current value)."),
+                                         "end": num("Its last value."),
+                                         "relative": boolean("Values are offsets from its current position.")},
+                                        required=["joint", "end"]),
+                          "More joints driven together with 'joint' over the same steps, each from its start to "
+                          "its end (an XY stage, a two-joint arm)."),
         },
         required=["joint"],
         category="assembly",
@@ -356,33 +363,23 @@ def register(reg: ToolRegistry) -> None:
     def motion_study(ctx: FreeCADContext, a: Dict[str, Any]):
         started = time.time()
         joint, asm = find_joint(ctx, a["joint"], a.get("assembly"))
-        ftype = api.joint_type(joint)
-        if ftype not in ("Revolute", "Slider", "Cylindrical"):
-            raise ToolError("motion_study drives revolute, slider and cylindrical joints; %s is a %s joint"
-                            % (joint.Name, ftype))
-        if not api.is_active(joint):
-            raise ToolError("%s is suppressed; make it active first (edit_joint suppressed=false)" % joint.Name)
-        quantity = "angle" if ftype == "Revolute" or (ftype == "Cylindrical" and a["motion"] == "turn") else "length"
-        unit = "deg" if quantity == "angle" else "mm"
-        current = api.joint_angle(asm, joint) if quantity == "angle" else api.joint_length(asm, joint)
-        limits = api.get_limits(joint)
-        lo, hi = limits.get("min_" + quantity), limits.get("max_" + quantity)
-        base = current if a["relative"] else 0.0
-        start = base + float(a["start"]) if a.get("start") is not None else (lo if lo is not None and not a["relative"]
-                                                                            else current)
-        if a.get("end") is not None:
-            end = base + float(a["end"])
-        elif hi is not None and not a["relative"]:
-            end = hi
-        else:
-            raise ToolError("pass 'end' (the joint has no upper limit). Its %s is now %.4g %s; with relative=true, "
-                            "'end' is measured from there." % (quantity, current, unit))
-        if quantity == "angle" and not a["relative"]:
-            # the path from the current position to 'start' and on to 'end' goes the short way round
-            shifted = current + angle_diff(start, current)
-            start, end = shifted, end + (shifted - start)
+        main = _joint_range(asm, joint, a.get("start"), a.get("end"), bool(a["relative"]), a["motion"])
+        ftype, quantity, unit, current = main["type"], main["quantity"], main["unit"], main["current"]
+        limits, lo, hi, start, end = main["limits"], main["lo"], main["hi"], main["start"], main["end"]
+        extra = []
+        for k, item in enumerate(a.get("also") or []):
+            j2, asm2 = find_joint(ctx, item["joint"], asm.Name)
+            if asm2 is not asm:
+                raise ToolError("also[%d]: %s is not in %s" % (k, j2.Name, asm.Name))
+            if j2 is joint or any(e["joint"] is j2 for e in extra):
+                raise ToolError("also[%d]: %s is driven twice" % (k, j2.Name))
+            e = _joint_range(asm, j2, item.get("start"), item["end"], bool(item.get("relative")), a["motion"])
+            e["joint"] = j2
+            extra.append(e)
         n = int(a["steps"])
         values = study_values(start, end, n)
+        for e in extra:
+            e["values"] = study_values(e["start"], e["end"], n)
         path = None
         if a.get("path"):
             path = resolve_path(ctx, a["path"])
@@ -398,28 +395,43 @@ def register(reg: ToolRegistry) -> None:
         all_parts = {p.Name: p for p in api.components(asm)}
         items_all = _leaf_items(asm)
         driver = api.JointDriver(asm, joint, quantity)
+        drivers = [(driver, values, quantity)] + [(api.JointDriver(asm, e["joint"], e["quantity"]), e["values"],
+                                                   e["quantity"]) for e in extra]
         out_steps: List[Dict[str, Any]] = []
         recorded: List[Dict[str, Any]] = []
         first_hit: Optional[Dict[str, Any]] = None
         closest: Optional[Dict[str, Any]] = None
         blocked = None
-        prev = driver.start
+        prev = [d.start for d, _v, _q in drivers]
         try:
-            # 1. solve every step, recording where the parts are
-            for i, value in enumerate(values):
+            # 1. solve every step, recording where the parts are; every driven joint moves at once, in
+            # increments small enough for the solver to follow (15 degrees)
+            for i in range(len(values)):
+                targets = [vals[i] for _d, vals, _q in drivers]
+                parts_n = max(len(increments(p, t, ANGLE_INCREMENT if q == "angle" else abs(t - p) or 1))
+                              for p, t, (_d, _v, q) in zip(prev, targets, drivers))
                 code = 0
-                for v in increments(prev, value, ANGLE_INCREMENT if quantity == "angle" else abs(value - prev) or 1):
-                    code = driver.drive(v)
+                for j in range(1, parts_n + 1):
+                    for p, t, (d, _v, _q) in zip(prev, targets, drivers):
+                        d.hold(p + (t - p) * j / float(parts_n))
+                    code = api.solve(asm)
                     if code not in (0, -2):
                         break
-                prev = value
-                reached = driver.measure()
-                miss = abs(angle_diff(reached, value)) if quantity == "angle" else abs(reached - value)
-                if code not in (0, -2) or miss > (REACH_TOL_ANGLE if quantity == "angle" else REACH_TOL_LENGTH):
-                    blocked = {"step": i, quantity: r(value, 3), "reason":
+                prev = targets
+                for d, vals, q in drivers:
+                    reached = d.measure()
+                    miss = abs(angle_diff(reached, vals[i])) if q == "angle" else abs(reached - vals[i])
+                    if code in (0, -2) and miss <= (REACH_TOL_ANGLE if q == "angle" else REACH_TOL_LENGTH):
+                        continue
+                    blocked = {"step": i, q: r(vals[i], 3), "reason":
                                "the solver failed (%s)" % api.SOLVE_ERRORS.get(code, "code %d" % code)
                                if code not in (0, -2) else
-                               "the other joints hold the parts (reached %.4g %s)" % (reached, unit)}
+                               "the other joints hold the parts (%s reached %.4g %s)"
+                               % (d.joint.Label, reached, "deg" if q == "angle" else "mm")}
+                    if d is not driver:
+                        blocked["joint"] = d.joint.Name
+                    break
+                if blocked:
                     break
                 recorded.append({name: p.Placement for name, p in all_parts.items()})
             if blocked and blocked["step"] == 0 and not recorded:
@@ -438,6 +450,8 @@ def register(reg: ToolRegistry) -> None:
             for i, rec in enumerate(recorded):
                 _place(all_parts, rec)
                 step: Dict[str, Any] = {"step": i, quantity: r(values[i], 3)}
+                if extra:
+                    step["also"] = [r(e["values"][i], 3) for e in extra]
                 if moving:
                     moved_items = [it[:3] for it in _leaf_items(asm, moving)]
                     pairs, _ = find_interferences(moved_items + others, float(a["clearance"]),
@@ -477,7 +491,8 @@ def register(reg: ToolRegistry) -> None:
                         fh.write(encode_gif(rgb, size[0], size[1], delay_ms=250))
                     gif_info = path
         finally:
-            driver.restore()
+            for d, _v, _q in reversed(drivers):
+                d.restore()
         restored = all(p.Placement.isSame(driver.parts[name], 1e-9) for name, p in all_parts.items())
 
         out: Dict[str, Any] = {"joint": joint.Name, "label": joint.Label, "type": ftype.lower(), "moves": quantity,
@@ -488,6 +503,17 @@ def register(reg: ToolRegistry) -> None:
                        or (hi is not None and s[quantity] > hi + 1e-6)]
             if outside:
                 out["beyond_limits"] = "steps %s are outside the joint's limits" % _ranges(outside)
+        if extra:
+            out["also"] = []
+            for e in extra:
+                item = {"joint": e["joint"].Name, "label": e["joint"].Label, "type": e["type"].lower(),
+                        "moves": e["quantity"], "unit": e["unit"], "current": r(e["current"], 3),
+                        "range": [r(e["start"], 3), r(e["end"], 3)]}
+                outside = [k for k, v in enumerate(e["values"]) if k < len(out_steps) and (
+                    (e["lo"] is not None and v < e["lo"] - 1e-6) or (e["hi"] is not None and v > e["hi"] + 1e-6))]
+                if outside:
+                    item["beyond_limits"] = "steps %s are outside its limits" % _ranges(outside)
+                out["also"].append(item)
         out["moving_parts"] = [{"part": name, "label": all_parts[name].Label} for name in sorted(moving)]
         if not moving:
             out["note"] = "no part moved: check that the joint connects a free part"
@@ -650,6 +676,38 @@ def make_exploded(ctx: FreeCADContext, asm, copies: List[Any], steps: List[Dict[
                    "drawing with a parts list and balloons; explode_assembly collapse=true to go back"
                    % copy.Name)
     return out
+
+
+def _joint_range(asm, joint, start: Optional[float], end: Optional[float], relative: bool,
+                 motion: str) -> Dict[str, Any]:
+    """What motion_study drives for one joint: its type, quantity (angle or length), unit, current value,
+    limits, and the range from start to end (defaults: the limits, else the current value)."""
+    ftype = api.joint_type(joint)
+    if ftype not in ("Revolute", "Slider", "Cylindrical"):
+        raise ToolError("motion_study drives revolute, slider and cylindrical joints; %s is a %s joint"
+                        % (joint.Name, ftype))
+    if not api.is_active(joint):
+        raise ToolError("%s is suppressed; make it active first (edit_joint suppressed=false)" % joint.Name)
+    quantity = "angle" if ftype == "Revolute" or (ftype == "Cylindrical" and motion == "turn") else "length"
+    unit = "deg" if quantity == "angle" else "mm"
+    current = api.joint_angle(asm, joint) if quantity == "angle" else api.joint_length(asm, joint)
+    limits = api.get_limits(joint)
+    lo, hi = limits.get("min_" + quantity), limits.get("max_" + quantity)
+    base = current if relative else 0.0
+    first = base + float(start) if start is not None else (lo if lo is not None and not relative else current)
+    if end is not None:
+        last = base + float(end)
+    elif hi is not None and not relative:
+        last = hi
+    else:
+        raise ToolError("pass 'end' for %s (the joint has no upper limit). Its %s is now %.4g %s; with "
+                        "relative=true, 'end' is measured from there." % (joint.Label, quantity, current, unit))
+    if quantity == "angle" and not relative:
+        # the path from the current position to 'start' and on to 'end' goes the short way round
+        shifted = current + angle_diff(first, current)
+        first, last = shifted, last + (shifted - first)
+    return {"type": ftype, "quantity": quantity, "unit": unit, "current": current, "limits": limits, "lo": lo,
+            "hi": hi, "start": first, "end": last}
 
 
 def _explode_target(ctx: FreeCADContext, ref: Optional[str]):
