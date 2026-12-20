@@ -209,7 +209,6 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
 
 **Not supported yet:**
 
-- Drawings: aligned and offset sections ([drawings](docs/drawings.md#limits)).
 - Holes: holes on curved faces other than the outside of a cylinder, angled holes, taper threads modeled
   as helices, left-hand and multi-start threads, drawing callouts for external threads
   ([holes](docs/holes.md#limits)).
