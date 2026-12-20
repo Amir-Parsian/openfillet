@@ -41,10 +41,10 @@ PRINTERS: Tuple[Printer, ...] = (
     Printer("creality-k1", "Creality K1 / K1C", (220, 220, 250), ("K1", "K1C")),
     Printer("creality-k1-max", "Creality K1 Max", (300, 300, 300), ("K1 Max",)),
     Printer("voron-0", "Voron 0", (120, 120, 120), ("Voron V0", "Voron 0.2")),
-    Printer("voron-2.4-250", "Voron 2.4 250", (250, 250, 230), ("Voron 2.4 250mm", "Voron Trident 250")),
-    Printer("voron-2.4-300", "Voron 2.4 300", (300, 300, 280), ("Voron 2.4", "Voron 2.4 300mm", "Voron Trident 300",
-                                                                 "Voron Trident")),
-    Printer("voron-2.4-350", "Voron 2.4 350", (350, 350, 330), ("Voron 2.4 350mm", "Voron Trident 350")),
+    Printer("voron-2.4-250", "Voron 2.4 250", (250, 250, 230), ("Voron 2.4 250mm", "Voron v2 250", "Voron Trident 250")),
+    Printer("voron-2.4-300", "Voron 2.4 300", (300, 300, 280), ("Voron 2.4", "Voron 2.4 300mm", "Voron v2 300",
+                                                                 "Voron Trident 300", "Voron Trident")),
+    Printer("voron-2.4-350", "Voron 2.4 350", (350, 350, 330), ("Voron 2.4 350mm", "Voron v2 350", "Voron Trident 350")),
 )
 
 

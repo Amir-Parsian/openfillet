@@ -172,8 +172,10 @@ def place(objects: Sequence[threemf.Object3MF], copies: int, center: Tuple[float
 # the tool
 # ----------------------------------------------------------------------
 
-def _orientation(ctx: FreeCADContext, obj: Any, choice: str) -> Tuple[Tuple[float, float, float], str]:
-    """The up direction for one object and how it was chosen."""
+def _orientation(ctx: FreeCADContext, obj: Any, choice: str, volume: Optional[Sequence[float]] = None,
+                 nozzle: Optional[float] = None) -> Tuple[Tuple[float, float, float], str]:
+    """The up direction for one object and how it was chosen: 'auto' ranks orientations as
+    check_printability does, for the printer's build volume and nozzle when known."""
     from . import dfm
 
     if choice in dfm.AXES:
@@ -183,8 +185,12 @@ def _orientation(ctx: FreeCADContext, obj: Any, choice: str) -> Tuple[Tuple[floa
     from .dfm_tools import build_model
 
     model = build_model(ctx, obj)
-    params = dict(dfm.PRINT_DEFAULTS["FDM"], process="FDM", build_direction="auto",
-                  min_wall=2 * dfm.PRINT_DEFAULTS["FDM"]["nozzle_diameter"])
+    params = dict(dfm.PRINT_DEFAULTS["FDM"], process="FDM", build_direction="auto")
+    if volume:
+        params["build_volume"] = [float(v) for v in volume]
+    if nozzle:
+        params["nozzle_diameter"] = float(nozzle)
+    params["min_wall"] = 2 * params["nozzle_diameter"]
     best = dfm.rank_orientations(model, params)[0]
     up = tuple(best["up"])
     how = best["face_down"] and "%s on the bed" % best["face_down"] or "%s up" % best["build_direction"]
@@ -368,14 +374,6 @@ def slice_for_print(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]:
 
     # the parts, in print orientation
     meshes = object_meshes(ctx, objs)
-    orientation: Dict[str, str] = {}
-    ups: Dict[str, Tuple[float, float, float]] = {}
-    for obj, m in zip(objs, meshes):
-        up, how = _orientation(ctx, obj, a.get("orientation") or "as_modelled")
-        orient(m, up)
-        orientation[obj.Label] = how
-        ups[obj.Name] = up
-    sizes = {m.name: size_of(m) for m in meshes}
 
     stem = _file_stem(objs, ctx)
     base, folder = _target(ctx, a, stem)
@@ -403,6 +401,14 @@ def slice_for_print(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]:
                                 % (slicer.name, slicer.profiles, e))
         volume, printer_label = (plan.build_volume, plan.presets.get("printer") or a.get("printer") or "") \
             if plan is not None and plan.build_volume else _table_volume(a.get("printer"))
+        orientation: Dict[str, str] = {}
+        ups: Dict[str, Tuple[float, float, float]] = {}
+        for obj, m in zip(objs, meshes):
+            up, how = _orientation(ctx, obj, a.get("orientation") or "as_modelled", volume, a.get("nozzle"))
+            orient(m, up)
+            orientation[obj.Label] = how
+            ups[obj.Name] = up
+        sizes = {m.name: size_of(m) for m in meshes}
         bed: Dict[str, Any] = {"sizes_mm": {k: [round(v, 1) for v in s] for k, s in sizes.items()}}
         if volume:
             bed["build_volume_mm"] = [round(v, 1) for v in volume]

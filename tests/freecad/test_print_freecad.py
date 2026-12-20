@@ -90,7 +90,7 @@ def test_slicing_with_prusaslicer(run, doc, root, Part, monkeypatch):
     part(doc, "Cube", Part.makeBox(20, 20, 20))
     res = run("slice_for_print", objects=["Cube"], printer="Prusa MK4", material="PLA", copies=2)
     assert res["slicer"]["slicer"] == "PrusaSlicer" and res["presets"]["printer"].startswith("Original Prusa MK4")
-    assert res["files"] == ["Cube.3mf", "Cube.bgcode"] and os.path.getsize(str(root / "Cube.bgcode")) > 1000
+    assert res["files"] == ["Cube.bgcode", "Cube.3mf"] and os.path.getsize(str(root / "Cube.bgcode")) > 1000
     est = res["estimate"]
     assert 4 < est["filament_cm3"] < 10 and est["print_time_s"] > 15 * 60 and est["cost"] > 0
     json.dumps(res)

@@ -22,7 +22,7 @@ import threading
 import time
 import zipfile
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from . import printers, profiles, results
 from .finder import Slicer, clean_env, user_profiles_dirs
@@ -96,14 +96,33 @@ def _no_printer(names: List[str], wanted: Optional[str], slicer: Slicer) -> Slic
     if not wanted:
         return SliceError("say which printer to slice for ('printer', e.g. %s), or give a config file"
                           % ", ".join("'%s'" % n for n in printers.printer_names()[:6]))
-    close = difflib.get_close_matches(wanted, names, n=8, cutoff=0.3)
-    entry = printers.find_printer(wanted)
-    if entry is not None:
-        toks = printers.tokens(entry.aliases[0] if entry.aliases else entry.name)
-        close += [n for n in names if all(t in printers.tokens(n) for t in toks[-1:]) and n not in close][:8]
+    close = similar_names(wanted, names)
     hint = ("; profiles with similar names: %s" % "; ".join(close[:8])) if close else ""
     return SliceError("%s has no profile for the printer %r%s. Give the profile's exact name as printer, "
-                      "or a config file exported from the slicer" % (slicer.name, wanted, hint))
+                      "or a config file exported from the slicer (or slicer 'none' for a rough estimate)"
+                      % (slicer.name, wanted, hint))
+
+
+def similar_names(wanted: str, names: Sequence[str], limit: int = 6) -> List[str]:
+    """Profile names that share the most words with ``wanted`` (and with its printer's other names in the
+    table), closest spelling first; numbers and pieces of model numbers don't count as shared words."""
+    words = set(printers.tokens(wanted))
+    entry = printers.find_printer(wanted)
+    if entry is not None:
+        for alias in (entry.name,) + tuple(entry.aliases):
+            words.update(printers.tokens(alias))
+    numbers = set(words)
+    words = {w for w in words if len(w) > 2 and not w[0].isdigit()}  # not "3", "p" or "1s"
+    scored = []
+    for n in names:
+        toks = set(printers.tokens(n))
+        shared = len(words & toks)
+        if shared:
+            ratio = difflib.SequenceMatcher(None, wanted.lower(), n.lower()).ratio()
+            scored.append((-shared, -len(numbers & toks), -ratio, n))
+    if not scored:
+        return difflib.get_close_matches(wanted, list(names), n=limit, cutoff=0.7)
+    return [row[-1] for row in sorted(scored)[:limit]]
 
 
 def _density_price(job: Job, fil_type: str, profile_density: Optional[float],

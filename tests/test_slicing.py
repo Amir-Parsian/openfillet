@@ -337,6 +337,15 @@ def test_prusa_plan(tmp_path):
     assert p.settings == {"layer_height": 0.15, "infill": "40%", "supports": "build_plate", "nozzle": 0.4}
 
 
+def test_similar_printer_names_for_errors():
+    names = ["Creality Ender-3 V2 (0.4 mm nozzle)", "Creality Ender-5", "Zonestar Z6", "Voron_v2_300 0.4 nozzle",
+             "Voron_v0 0.4 nozzle", "Papapiu N1S"]
+    close = driver.similar_names("Ender 3 V3", names)
+    assert close == ["Creality Ender-3 V2 (0.4 mm nozzle)", "Creality Ender-5"]  # not 'Zonestar Z6' or 'Voron_v0'
+    assert driver.similar_names("Bambu P1S", names) == []  # nothing that shares a word, nothing spelled alike
+    assert profiles.match_printer(names, "Voron 2.4 300") == "Voron_v2_300 0.4 nozzle"  # PrusaSlicer's name for it
+
+
 def test_prusa_plan_fills_in_density_and_price_and_errors(tmp_path):
     s = fake_slicer("prusaslicer", os.path.join(DATA, "prusa"), tmp_path)
     p = driver.plan(s, driver.Job(model="m.3mf", work=str(tmp_path), printer="Acme A1", material="ABS"))
