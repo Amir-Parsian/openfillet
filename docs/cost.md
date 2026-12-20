@@ -139,6 +139,10 @@ What this shows, plainly:
   is unchanged. A profile whose declared context window is small (a local model: 32k tokens by
   default) gets it whatever the setting says, when every tool definition would take more than half of
   that window.
+- **Specialised groups on request.** Some groups wait for `load_tools` with the full tool set too
+  (`ON_REQUEST` in `openfillet/agent/toolsets.py`: standard parts and slicing for printing): work that
+  most conversations never need, so their definitions do not cost every request. The `load_tools` description lists them
+  with their tools, and the model loads one when the request calls for it.
 - **Budgets are checked before compaction too**, so a summary request is not sent once a budget is
   used up.
 

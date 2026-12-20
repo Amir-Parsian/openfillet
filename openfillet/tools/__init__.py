@@ -11,6 +11,8 @@ _MODULES = (
     "feature_tools",
     "modeling_tools",
     "hole_tools",
+    "standard_parts",
+    "text_tools",
     "inspect_tools",
     "dfm_tools",
     "material_tools",
