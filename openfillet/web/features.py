@@ -231,7 +231,8 @@ FEATURES: Tuple[Feature, ...] = (
        "A rough price per part and per batch (1, 10, 100) for 3D printing, CNC milling or laser-cut sheet metal, "
        "with material, machine time and setup costs; every rate can be changed.",
        "cost price estimate quote how much budget cheap expensive manufacturing per part batch quantity "
-       "machining cnc milling setup laser cutting sheet metal bend 3d print fdm sla resin material eur euro",
+       "machining cnc milling setup laser cutting sheet metal bend 3d print fdm sla resin material eur euro "
+       "injection molding moulding mould mold tooling break-even",
        "estimate_cost", "What would 10 of these brackets cost to mill in aluminium, and to print in PETG?"),
     _f("assembly-cost", "Assembly cost estimate", "Inspect",
        "A rough price of a whole assembly per unit and per batch: each made part by its process, screws, nuts, "
