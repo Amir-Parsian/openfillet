@@ -493,11 +493,12 @@ class CylinderFrame:
                 break
         self.C, self.a, self.R = V(surf.Center), a, float(surf.Radius)
         cm = face.CenterOfMass
-        u, v = surf.parameter(cm)
-        n_cm = face.normalAt(u, v)
         rad_cm = self._radial(cm)
-        probe = rad_cm if rad_cm.Length > 1e-6 else n_cm
-        if n_cm.dot(probe) < 0:
+        # convex if the face's normal points away from the axis (checked at a point on the face: the centre
+        # of mass of a full cylinder is on its axis)
+        u0, u1, v0, v1 = face.ParameterRange
+        um, vm = (u0 + u1) / 2.0, (v0 + v1) / 2.0
+        if face.normalAt(um, vm).dot(self._radial(face.valueAt(um, vm))) < 0:
             raise ToolError("%s of %s is the inside of a bore or a concave fillet; text on cylinders goes on "
                             "outer (convex) faces only" % (face_name, obj.Name))
         if position is not None:

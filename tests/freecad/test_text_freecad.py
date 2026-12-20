@@ -237,6 +237,29 @@ def test_moved_body_and_cylinder_errors(App, run, doc):
     assert res.is_error and "circumference" in res.text
 
 
+def test_inside_of_a_bore_is_refused(run, doc):
+    _box(run)
+    run("create_primitive", kind="cylinder", radius=8, height=10, position=[30, 15, 0], label="Bore")
+    run("boolean", operation="cut", base="Plate", tools=["Bore"], label="Ring")
+    face = _cyl_face(run, "Ring", 8)
+    res = run.raw("add_text", object="Ring", face=face, text="IN")
+    assert res.is_error and "inside of a bore" in res.text
+
+
+def test_solid_in_a_moved_app_part(App, run, doc):
+    part = doc.addObject("App::Part", "Part")
+    part.Placement.Base = App.Vector(0, 0, 50)
+    _box(run)
+    part.addObject(doc.getObject("Box"))
+    doc.recompute()
+    top = _top(run, "Plate")
+    out = run("add_text", object="Plate", face=top, text="P1", height=5, depth=1)
+    feat = doc.getObject(out["created"]["name"])
+    assert feat.getParentGeoFeatureGroup() == part
+    assert out["placement"]["anchor"] == [30, 15, 60]
+    assert BOX - feat.Shape.Volume == pytest.approx(out["removed_volume"], rel=1e-3) and out["removed_volume"] > 5
+
+
 def test_missing_glyph_and_unknown_font(run, doc):
     _box(run)
     top = _top(run, "Plate")
