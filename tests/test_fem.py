@@ -507,7 +507,11 @@ def test_registry_entries():
 
     from openfillet.agent.toolsets import group_of
 
-    assert group_of("analyze_stress") == group_of("stress_results") == "stress_analysis"
+    assert group_of("analyze_stress") == group_of("stress_results") == "simulation"
+
+    from openfillet.agent.toolsets import ON_REQUEST
+
+    assert "simulation" in ON_REQUEST
 
 
 # ----------------------------------------------------------------------

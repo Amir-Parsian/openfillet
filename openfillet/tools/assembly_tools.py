@@ -288,6 +288,9 @@ def bom_rows(container, flatten: bool = True) -> List[Dict[str, Any]]:
             row = rows[key] = {"quantity": 0, "label": target.Label, "name": target.Name, "instances": []}
             if api.is_container(target):
                 row["type"] = "assembly"
+            designation = getattr(target, "Designation", "")  # standard parts (add_standard_part, fasten)
+            if designation and isinstance(designation, str):
+                row["designation"] = designation
             source = getattr(target, "SourceFile", "") or ""
             if not source and target.Document is not container.Document:
                 source = target.Document.FileName or target.Document.Name
