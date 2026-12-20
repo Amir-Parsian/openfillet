@@ -154,7 +154,8 @@ installing anything else.
     the cycle from the wall; a comparison of the processes that suit the part, with moulding's break-even
     quantity; and the cost of a whole assembly, its
     made parts, bought standard parts (screws, bearings, ...) and fitting labour, with the largest
-    costs; an estimate, not a quote. See [docs/part-cost.md](docs/part-cost.md).
+    costs; quote sheets (.md, .csv) to share, and costs in the bill of materials; an estimate, not a
+    quote. See [docs/part-cost.md](docs/part-cost.md).
   - stress analysis (FEA): will the part hold? Fixed faces, forces, pressures and its own weight;
     peak von Mises stress and deflection with where they are, the safety factor against yield and a
     colour stress plot (also on the part in the web app's 3D view), solved with Gmsh and CalculiX like

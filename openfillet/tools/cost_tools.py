@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from . import costing
 from . import materials as mat
 from .fc import FreeCADContext, r
-from .registry import ToolError, ToolRegistry, array, enum, num, string
+from .registry import ToolError, ToolRegistry, array, boolean, enum, num, string
 
 DEFAULT_MATERIAL = {"fdm": "PLA", "sla": None, "cnc": "aluminium 6061", "sheet_metal": "steel S235",
                     "injection_molding": "ABS"}
@@ -434,6 +434,36 @@ def estimate_assembly(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+def write_report(ctx: FreeCADContext, a: Dict[str, Any], result: Dict[str, Any], title: str) -> Dict[str, Any]:
+    """Write the result as a quote sheet to a['path'] (.md or .csv) when it is given."""
+    import os
+
+    from . import cost_report
+    from .io_tools import resolve_path
+
+    if not a.get("path"):
+        return result
+    path = resolve_path(ctx, a["path"])
+    fmt = cost_report.FORMATS.get(os.path.splitext(path)[1].lower())
+    if fmt is None:
+        raise ToolError("write the cost estimate to a .md or .csv file")
+    if os.path.exists(path) and not a.get("overwrite"):
+        raise ToolError("%s already exists; set overwrite=true to replace it" % path)
+    folder = os.path.dirname(path)
+    if folder and not os.path.isdir(folder):
+        os.makedirs(folder, exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="") as fh:
+        fh.write(cost_report.render(result, fmt, title))
+    result["written"] = path
+    return result
+
+
+REPORT_PARAMS = {
+    "path": string("Also write the estimate as a quote sheet to this .md or .csv file in the project folder."),
+    "overwrite": boolean("Replace an existing file.", default=False),
+}
+
+
 def register(reg: ToolRegistry) -> None:
     @reg.tool(
         "estimate_cost",
@@ -465,12 +495,14 @@ def register(reg: ToolRegistry) -> None:
                                       "replacing the rough removal-rate time.", minimum=0),
             "rates": {"type": "object", "description": "Rates to change (see the result's rates, docs/part-cost.md).",
                       "properties": {k: {"type": "number", "minimum": 0} for k in costing.RATES}},
+            **REPORT_PARAMS,
         },
         required=["object"],
         category="inspect",
     )
     def estimate_cost(ctx: FreeCADContext, a: Dict[str, Any]):
-        return estimate(ctx, a)
+        obj = ctx.get(a["object"])
+        return write_report(ctx, a, estimate(ctx, a, obj), obj.Label)
 
     @reg.tool(
         "estimate_assembly_cost",
@@ -496,8 +528,10 @@ def register(reg: ToolRegistry) -> None:
             "currency": string("Currency label for the numbers (default EUR; no conversion)."),
             "rates": {"type": "object", "description": "Rates to change (see docs/part-cost.md).",
                       "properties": {k: {"type": "number", "minimum": 0} for k in costing.RATES}},
+            **REPORT_PARAMS,
         },
         category="inspect",
     )
     def estimate_assembly_cost(ctx: FreeCADContext, a: Dict[str, Any]):
-        return estimate_assembly(ctx, a)
+        out = estimate_assembly(ctx, a)
+        return write_report(ctx, a, out, out["label"])

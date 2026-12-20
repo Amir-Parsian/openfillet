@@ -118,3 +118,44 @@ def test_compare_errors(run, doc):
     plastic = run("estimate_cost", object="Block", process="compare", material="POM", price_per_kg=10)
     assert plastic["processes"]["cnc"]["material"]["price_per_kg"] == 10
     assert "price_per_kg" not in plastic["processes"]["sla"]["material"]
+
+
+def test_quote_sheets_and_costed_bom(run, doc, tmp_path):
+    import csv
+
+    run.ctx.file_root = str(tmp_path)
+    _fixture(run, doc)
+    # one part
+    out = run("estimate_cost", object="Cover", path="cover.md")
+    text = (tmp_path / "cover.md").read_text(encoding="utf-8")
+    assert out["written"].endswith("cover.md") and text.startswith("# Cost estimate: Cover, FDM printing")
+    assert "not a quote" in text
+    res = run.raw("estimate_cost", object="Cover", path="cover.md")
+    assert res.is_error and "overwrite" in res.text
+    run("estimate_cost", object="Cover", path="cover.md", overwrite=True, process="compare", quantities=[1, 1000])
+    text = (tmp_path / "cover.md").read_text(encoding="utf-8")
+    assert text.startswith("# Cost comparison: Cover") and "Injection moulding break-even" in text
+    res = run.raw("estimate_cost", object="Cover", path="cover.txt")
+    assert res.is_error and ".md or .csv" in res.text
+    # the assembly
+    asm = run("estimate_assembly_cost", quantities=[1, 10], path="quotes/fixture.csv")
+    rows = list(csv.reader((tmp_path / "quotes" / "fixture.csv").open(encoding="utf-8")))
+    assert rows[0][0] == "item" and rows[-1][1] == "total per assembly"
+    assert [float(x) for x in rows[-1][7:9]] == [b["per_assembly"] for b in asm["batches"]]
+    assert {r[1] for r in rows[1:-2]} == {p["label"] for p in asm["parts"]}
+    # the bill of materials with costs
+    bom = run("bill_of_materials", cost_batch=10, path="bom.md")
+    rows = {row["label"]: row for row in bom["rows"]}
+    screw = rows["ISO 4762 M5x16"]
+    assert screw["unit_cost"] == costing.bought_price({"type": "socket_head_cap_screw", "diameter": 5, "length": 16})
+    assert screw["line_cost"] == approx(4 * screw["unit_cost"], abs=0.01)
+    assert bom["cost"]["batch"] == 10 and bom["cost"]["per_assembly"] == asm["batches"][1]["per_assembly"]
+    parts = sum(row["line_cost"] for row in bom["rows"])
+    assert bom["totals"]["parts_cost"] == approx(parts, abs=0.01)
+    assert bom["cost"]["per_assembly"] == approx(parts + bom["cost"]["assembly_labour_per_assembly"], abs=0.05)
+    text = (tmp_path / "bom.md").read_text(encoding="utf-8")
+    assert "| Unit cost | Cost |" in text and "Costs in EUR per assembly, in a batch of 10" in text
+    plain = run("bill_of_materials")
+    assert "cost" not in plain and all("unit_cost" not in row for row in plain["rows"])
+    res = run.raw("bill_of_materials", cost_batch=10, flatten=False)
+    assert res.is_error and "flatten" in res.text

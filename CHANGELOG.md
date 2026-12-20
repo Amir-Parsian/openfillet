@@ -10,6 +10,10 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- Quote sheets: `estimate_cost` and `estimate_assembly_cost` take `path` to write the estimate as a `.md` or
+  `.csv` file in the project folder, a process, a comparison or an assembly, each marked as an estimate, not a
+  quote. `bill_of_materials` takes `cost_batch` to add each part's rough unit and line cost per assembly. See
+  [docs/part-cost.md](docs/part-cost.md#quote-sheets).
 - `estimate_cost` process `injection_molding`: the mould's cost from the plate size, the part's complexity (face
   count) and the side actions its undercuts need (as `check_manufacturability` finds them; `pull_direction`),
   for one or more cavities; the cycle from the nominal wall's cooling time; the press rate from the clamp force;

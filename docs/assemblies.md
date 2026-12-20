@@ -79,7 +79,8 @@ assembly: you can open it, drag parts, edit joints and add your own in the Assem
    size, and, when the part has one, its material and mass. Links to the same object count as
    one part. Parts inside sub-assemblies are listed with their total quantities (`flatten=false`
    lists the sub-assemblies instead). With a `.csv` or `.md` path it writes the table to a file; in
-   the web app the file appears in the project's file list.
+   the web app the file appears in the project's file list. With `cost_batch` (a number of
+   assemblies) it adds each part's rough unit and line cost; see [part-cost.md](part-cost.md#quote-sheets).
    Standard parts ([standard-parts.md](standard-parts.md)) also show their designation, such as
    `ISO 4762 M5x16`; screws that `fasten` adds are links to one part, so they are counted.
 
