@@ -125,8 +125,8 @@ the lid open to 110 degrees without hitting the hinge?"*:
 - For each step the result gives the value, the collisions (pairs with an overlap volume, and with
   `clearance` pairs closer than that), the smallest clearance between a moving part and a part that
   stays put (pairs that touch, such as a pin in its hole, are left out), and the placements of the
-  parts that move. `first_collision` is the first step with a collision. `objects` limits the check
-  to some parts.
+  parts that move (the first six by name). `first_collision` is the first step with a collision.
+  `objects` limits the check to some parts.
 - If the other joints stop the motion, or the solver fails, the study ends there and `blocked`
   says at which step.
 - `frames` renders that many steps (the first collision included) with the server's renderer and

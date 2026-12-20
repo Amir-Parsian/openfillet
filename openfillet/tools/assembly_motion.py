@@ -470,7 +470,7 @@ def register(reg: ToolRegistry) -> None:
                     if n <= 40 or i in (0, len(recorded) - 1) or "collisions" in step:
                         step["placements"] = [_describe(ctx, all_parts[name],
                                                         api.global_placement_of(asm, all_parts[name]))
-                                              for name in sorted(moving)[:3]]
+                                              for name in sorted(moving)[:PLACED_PARTS]]
                 out_steps.append(step)
             images: List[Any] = []
             gif_info = None
@@ -726,6 +726,7 @@ def _explode_target(ctx: FreeCADContext, ref: Optional[str]):
     return find_assembly(ctx, ref)
 
 
+PLACED_PARTS = 6  # moving parts whose placements each step lists (a gear train moves several)
 COUPLED_TYPES = ("Gears", "Belt")
 CARRIER_TYPES = ("Revolute", "Cylindrical")
 _EPS = 1e-9
