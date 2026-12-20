@@ -116,11 +116,17 @@ the lid open to 110 degrees without hitting the hinge?"*:
   `belt` joint (planet radius, ring radius): an internal mesh turns both the same way, as a belt does.
   The study stops with an error when nothing holds the train ("nothing holds ...") or when the
   gears lock it.
+- Compound trains work too. Parts joined by fixed joints turn as one body: a stepped planet made of
+  two gears fixed together (only one of them needs the revolute joint to the carrier), or a carrier
+  with the next stage's sun fixed to it, so stages run in series. A gear may also turn on a different
+  moving part from the gear it meshes with, as long as its axis is that other carrier's axis of
+  rotation (a sun on a bearing in the previous stage's carrier, say): the mesh is then taken
+  relative to the carrier that holds the other gear.
 - For each step the result gives the value, the collisions (pairs with an overlap volume, and with
   `clearance` pairs closer than that), the smallest clearance between a moving part and a part that
   stays put (pairs that touch, such as a pin in its hole, are left out), and the placements of the
-  parts that move. `first_collision` is the first step with a collision. `objects` limits the check
-  to some parts.
+  parts that move (the first six by name). `first_collision` is the first step with a collision.
+  `objects` limits the check to some parts.
 - If the other joints stop the motion, or the solver fails, the study ends there and `blocked`
   says at which step.
 - `frames` renders that many steps (the first collision included) with the server's renderer and
@@ -223,9 +229,9 @@ same for the project's model.
   forces or contact, and it doesn't stop parts at a collision: they pass through each other, and the
   result says from which step. Collisions between steps are not seen, so use enough steps for thin
   parts.
-- Through gears and belts a motion study follows coupled parts whose axes are parallel, on one
-  moving carrier per gear pair. A pair whose two gears sit on different moving parts (a compound
-  planetary train with stages on separate carriers) stops the study with an error. Couplings that
+- Through gears and belts a motion study follows coupled parts whose axes are parallel. When the two
+  gears of a pair turn on different moving parts and neither gear's axis is the other part's axis of
+  rotation, the gears could not stay in mesh, and the study stops with an error. Couplings that
   nothing driven turns are listed under `couplings_not_followed`.
 - Moving parts are not checked for clearance against each other (most move together), only for
   collisions.
