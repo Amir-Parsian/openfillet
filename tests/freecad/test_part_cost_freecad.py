@@ -151,3 +151,57 @@ def test_errors(run, doc):
     assert bad.is_error
     out = run("estimate_cost", object="Block", currency="USD")
     assert any("exchange" in n for n in out["notes"])
+
+
+def _cup(run):
+    """An open box with 2 mm walls: a moulded housing."""
+    run("create_primitive", kind="box", length=80, width=50, height=30, label="Box")
+    top = run("get_topology", object="Box", kind="faces", aligned="+z", at="max_z")["elements"][0]["name"]
+    return run("shell", object="Box", faces=[top], thickness=2)["created"]["name"]
+
+
+def test_injection_molding(run, doc):
+    cup = _cup(run)
+    out = run("estimate_cost", object=cup, process="injection_molding")
+    assert out["process"] == "injection_molding" and out["material"]["name"].startswith("ABS")
+    assert out["material"]["price_per_kg"] == costing.PELLET_PRICE_PER_KG["abs"]
+    assert [b["quantity"] for b in out["batches"]] == costing.MOLDING_QUANTITIES
+    d = out["details"]
+    assert d["wall_mm"] == approx(2.0, abs=0.05) and d["side_actions"] == 0 and d["faces"] == 11
+    assert d["projected_area_cm2"] == approx(40.0, abs=0.1) and d["mould_plate_mm"] == [230, 200]
+    assert d["clamp_t"] == approx(20.0, abs=0.1) and d["pull_direction"] == "+Z"
+    volume = 80 * 50 * 30 - 76 * 46 * 28
+    density = out["material"]["density_kg_m3"]
+    assert d["shot_g"] == approx(volume * density * 1e-6 * 1.1, abs=0.1)
+    assert out["per_batch_costs"]["mould"] == d["mould_cost"] > 5000
+    assert out["batches"][-1]["per_part"] < 2.0 < out["batches"][0]["per_part"]
+    assert out["repeat_batches"][0]["total"] < out["batches"][0]["total"] - 5000
+    _check_totals(out)
+    # a cross hole through the side walls needs a side action; two cavities share it per cavity
+    run("create_primitive", kind="cylinder", radius=4, height=200, position=[40, -50, 15], rotation_axis=[1, 0, 0],
+        rotation_angle=-90, label="Bore")
+    holed = run("boolean", operation="cut", base=cup, tools=["Bore"], label="Holed")["created"]["name"]
+    side = run("estimate_cost", object=holed, process="injection_molding", quantities=[1000],
+               rates={"cavities": 2}, material="PA12")
+    assert side["details"]["side_actions"] == 1 and side["details"]["cavities"] == 2
+    assert any("side action" in n for n in side["notes"])
+    assert side["material"]["price_per_kg"] == costing.PELLET_PRICE_PER_KG["pa12"]
+    # opening along X: the open top is now across the pull, so it needs a slide
+    across = run("estimate_cost", object=cup, process="injection_molding", pull_direction="+X")
+    assert across["details"]["side_actions"] >= 1 and across["details"]["pull_direction"] == "+X"
+
+
+def test_injection_molding_compare_and_errors(run, doc):
+    cup = _cup(run)
+    out = run("estimate_cost", object=cup, process="compare", material="ABS")
+    assert [c["quantity"] for c in out["comparison"]] == costing.COMPARE_QUANTITIES
+    assert out["comparison"][0]["cheapest"] != "injection_molding"
+    assert out["comparison"][-1]["cheapest"] == "injection_molding"
+    even = {x["against"]: x["from_quantity"] for x in out["molding_break_even"]}
+    assert set(even) == {"fdm", "sla", "cnc"} and all(q and 10 < q < 10000 for q in even.values())
+    assert out["processes"]["injection_molding"]["mould_cost"] > 0
+    run("set_material", objects=[cup], material="aluminium 6061")
+    res = run.raw("estimate_cost", object=cup, process="injection_molding")
+    assert res.is_error and "die casting" in res.text
+    res = run.raw("estimate_cost", object=cup, process="injection_molding", material="ABS", rates={"cavities": 1.5})
+    assert res.is_error and "whole number" in res.text

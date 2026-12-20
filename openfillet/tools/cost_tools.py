@@ -13,7 +13,8 @@ from . import materials as mat
 from .fc import FreeCADContext, r
 from .registry import ToolError, ToolRegistry, array, enum, num, string
 
-DEFAULT_MATERIAL = {"fdm": "PLA", "sla": None, "cnc": "aluminium 6061", "sheet_metal": "steel S235"}
+DEFAULT_MATERIAL = {"fdm": "PLA", "sla": None, "cnc": "aluminium 6061", "sheet_metal": "steel S235",
+                    "injection_molding": "ABS"}
 METALS = costing.METAL_CATEGORIES
 
 
@@ -162,6 +163,8 @@ def compare(ctx: FreeCADContext, obj, a: Dict[str, Any]) -> Dict[str, Any]:
         raise ToolError("with process compare, give the material that price_per_kg is for (each process "
                         "otherwise uses its usual material)")
     procs, skipped = costing.compare_plan(category if named else None, _flat(ctx, obj) is not None)
+    if not a.get("quantities") and "injection_molding" in procs:
+        a = dict(a, quantities=costing.COMPARE_QUANTITIES)
     results: Dict[str, Dict[str, Any]] = {}
     for proc in procs:
         b = dict(a, process=proc)
@@ -182,12 +185,54 @@ def compare(ctx: FreeCADContext, obj, a: Dict[str, Any]) -> Dict[str, Any]:
         "processes": {proc: {k: res[k] for k in ("material", "per_part_costs", "per_batch_costs", "batches", "notes")
                              if k in res} for proc, res in results.items()},
     }
+    if "injection_molding" in results:
+        out["molding_break_even"] = costing.break_even(results)
+        out["processes"]["injection_molding"]["mould_cost"] = results["injection_molding"]["details"]["mould_cost"]
     if skipped:
         out["skipped"] = skipped
     if not named:
         out["note"] = ("no material given or assigned: each process uses its usual material (PLA, standard resin, "
-                       "aluminium 6061, steel S235), so this compares processes and materials together")
+                       "aluminium 6061, steel S235, ABS), so this compares processes and materials together")
     return out
+
+
+def _molding_geometry(ctx: FreeCADContext, obj, pull: str) -> Dict[str, Any]:
+    """What the mould and the cycle depend on: projected area and footprint along ``pull``, the face count,
+    the nominal wall, and the side actions undercuts need."""
+    from . import dfm
+    from .dfm_tools import build_model
+
+    model = build_model(ctx, obj)
+    m = model.mesh
+    u = dfm.AXES[pull]
+    opp = ("-" if pull[0] == "+" else "+") + pull[1]
+    projected = 0.0
+    for tris in m.faces.values():
+        for t in tris:
+            c = dfm.dot(m.normal[t], u)
+            if c > 0:
+                projected += m.area[t] * c
+    w, d, _ = dfm.footprint(model, u)
+    walls = sorted(dfm.walls_only(dfm.wall_thickness(model)))
+    if walls:
+        wall = walls[len(walls) // 2]  # the nominal wall; check_manufacturability reports uneven walls
+    else:
+        lo, hi = m.bbox
+        wall = min(hi[i] - lo[i] for i in range(3)) / 2.0
+    # undercuts: faces the two mould halves do not reach (5 % of a face or more, as check_manufacturability)
+    reach = dfm.reachability(model, dfm.AXIS_NAMES)
+    per_face: Dict[int, List[Any]] = {}
+    count: Dict[int, int] = {}
+    for p, f, dirs in reach:
+        count[f] = count.get(f, 0) + 1
+        if pull not in dirs and opp not in dirs:
+            per_face.setdefault(f, []).append((p, f, [x for x in dirs if x not in (pull, opp)]))
+    under = [x for f, xs in per_face.items() if len(xs) >= 0.05 * count[f] for x in xs]
+    sideways = [x for x in under if x[2]]
+    sides = len(dfm.greedy_cover(sideways, [x for x in dfm.AXIS_NAMES if x not in (pull, opp)])) if sideways else 0
+    faces = len(model.faces) or len(m.faces)
+    return {"projected": projected, "footprint": (w, d), "faces": faces, "wall": wall,
+            "side_actions": sides, "internal": len(sideways) < len(under), "mesh": model.is_mesh}
 
 
 def estimate(ctx: FreeCADContext, a: Dict[str, Any], obj=None) -> Dict[str, Any]:
@@ -201,11 +246,18 @@ def estimate(ctx: FreeCADContext, a: Dict[str, Any], obj=None) -> Dict[str, Any]
     process = a.get("process") or "auto"
     if process == "compare":
         return compare(ctx, obj, a)
+    if process == "injection_molding" and not a.get("quantities"):
+        qs = list(costing.MOLDING_QUANTITIES)
     why = None
     if process == "auto":
         process, why = _auto_process(ctx, obj, a)
     name, density, category, key, msource = _material(ctx, obj, process, a)
     price = a.get("price_per_kg")
+    if process == "injection_molding" and (category or "plastic") != "plastic":
+        raise ToolError("injection moulding is for plastics, and %s is %s (die casting is not modelled)"
+                        % (name, category))
+    if price is None and process == "injection_molding":
+        price = costing.pellet_price(key)
     if price is None and process != "sla":
         price = costing.price_per_kg(key, category)
         if price is None:
@@ -229,6 +281,15 @@ def estimate(ctx: FreeCADContext, a: Dict[str, Any], obj=None) -> Dict[str, Any]
         out["details"]["height_mm"] = r(height)
         out["notes"].append("printed as modelled (height %s mm along Z); orientation changes time and supports"
                             % r(height))
+    elif process == "injection_molding":
+        pull = a.get("pull_direction") or "+Z"
+        g = _geometry(ctx, obj)
+        mg = _molding_geometry(ctx, obj, pull)
+        out = costing.molding(g["volume"], mg["projected"], mg["footprint"], mg["faces"], mg["wall"],
+                              mg["side_actions"], density, float(price), used, qs, currency, mg["internal"])
+        out["details"]["pull_direction"] = pull
+        if mg["mesh"]:
+            out["notes"].append("a mesh has no faces to count, so the mould's complexity is a guess; use a solid")
     elif process == "cnc":
         g = _geometry(ctx, obj)
         if g["mesh"]:
@@ -382,8 +443,10 @@ def register(reg: ToolRegistry) -> None:
         print time and filament slice_for_print reported), cnc milling (stock = bounding box +
         allowance, removal and finishing time by material, setups from the directions a cutter
         reaches), sheet_metal (laser cut length and pierces from the flat pattern, bends, sheet area).
+        injection_molding (a mould made for the part: its cost from size, complexity and side actions
+        for undercuts; cycle time from the wall; pellets; default quantities 100, 1000, 10000).
         auto picks sheet_metal for sheet metal parts, cnc for metal, else fdm; compare ranks the
-        processes that suit the material at each quantity. Every rate can be changed in 'rates'; the
+        processes that suit the material at each quantity, with moulding's break-even. Every rate can be changed in 'rates'; the
         result lists those used. An estimate, not a quote.
         """,
         {
@@ -396,6 +459,8 @@ def register(reg: ToolRegistry) -> None:
             "currency": string("Currency label for the numbers (default EUR; no conversion)."),
             "print_time_h": num("FDM: print time in hours from slice_for_print.", minimum=0),
             "filament_g": num("FDM: filament in grams from slice_for_print.", minimum=0),
+            "pull_direction": enum("Injection moulding: the direction the mould opens.",
+                                   ["+Z", "-Z", "+X", "-X", "+Y", "-Y"], default="+Z"),
             "machining_time_min": num("CNC: cutting time in minutes from generate_toolpaths (time_s / 60), "
                                       "replacing the rough removal-rate time.", minimum=0),
             "rates": {"type": "object", "description": "Rates to change (see the result's rates, docs/part-cost.md).",
