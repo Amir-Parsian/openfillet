@@ -326,3 +326,51 @@ def test_add_gdt_is_registered():
     assert {"characteristic", "tolerance", "modifier", "datums", "face", "dimension"} <= \
         set(props["frames"]["items"]["properties"])
     assert "dimension" not in props["surfaces"]["items"]["properties"]
+
+
+class _P:
+    def __init__(self, x, y):
+        self.x, self.y, self.z = x, y, 0.0
+
+
+class _V:
+    def __init__(self, x, y):
+        self.Point = _P(x, y)
+
+
+class BSplineCurve:  # the curve type TechDraw gives a circle seen edge-on
+    pass
+
+
+class _Edge:
+    def __init__(self, pts):
+        self.Curve = BSplineCurve()
+        self._pts = pts
+        self.Vertexes = [_V(*pts[0]), _V(*pts[-1])]
+        self.Length = abs(pts[-1][0] - pts[0][0])
+
+    def discretize(self, Deflection=0.01):
+        return [_P(x, y) for x, y in self._pts]
+
+
+class _Geom:
+    def __init__(self, edges, n_visible):
+        self.edges, self.n_visible = edges, n_visible
+        self.size = (80.0, 25.0)
+
+    def visible(self, i):
+        return i < self.n_visible
+
+
+def test_visible_stretch_accepts_curves_seen_edge_on():
+    from openfillet.tools.drawing_gdt_tools import _visible_stretch
+
+    # the top of a boss: a circle seen edge-on, sampled as a flat B-spline; a hidden edge on the same line
+    top = _Edge([(-10.0, 12.5), (0.0, 12.5 + 1e-6), (10.0, 12.5)])
+    hidden = _Edge([(-40.0, 12.5), (40.0, 12.5)])
+    bulge = _Edge([(-10.0, 12.5), (0.0, 14.0), (10.0, 12.5)])  # not on the line
+    geom = _Geom([top, bulge, hidden], 2)
+    lo, hi = _visible_stretch(geom, (0.0, 1.0), 12.5, -10.0, 10.0)
+    # s runs along t2 = (-1, 0), so x = -s
+    assert (round(lo, 6), round(hi, 6)) == (-10.0, 10.0)
+    assert _visible_stretch(_Geom([bulge, hidden], 1), (0.0, 1.0), 12.5, -10.0, 10.0) is None

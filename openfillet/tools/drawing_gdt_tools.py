@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from . import drawing_features as feat
 from . import drawing_gdt as gdt
 from .drawing_geometry import (
-    ORTHO, Projector, ViewGeom, as_vec, dot, edge_info, normalized, settle, view_scale,
+    ORTHO, Projector, ViewGeom, as_vec, dot, edge_info, edge_points, normalized, settle, view_scale,
 )
 from .drawing_pages import (
     ROLE_PROP, arrange, describe_dimension, describe_gdt, find_view, get_page, layout_problems, load_meta,
@@ -144,18 +144,21 @@ def _visible_stretch(geom: ViewGeom, n2: Tuple[float, float], c: float, s_lo: fl
     (s measured along the line)."""
     t2 = (-n2[1], n2[0])
     size = max(geom.size[0], geom.size[1], 1.0)
-    tol = max(2e-3, 1e-5 * size)
+    tol = max(5e-3, 1e-4 * size)
     pieces = []
     for i, e in enumerate(geom.edges):
         if not geom.visible(i):
             continue
+        # straight edges, and curves that project to a straight line (a circle seen edge-on comes out of
+        # TechDraw's hidden-line removal as a B-spline or an ellipse, not as a line)
         info = edge_info(e)
-        if info["kind"] != "line":
+        pts = [info["start"], info["end"]] if info["kind"] == "line" else edge_points(e)
+        if len(pts) < 2:
             continue
-        a, b = info["start"], info["end"]
-        if abs(a[0] * n2[0] + a[1] * n2[1] - c) > tol or abs(b[0] * n2[0] + b[1] * n2[1] - c) > tol:
+        if any(abs(p[0] * n2[0] + p[1] * n2[1] - c) > tol for p in pts):
             continue
-        sa, sb = sorted((a[0] * t2[0] + a[1] * t2[1], b[0] * t2[0] + b[1] * t2[1]))
+        along = [p[0] * t2[0] + p[1] * t2[1] for p in pts]
+        sa, sb = min(along), max(along)
         lo, hi = max(sa, s_lo - tol), min(sb, s_hi + tol)
         if hi - lo > tol:
             pieces.append((lo, hi))
