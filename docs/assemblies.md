@@ -122,6 +122,12 @@ the lid open to 110 degrees without hitting the hinge?"*:
   moving part from the gear it meshes with, as long as its axis is that other carrier's axis of
   rotation (a sun on a bearing in the previous stage's carrier, say): the mesh is then taken
   relative to the carrier that holds the other gear.
+- Bevel gears are followed too: a `gears` joint between gears whose axes meet at an angle (a
+  right-angle drive, a bevel differential). Each gear turns about its own joint's axis, by the ratio
+  of the pitch radii; the side of the meeting point each gear is on, taken from the joint's
+  references, sets which way. A differential's spider gears turn on pins in the carrier: hold one
+  wheel (drive its joint with `also`) or drive both, and the study turns the other wheel and the
+  spiders.
 - For each step the result gives the value, the collisions (pairs with an overlap volume, and with
   `clearance` pairs closer than that), the smallest clearance between a moving part and a part that
   stays put (pairs that touch, such as a pin in its hole, are left out), and the placements of the
@@ -229,10 +235,12 @@ same for the project's model.
   forces or contact, and it doesn't stop parts at a collision: they pass through each other, and the
   result says from which step. Collisions between steps are not seen, so use enough steps for thin
   parts.
-- Through gears and belts a motion study follows coupled parts whose axes are parallel. When the two
-  gears of a pair turn on different moving parts and neither gear's axis is the other part's axis of
-  rotation, the gears could not stay in mesh, and the study stops with an error. Couplings that
-  nothing driven turns are listed under `couplings_not_followed`.
+- Through gears and belts a motion study follows coupled parts whose axes are parallel, and bevel
+  gears whose axes meet; crossed and hypoid gears (axes that pass each other) and belts between
+  axes at an angle stop the study with an error. When the two gears of a pair turn on different
+  moving parts and neither gear's axis is the other part's axis of rotation, the gears could not
+  stay in mesh, and the study stops with an error. Couplings that nothing driven turns are listed
+  under `couplings_not_followed`.
 - Moving parts are not checked for clearance against each other (most move together), only for
   collisions.
 - An exploded copy is a snapshot: if you move the assembly's parts or add parts, run
