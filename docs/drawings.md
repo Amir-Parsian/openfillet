@@ -36,6 +36,8 @@ Ask for what you need, for example:
   plus an optional isometric view. Hidden edges are dashed. First angle (ISO) or third angle (ASME)
   projection; the default follows FreeCAD's TechDraw preference, which is first angle unless you
   changed it.
+  With `exploded: true` the isometric view of an assembly is exploded, with the balloons and
+  chain-line trails along the explode directions ([exploded views on drawings](assemblies.md#exploded-views-on-drawings)).
 - **Centre lines** (on by default, `centerlines: false` turns them off): a centre mark on every
   hole, boss and round edge seen end-on, an axis through cylinders seen from the side, and for
   three or more equal holes evenly spaced on a circle, the pitch circle with a radial centre line

@@ -10,6 +10,15 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- `import_assembly`: a multi-body STEP (IGES, BREP) file becomes an assembly with one part per solid where
+  the file puts it, grounded at the first; identical solids (found by their inertia and vertices, also at
+  other orientations) become links to one part, so the bill of materials counts them.
+- `create_drawing` `exploded=true`: an exploded isometric view of an assembly next to the assembled
+  orthographic views, with the parts list, balloons on the exploded view and chain-line trails along the
+  explode directions (`trails`).
+- `fasten` on a part in an assembly joins each fastener to the part with a Fixed joint, so the screws move
+  with it; naming the part's source fastens its instance in the assembly.
+
 - Fine metric threads (ISO 261/262, `M3x0.35` to `M24x2`) with ISO 2306 tap drills and the ISO 965-1 6H minor
   diameter range, for `hole` and drawings (`M8×1`).
 - Inch threads over 1 in to 2 in (ASME B1.1): UNC to 2-4 1/2, UNF to 1 1/2, UNEF to 1 5/8 and the 8-UN series,

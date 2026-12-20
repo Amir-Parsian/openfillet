@@ -50,7 +50,9 @@ bill_of_materials lists the parts.
 - Change a joint with edit_joint (references, offset, limits) instead of deleting it. To check a \
 mechanism through its range (a lid opening, a slider's travel), use motion_study on the joint: it \
 reports the first colliding step. explode_assembly shows the parts apart for screenshots and \
-exploded drawings without touching the joints; collapse it afterwards.
+exploded drawings without touching the joints; collapse it afterwards. create_drawing \
+exploded=true adds an exploded isometric view with balloons. A multi-body STEP from another CAD \
+system becomes an assembly with import_assembly.
 
 # How to work
 - Understand the current state first (the <freecad_context> block in the user's message, \

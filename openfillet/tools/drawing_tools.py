@@ -26,8 +26,9 @@ waits for the projections, giving a headless FreeCAD the Qt event loop it needs.
 
 from __future__ import annotations
 
+import math
 import os
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from . import drawing_annotations as annot
 from . import drawing_features as feat
@@ -127,7 +128,12 @@ def _add_balloons(ctx: FreeCADContext, page: Any, meta: Dict[str, Any], view_ref
         raise ToolError("the drawing has no view to put balloons on")
     settle(ctx, [view])
     rows = feat.parts_rows(asm)
-    anchors = feat.balloon_anchors(ctx, view, ViewGeom(view), asm, rows)
+    ex = meta.get("exploded") or {}
+    copy = page.Document.getObject(ex.get("copy", "")) if ex.get("view") == view.Name else None
+    if copy is not None:  # the exploded view: the same parts, at the exploded copy's links
+        anchors = feat.balloon_anchors(ctx, view, ViewGeom(view), copy, exploded_rows(copy, rows))
+    else:
+        anchors = feat.balloon_anchors(ctx, view, ViewGeom(view), asm, rows)
     doc = page.Document
     made = []
     for row in rows:
@@ -149,6 +155,74 @@ def _add_balloons(ctx: FreeCADContext, page: Any, meta: Dict[str, Any], view_ref
     missing = [r["item"] for r in rows if r["item"] not in anchors]
     if missing:
         out["not_visible"] = missing
+    return out
+
+
+def _exploded_source(ctx: FreeCADContext, objs: List[Any]) -> Tuple[List[Any], Dict[str, Any]]:
+    """For an exploded drawing: the objects with the assembly in place of its exploded copy, and
+    {assembly, copy}: the assembly's exploded copy, made (hidden) if it has none."""
+    from .assembly_motion import EXPLODED_PROP, exploded_copies, is_exploded_copy, make_exploded
+
+    doc = ctx.active_doc()
+    asm = copy = None
+    for o in objs:
+        if is_exploded_copy(o):
+            copy, asm = o, doc.getObject(getattr(o, EXPLODED_PROP))
+            break
+    if asm is None:
+        asm = feat.assembly_of(objs)
+    if asm is None:
+        raise ToolError("exploded needs an assembly among the drawn objects")
+    objs = [asm if o is copy else o for o in objs]
+    if copy is None:
+        copies = exploded_copies(doc, asm)
+        if copies:
+            copy = copies[0]
+        else:
+            made = make_exploded(ctx, asm, [], [], None, 1.0, show=False)
+            copy = doc.getObject(made["exploded"])
+    return list({o.Name: o for o in objs}.values()), {"assembly": asm, "copy": copy}
+
+
+def exploded_rows(copy: Any, rows: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Parts-list rows whose instance paths ('Link001', 'Sub.Link002') point into the exploded copy:
+    the first name becomes the copy's link that shows that part."""
+    from .assembly_motion import PART_PROP
+
+    links = {getattr(o, PART_PROP, ""): o.Name for o in getattr(copy, "Group", []) or []}
+    out = []
+    for row in rows:
+        paths = []
+        for inst in row.get("instances") or []:
+            head, _, rest = inst.partition(".")
+            if head in links:
+                paths.append(links[head] + ("." + rest if rest else ""))
+        out.append(dict(row, instances=paths))
+    return out
+
+
+def _explode_trails(ctx: FreeCADContext, view: Any, explode: Dict[str, Any]) -> List[List[float]]:
+    """Chain lines of an exploded view (view coordinates, model mm): from each moved part's centre back
+    to where it sits in the assembly."""
+    from .assembly_motion import PART_PROP
+    from .assembly_tools import leaf_shape
+
+    asm, copy = explode["assembly"], explode["copy"]
+    pr = Projector(ctx, view, ViewGeom(view), source_shape(ctx, [copy]))
+    out = []
+    for link in getattr(copy, "Group", []) or []:
+        name = getattr(link, PART_PROP, "")
+        try:
+            a = leaf_shape(asm, name + ".").BoundBox.Center
+            b = leaf_shape(copy, link.Name + ".").BoundBox.Center
+        except Exception:
+            continue
+        if (a - b).Length < 1e-6:
+            continue
+        p, q = pr((b.x, b.y, b.z)), pr((a.x, a.y, a.z))
+        if math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-6:  # moved along the line of sight
+            continue
+        out.append([round(p[0], 4), round(p[1], 4), round(q[0], 4), round(q[1], 4)])
     return out
 
 
@@ -193,6 +267,9 @@ def register(reg: ToolRegistry) -> None:
             "parts_list": boolean("Parts list (item, part, qty, material, mass) above the title block. Default: "
                                   "on when the drawing shows an assembly."),
             "balloons": boolean("Item balloons pointing at each part (default: on with a parts list)."),
+            "exploded": boolean("The isometric view shows the assembly exploded (explode_assembly; an existing "
+                                "exploded view is reused), with the balloons; the other views show it assembled."),
+            "trails": boolean("With exploded: thin chain lines along the explode directions.", default=True),
             "label": string("Label for the drawing page."),
             "time_budget": num("Seconds the drawing may take (default %g; 0 = no limit). For heavy models the "
                                "isometric view is left out (and reported under 'skipped') when projecting it "
@@ -217,6 +294,11 @@ def register(reg: ToolRegistry) -> None:
             if not objs:
                 raise ToolError("nothing to draw: the document has no visible solids; pass 'objects'")
         views = list(dict.fromkeys(a.get("views") or ["front", "top", "right", "iso"]))
+        explode = None
+        if a.get("exploded"):
+            objs, explode = _exploded_source(ctx, objs)
+            if "iso" not in views:
+                views.append("iso")
         try:
             scale = sheet.parse_scale(a["scale"])
         except ValueError:
@@ -225,6 +307,8 @@ def register(reg: ToolRegistry) -> None:
         width, height = sheet.sheet_size(a["sheet"], a["orientation"])
         shape = source_shape(ctx, objs)
         sizes = {role: model_size(ctx, shape, role) for role in views}
+        if explode is not None:
+            sizes["iso"] = model_size(ctx, source_shape(ctx, [explode["copy"]]), "iso")
         techdraw()  # loads TechDraw's document object types
         page = doc.addObject("TechDraw::DrawPage", "Page")
         fields = title_defaults(ctx, objs)
@@ -273,7 +357,7 @@ def register(reg: ToolRegistry) -> None:
         def add_view(role: str) -> Any:
             v = doc.addObject("TechDraw::DrawViewPart", "View")
             page.addView(v)
-            v.Source = objs
+            v.Source = [explode["copy"]] if role == "iso" and explode is not None else objs
             if role == "iso":
                 direction, xdir = ISO_AXES
             else:
@@ -314,7 +398,7 @@ def register(reg: ToolRegistry) -> None:
                                       timeout=min(2.0 * ortho_time + 0.5, max(0.5, budget.remaining())))
         if reserve:
             estimate = iso_estimate(ortho_time, len(shape.Edges))
-            if not created or budget.allows(estimate):
+            if not created or budget.allows(estimate) or explode is not None:
                 v = created["iso"] = add_view("iso")
                 reserve = {}
                 relayout(ctx, page, meta, {o.Name: sizes[role] for role, o in created.items()}, strict=True)
@@ -328,6 +412,13 @@ def register(reg: ToolRegistry) -> None:
         relayout(ctx, page, meta, {v.Name: ViewGeom(v).size for v in created.values()}, strict=scale is not None,
                  reserve=reserve)
         meta["margins"].pop("iso", None)
+        if explode is not None and "iso" in created:
+            iso = created["iso"]
+            iso.Label = "Exploded isometric"
+            doc.recompute()
+            settle(ctx, [iso])
+            meta["exploded"] = {"view": iso.Name, "copy": explode["copy"].Name, "assembly": explode["assembly"].Name,
+                                "trails": _explode_trails(ctx, iso, explode) if a["trails"] else []}
         balloons = None
         if parts is not None and a.get("balloons") is not False:
             doc.recompute()
@@ -346,6 +437,9 @@ def register(reg: ToolRegistry) -> None:
         if balloons and balloons.get("not_visible"):
             out["balloons_missing"] = "items %s are hidden in %s and have no balloon" % (
                 ", ".join(str(i) for i in balloons["not_visible"]), balloons["view"])
+        if meta.get("exploded"):
+            out["exploded"] = {"view": meta["exploded"]["view"], "copy": meta["exploded"]["copy"],
+                               "trails": len(meta["exploded"]["trails"])}
         out["next"] = "add_dimensions, then export_drawing (PDF, SVG or DXF)"
         return out
 

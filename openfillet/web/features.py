@@ -331,6 +331,12 @@ FEATURES: Tuple[Feature, ...] = (
        "Move an assembly's parts apart for screenshots and exploded drawings with balloons, and back.",
        "explode exploded view disassemble apart spread collapse assembly drawing balloons",
        "explode_assembly", "Show the assembly exploded and make an exploded drawing with balloons."),
+    _f("step-assembly", "Assembly from a STEP file", "Assemblies",
+       "Turn a multi-body STEP (IGES, BREP) file into an assembly, one part per solid; identical solids are "
+       "counted together.",
+       "import step assembly multi body bodies solids another cad solidworks inventor fusion onshape product "
+       "structure identical parts bom", "import_assembly",
+       "Import gearbox.step as an assembly and list its parts."),
     # -- standard parts ----------------------------------------------------------------------------
     _f("standard-parts", "Screws, nuts, bearings, gears and other standard parts", "Standard parts",
        "Catalogue parts from ISO tables: socket head, hex, countersunk and button head screws, nuts, washers, "

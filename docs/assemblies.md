@@ -10,6 +10,7 @@ them in a bill of materials. Ask in plain language, for example:
 - *"Write a bill of materials to bom.csv."*
 - *"Limit the lid's hinge to 0 to 110 degrees. Does it open that far without hitting the hinge?"*
 - *"Show the assembly exploded and make an exploded drawing with balloons."*
+- *"Import gearbox.step as an assembly; how many of each part are there?"*
 
 It uses FreeCAD's Assembly workbench (FreeCAD 1.0 and newer), so the result is an ordinary FreeCAD
 assembly: you can open it, drag parts, edit joints and add your own in the Assembly workbench.
@@ -141,6 +142,33 @@ without moving the assembly's parts or changing its joints. It makes an exploded
   copy and shows the assembly again; if a drawing shows the copy, it is hidden instead.
 
 Sub-assemblies move as one part. The exploded copy's bill of materials is the assembly's.
+
+### Exploded views on drawings
+
+`create_drawing` with `exploded=true` draws the assembly as it is in the orthographic views and
+exploded in the isometric view (added if you didn't ask for one), with the parts list and the
+balloons on the exploded view. It uses the assembly's exploded copy, or makes one with the
+automatic explode (hidden, so the model still shows the assembly). Thin chain lines (trails) run
+from each moved part back to where it sits in the assembly; `trails=false` leaves them out. The
+trails are drawn by the built-in PDF, SVG and DXF export (layer CENTER), not by TechDraw's own
+export.
+
+## Assemblies from STEP files
+
+**`import_assembly`** turns a multi-body STEP file (from another CAD system, or IGES and BREP) into
+an assembly:
+
+- Every solid in the file becomes a part, where the file puts it: the file's own structure
+  (sub-assemblies, instances and their placements) is followed down to the solids, and a body made
+  of several solids is split.
+- The first solid is grounded, so joints, `check_interference`, `motion_study` and
+  `bill_of_materials` work on the assembly straight away.
+- Identical solids become links to one hidden source part, so the bill of materials counts them.
+  Identical means the same volume, area, vertex count and moments of inertia, and a rotation and
+  translation that puts every vertex of one on a vertex of the other (found from the principal
+  axes of inertia, or from the file's own instances). A mirror image is a different part.
+  `merge_identical=false` keeps one part per solid.
+- The imported objects are replaced by the source parts, labelled with the names in the file.
 
 ## Downloads and exports
 
