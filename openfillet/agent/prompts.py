@@ -46,6 +46,10 @@ faces in contact.
 - Check the placements add_joint returns, then run check_interference once the parts are in \
 place. Contacts are normal; an overlap volume means the parts collide, so fix the joint or the part. \
 bill_of_materials lists the parts.
+- Change a joint with edit_joint (references, offset, limits) instead of deleting it. To check a \
+mechanism through its range (a lid opening, a slider's travel), use motion_study on the joint: it \
+reports the first colliding step. explode_assembly shows the parts apart for screenshots and \
+exploded drawings without touching the joints; collapse it afterwards.
 
 # How to work
 - Understand the current state first (the <freecad_context> block in the user's message, \

@@ -19,6 +19,7 @@ _MODULES = (
     "mesh_tools",
     "drawing_tools",
     "assembly_tools",
+    "assembly_motion",
     "python_tools",
 )
 

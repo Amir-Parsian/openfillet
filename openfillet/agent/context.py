@@ -58,14 +58,27 @@ def assembly_summary(asm: Any, max_items: int = 12) -> str:
         items = []
         for j in joints[:max_items]:
             a, b = api.joint_parts(asm, j)
-            items.append("%s %s(%s, %s)%s" % (clean(j.Name), clean(api.joint_type(j)), clean(a.Name) if a else "?",
-                                              clean(b.Name) if b else "?", "" if api.is_active(j) else " suppressed"))
+            limits = api.get_limits(j)
+            items.append("%s %s(%s, %s)%s%s" % (clean(j.Name), clean(api.joint_type(j)), clean(a.Name) if a else "?",
+                                                clean(b.Name) if b else "?", "" if api.is_active(j) else " suppressed",
+                                                " limits " + _limits_text(limits) if limits else ""))
         if len(joints) > max_items:
             items.append("... %d more" % (len(joints) - max_items))
         text += "; joints: " + ", ".join(items)
     elif api.has_solver(asm):
         text += "; no joints yet"
     return text
+
+
+def _limits_text(limits: Dict[str, float]) -> str:
+    """'angle -10..110 deg' / 'length ..50 mm' for a joint's enabled limits."""
+    out = []
+    for kind, unit in (("angle", "deg"), ("length", "mm")):
+        lo, hi = limits.get("min_" + kind), limits.get("max_" + kind)
+        if lo is not None or hi is not None:
+            out.append("%s %s..%s %s" % (kind, "%g" % lo if lo is not None else "", "%g" % hi if hi is not None else "",
+                                        unit))
+    return ", ".join(out)
 
 
 def _material_name(obj: Any) -> str:
@@ -142,6 +155,8 @@ def document_context(ctx: Any, max_objects: int = 40) -> str:
                 feats = [clean(f.Name) for f in getattr(o, "Group", []) if f.TypeId not in _HELPER_TYPES]
                 if feats:
                     desc += " features: " + ", ".join(feats[:25]) + (" ..." if len(feats) > 25 else "")
+            elif getattr(o, "ExplodedFrom", ""):
+                desc += " exploded view of %s (explode_assembly collapse=true removes it)" % clean(o.ExplodedFrom)
             elif o.TypeId in ("Assembly::AssemblyObject", "App::Part"):
                 try:
                     desc += assembly_summary(o)
