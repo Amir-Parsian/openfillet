@@ -720,3 +720,49 @@ def test_motion_study_follows_bevel_gears(App, doc, run, solver):
         # the same way about +Z as the pinion about +X
         assert wheel == pytest.approx(0.5 * pinion, abs=0.05) and close(at, [0, 0, 0], 1e-4)
     assert study["restored"] is True
+
+
+@pytest.mark.parametrize("hand", ["right", "left"])
+def test_motion_study_follows_a_worm_drive(App, doc, run, solver, hand):
+    """A worm (1 start) turning about X in a bracket, on the line y = 25, z = 12, and a wheel (30 teeth)
+    turning about Z: the wheel turns 1/30 of the worm, the way the thread's hand says."""
+    import Part
+
+    if tuple(int(v) for v in App.Version()[:2]) < (1, 1):
+        pytest.skip("FreeCAD 1.0 has no working gear joints")
+    bracket = Part.makeBox(5, 20, 20, App.Vector(15, 15, 0)).cut(
+        Part.makeCylinder(2, 5, App.Vector(15, 25, 12), App.Vector(1, 0, 0)))
+    feature(doc, "Plate", Part.makeBox(100, 100, 5, App.Vector(-50, -50, -5)).fuse(bracket))
+    feature(doc, "Wheel", Part.makeCylinder(20, 24))
+    feature(doc, "Worm", Part.makeCylinder(5, 30, App.Vector(-15, 25, 12), App.Vector(1, 0, 0)))
+    doc.recompute()
+    run("create_assembly", label="WormDrive")
+    n = {k: run("add_part", source=k)["added"]["name"] for k in ("Plate", "Wheel", "Worm")}
+
+    def circle(obj, radius, test):
+        return local_element(doc.getObject(obj), "Edge", lambda e: type(e.Curve).__name__ == "Circle"
+                             and abs(e.Curve.Radius - radius) < 1e-9 and test(e.BoundBox))
+
+    run("add_joint", type="revolute", a=n["Plate"], b=n["Wheel"], label="Output")
+    run("add_joint", type="revolute", a="%s:%s" % (n["Plate"], circle("Plate", 2, lambda b: b.XMax < 15.5)),
+        b="%s:%s" % (n["Worm"], circle("Worm", 5, lambda b: b.XMin > 14.5)), orientation="aligned",
+        label="Motor")
+    assert close(bb_list(bbox(doc.getObject(n["Worm"]))), [-15, 20, 7, 15, 30, 17])  # nothing moved
+    out = run("add_joint", type="gears", a="%s:%s" % (n["Worm"], circle("Worm", 5, lambda b: b.XMax < -14.5)),
+              b="%s:%s" % (n["Wheel"], circle("Wheel", 20, lambda b: b.ZMin > 23.5)), radius=1, radius_b=30,
+              hand=hand, label="Mesh")
+    assert out["type"] == "gears"
+    assert close(bb_list(bbox(doc.getObject(n["Wheel"]))), [-20, -20, 0, 20, 20, 24])
+    study = run("motion_study", joint="Motor", end=150, relative=True, steps=5)
+    assert "blocked" not in study, study
+    assert study["couplings"][0]["turns"] == doc.getObject(n["Wheel"]).Label
+    for i, s in enumerate(study["steps"]):
+        pl = {p["part"]: p for p in s["placements"]}[n["Worm"]]
+        worm = pl["rotation_angle_deg"] * (1 if pl["rotation_axis"][0] >= 0 else -1)  # about +X
+        wheel, at = turned(s, n["Wheel"])
+        assert abs(worm) == pytest.approx(30 * i, abs=0.05)
+        # the worm on the +Y side of the wheel: a right-hand worm turns it the same way about +Z as the
+        # worm turns about +X, a left-hand one the other way
+        assert wheel == pytest.approx((1 if hand == "right" else -1) * worm / 30.0, abs=0.02)
+        assert close(at, [0, 0, 0], 1e-4)
+    assert study["restored"] is True

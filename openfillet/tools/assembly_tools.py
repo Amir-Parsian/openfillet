@@ -477,6 +477,9 @@ def register(reg: ToolRegistry) -> None:
                       "pulley.", minimum=0),
         "radius_b": num("gears, belt: pitch radius of b's gear or pulley.", minimum=0),
         "pitch": num("screw: lead (mm per turn).", minimum=0),
+        "hand": enum("gears used as a worm drive (worm and wheel on axes that cross at right angles without "
+                     "meeting; radius and radius_b in the ratio starts : teeth, the worm's the smaller): the "
+                     "thread hand of the worm. Default right.", ["right", "left"]),
     }
 
     @reg.tool(
@@ -530,12 +533,15 @@ def register(reg: ToolRegistry) -> None:
             raise ToolError("this FreeCAD has no %s joint" % jtype)
         values = _joint_values(jtype, a)
         limits = _limit_args(jtype, a)
+        _check_hand(jtype, a)
         _check_coupling(asm, jtype, part_a, part_b)
         before = {p.Name: api.global_placement_of(asm, p) for p in api.components(asm)}
 
         with ctx.link_creation_step(asm.Document, "add_joint"):
             joint = api.new_joint(asm, ftype, a.get("label") or "", ctx.gui_available)
             api.set_values(joint, **values)
+            if a.get("hand"):
+                api.set_worm_hand(joint, a["hand"])
         _set_limits(joint, limits)
         api.connect(joint, api.make_ref(asm, part_a, el_a), api.make_ref(asm, part_b, el_b))
         side_a = api.side_of(asm, joint, part_a)
@@ -601,6 +607,7 @@ def register(reg: ToolRegistry) -> None:
             el_a, el_b = api.ref_element(joint.Reference1), api.ref_element(joint.Reference2)
         values = _joint_values(jtype, a, current=joint) if _has_value_args(jtype, a) or a.get("type") else {}
         limits = _limit_args(jtype, a)
+        _check_hand(jtype, a)
         if a.get("type"):
             _check_coupling(asm, jtype, part_a, part_b)
         before = {p.Name: api.global_placement_of(asm, p) for p in api.components(asm)}
@@ -621,6 +628,9 @@ def register(reg: ToolRegistry) -> None:
         if values:
             api.set_values(joint, **values)
             changed.append("values")
+        if a.get("hand"):
+            api.set_worm_hand(joint, a["hand"])
+            changed.append("hand")
         if a.get("clear_limits"):
             for name in api.LIMIT_PROPS:
                 if hasattr(joint, api.LIMIT_PROPS[name][0]):
@@ -860,6 +870,12 @@ def _joint_values(jtype: str, a: Dict[str, Any], current=None) -> Dict[str, Any]
                             % (jtype, "gears" if jtype == "gears" else "pulleys"))
         return {"distance": r1, "distance2": r2}
     return {}
+
+
+def _check_hand(jtype: str, a: Dict[str, Any]) -> None:
+    if a.get("hand") and jtype != "gears":
+        raise ToolError("'hand' is the thread hand of a worm, for a gears joint used as a worm drive; this is a "
+                        "%s joint" % jtype)
 
 
 def _has_value_args(jtype: str, a: Dict[str, Any]) -> bool:

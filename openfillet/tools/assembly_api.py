@@ -286,6 +286,21 @@ def fix_in_place(asm, part_a, part_b, label: str = "", gui: bool = False, joint=
     return joint
 
 
+WORM_HAND_PROP = "WormHand"
+
+
+def worm_hand(joint) -> str:
+    """'right' or 'left': the thread hand of the worm, when a gears joint is a worm drive (right if not set)."""
+    return "left" if str(getattr(joint, WORM_HAND_PROP, "") or "").lower() == "left" else "right"
+
+
+def set_worm_hand(joint, hand: str) -> None:
+    if not hasattr(joint, WORM_HAND_PROP):
+        joint.addProperty("App::PropertyString", WORM_HAND_PROP, "Copilot",
+                          "Thread hand of the worm when this gears joint is a worm drive: right or left")
+    setattr(joint, WORM_HAND_PROP, hand)
+
+
 def set_values(joint, distance: Optional[float] = None, angle: Optional[float] = None,
                distance2: Optional[float] = None) -> None:
     """The joint's own parameters: Distance (distance, pitch radius), Distance2, and Angle (degrees)."""
