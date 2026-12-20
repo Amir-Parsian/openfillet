@@ -17,6 +17,7 @@ from . import drawing_annotations as annot
 from . import drawing_features as feat
 from . import drawing_gdt as gdt
 from . import drawing_sheet as sheet
+from . import drawing_threads as dt
 from .drawing_budget import DrawingBudget
 from .drawing_geometry import (
     ISO_AXES, ORTHO, P2, Projector, ViewGeom, add_string_property, apply_metadata, as_float, as_vec, axis_name,
@@ -672,7 +673,31 @@ def plan_auto(ctx: FreeCADContext, page: Any, meta: Dict[str, Any], views: List[
                                     "role": "holepos:%s:%s:%s" % (v.Name, label, sheet.fmt_num(coord - base, 3)),
                                     "place": place})
             g["status"] = "dimensioned"
+        groups.extend(_plan_threads(objs, ortho, geoms, projectors, planned, notes))
     return planned, notes, groups
+
+
+def _plan_threads(objs: Sequence[Any], ortho: Sequence[Any], geoms: Dict[str, ViewGeom], projectors: Dict[str, Any],
+                  planned: List[Dict[str, Any]], notes: List[str]) -> List[Dict[str, Any]]:
+    """Callouts of the external threads the thread tool recorded: a dimension across the shaft in the first view
+    that sees it from the side, carrying the thread's callout. Returns report groups like the hole groups."""
+    out = []
+    for rec in dt.external_threads(objs):
+        text = dt.drawing_text(rec)
+        group = {"callout": text, "members": [rec], "axis": rec["axis"], "status": "not dimensioned",
+                 "key": "thread:%s" % ",".join(sheet.fmt_num(x, 3) for x in rec["start"])}
+        for v in ortho:
+            plan = dt.plan_callout(rec, projectors[v.Name], geoms[v.Name])
+            if plan is None:
+                continue
+            planned.append({"view": v, "type": plan["type"], "refs": plan["refs"], "text": text,
+                            "role": "threads:%s" % group["key"], "place": plan["place"]})
+            group.update(view=v.Name, status="dimensioned")
+            break
+        else:
+            notes.append("%s: no view shows the threaded shaft from the side with its outline; add one" % text)
+        out.append(group)
+    return out
 
 
 def _draw_edge(canvas: sheet.Canvas, e: Any, ox: float, oy: float, s: float, width: float,
@@ -712,6 +737,7 @@ def render_page(ctx: FreeCADContext, page: Any) -> sheet.Canvas:
     sheet.draw_sheet(canvas, fields, meta["projection"], zones=bool(meta.get("zones", False)))
     views = part_views(page)
     geoms = {v.Name: ViewGeom(v) for v in views}
+    threads, projectors = _thread_projectors(ctx, page, meta, views, geoms)
     for v in views:
         if not getattr(v, "Visibility", True):
             continue
@@ -740,6 +766,12 @@ def render_page(ctx: FreeCADContext, page: Any) -> sheet.Canvas:
                     _draw_centres(ctx, canvas, v, g, geoms, meta["views"])
                 except Exception:
                     pass  # centre lines are decoration: never fail an export over them
+        if threads and v.Name in projectors:
+            with canvas.on("ANNOTATION"):
+                try:
+                    dt.draw_threads(canvas, threads, projectors[v.Name], ox, oy, s, sheet.THIN, sheet.THICK)
+                except Exception:
+                    pass  # thread lines are decoration: never fail an export over them
         if v.TypeId == "TechDraw::DrawViewSection":
             _draw_section(ctx, canvas, v, g, geoms)
         elif v.TypeId == "TechDraw::DrawViewDetail":
@@ -769,6 +801,25 @@ def render_page(ctx: FreeCADContext, page: Any) -> sheet.Canvas:
         with canvas.on("NOTES"):
             annot.draw_notes(canvas, rects["notes"], meta.get("notes") or [])
     return canvas
+
+
+def _thread_projectors(ctx: FreeCADContext, page: Any, meta: Dict[str, Any], views: Sequence[Any],
+                       geoms: Dict[str, ViewGeom]) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """The external threads recorded on the drawing's part and a projector per orthographic view (none for
+    isometric, section and detail views), for the ISO 6410 thread lines."""
+    try:
+        ortho = [v for v in views if meta["views"].get(v.Name) in ORTHO
+                 and v.TypeId not in ("TechDraw::DrawViewSection", "TechDraw::DrawViewDetail")]
+        if not ortho:
+            return [], {}
+        objs = list(ortho[0].Source)
+        threads = dt.external_threads(objs)
+        if not threads:
+            return [], {}
+        shape = source_shape(ctx, objs)
+        return threads, {v.Name: Projector(ctx, v, geoms[v.Name], shape) for v in ortho}
+    except Exception:
+        return [], {}
 
 
 def _is_boundary(e: Any, radius: float) -> bool:
