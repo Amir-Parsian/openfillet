@@ -126,6 +126,13 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 - Stop in the web app also stops a running slicer.
 - CI installs CalculiX and Gmsh in the FreeCAD jobs.
 
+### Fixed
+
+- MCP clients are told that `analyze_stress` runs other programs (Gmsh and CalculiX), as `slice_for_print`
+  does, and that `recompute` can change the model; it was announced as read-only.
+- The system prompt names the modeled-thread options of `hole` (`model_thread`, `thread_clearance`) and
+  `thread` (`modeled`, `clearance`) separately, and mentions `stress_results` for follow-up questions.
+
 ## [0.1.1] - 2026-12-20
 
 ### Added
