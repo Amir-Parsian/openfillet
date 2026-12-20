@@ -273,6 +273,18 @@ the code that reads and writes an object's material. `tools/material_tools.py` r
   global axes) is scaled by density to kg*mm^2; tensors are combined with the parallel-axis theorem
   and diagonalised with a Jacobi solver in plain Python, so all of it is unit-tested without FreeCAD.
 
+### Stress analysis
+`tools/fem_tools.py` registers `analyze_stress` and `stress_results`; the user guide is [fem.md](fem.md).
+No FEM workbench objects are made: their API changed between FreeCAD 0.21, 1.0 and 1.1, and they would
+show in the design tree, exports and mass properties. Instead the solid is exported as BREP, Gmsh (`.geo`
+script, one physical surface per `FaceN`) writes a second-order tetrahedral mesh and CalculiX solves an
+input deck written by `tools/fem.py`, which also reads the `.msh`, `.frd` and `.dat` files, so all of it
+but the two programs is unit-tested without FreeCAD. Loads are consistent nodal forces; the support
+reaction must balance them or the solve is repeated once and then refused. The summary is stored as JSON
+in a hidden `CopilotStress` property with a fingerprint of the shape (volume, area, faces, size) to detect
+stale results. The plot is a `Scene` with per-triangle colour bands (`scene/fem_plot.py`) drawn by the
+software renderer, with the legend and markers drawn on the image.
+
 ## Desktop app
 
 ```

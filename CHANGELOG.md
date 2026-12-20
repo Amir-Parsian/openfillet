@@ -8,6 +8,22 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ## [Unreleased]
 
+### Added
+
+- Stress analysis: `analyze_stress` runs a linear static FEA of one solid (fixed faces, forces with a
+  direction or normal to faces, pressures, gravity) with Gmsh and CalculiX, the programs FreeCAD's FEM
+  workbench uses, and reports the peak von Mises stress and displacement with their location and faces,
+  the safety factor against yield, the support reaction as an equilibrium check, warnings (peaks at
+  supports, stress above yield, large deflection) and a colour plot of the stress or displacement.
+  `stress_results` returns the last result, which is stored in the document. A missing solver gives
+  install instructions. See [docs/fem.md](docs/fem.md).
+- The software renderer draws per-triangle colours (result plots) and reports its projection for overlays.
+- White oak has a Poisson's ratio in the materials table (USDA Wood Handbook, table 5-2).
+
+### Changed
+
+- CI installs CalculiX and Gmsh in the FreeCAD jobs.
+
 ## [0.1.1] - 2026-12-20
 
 ### Added
