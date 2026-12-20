@@ -625,3 +625,49 @@ def test_motion_study_follows_a_planetary_train(App, doc, run, solver, drive):
         assert close(at, [15 * math.cos(a), 15 * math.sin(a), 0], 1e-3)
     assert names["Ring"] not in {p["part"] for p in study["moving_parts"]}
     assert study["restored"] is True and doc.getObject(names["Ring"]).Placement.isSame(ring_before, 1e-9)
+
+
+def test_motion_study_follows_a_stepped_planet(App, doc, run, solver):
+    """A compound planetary train: the planet is two gears (r 20 meshing the sun r 10, r 10 meshing the
+    ring r 40) fixed together, so the carrier turns 1/9 of the sun and the planet -1/3."""
+    import Part
+
+    if tuple(int(v) for v in App.Version()[:2]) < (1, 1):
+        pytest.skip("FreeCAD 1.0 has no working gear or belt joints")
+    feature(doc, "Plate", Part.makeBox(100, 100, 5, App.Vector(-50, -50, -5)))
+    feature(doc, "Sun", Part.makeCylinder(10, 8))
+    feature(doc, "Planet", Part.makeCylinder(20, 8, App.Vector(30, 0, 0)))
+    feature(doc, "Planet2", Part.makeCylinder(10, 8, App.Vector(30, 0, 10)))
+    feature(doc, "Ring", Part.makeCylinder(45, 8, App.Vector(0, 0, 10)).cut(
+        Part.makeCylinder(40, 8, App.Vector(0, 0, 10))))
+    feature(doc, "Arm", Part.makeBox(36, 6, 3, App.Vector(-3, -3, 20)).fuse(
+        Part.makeCylinder(2, 20, App.Vector(30, 0, 0))))
+    doc.recompute()
+    run("create_assembly", label="Compound")
+    n = {k: run("add_part", source=k)["added"]["name"] for k in ("Plate", "Sun", "Planet", "Planet2", "Ring", "Arm")}
+    run("add_joint", type="revolute", a=n["Plate"], b=n["Sun"], label="Input")
+    run("add_joint", type="revolute", a=n["Plate"], b=n["Arm"], label="ArmShaft")
+    pin = local_element(doc.getObject("Arm"), "Edge", lambda e: type(e.Curve).__name__ == "Circle"
+                        and abs(e.Curve.Radius - 2) < 1e-9 and abs(e.BoundBox.ZMax) < 1e-9)
+    bore = local_element(doc.getObject("Planet"), "Edge", lambda e: type(e.Curve).__name__ == "Circle"
+                         and abs(e.BoundBox.ZMax) < 1e-9)
+    run("add_joint", type="revolute", a="%s:%s" % (n["Arm"], pin), b="%s:%s" % (n["Planet"], bore),
+        orientation="aligned", label="PlanetPin")
+    run("add_joint", type="fixed", a=n["Planet"], b=n["Planet2"], label="Step")
+    run("add_joint", type="fixed", a=n["Plate"], b=n["Ring"], label="RingFix")
+    run("add_joint", type="gears", a=n["Sun"], b=n["Planet"], radius=10, radius_b=20, label="SunMesh")
+    run("add_joint", type="belt", a=n["Planet2"], b=n["Ring"], radius=10, radius_b=40, label="RingMesh")
+    assert close(bb_list(bbox(doc.getObject(n["Planet2"]))), [20, -10, 10, 40, 10, 18])  # nothing moved
+    assert close(bb_list(bbox(doc.getObject(n["Ring"]))), [-45, -45, 10, 45, 45, 18])
+    study = run("motion_study", joint="Input", end=90, relative=True, steps=6)
+    assert "blocked" not in study, study
+    assert {c["coupling"]: c["on"] for c in study["couplings"]} == {"SunMesh": "PlanetPin", "RingMesh": "PlanetPin"}
+    for i, s in enumerate(study["steps"]):
+        assert turned(s, n["Sun"])[0] == pytest.approx(15 * i, abs=0.05)
+        assert turned(s, n["Arm"])[0] == pytest.approx(15 * i / 9.0, abs=0.05)
+        planet, at = turned(s, n["Planet"])
+        assert planet == pytest.approx(-5 * i, abs=0.05)
+        planet2, at2 = turned(s, n["Planet2"])
+        assert planet2 == pytest.approx(planet, abs=0.05) and close(at2, at, 1e-4)  # one body
+    assert n["Ring"] not in {p["part"] for p in study["moving_parts"]}
+    assert study["restored"] is True

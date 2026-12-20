@@ -518,15 +518,15 @@ def _fake_drive(monkeypatch, joints, fixed=("Plate",)):
     def jcs(asm, j, side):
         z = getattr(j, "z%d" % side)
         rot = R() if z == 1 else R(V(1, 0, 0), 180)  # +Z, or turned over: -Z
-        return P(V(), rot)
+        return P(V(*getattr(j, "at", (0, 0, 0))), rot)  # 'at': where the joint's axis is
 
     monkeypatch.setattr(api, "jcs_global", jcs)
     return part
 
 
-def joint(name, t, r1, r2, z1=1, z2=1, angle=0.0, d1=0.0, d2=0.0):
+def joint(name, t, r1, r2, z1=1, z2=1, angle=0.0, d1=0.0, d2=0.0, at=(0, 0, 0)):
     return SimpleNamespace(Name=name, Label=name, t=t, r1=r1, r2=r2, z1=z1, z2=z2, angle=angle, Distance=d1,
-                           Distance2=d2)
+                           Distance2=d2, at=at)
 
 
 def test_a_belt_turns_the_other_pulley_the_same_way(monkeypatch):
@@ -628,3 +628,60 @@ def test_a_planetary_train_needs_something_held(monkeypatch):
     extra, _info, _rest = follow_couplings(None, [(js[0], [0.0, 90.0], 0.0), (js[1], [0.0, 90.0], 0.0)])
     turns = {j.Name: vals[-1] for j, vals, _c in extra}
     assert turns == {"RingBearing": pytest.approx(90.0), "PlanetPin": pytest.approx(10.0)}  # all turn as one
+
+
+def test_a_stepped_planet_of_two_gears_fixed_together(monkeypatch):
+    from openfillet.tools.assembly_motion import follow_couplings
+
+    # sun r10 meshes the big step (r20) of the planet; its small step (r10, a separate part fixed to it)
+    # meshes the held ring (r40): the carrier turns 1/(1 + 40/10 x 20/10) = 1/9 of the sun
+    js = [joint("Input", "Revolute", "Plate", "Sun"), joint("ArmShaft", "Revolute", "Plate", "Arm"),
+          joint("PlanetPin", "Revolute", "Arm", "Planet"), joint("Step", "Fixed", "Planet", "Planet2"),
+          joint("SunMesh", "Gears", "Sun", "Planet", d1=10, d2=20),
+          joint("RingMesh", "Belt", "Planet2", "Ring", d1=10, d2=40)]
+    _fake_drive(monkeypatch, js, fixed=("Plate", "Ring"))
+    extra, info, _rest = follow_couplings(None, [(js[0], [0.0, 90.0], 0.0)])
+    turns = {j.Name: vals[-1] for j, vals, _c in extra}
+    assert turns == {"ArmShaft": pytest.approx(10.0), "PlanetPin": pytest.approx(-40.0)}
+    assert {i["coupling"]: (i["turns"], i["on"]) for i in info} == {
+        "SunMesh": ("Planet", "PlanetPin"), "RingMesh": ("Planet2", "PlanetPin")}
+
+
+def _stage(n, sun_joint):
+    """A planetary stage: sun r10, planet r5 on carrier n's pin at (15, 0), ring r20 held."""
+    return [sun_joint, joint("Carrier%dShaft" % n, "Revolute", "Plate", "Carrier%d" % n),
+            joint("Pin%d" % n, "Revolute", "Carrier%d" % n, "Planet%d" % n, at=(15, 0, 0)),
+            joint("SunMesh%d" % n, "Gears", "Sun%d" % n, "Planet%d" % n, d1=10, d2=5),
+            joint("RingMesh%d" % n, "Belt", "Planet%d" % n, "Ring%d" % n, d1=5, d2=20)]
+
+
+def test_two_planetary_stages_in_series(monkeypatch):
+    from openfillet.tools.assembly_motion import follow_couplings
+
+    # the first carrier turns the second sun, fixed to it: 1/3 x 1/3
+    js = _stage(1, joint("Input", "Revolute", "Plate", "Sun1")) + _stage(2, joint("Link", "Fixed", "Carrier1",
+                                                                                   "Sun2"))
+    _fake_drive(monkeypatch, js, fixed=("Plate", "Ring1", "Ring2"))
+    extra, _info, rest = follow_couplings(None, [(js[0], [0.0, 90.0], 0.0)])
+    turns = {j.Name: vals[-1] for j, vals, _c in extra}
+    assert turns == {"Carrier1Shaft": pytest.approx(30.0), "Pin1": pytest.approx(-120.0),
+                     "Carrier2Shaft": pytest.approx(10.0), "Pin2": pytest.approx(-40.0)}
+    assert rest == []
+
+
+def test_a_sun_turning_on_another_carrier(monkeypatch):
+    from openfillet.tools.assembly_motion import follow_couplings
+
+    # the second stage's sun turns on a bearing in the first carrier, about the common axis: its mesh
+    # with the second planet is relative to the second carrier
+    bearing = joint("SunBearing", "Revolute", "Carrier1", "Sun2")
+    js = _stage(2, bearing) + [joint("Carrier1Shaft", "Revolute", "Plate", "Carrier1")]
+    _fake_drive(monkeypatch, js, fixed=("Plate", "Ring2"))
+    extra, info, _rest = follow_couplings(None, [(js[-1], [0.0, 30.0], 0.0), (bearing, [0.0, 0.0], 0.0)])
+    turns = {j.Name: vals[-1] for j, vals, _c in extra}
+    assert turns == {"Carrier2Shaft": pytest.approx(10.0), "Pin2": pytest.approx(-40.0)}
+    assert info[0]["relative_to"] == "Carrier2"
+    # off the common axis the gears could not stay in mesh
+    bearing.at = (15, 0, 0)
+    with pytest.raises(ToolError, match="would not stay in mesh"):
+        follow_couplings(None, [(js[-1], [0.0, 30.0], 0.0), (bearing, [0.0, 0.0], 0.0)])
