@@ -183,6 +183,8 @@ singularity, see below).
 - **Mesh sensitivity.** Results come from a mesh of tetrahedra; very small features (text, tiny fillets)
   make the mesh large and slow or exceed the node limit, so remove details that carry no load before you
   analyse.
+- **The plot is a picture.** In the web app it shows under the tool step in the chat; the 3D view itself
+  is not coloured by the results yet.
 - **A check, not a certification.** Use it to compare designs and find weak spots early. Parts whose
   failure can hurt someone need proper engineering analysis, standards and testing.
 
