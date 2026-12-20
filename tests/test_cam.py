@@ -273,3 +273,19 @@ def test_drillable_holes_and_the_other_side():
     assert [h["ref"] for h in holes] == ["A:1", "A:3"] and other == ["A:2"]
     assert holes[0]["depth"] == 10 and holes[0]["through"]
     assert holes[1]["depth"] == 8 and len(warnings) == 2  # flat bottom, countersink
+
+
+def test_stop_is_seen_through_the_turns_cancel_token():
+    from openfillet.llm.http import CancelToken
+    from openfillet.tools.cam_tools import _cancelled
+
+    class Ctx:
+        state = {}
+
+    ctx = Ctx()
+    assert not _cancelled(ctx)
+    token = CancelToken()
+    ctx.state = {"cancel": token}
+    assert not _cancelled(ctx)
+    token.cancel()
+    assert _cancelled(ctx)

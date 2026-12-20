@@ -671,6 +671,9 @@ def test_stop_busy_and_upload_during_turn(web):
     assert next(e for e in events if e["kind"] == "turn_end")["status"] == "cancelled"
     assert events[-1]["status"] == "cancelled"
     assert c.json("POST", "/api/projects/%s/stop" % pid) == (200, {"stopping": False})
+    # the stopped turn's flag is gone: a ribbon command afterwards (Slice) is not stopped by it
+    ctx = web.httpd.app.service._rt(pid).ctx
+    assert ctx is not None and "cancel" not in ctx.state
 
 
 def test_a_turn_is_saved_before_its_tools_run(web):
