@@ -1,0 +1,133 @@
+"""estimate_cost with real FreeCAD geometry: printing, milling (setups from reachability) and sheet metal."""
+
+import pytest
+
+from openfillet.tools import costing
+
+
+def approx(x, rel=1e-3, abs=None):
+    return pytest.approx(x, rel=rel, abs=abs)
+
+
+def _batch(out, q):
+    return next(b for b in out["batches"] if b["quantity"] == q)
+
+
+def _check_totals(out):
+    per_part = sum(out["per_part_costs"].values())
+    fixed = sum(out["per_batch_costs"].values())
+    for b in out["batches"]:
+        rounding = 0.005 * (len(out["per_part_costs"]) * b["quantity"] + len(out["per_batch_costs"])) + 0.01
+        assert b["total"] == approx(fixed + b["quantity"] * per_part, abs=rounding)
+        assert b["per_part"] == approx(b["total"] / b["quantity"], abs=0.01)
+    totals = [b["per_part"] for b in out["batches"]]
+    assert totals == sorted(totals, reverse=True)  # larger batches cost less per part
+    assert "not a quote" in out["estimate_only"]
+
+
+def _block(run, label="Block", material=None):
+    run("create_primitive", kind="box", length=60, width=40, height=20, label=label)
+    if material:
+        run("set_material", objects=[label], material=material)
+    return label
+
+
+def test_cnc_one_setup_for_a_top_pocket(run, doc):
+    _block(run)
+    run("create_primitive", kind="box", length=30, width=20, height=10, position=[15, 10, 10], label="Cavity")
+    run("boolean", operation="cut", base="Block", tools=["Cavity"], label="Housing")
+    run("set_material", objects=["Housing"], material="aluminium 6082")
+    name = doc.getObjectsByLabel("Housing")[0].Name
+    out = run("estimate_cost", object=name)
+    assert out["process"] == "cnc" and "metal" in out["process_chosen"]
+    d = out["details"]
+    assert d["setups"] == 1 and d["setup_directions"] == ["+Z"]
+    assert d["stock_mm"] == [66, 46, 26] and d["machining_class"] == "aluminium"
+    volume = 60 * 40 * 20 - 30 * 20 * 10
+    assert d["removed_cm3"] == approx((66 * 46 * 26 - volume) / 1000.0, abs=0.06)
+    assert out["material"]["price_per_kg"] == costing.PRICE_PER_KG["al-6082-t6"]
+    assert out["per_part_costs"]["material"] == approx(66 * 46 * 26 * 2700e-9 * 6.0, abs=0.01)
+    assert out["per_batch_costs"] == {"programming": 60.0, "setups": 40.0}
+    _check_totals(out)
+
+
+def test_cnc_side_hole_adds_a_setup_and_rates_change_it(run, doc):
+    _block(run)
+    run("create_primitive", kind="cylinder", radius=4, height=80, position=[-10, 20, 10], rotation_axis=[0, 1, 0],
+        rotation_angle=90, label="Bore")
+    run("boolean", operation="cut", base="Block", tools=["Bore"], label="Drilled")
+    name = doc.getObjectsByLabel("Drilled")[0].Name
+    out = run("estimate_cost", object=name, process="cnc", material="steel S235", quantities=[5, 1],
+              rates={"setup_cost": 100, "machine_rate": 90})
+    assert out["details"]["setups"] == 1 and out["details"]["setup_directions"][0] in ("+X", "-X")
+    assert out["per_batch_costs"]["setups"] == 100 and out["rates"]["machine_rate"] == 90
+    assert [b["quantity"] for b in out["batches"]] == [1, 5]
+    assert out["details"]["machining_class"] == "steel" and out["details"]["removal_rate_cm3_min"] == 8.0
+    _check_totals(out)
+    # a pocket on top as well: two setups
+    run("create_primitive", kind="box", length=20, width=10, height=5, position=[5, 5, 15], label="Slot")
+    run("boolean", operation="cut", base=name, tools=["Slot"], label="Both")
+    both = run("estimate_cost", object=doc.getObjectsByLabel("Both")[0].Name, process="cnc")
+    assert both["details"]["setups"] == 2 and "+Z" in both["details"]["setup_directions"]
+
+
+def test_fdm_rough_and_from_slicer(run, doc):
+    _block(run, material="PETG")
+    out = run("estimate_cost", object="Block")
+    assert out["process"] == "fdm" and out["material"]["name"].startswith("PETG")
+    assert out["details"]["basis"].startswith("rough model") and any("rough" in n for n in out["notes"])
+    from openfillet.slicing import results
+
+    est = results.rough_estimate(48000.0, 2 * (60 * 40 + 60 * 20 + 40 * 20), 20.0, support_volume=4800.0,
+                                 density=1.27, price_per_kg=24.0)
+    assert out["details"]["filament_g"] == approx(est["filament_g"], abs=0.2)
+    assert out["per_part_costs"]["material"] == approx(est["filament_g"] / 1000 * 24.0, abs=0.01)
+    _check_totals(out)
+    sliced = run("estimate_cost", object="Block", process="fdm", print_time_h=2.5, filament_g=40, currency="CHF",
+                 price_per_kg=30)
+    assert sliced["details"]["basis"] == "slicer" and sliced["currency"] == "CHF"
+    assert sliced["per_part_costs"] == {"material": 1.2, "machine_time": 7.5, "post_processing": 1.0}
+    assert not any("exchange" in n for n in sliced.get("notes", []))  # the price was given in CHF
+
+
+def test_sla(run, doc):
+    _block(run)
+    out = run("estimate_cost", object="Block", process="sla", quantities=[1])
+    d = out["details"]
+    assert d["layers"] == 400 and d["resin_g"] == approx(48000 * 1.1 * 1150e-6, abs=0.1)
+    assert out["per_part_costs"]["machine_time"] == approx(400 * 10 / 3600 * 5.0, abs=0.01)
+    assert out["material"]["source"] == "assumed"
+
+
+def test_sheet_metal_from_its_flat_pattern(run, doc):
+    res = run("sheet_metal", thickness=2, width=50, length=40, material="steel S235",
+              flanges=[{"edge": "front", "height": 20}, {"edge": "back", "height": 20}])
+    part = res["created"]["name"]
+    out = run("estimate_cost", object=part)
+    assert out["process"] == "sheet_metal" and "flat pattern" in out["process_chosen"]
+    d = out["details"]
+    flat = doc.getObject(res["flat_pattern"]["object"]).Shape
+    assert d["bends"] == 2 and d["contours"] == 1 and d["thickness_mm"] == 2
+    assert d["cut_length_mm"] == approx(sum(e.Length for e in flat.Edges), abs=0.1)
+    assert d["laser_speed_mm_min"] == 6000
+    assert out["per_part_costs"]["bending"] == 1.0
+    assert out["per_batch_costs"] == {"laser_setup": 20.0, "bend_setup": 30.0}  # both bends are 90 deg
+    box = sorted([flat.BoundBox.XLength, flat.BoundBox.YLength], reverse=True)
+    kg = box[0] * box[1] * 1.2 * 2 * 7850e-9
+    assert d["sheet_kg"] == approx(kg, abs=0.002)
+    _check_totals(out)
+    # the flat pattern object gives the same estimate
+    again = run("estimate_cost", object=res["flat_pattern"]["object"])
+    assert again["details"]["cut_length_mm"] == d["cut_length_mm"]
+
+
+def test_errors(run, doc):
+    _block(run)
+    bad = run.raw("estimate_cost", object="Block", process="sheet_metal")
+    assert bad.is_error and "flat pattern" in bad.text
+    bad = run.raw("estimate_cost", object="Block", rates={"coffee": 3})
+    assert bad.is_error and "coffee" in bad.text
+    bad = run.raw("estimate_cost", object="Block", quantities=[0])
+    assert bad.is_error
+    out = run("estimate_cost", object="Block", currency="USD")
+    assert any("exchange" in n for n in out["notes"])

@@ -32,6 +32,7 @@ _MODULES = (
     "print_tools",
     "fem_tools",
     "cam_tools",
+    "cost_tools",
 )
 
 

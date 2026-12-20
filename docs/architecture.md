@@ -383,6 +383,14 @@ image. In the web app the tool also keeps the mesh boundary with a value per ver
 (`fem_view`, with the object's `geometry_key`); `GET /results` serves it while the key still matches, and
 the viewer draws it with a banded shader in place of the part's surface, with a legend and a marker.
 
+### Manufacturing cost
+`tools/costing.py` holds the prices, rates and arithmetic (no FreeCAD, unit-tested); `tools/cost_tools.py`
+registers `estimate_cost` and measures the part: volume, area and tight bounding box; for milling the setups
+from `dfm.reachability` and `dfm.greedy_cover` (the ray-cast reach of `check_manufacturability`, without the
+raw block's faces); for sheet metal the flat pattern of `sheet_metal` or `unfold_sheet_metal`
+(`sheet_metal_tools.flat_source`), its edge lengths, contours and recorded bends. FDM reuses
+`slicing.results.rough_estimate`. The user guide is [part-cost.md](part-cost.md).
+
 ## Desktop app
 
 ```

@@ -1,0 +1,161 @@
+# Manufacturing cost estimates
+
+`estimate_cost` gives a rough price for making a part, per part and per batch, with where the money
+goes: material, machine time, setup. It is an estimate, not a quote. It shows whether a part costs
+a few euros or a few hundred, how much of the first part's price is setup and programming, and which
+process or material is cheaper. A real price depends on the shop, the tolerances, finishes,
+inspection and the market. (This page is about making parts; [cost.md](cost.md) is about the cost
+of the language model.)
+
+## Asking for it
+
+- *"What would this bracket cost to mill in aluminium, 1, 10 and 100 off?"*
+- *"Is it cheaper to print it in PETG?"*
+- *"Price the enclosure as laser-cut, bent 1.5 mm steel."*
+- *"Our machine rate is 85 €/h and a setup costs 60 €: estimate again."* (`rates`)
+
+The tool is in the on-request group `costing`; the assistant loads it when asked about cost.
+
+## Processes
+
+`process` is `fdm`, `sla`, `cnc` or `sheet_metal`. With `auto` (the default) it is `sheet_metal` for a
+part made with `sheet_metal` or unfolded with `unfold_sheet_metal`, `cnc` for a part whose material is
+a metal, and `fdm` otherwise. The result says which process it chose and why.
+
+**FDM printing.** Filament and time come from the rough model `slice_for_print` uses without a
+slicer: shell, infill (`infill_percent`, default 15 %) and supports (`support_percent` of the part's
+volume), at the part's height as modelled. When the part has been sliced, pass the slicer's numbers
+(`print_time_h`, `filament_g`) and they are used instead. Per part: filament x price + print time x
+`printer_rate` + `print_post`; per batch: `print_setup`.
+
+**SLA printing.** Resin = volume x (1 + `support_percent`) x 1.15 g/cm³ x `resin_price`; time = layers
+(height / `sla_layer_height`) x `sla_seconds_per_layer`, one part per build, at `sla_printer_rate`.
+
+**CNC milling.** From a block: the stock is the part's bounding box plus `stock_allowance` on each
+side, bought at the material's price. Cutting time = the removed volume / the roughing rate plus the
+surface area / the finishing rate of the material class; machine time adds `handling_minutes` per
+setup and is charged at `machine_rate`. Setups are counted from the directions a cutter reaches: the
+surface is sampled as in `check_manufacturability`, a ray from each point along each axis tells which
+of the six directions reach it, faces of the raw block are left out, and the fewest directions that
+reach every point are the setups. When more than 2 % of the surface is reached along no axis, one
+angled setup (4/5-axis or a fixture) is added. Per batch: `programming` plus `setup_cost` per setup.
+
+**Sheet metal.** From the flat pattern: laser time = cut length (every edge of the flat pattern,
+outline and cutouts) / the cutting speed for the thickness and material, plus `pierce_seconds` per
+contour, at `laser_rate`; bending = bends x `bend_cost`; sheet = the flat pattern's bounding rectangle
+plus `nesting_scrap_percent`, x thickness x density x price. Per batch: `laser_setup`, plus
+`bend_setup` for each different bend angle.
+
+## Material and price
+
+The material is the one given, else the part's own, else PLA (FDM), aluminium 6061 (CNC) or steel
+S235 (sheet metal); the result says which. The density comes from the [material table](materials.md),
+the price per kg from a small table in `openfillet/tools/costing.py`, or from `price_per_kg`:
+
+| Material | Price |
+|---|---|
+| Aluminium 6061-T6 | 7 |
+| Aluminium 6082-T6 | 6 |
+| Aluminium 7075-T6 | 14 |
+| Structural steel S235 | 1.6 |
+| Structural steel S355 | 1.9 |
+| Carbon steel 1018 / C15 | 2.2 |
+| Stainless steel 304 | 6 |
+| Stainless steel 316 | 8 |
+| Brass C36000 (free-cutting) | 9.5 |
+| Copper C11000 (Cu-ETP) | 12 |
+| Titanium Ti-6Al-4V (Grade 5) | 45 |
+| Grey cast iron EN-GJL-250 | 2.5 |
+| PLA | 22 |
+| PETG | 24 |
+| ABS | 22 |
+| ASA | 30 |
+| Nylon PA12 | 60 |
+| Polycarbonate (PC) | 35 |
+| Acetal POM-C (copolymer) | 12 |
+| PEEK | 160 |
+| Oak (white) | 4 |
+| Pine (Scots) | 1.2 |
+| MDF | 0.8 |
+
+EUR per kg: stock (bar and plate, cut to size) for metals, wood, POM and PEEK, 1 kg spools for the
+printing plastics; SLA resin is `resin_price`. Materials not in the table use a price for their
+category. These are indicative small-quantity prices, late 2025, from the public price lists of
+European metal and plastics stockholders and filament makers; they move with the market.
+
+## Rates
+
+Every rate is a parameter: pass the ones to change in `rates`, e.g. `{"machine_rate": 85}`. The result
+lists the rates it used.
+
+| Rate | Default | Meaning |
+|---|---|---|
+| `printer_rate` | 3 | FDM printer time, per hour (machine, power, wear) |
+| `sla_printer_rate` | 5 | SLA printer time, per hour |
+| `infill_percent` | 15 | FDM infill density, % |
+| `layer_height` | 0.2 | FDM layer height, mm |
+| `support_percent` | 10 | support allowance: FDM support volume / SLA extra resin, % of the part's volume |
+| `sla_layer_height` | 0.05 | SLA layer height, mm |
+| `sla_seconds_per_layer` | 10 | SLA time per layer, s |
+| `resin_price` | 60 | SLA resin, per kg |
+| `print_setup` | 10 | printing: preparing the job and taking parts off, per batch |
+| `print_post` | 1 | printing: removing supports and cleaning, per part (SLA: washing and curing too) |
+| `stock_allowance` | 3 | CNC: stock added to each side of the bounding box, mm |
+| `machine_rate` | 60 | CNC machine time, per hour, with the operator |
+| `setup_cost` | 40 | CNC: one setup (fixturing, zeroing, first-off check), per setup per batch |
+| `programming` | 60 | CNC: CAM programming, per batch |
+| `handling_minutes` | 2 | CNC: loading and unloading, per part per setup, minutes |
+| `laser_rate` | 90 | laser cutter time, per hour |
+| `pierce_seconds` | 1 | laser: time to pierce each contour, s |
+| `laser_setup` | 20 | laser: loading the program and the sheet, per batch |
+| `bend_cost` | 0.5 | press brake: one bend on one part |
+| `bend_setup` | 30 | press brake: tooling and the first bend of each angle, per batch |
+| `nesting_scrap_percent` | 20 | sheet: material lost around the parts when nesting, % |
+
+Milling rates by material class, conservative values for a 3-axis machining centre with solid
+carbide end mills (from tooling makers' cutting data, lowered for small parts):
+
+| Class | Roughing, cm³/min | Finishing, cm²/min |
+|---|---|---|
+| aluminium | 25 | 30 |
+| copper alloy | 15 | 25 |
+| plastic | 30 | 40 |
+| wood | 60 | 60 |
+| steel | 8 | 15 |
+| cast iron | 8 | 15 |
+| stainless steel | 4 | 10 |
+| titanium | 2 | 6 |
+
+Laser cutting speeds for mild steel, mm/min by thickness (fibre laser, 3 to 6 kW, rounded down from
+makers' published data): 0.5 mm 20000, 1 mm 12000, 2 mm 6000, 3 mm 4000, 4 mm 3000, 5 mm 2400, 6 mm 2000, 8 mm 1400, 10 mm 1000, 12 mm 800, 15 mm 600, 20 mm 400. Stainless steel x 0.8, aluminium x 0.9, copper alloys and
+titanium x 0.5; above 20 mm the speed falls in proportion to the thickness.
+
+## Currency
+
+`currency` (default EUR) is only a label: no exchange rates are looked up. The built-in prices and
+rates are in euros, so with another currency give `price_per_kg` and the rates in that currency; the
+result reminds you when you did not.
+
+## The result
+
+- `per_part_costs` and `per_batch_costs`: the breakdown;
+- `batches`: for each quantity (default 1, 10, 100) the total, the price per part and the share of
+  the batch costs in it;
+- `details`: what was measured (filament, print time, stock, removed volume, cutting minutes, setups
+  and their directions, cut length, bends, sheet weight);
+- `material`, `rates`, `notes`, and `estimate_only`, which says that this is an estimate, not a quote.
+
+## Limits
+
+- An estimate, not a quote: no tolerances, surface finish, heat treatment, coating, inspection,
+  packaging, shipping, margin or tax. Real prices can differ by a factor of two either way.
+- Prices and rates are defaults for a small European shop; change them for yours.
+- Printing assumes the part is printed as modelled (height along Z) and, for SLA, one part per build.
+  FDM numbers without a slicer are rough.
+- `slice_for_print` does not store its result on the part: pass its print time and filament.
+- Milling assumes a block of stock and 3-axis setups; turned parts, castings, plate and profile stock
+  are not modelled. Holes, threads, small tools and deep pockets take longer than the average rates
+  assume. Setups are counted from up to 1200 surface samples, so a tiny feature on another side can be
+  missed. A mesh can't be estimated for milling, and an open mesh not at all.
+- Sheet metal is laser cutting and press-brake bending only (no punching, welding, hardware insertion
+  or finishing), with the flat pattern's bounding rectangle as the sheet used per part.
