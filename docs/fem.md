@@ -154,7 +154,7 @@ The integration tests compare results with textbook solutions:
 | Steel cantilever 100 x 10 x 10 mm, 1000 N at the tip: tip deflection F L³ / 3 E I | medium | 1.905 mm | 1.908 mm |
 | Same: root bending stress M c / I | medium | 600 MPa | 604 MPa (565 MPa away from the clamp) |
 | Aluminium bar 50 x 10 x 10 mm in tension, 5000 N: stress F / A | coarse | 50 MPa | within 10 % |
-| 40 mm plate with a 10 mm hole in tension: peak at the hole (Peterson) | medium | 64.5 MPa | within 15 % |
+| 40 mm plate with a 10 mm hole in tension: peak at the hole (Peterson) | medium / fine | 64.6 MPa | 60.6 / 64.2 MPa, on the hole's face |
 | PLA shelf under its own weight: tip deflection w L⁴ / 8 E I | medium | | within 10 % |
 
 Deflections converge quickly with 10-node elements; peak stresses at fillets, holes and notches need a

@@ -105,17 +105,20 @@ def test_plate_with_hole_peaks_at_the_hole(run, doc, App):
 
     plate = Part.makeBox(100, 40, 5).cut(Part.makeCylinder(5, 5, App.Vector(50, 20, 0)))
     part(doc, "Plate", plate)
-    hole = face_of(doc.getObject("Plate"), "Cylinder")
+    obj = doc.getObject("Plate")
+    hole = face_of(obj, "Cylinder")
     assert len(hole) == 1
-    r, _ = analyze(run, object="Plate", fixed_faces=["Face1"], material="S355", mesh="medium", plot="none",
-                   loads=[{"faces": ["Face2"], "pressure": -20}])
+    # a cut renumbers the faces: pick the ends by position
+    end0, end1 = plane_at(obj, "x", 0.0), plane_at(obj, "x", 100.0)
+    r, _ = analyze(run, object="Plate", fixed_faces=[end0], material="S355", mesh="medium", plot="none",
+                   loads=[{"faces": [end1], "pressure": -20}])
     d_w = 10 / 40.0
     kt = 3.0 - 3.13 * d_w + 3.66 * d_w ** 2 - 1.53 * d_w ** 3
     peak = kt * 20 * 40 / 30.0
-    s = r["stress"]
-    assert hole[0] in s["faces"]  # Gmsh's face numbers are FreeCAD's, curved faces included
+    s = r["stress"].get("away_from_supports", r["stress"])
+    assert hole[0] in s["faces"], r["stress"]  # Gmsh's face numbers are FreeCAD's, curved faces included
     assert s["max_von_mises_mpa"] == approx(peak, rel=0.15)
-    assert r["reaction_force_n"] == approx([20 * 40 * 5, 0, 0], rel=1e-3)
+    assert r["reaction_force_n"] == approx([-20 * 40 * 5, 0, 0], rel=1e-3)  # the pull is +X
 
 
 @needs_solver
