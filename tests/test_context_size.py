@@ -75,7 +75,7 @@ def test_small_context_window_gets_the_specialised_tools_on_request():
     for window in (200000, 0):
         specs = full_agent([], window)[0].tool_specs()
         names = {s.name for s in specs}
-        assert {"create_drawing", "add_joint", "export_2d"} <= names and not names & on_request
+        assert {"add_joint", "export_2d"} <= names and not names & on_request
         load = [s for s in specs if s.name == "load_tools"][0]
         assert set(load.parameters["properties"]["groups"]["items"]["enum"]) == set(ON_REQUEST)
 
@@ -93,7 +93,7 @@ def test_full_tool_set_loads_a_group_on_request():
 
     provider.generate = record
     assert agent.run("put M4 screws in the holes").status == "done"
-    assert "fasten" not in seen[0] and "load_tools" in seen[0] and "create_drawing" in seen[0]
+    assert "fasten" not in seen[0] and "load_tools" in seen[0] and "add_joint" in seen[0]
     assert {"fasten", "add_standard_part"} <= seen[1]
 
 

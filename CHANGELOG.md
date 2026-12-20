@@ -26,11 +26,17 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   cylinders with a uniform depth; logos come from SVG or DXF files. Text that does not fit the face is
   refused with the height that would fit, and strokes thinner than `min_feature` are flagged. See
   [docs/text.md](docs/text.md).
+- GD&T on drawings: `add_gdt` puts datum feature symbols (ISO 5459 / ASME Y14.5), feature control frames
+  (all fourteen characteristics, Ø zones, Ⓜ / Ⓛ modifiers, up to three datum references) and surface
+  texture symbols (ISO 21920-1: material removal required or prohibited, Ra/Rz value, lay, method) on a
+  drawing, attached to a surface seen edge-on in a view or under a size dimension or hole callout. The
+  layout keeps room for them, the PDF, SVG and DXF exports draw them (DXF layers `GDT` and `SURFACE`),
+  FreeCAD's page shows them, and `get_drawing_info` lists them.
 
 ### Changed
 
 - Specialised tool groups can wait for `load_tools` with the full tool set too, not only with the lean one,
-  so new tools do not make every request longer. The standard-parts tools are such a group.
+  so new tools do not make every request longer. The drawing and standard-parts tools are such groups.
 
 ## [0.1.1] - 2026-12-20
 

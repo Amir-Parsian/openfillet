@@ -20,6 +20,7 @@ _MODULES = (
     "io_tools",
     "mesh_tools",
     "drawing_tools",
+    "drawing_gdt_tools",
     "assembly_tools",
     "python_tools",
 )

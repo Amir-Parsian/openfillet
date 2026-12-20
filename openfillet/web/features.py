@@ -256,6 +256,13 @@ FEATURES: Tuple[Feature, ...] = (
        "tolerance tolerances fit fits iso 286 h7 g6 deviation limits plus minus basic gd&t precision",
        "set_tolerance",
        "Give the bore an H7 fit and the overall length ±0.1."),
+    _f("gdt", "GD&T and surface finish symbols", "Drawings",
+       "Datum symbols, feature control frames (position, flatness, perpendicularity ...) and surface "
+       "texture symbols (Ra 3.2) on a drawing.",
+       "gd&t gdt geometric tolerance tolerancing datum feature control frame position flatness "
+       "perpendicularity parallelism runout profile mmc surface finish roughness ra texture symbol",
+       "add_gdt",
+       "Datum A on the bottom face, position Ø0.1 Ⓜ A on the holes, flatness 0.05 on the top, Ra 1.6 on top."),
     _f("drawing-sheet", "Title block, notes and parts list", "Drawings",
        "Fill in the title block (general tolerance, surface finish, approval), notes, centre lines, "
        "and the parts list with balloons for assemblies.",
