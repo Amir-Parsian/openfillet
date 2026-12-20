@@ -270,6 +270,12 @@ FEATURES: Tuple[Feature, ...] = (
        "flat pattern unfold blank dxf laser bend lines bend allowance developed length sheet metal",
        "export_flat_pattern",
        "Export the flat pattern of the bracket as a DXF for the laser."),
+    _f("unfold-sheet-metal", "Unfold an imported sheet metal part", "Modify",
+       "Flatten a bent sheet metal part from a STEP file: thickness and bends are found, the flat pattern uses "
+       "the K-factor.",
+       "unfold flatten imported step sheet metal bent part flat pattern k-factor bend allowance",
+       "unfold_sheet_metal",
+       "Unfold the imported bracket into a flat pattern."),
     # -- drawings ----------------------------------------------------------------------------------
     _f("drawing", "Engineering drawing (PDF, SVG, DXF)", "Drawings",
        "A dimensioned drawing on an ISO sheet with a title block, in first- or third-angle projection.",

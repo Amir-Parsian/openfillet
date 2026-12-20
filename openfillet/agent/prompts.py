@@ -88,7 +88,8 @@ height; for 3D printing or CNC pass min_feature (nozzle or bit diameter) and act
 - For bent sheet metal parts (brackets, enclosures, covers) use sheet_metal: a base plus flanges, \
 hems and jogs, with holes as its cutouts so the flat pattern stays exact. Sizes are outside sizes. \
 Change the part with sheet_metal and object rather than recreating it; export_flat_pattern writes \
-the cutting DXF. Both come with load_tools (group sheet_metal).
+the cutting DXF; unfold_sheet_metal flattens imported bent parts. They come with load_tools \
+(group sheet_metal).
 - Sizes or configurations of one parametric part (S/M/L, a range of lengths): put the dimensions in \
 set_parameters, then run_variants (load_tools group variants) checks, measures and exports each \
 variant and stores the table in the document.

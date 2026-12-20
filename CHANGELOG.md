@@ -77,6 +77,10 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   inside an edge get bend reliefs. Changing the part rebuilds the solid and the flat pattern. See
   [docs/sheet-metal.md](docs/sheet-metal.md).
 - `export_flat_pattern` writes the flat pattern as DXF, with bend lines and bend notes on their own layers.
+- `unfold_sheet_metal` makes the flat pattern of a bent solid not made with `sheet_metal`: an imported STEP,
+  or a `sheet_metal` part changed with holes or cuts. It finds the thickness and the bends, takes the
+  K-factor from the given value, a bend table or the material, and refuses solids that are not a sheet of
+  constant thickness. `export_flat_pattern` writes its DXF.
 - `slice_for_print`: slices parts with the slicer installed on the computer (PrusaSlicer, OrcaSlicer, Bambu
   Studio, ElegooSlicer; CuraEngine experimental), found on PATH, as an AppImage or in the usual install
   folders on Linux, macOS and Windows, with the slicer's own profile for the printer named (layer height,
