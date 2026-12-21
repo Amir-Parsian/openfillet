@@ -1,6 +1,7 @@
 """Joint limits, edit_joint, motion studies and exploded views without FreeCAD: argument checks, the step
 and frame bookkeeping, clearance, and the GIF encoder."""
 
+import math
 import struct
 from types import SimpleNamespace
 
@@ -514,6 +515,7 @@ def _fake_drive(monkeypatch, joints, fixed=("Plate",)):
     monkeypatch.setattr(api, "joint_parts", lambda asm, j: (part(j.r1), part(j.r2)))
     monkeypatch.setattr(api, "side_of", lambda asm, j, p: 1 if p.Name == j.r1 else 2)
     monkeypatch.setattr(api, "joint_angle", lambda asm, j: j.angle)
+    monkeypatch.setattr(api, "joint_length", lambda asm, j: getattr(j, "length", 0.0))
 
     def jcs(asm, j, side):
         z = getattr(j, "z%d" % side)
@@ -821,3 +823,68 @@ def test_placements_report_the_short_way_round():
 
     assert described((0, 0, 1), 270) == {"position": [1, 2, 3], "rotation_axis": [0, 0, -1], "rotation_angle_deg": 90}
     assert described((0, 0, 1), 120)["rotation_axis"] == [0, 0, 1]
+
+
+QUARTER = 10 * math.pi / 2  # mm: a quarter turn of a pinion of pitch radius 10
+
+
+def _rack_drive(fixed_rack=False):
+    """A pinion (r 10) about Z at the origin and a rack along X on its +Y side (y = 12). The rack slides on
+    a slider to the plate, or (fixed_rack) is grounded and the pinion rides a carriage sliding along X."""
+    mesh = joint("Mesh", "RackPinion", "Rack", "Pinion", d1=10)
+    mesh.at1, mesh.at2 = (0, 12, 0), (0, 0, 0)
+    if fixed_rack:
+        return [joint("Ways", "Slider", "Plate", "Carriage", z1=X),
+                joint("Motor", "Revolute", "Carriage", "Pinion"), mesh]
+    guide = joint("Guide", "Slider", "Plate", "Rack", z1=X)
+    guide.length = 5.0
+    return [joint("Motor", "Revolute", "Plate", "Pinion"), guide, mesh]
+
+
+def test_a_pinion_moves_its_rack(monkeypatch):
+    from openfillet.tools.assembly_motion import follow_couplings
+
+    js = _rack_drive()
+    _fake_drive(monkeypatch, js)
+    extra, info, _rest = follow_couplings(None, [(js[0], [0.0, 90.0], 0.0)])
+    # turning +90 about Z, the pinion's teeth on its +Y side move toward -X: so does the rack
+    assert [(j.Name, vals[-1]) for j, vals, _c in extra] == [("Guide", pytest.approx(5.0 - QUARTER))]
+    assert info == [{"coupling": "Mesh", "type": "rack_pinion", "turns": "Rack", "on": "Guide",
+                     "mm_per_turn": pytest.approx(-62.8319, abs=1e-3)}]
+
+
+def test_a_rack_turns_its_pinion(monkeypatch):
+    from openfillet.tools.assembly_motion import follow_couplings
+
+    js = _rack_drive()
+    _fake_drive(monkeypatch, js)
+    extra, info, _rest = follow_couplings(None, [(js[1], [5.0, 5.0 + 2 * QUARTER], 5.0)])
+    assert [(j.Name, vals[-1]) for j, vals, _c in extra] == [("Motor", pytest.approx(-180.0))]
+    assert info[0]["turns"] == "Pinion" and info[0]["on"] == "Motor"
+
+
+def test_a_pinion_drives_its_carriage_along_a_fixed_rack(monkeypatch):
+    from openfillet.tools.assembly_motion import follow_couplings
+
+    js = _rack_drive(fixed_rack=True)
+    _fake_drive(monkeypatch, js, fixed=("Plate", "Rack"))
+    extra, _info, _rest = follow_couplings(None, [(js[1], [0.0, 90.0], 0.0)])
+    # the pinion rolls along the rack: turning +90 about Z with the rack on its +Y side carries it toward +X
+    assert [(j.Name, vals[-1]) for j, vals, _c in extra] == [("Ways", pytest.approx(QUARTER))]
+
+
+def test_rack_problems_are_named(monkeypatch):
+    from openfillet.tools.assembly_motion import follow_couplings
+
+    js = _rack_drive()
+    _fake_drive(monkeypatch, [js[0], js[2]])  # the rack has no slider
+    with pytest.raises(ToolError, match="no slider joint to slide on"):
+        follow_couplings(None, [(js[0], [0.0, 90.0], 0.0)])
+    js[2].at1 = (20, 0, 0)  # the rack's reference level with the pinion's axis
+    _fake_drive(monkeypatch, js)
+    with pytest.raises(ToolError, match="which side of the pinion"):
+        follow_couplings(None, [(js[0], [0.0, 90.0], 0.0)])
+    js[2].at1, js[1].z1 = (0, 12, 0), Z  # the rack sliding along the pinion's axis
+    _fake_drive(monkeypatch, js)
+    with pytest.raises(ToolError, match="along the pinion's axis"):
+        follow_couplings(None, [(js[0], [0.0, 90.0], 0.0)])

@@ -136,6 +136,11 @@ the lid open to 110 degrees without hitting the hinge?"*:
   without meeting. The wheel turns starts/teeth of the worm's turn; which way follows from the
   worm's `hand` and the side of the wheel it is on. The study can also turn the worm from the wheel,
   which a real self-locking worm would not allow.
+- Rack and pinion too: a `rack_pinion` joint (the rack as `a`, the pinion as `b`). Turning the pinion
+  slides the rack along its slider joint by the pitch radius times the turn (2π × radius per turn), and
+  driving the rack's slider turns the pinion. With the rack fixed and the pinion on a carriage that
+  slides along it (a gantry), turning the pinion moves the carriage. The side of the pinion the rack
+  is on, taken from the joint's rack reference, sets which way; `couplings` gives `mm_per_turn`.
 - For each step the result gives the value, the collisions (pairs with an overlap volume, and with
   `clearance` pairs closer than that), the smallest clearance between a moving part and a part that
   stays put (pairs that touch, such as a pin in its hole, are left out), and the placements of the

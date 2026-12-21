@@ -27,6 +27,9 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 - Worm drives: `add_joint` and `edit_joint` take `hand` (the worm's thread hand) for a gears joint between a
   worm and its wheel, with the radii in the ratio starts : teeth, and `motion_study` turns the wheel by that
   ratio, the way the hand and the worm's side of the wheel say.
+- `motion_study` follows rack-and-pinion joints: turning the pinion slides the rack along its slider by
+  2π × the pitch radius per turn, driving the rack's slider turns the pinion, and with the rack fixed the pinion
+  carries its carriage along it (a gantry).
 
 ### Changed
 

@@ -766,3 +766,46 @@ def test_motion_study_follows_a_worm_drive(App, doc, run, solver, hand):
         assert wheel == pytest.approx((1 if hand == "right" else -1) * worm / 30.0, abs=0.02)
         assert close(at, [0, 0, 0], 1e-4)
     assert study["restored"] is True
+
+
+@pytest.mark.parametrize("drive", ["Motor", "Guide"])
+def test_motion_study_follows_a_rack_and_pinion(App, doc, run, solver, drive):
+    """A pinion (r 10) turning about Z at the origin and a rack along X on its +Y side, sliding on a
+    rail: turning the pinion moves the rack, and sliding the rack turns the pinion."""
+    import Part
+
+    along_x = App.Rotation(App.Vector(0, 1, 0), 90)  # these parts' Z axis points along X
+    feature(doc, "Plate", Part.makeBox(120, 60, 5, App.Vector(-60, -30, -5)))
+    feature(doc, "Pinion", Part.makeCylinder(10, 8))
+    feature(doc, "Rail", Part.makeBox(8, 2, 100, App.Vector(-4, 3, -50)), App.Placement(App.Vector(0, 13, 4), along_x))
+    feature(doc, "Rack", Part.makeBox(8, 6, 100, App.Vector(-4, -3, -50)), App.Placement(App.Vector(0, 13, 4), along_x))
+    doc.recompute()
+    run("create_assembly", label="RackDrive")
+    n = {k: run("add_part", source=k)["added"]["name"] for k in ("Plate", "Pinion", "Rack")}
+    n["Rail"] = run("add_part", source="Rail", grounded=True)["added"]["name"]
+    run("add_joint", type="revolute", a=n["Plate"], b=n["Pinion"], label="Motor")
+    run("add_joint", type="slider", a=n["Rail"], b=n["Rack"], label="Guide")
+    run("add_joint", type="rack_pinion", a=n["Rack"], b=n["Pinion"], radius=10, label="Mesh")
+    assert close(bb_list(bbox(doc.getObject(n["Rack"]))), [-50, 10, 0, 50, 16, 8])  # nothing moved
+    step = 10 * math.pi / 180 * 30  # mm per 30 degrees of the pinion
+    if drive == "Motor":
+        study = run("motion_study", joint="Motor", end=90, relative=True, steps=3)
+    else:
+        study = run("motion_study", joint="Guide", end=3 * step, relative=True, steps=3)
+    assert "blocked" not in study, study
+    assert study["couplings"][0]["type"] == "rack_pinion"
+    assert study["couplings"][0]["mm_per_turn"] == pytest.approx(-2 * math.pi * 10, abs=1e-3)
+    sign = 1 if drive == "Motor" else -1  # turning the pinion +30 moves the rack -step along X
+    for i, s in enumerate(study["steps"]):
+        pinion, _ = turned(s, n["Pinion"])
+        rack = {p["part"]: p for p in s["placements"]}[n["Rack"]]
+        assert pinion == pytest.approx(sign * 30 * i, abs=0.05)
+        assert close(rack["position"], [-sign * step * i, 13, 4], 1e-3)
+    assert study["restored"] is True
+    assert api_active(doc, "Mesh")
+
+
+def api_active(doc, label):
+    from openfillet.tools import assembly_api as api
+
+    return api.is_active(doc.getObjectsByLabel(label)[0])
