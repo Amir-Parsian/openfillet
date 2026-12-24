@@ -397,9 +397,12 @@ def register(reg: ToolRegistry) -> None:
         driver = api.JointDriver(asm, joint, quantity)
         drivers = [(driver, values, quantity)] + [(api.JointDriver(asm, e["joint"], e["quantity"]), e["values"],
                                                    e["quantity"]) for e in extra]
-        turned = [(d.joint, vals, d.start) for d, vals, q in drivers if q == "angle"]
+        turned = [(d.joint, vals, d.start) for d, vals, q in drivers
+                  if q == "angle" or api.joint_type(d.joint) == "Slider"]
         coupled, coupling_info, unfollowed = follow_couplings(asm, turned)
-        drivers += [(api.JointDriver(asm, j, "angle"), vals, "angle") for j, vals, _cur in coupled]
+        for j, vals, _cur in coupled:
+            q = "length" if api.joint_type(j) == "Slider" else "angle"
+            drivers.append((api.JointDriver(asm, j, q), vals, q))
         suppressed = _gear_couplings(asm, None)
         out_steps: List[Dict[str, Any]] = []
         recorded: List[Dict[str, Any]] = []
@@ -727,7 +730,7 @@ def _explode_target(ctx: FreeCADContext, ref: Optional[str]):
 
 
 PLACED_PARTS = 6  # moving parts whose placements each step lists (a gear train moves several)
-COUPLED_TYPES = ("Gears", "Belt")
+COUPLED_TYPES = ("Gears", "Belt", "RackPinion")
 CARRIER_TYPES = ("Revolute", "Cylindrical")
 _EPS = 1e-9
 
@@ -758,8 +761,10 @@ def follow_couplings(asm, driven: List[Tuple[Any, List[float], float]]
     and the carrier (arm) for a planet gear, so planetary trains are followed too: with the sun driven
     and the ring held, the carrier and planets turn; with the carrier driven, the sun turns; and so on.
     Bevel gears (axes that meet) turn by the same ratio about their axes pointing away from where the
-    axes meet, so right-angle drives and bevel differentials are followed as well. Each driven joint
-    gives one more equation; the system is solved for every step.
+    axes meet, so right-angle drives and bevel differentials are followed as well, and worm drives.
+    A rack-and-pinion joint moves the rack along its slider by the pinion's pitch radius times its turn,
+    or carries the pinion's carriage along a fixed rack. Each driven joint (revolute, cylindrical or
+    slider) gives one more equation; the system is solved for every step.
     """
     couplings = [c for c in api.joints(asm) if api.is_active(c) and api.joint_type(c) in COUPLED_TYPES]
     if not couplings:
@@ -842,6 +847,38 @@ def _worm(c, za, zb, qa, qb, ta, tb, da, db, gap) -> Tuple[float, List[float]]:
     return (f if worm_a else 1.0 / f), coef
 
 
+def _rack(asm, c, rack, pinion, frame, mounting, parts, axis, rel, shift):
+    """A rack-and-pinion joint (the rack on its first side): the rack slides past the pinion by the
+    pinion's pitch radius times its turn (in radians), both relative to the body holding the pinion's
+    axis. Returns the equation's coefficients, the rack's move (mm) per degree the pinion turns, and that
+    body (None: the ground)."""
+    radius = abs(api._number(c.Distance))
+    if radius < _EPS:
+        raise ToolError("%s has no pitch radius; set radius with edit_joint" % c.Label)
+    hold = frame.get(pinion) if pinion is not None else None
+    if rack is not None and rack not in mounting:
+        raise ToolError("%s moves %s, but %s has no slider joint to slide on; add one (for example to the frame) "
+                        "and study again" % (c.Label, parts[rack].Label, parts[rack].Label))
+    # which way the rack runs: its slider, or the slider of what carries the pinion past a fixed rack
+    runner = rack if rack is not None else hold
+    if runner is None or runner not in mounting or api.joint_type(mounting[runner]) != "Slider":
+        raise ToolError("%s: neither the rack nor the part holding the pinion slides on a slider joint, so the "
+                        "study can't tell which way the rack runs" % c.Label)
+    d = axis[runner]
+    a = _z_axis(asm, c, 2)  # the pinion's axis
+    if abs(a.dot(d)) > 0.1:
+        raise ToolError("%s's rack runs along the pinion's axis, not across it; check the slider joint" % c.Label)
+    v = api.jcs_global(asm, c, 1).Base.sub(api.jcs_global(asm, c, 2).Base)  # pinion's axis to the rack
+    n = v.sub(a * v.dot(a)).sub(d * v.dot(d))
+    if n.dot(n) < 1e-12:
+        raise ToolError("%s's rack reference sits level with the pinion's axis, so the study can't tell which "
+                        "side of the pinion the rack is on; reference a face of the rack (edit_joint)" % c.Label)
+    k = _cross(a, n).dot(d) / n.dot(n) ** 0.5  # +1 or -1: the way the pinion's teeth there move along d
+    per_degree = k * radius * math.pi / 180.0
+    moved, turned = shift(rack, hold, d, c.Label), rel(pinion, hold, a, c.Label)
+    return [m - per_degree * t for m, t in zip(moved, turned)], per_degree, hold
+
+
 def _follow(asm, members: List[Any], driven: List[Tuple[Any, List[float], float]]):
     """follow_couplings for the active couplings ``members``.
 
@@ -853,11 +890,11 @@ def _follow(asm, members: List[Any], driven: List[Tuple[Any, List[float], float]
     def B(p) -> Optional[str]:  # the body a part belongs to
         return None if p is None else bodies.get(p.Name, p.Name)
 
-    drv = [(j, vals, cur) for j, vals, cur in driven if api.joint_type(j) in CARRIER_TYPES]
+    drv = [(j, vals, cur) for j, vals, cur in driven if api.joint_type(j) in CARRIER_TYPES + ("Slider",)]
     drv_names = {j.Name for j, _v, _c in drv}
     steps = len(driven[0][1]) if driven else 0
     mounts = [j for j in api.joints(asm) if j not in members and api.is_active(j)
-              and api.joint_type(j) in CARRIER_TYPES]
+              and api.joint_type(j) in CARRIER_TYPES + ("Slider",)]
 
     # the bodies that turn: the coupled ones, the ones holding their axes, and so on
     parts: Dict[str, Any] = {}  # body -> a part of it, for its label
@@ -870,11 +907,16 @@ def _follow(asm, members: List[Any], driven: List[Tuple[Any, List[float], float]
 
     sides: Dict[str, Tuple[Any, Any]] = {}
     gear_axis: Dict[str, Any] = {}  # coupled body -> the axis its coupling turns it about
+    racks = set()  # bodies that slide: the racks of rack-and-pinion joints
     for c in members:
         sides[c.Name] = (api.ref_part(asm, c.Reference1), api.ref_part(asm, c.Reference2))
         for side, p in enumerate(sides[c.Name], 1):
             add(p)
-            if p is not None and B(p) not in fixed:
+            if p is None or B(p) in fixed:
+                continue
+            if api.joint_type(c) == "RackPinion" and side == 1:  # the rack, then the pinion
+                racks.add(B(p))
+            else:
                 gear_axis.setdefault(B(p), _z_axis(asm, c, side))
     mounting: Dict[str, Any] = {}  # body -> the joint it turns on
     frame: Dict[str, Optional[str]] = {}  # body -> the moving body holding it (None: the ground)
@@ -891,6 +933,9 @@ def _follow(asm, members: List[Any], driven: List[Tuple[Any, List[float], float]
             a, b = api.joint_parts(asm, j)
             if a is None or b is None or B(a) == B(b) or name not in (B(a), B(b)):
                 continue
+            sliding = api.joint_type(j) == "Slider"
+            if (name in racks and not sliding) or (name in gear_axis and sliding):
+                continue  # a rack slides on a slider joint, a gear turns on a revolute one; carriers either
             if name in gear_axis and not _parallel(_z_axis(asm, j, 1), gear_axis[name]):
                 continue  # not the joint the gear turns on
             other = b if B(a) == name else a
@@ -917,6 +962,8 @@ def _follow(asm, members: List[Any], driven: List[Tuple[Any, List[float], float]
                     add(p)
     idx = {name: n for n, name in enumerate(order)}
     nv, nd = len(order), len(drv)
+    slides = {name for name in order if (api.joint_type(mounting[name]) == "Slider" if name in mounting
+                                         else name in racks)}  # the others turn
 
     def chain(name) -> List[str]:
         out: List[str] = []
@@ -937,6 +984,8 @@ def _follow(asm, members: List[Any], driven: List[Tuple[Any, List[float], float]
             for name in path:
                 if name in cx and name in cc:
                     break
+                if name in slides:
+                    continue  # sliding doesn't turn anything
                 if not _parallel(axis[name], about):
                     raise ToolError("%s turns %s about an axis at an angle to %s's, which the study can't "
                                     "follow; check the joints that hold the gears" % (
@@ -944,23 +993,49 @@ def _follow(asm, members: List[Any], driven: List[Tuple[Any, List[float], float]
                 coef[idx[name]] += sign * axis[name].dot(about)
         return coef
 
-    # one equation per driven joint and per coupling: coefficients of the bodies' turns and of the
-    # driven joints' moves
+    def shift(x, c, along, what) -> List[float]:
+        """Coefficients of the move (mm) of body ``x`` relative to body ``c`` along ``along``: the
+        slides along the way from one to the other, which must all be along that direction."""
+        cx, cc = chain(x), chain(c)
+        coef = [0.0] * nv
+        for path, sign in ((cx, 1.0), (cc, -1.0)):
+            for name in path:
+                if name in cx and name in cc:
+                    break
+                if name not in slides or not _parallel(axis[name], along):
+                    raise ToolError("%s moves %s, which %s, so the study can't follow it; a rack must slide "
+                                    "along its length relative to the part that holds the pinion" % (
+                                        what, parts[name].Label, "turns" if name not in slides
+                                        else "slides at an angle to the rack"))
+                coef[idx[name]] += sign * axis[name].dot(along)
+        return coef
+
+    def side(p):
+        return B(p) if B(p) in idx else None
+
+    # one equation per driven joint and per coupling: coefficients of the bodies' turns and slides and
+    # of the driven joints' moves
     rows: List[Tuple[List[float], List[float]]] = []
     for d, (j, _vals, _cur) in enumerate(drv):
         a, b = api.joint_parts(asm, j)
         if B(a) == B(b) or not (B(a) in idx or B(b) in idx):
             continue
         rhs = [0.0] * nd
-        rhs[d] = 1.0  # the joint's angle: side 2's turn about side 1's Z
-        rows.append((rel(B(b) if B(b) in idx else None, B(a) if B(a) in idx else None, _z_axis(asm, j, 1),
-                         j.Label), rhs))
+        rhs[d] = 1.0  # the joint's value: side 2's turn about (or move along) side 1's Z
+        how = shift if api.joint_type(j) == "Slider" else rel
+        rows.append((how(side(b), side(a), _z_axis(asm, j, 1), j.Label), rhs))
     centre: Dict[str, Optional[str]] = {}
     ratios: Dict[str, float] = {}
     live = []
     for c in members:
         pa, pb = sides[c.Name]
         if pa is None or pb is None or B(pa) == B(pb) or (B(pa) not in idx and B(pb) not in idx):
+            continue
+        if api.joint_type(c) == "RackPinion":
+            coef, ratio, hold = _rack(asm, c, side(pa), side(pb), frame, mounting, parts, axis, rel, shift)
+            rows.append((coef, [0.0] * nd))
+            centre[c.Name], ratios[c.Name] = hold, ratio
+            live.append(c)
             continue
         da, db = api._number(c.Distance), api._number(c.Distance2)
         if abs(da) < _EPS or abs(db) < _EPS:
@@ -1091,6 +1166,9 @@ def _follow(asm, members: List[Any], driven: List[Tuple[Any, List[float], float]
         if root(idx[name]) not in driven_groups:
             continue
         j = mounting.get(name)
+        if j is None and name in racks:
+            raise ToolError("%s moves %s, but %s has no slider joint to slide on; add one (for example to the "
+                            "frame) and study again" % (turns_with[name].Label, parts[name].Label, parts[name].Label))
         if j is None:
             c = turns_with.get(name)
             raise ToolError("%s turns %s, but %s has no revolute or cylindrical joint about the %s's axis to turn "
@@ -1100,8 +1178,8 @@ def _follow(asm, members: List[Any], driven: List[Tuple[Any, List[float], float]
         if j.Name in all_driven:
             continue
         _a, b = api.joint_parts(asm, j)
-        s = 1.0 if B(b) == name else -1.0  # the joint's angle is side 2's turn relative to side 1
-        current = api.joint_angle(asm, j)
+        s = 1.0 if B(b) == name else -1.0  # the joint's value is side 2's turn (move) relative to side 1
+        current = api.joint_length(asm, j) if name in slides else api.joint_angle(asm, j)
         extra.append((j, [current + s * turn(name, i) for i in range(steps)], current))
 
     # what to report: which part each coupling turns (the one farther from the driven joints)
@@ -1136,7 +1214,12 @@ def _follow(asm, members: List[Any], driven: List[Tuple[Any, List[float], float]
         a_first = B(pb) in idx and (B(pa) not in idx or near.get(B(pa), far) <= near.get(B(pb), far))
         dst = pb if a_first else pa
         entry = {"coupling": c.Label, "type": api.joint_type(c).lower(), "turns": dst.Label,
-                 "on": mounting[B(dst)].Label, "ratio": r(ratios[c.Name] if a_first else 1.0 / ratios[c.Name], 4)}
+                 "on": mounting[B(dst)].Label}
+        if api.joint_type(c) == "RackPinion":
+            entry["type"] = "rack_pinion"
+            entry["mm_per_turn"] = r(ratios[c.Name] * 360.0, 4)  # the rack's move per turn of the pinion
+        else:
+            entry["ratio"] = r(ratios[c.Name] if a_first else 1.0 / ratios[c.Name], 4)
         if centre[c.Name] is not None:
             entry["relative_to"] = parts[centre[c.Name]].Label
         info.append(entry)
@@ -1144,9 +1227,9 @@ def _follow(asm, members: List[Any], driven: List[Tuple[Any, List[float], float]
 
 
 def _gear_couplings(asm, driven) -> List[Any]:
-    """Active gears and belt joints of the assembly, other than the driven joint."""
+    """Active gears, belt and rack-and-pinion joints of the assembly, other than the driven joint."""
     return [j for j in api.joints(asm) if j is not driven and api.is_active(j)
-            and api.joint_type(j) in ("Gears", "Belt")]
+            and api.joint_type(j) in COUPLED_TYPES]
 
 
 def _collapse(doc, asm, copies: List[Any]) -> Dict[str, Any]:
