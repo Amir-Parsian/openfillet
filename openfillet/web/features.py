@@ -228,19 +228,20 @@ FEATURES: Tuple[Feature, ...] = (
        "two-sided second setup bottom", "generate_toolpaths",
        "Make CNC toolpaths for the part in aluminium with a 6 mm 2-flute end mill, as grbl G-code."),
     _f("part-cost", "Manufacturing cost estimate", "Inspect",
-       "A rough price per part and per batch (1, 10, 100) for 3D printing, CNC milling or turning, laser-cut sheet "
-       "metal or injection moulding, "
+       "A rough price per part and per batch (1, 10, 100) for 3D printing in plastic or metal, CNC milling or "
+       "turning, laser-cut sheet metal or plate, or injection moulding, with finishes, "
        "with material, machine time and setup costs; every rate can be changed.",
        "cost price estimate quote how much budget cheap expensive manufacturing per part batch quantity "
        "machining cnc milling setup laser cutting sheet metal bend 3d print fdm sla resin material eur euro "
        "injection molding moulding mould mold tooling break-even quote sheet report export csv markdown share "
-       "turning lathe turned shaft bar stock round",
+       "turning lathe turned shaft bar stock round metal printing slm dmls powder bed plate laser finish anodize "
+       "anodise powder coat paint plating passivate bead blast drilling tapping markup margin selling price",
        "estimate_cost", "What would 10 of these brackets cost to mill in aluminium, and to print in PETG?"),
     _f("assembly-cost", "Assembly cost estimate", "Inspect",
        "A rough price of a whole assembly per unit and per batch: each made part by its process, screws, nuts, "
        "bearings and other standard parts bought, plus the labour to fit them, with the largest costs.",
        "assembly cost bom bill of materials price product unit how much budget bought parts fasteners screws "
-       "bearings labour batch quantity estimate cheapest compare process",
+       "bearings labour batch quantity estimate cheapest compare process nesting sheets price breaks markup",
        "estimate_assembly_cost", "What would 50 of this gearbox cost, and which parts cost the most?"),
     _f("shop-rates", "Shop rates and prices", "Inspect",
        "Your shop's machine rates, setup costs, material prices and currency, saved in the project for every "

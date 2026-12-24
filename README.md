@@ -148,15 +148,16 @@ installing anything else.
     profile for your printer, with print time, filament and cost, and a bed-size check for common printers;
     a rough estimate when no slicer is installed. 3MF exports keep names, colours, materials and
     assemblies as multi-part objects. See [docs/printing.md](docs/printing.md).
-  - manufacturing cost estimates: a rough price per part and per batch (1, 10, 100) for 3D printing, CNC
-    milling, CNC turning from bar (round parts found from their faces) or laser-cut, bent sheet metal,
-    with material, machine time and setup costs and every rate adjustable (your shop's rates and prices can
-    be saved in the project); injection moulding with the mould's cost (size, complexity, side actions for undercuts) and
-    the cycle from the wall; a comparison of the processes that suit the part, with moulding's break-even
-    quantity; and the cost of a whole assembly, its
-    made parts, bought standard parts (screws, bearings, ...) and fitting labour, with the largest
-    costs; quote sheets (.md, .csv) to share, and costs in the bill of materials; an estimate, not a
-    quote. See [docs/part-cost.md](docs/part-cost.md).
+  - manufacturing cost estimates: a rough price per part and per batch (1, 10, 100) for 3D printing in
+    plastic or metal, CNC milling (with drilling and tapping), CNC turning from bar (round parts found
+    from their faces), laser-cut sheet metal or plate, and injection moulding with the mould's cost
+    (size, complexity, side actions for undercuts) and the cycle from the wall; surface finishes by area;
+    material, machine time and setup costs, every rate adjustable, and your shop's rates, prices and
+    markup saved in the project; the last slicer and toolpath times reused; a comparison of the
+    processes that suit the part, with moulding's break-even quantity; and the cost of a whole assembly:
+    made parts, bought standard parts with price breaks, sheet metal nested on stock sheets and fitting
+    labour, with the largest costs; quote sheets (.md, .csv) to share, and costs in the bill of
+    materials; an estimate, not a quote. See [docs/part-cost.md](docs/part-cost.md).
   - stress analysis (FEA): will the part hold? Fixed faces, forces, pressures and its own weight;
     peak von Mises stress and deflection with where they are, the safety factor against yield and a
     colour stress plot (also on the part in the web app's 3D view), solved with Gmsh and CalculiX like
