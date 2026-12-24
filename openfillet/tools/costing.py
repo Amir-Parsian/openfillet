@@ -127,6 +127,9 @@ RATES: Dict[str, Tuple[float, str]] = {
     "bend_cost": (0.5, "press brake: one bend on one part"),
     "bend_setup": (30.0, "press brake: tooling and the first bend of each angle, per batch"),
     "nesting_scrap_percent": (20.0, "sheet: material lost around the parts when nesting, %"),
+    "sheet_width": (1250.0, "sheet: stock sheet width, mm (assemblies nest their sheet metal parts on it)"),
+    "sheet_length": (2500.0, "sheet: stock sheet length, mm"),
+    "nest_gap": (5.0, "sheet: gap between nested parts and to the sheet's edge, mm"),
     # injection moulding
     "mould_base": (2000.0, "mould: base (plates, ejectors, sprue bushing), per mould"),
     "mould_plate_rate": (0.06, "mould: added per mm^2 of mould plate (the part's footprint + 75 mm each side)"),
@@ -796,3 +799,43 @@ def shop(data: Any) -> Dict[str, Any]:
             raise ValueError("the price of %s cannot be negative" % name)
         out["prices_per_kg"][str(name)] = x
     return out
+
+
+# --------------------------------------------------------------------------------------------
+# nesting sheet metal parts (assemblies)
+# --------------------------------------------------------------------------------------------
+
+def nest(rects: Sequence[Tuple[float, float]], width: float, length: float, gap: float) -> Dict[str, Any]:
+    """Shelf nesting of rectangles (flat pattern boxes, mm) on sheets ``width`` x ``length``: rows across
+    the width, tallest first, each part turned to lie low; rows fill a sheet along its length, then the
+    next sheet. Charged: the full sheets plus the length used of the last one, across its whole width.
+    Raises ValueError for a part that fits no sheet."""
+    usable_w = width - 2 * gap
+    items = []
+    for a, b in rects:
+        lo, hi = sorted((float(a), float(b)))
+        if hi <= usable_w:
+            items.append((hi, lo))  # long side across the sheet, short side along it
+        elif lo <= usable_w and hi <= length - 2 * gap:
+            items.append((lo, hi))
+        else:
+            raise ValueError("a %s x %s mm flat part does not fit a %s x %s mm sheet; set sheet_width and "
+                             "sheet_length" % (_fmt(hi), _fmt(lo), _fmt(width), _fmt(length)))
+    items.sort(key=lambda x: (-x[1], -x[0]))
+    sheets = 1
+    y = gap  # along the length of the current sheet
+    row_x, row_h = gap, 0.0
+    for w, h in items:
+        if row_h and row_x + w > width - gap:  # row full: start the next one
+            y += row_h + gap
+            row_x, row_h = gap, 0.0
+        if y + h > length - gap:  # sheet full
+            sheets += 1
+            y, row_x, row_h = gap, gap, 0.0
+        row_x += w + gap
+        row_h = max(row_h, h)
+    used = y + row_h + gap
+    area = (sheets - 1) * width * length + width * min(used, length)
+    parts = sum(float(a) * float(b) for a, b in rects)
+    return {"sheets": sheets, "last_sheet_used_mm": round(min(used, length), 1), "charged_mm2": round(area, 1),
+            "parts_mm2": round(parts, 1), "utilisation": round(parts / area, 3) if area else 0.0}

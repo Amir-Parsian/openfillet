@@ -208,6 +208,9 @@ with what is wrong.
 | `bend_cost` | 0.5 | press brake: one bend on one part |
 | `bend_setup` | 30 | press brake: tooling and the first bend of each angle, per batch |
 | `nesting_scrap_percent` | 20 | sheet: material lost around the parts when nesting, % |
+| `sheet_width` | 1250 | sheet: stock sheet width, mm (assemblies nest their sheet metal parts on it) |
+| `sheet_length` | 2500 | sheet: stock sheet length, mm |
+| `nest_gap` | 5 | sheet: gap between nested parts and to the sheet's edge, mm |
 | `assembly_rate` | 40 | assembly: fitting labour, per hour |
 | `fit_seconds` | 60 | assembly: time to fit one part, s (a screw, nut, washer, pin or insert: a third of it) |
 | `mould_base` | 2000 | mould: base (plates, ejectors, sprue bushing), per mould |
@@ -318,6 +321,12 @@ as it is, at any quantity.
   quote for.
 - **Labour**: fitting each part takes `fit_seconds` (a third of it for screws, nuts, washers, pins and
   inserts), at `assembly_rate`.
+- **Nesting**: the sheet metal parts of the same material and thickness are nested together on stock
+  sheets (`sheet_width` x `sheet_length`, default 1250 x 2500 mm, `nest_gap` between parts), for each
+  batch of assemblies: their flat pattern rectangles in rows across the sheet, tallest first. The
+  sheet is charged for the full sheets plus the length used of the last one, instead of each part's
+  rectangle plus `nesting_scrap_percent`; the difference is shared by the parts by their flat area.
+  `nesting` lists the sheets, the utilisation and both sheet costs per batch.
 
 The result has, per batch, the price per assembly and the total split into made parts, bought parts
 and labour; per part, its process or unit price and its cost per assembly at each batch size; the
@@ -391,8 +400,8 @@ labour and the total per assembly under the table.
   (internal) need collapsible cores or hand-loaded inserts, which are noted but not counted. The
   cycle is from the nominal wall; thick sections cool longer than counted (`check_manufacturability`
   with `injection_molding` reports uneven walls). A mesh has no faces to count.
-- Assemblies: each part is estimated on its own (no shared setups between different parts, no
-  nesting of different sheet metal parts on one sheet); bought parts' price breaks are the typical
+- Assemblies: each part is estimated on its own (no shared setups between different parts); nesting
+  packs rectangles in rows, not the parts' real outlines, and does not keep remnants; bought parts' price breaks are the typical
   steps above, not a distributor's; only the parts in the bill of materials count (no glue, cables, packaging,
   testing). Parts linked from another file are estimated from their shape, but are not recognised as
   sheet metal. The size rules for bought parts give typical prices, not those of a brand.

@@ -630,6 +630,42 @@ def _lookup(table: Dict[str, Any], keys: List[Optional[str]]) -> Any:
     return None
 
 
+def _nest_sheets(lines: List[Dict[str, Any]], used: Dict[str, float], qs: List[int]) -> List[Dict[str, Any]]:
+    """Nest the sheet metal parts of the same material and thickness together on stock sheets, for each batch
+    of assemblies, and charge the sheet that takes instead of each part's own rectangle plus scrap: the
+    difference goes to the parts' batch totals, shared by their flat area."""
+    groups: Dict[Tuple[str, float], List[Dict[str, Any]]] = {}
+    for line in lines:
+        sheet = line.pop("_sheet", None)
+        if sheet:
+            line["_nest"] = sheet
+            groups.setdefault((line["material"], sheet["t"]), []).append(line)
+    out = []
+    for (material, t), group in groups.items():
+        per_mm2 = group[0]["_nest"]["per_mm2"] / (1 + used["nesting_scrap_percent"] / 100.0)  # the bare sheet
+        rows = []
+        for n in qs:
+            rects = []
+            for line in group:
+                rects += [tuple(line["_nest"]["box"])] * (line["quantity"] * n)
+            try:
+                nested = costing.nest(rects, used["sheet_width"], used["sheet_length"], used["nest_gap"])
+            except ValueError as exc:
+                raise ToolError(str(exc))
+            charged = nested["charged_mm2"] * per_mm2
+            before = sum(line["_nest"]["material"] * line["quantity"] * n for line in group)
+            areas = [line["_nest"]["box"][0] * line["_nest"]["box"][1] * line["quantity"] for line in group]
+            for line, area in zip(group, areas):
+                line["totals"][n * line["quantity"]] += (charged - before) * area / sum(areas)
+            rows.append(dict(nested, assemblies=n, sheet_cost=round(charged, 2),
+                             instead_of=round(before, 2)))
+        out.append({"material": material, "thickness_mm": t, "parts": [line["label"] for line in group],
+                    "sheet_mm": [used["sheet_width"], used["sheet_length"]], "batches": rows})
+    for line in lines:
+        line.pop("_nest", None)
+    return out
+
+
 def estimate_assembly(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]:
     """Every part of an assembly: made parts by estimate (at quantity x the batch of assemblies), standard
     parts bought at a unit price, plus the labour to fit them."""
@@ -686,6 +722,11 @@ def estimate_assembly(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]:
                          "totals": {x["quantity"]: x["total"] for x in res["batches"]}})
             if res.get("notes"):
                 line["notes"] = res["notes"]
+            d = res.get("details") or {}
+            if res["process"] == "sheet_metal" and d.get("sheet_area_mm2"):
+                line["_sheet"] = {"box": d["flat_size_mm"], "t": d["thickness_mm"],
+                                  "per_mm2": res["per_part_costs"]["material"] / d["sheet_area_mm2"],
+                                  "material": res["per_part_costs"]["material"]}
         labour += costing.fit_seconds(used, kind) * q
         lines.append(line)
     unused = sorted(k for k in list(processes) + list(prices) if k not in known)
@@ -695,6 +736,7 @@ def estimate_assembly(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]:
     if not lines:
         raise ToolError("nothing in %s could be estimated: %s" % (asm.Label, "; ".join(
             "%s: %s" % (s["label"], s["reason"]) for s in skipped) or "it has no parts"))
+    nesting = _nest_sheets(lines, used, qs)
     batches = costing.assembly_batches(lines, labour, used, qs)
     for line in lines:
         costs = []
@@ -716,6 +758,9 @@ def estimate_assembly(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]:
         "assembly_labour": {"seconds_per_assembly": round(labour), "rate": used["assembly_rate"]},
         "rates": {k: used[k] for k in ("assembly_rate", "fit_seconds")},
     }
+    if nesting:
+        out["nesting"] = nesting
+        out["rates"].update({k: used[k] for k in ("sheet_width", "sheet_length", "nest_gap")})
     if skipped:
         out["not_estimated"] = skipped
         out["note"] = "%d part(s) are left out of the totals (not_estimated)" % len(skipped)

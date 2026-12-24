@@ -10,6 +10,9 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- `estimate_assembly_cost` nests sheet metal parts of the same material and thickness together on stock sheets
+  (`sheet_width`, `sheet_length`, `nest_gap`) per batch of assemblies and charges the sheet used instead of
+  each part's rectangle plus scrap (`nesting`: sheets, utilisation, both costs).
 - `shop_rates`: your shop's rates, material prices and currency in `shop-rates.json` in the project folder, used
   by `estimate_cost`, `estimate_assembly_cost` and the costed bill of materials instead of the defaults (a call's
   own values still win); checked when read, with `reset_rates` and `clear`.

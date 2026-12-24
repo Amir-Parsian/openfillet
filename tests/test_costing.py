@@ -343,3 +343,16 @@ def test_shop_file_is_checked():
                 {"prices_per_kg": {"PLA": -2}}, {"currency": 5}, {"colour": "red"}, {"rates": [1]}):
         with pytest.raises(ValueError):
             costing.shop(bad)
+
+
+def test_nest():
+    out = costing.nest([(100, 50)] * 10, 1250, 2500, 5)  # one row of ten, 50 mm deep
+    assert out["sheets"] == 1 and out["last_sheet_used_mm"] == 60 and out["charged_mm2"] == 1250 * 60
+    assert out["utilisation"] == pytest.approx(50000 / 75000, abs=1e-3)
+    big = costing.nest([(1000, 1200)] * 3, 1250, 2500, 5)  # turned to lie 1200 across, two rows a sheet
+    assert big["sheets"] == 2 and big["last_sheet_used_mm"] == 1010
+    assert big["charged_mm2"] == 1250 * 2500 + 1250 * 1010
+    long = costing.nest([(1240, 1500)], 1250, 2500, 5)  # too wide across: it lies along the sheet
+    assert long["sheets"] == 1 and long["last_sheet_used_mm"] == 1510
+    with pytest.raises(ValueError):
+        costing.nest([(3000, 1300)], 1250, 2500, 5)
