@@ -1,9 +1,19 @@
 name: CI
 
+# Kept small to save runner time: a pull request into main runs the Linux jobs once per push to it (a newer
+# push cancels the run before it); macOS and Windows run nightly on main and when started by hand.
+# Changes to documentation alone do not run it.
 on:
-  push:
   pull_request:
+    branches: [main]
+    paths-ignore: ["docs/**", "**/*.md", "LICENSE"]
+  schedule:
+    - cron: "17 3 * * *"  # nightly, 03:17 UTC, on main
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   unit:
@@ -19,17 +29,30 @@ jobs:
             os: ubuntu-latest
           - python: "3.13"
             os: ubuntu-latest
-          # no FreeCAD here: the parts that differ by platform (paths, command lines, processes, the
-          # desktop app's launcher and window) are covered by the unit tests
-          - python: "3.12"
-            os: windows-latest
-          - python: "3.12"
-            os: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
+      - run: pip install pytest pyflakes
+      - run: python -m pyflakes openfillet InitGui.py
+      - run: python -m pytest -q tests --ignore=tests/freecad
+
+  unit-platforms:
+    # no FreeCAD here: the parts that differ by platform (paths, command lines, processes, the desktop
+    # app's launcher and window) are covered by the unit tests. Nightly and by hand, not on pull requests.
+    if: github.event_name != 'pull_request'
+    name: Unit tests (Python 3.12, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - run: pip install pytest pyflakes
       - run: python -m pyflakes openfillet InitGui.py
       - run: python -m pytest -q tests --ignore=tests/freecad
@@ -51,9 +74,16 @@ jobs:
         shell: bash -el {0}
     steps:
       - uses: actions/checkout@v4
+      - name: Week, to refresh the cached FreeCAD environment weekly
+        id: week
+        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+        shell: bash
       - uses: mamba-org/setup-micromamba@v2
         with:
           environment-name: fc
+          cache-downloads: true
+          cache-environment: true
+          cache-environment-key: fc-${{ steps.week.outputs.week }}-
           create-args: >-
             -c conda-forge
             ${{ matrix.spec }}
@@ -134,7 +164,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # macOS and Windows nightly and by hand, Linux on pull requests too
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest", "windows-latest"]') }}
     defaults:
       run:
         shell: bash

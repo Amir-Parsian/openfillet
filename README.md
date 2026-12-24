@@ -898,7 +898,9 @@ python -m pytest tests --ignore=tests/freecad      # unit tests, no FreeCAD need
 python -m pytest tests/freecad                      # integration tests, run with FreeCAD's Python
 ```
 
-CI (`.github/workflows/ci.yml`) runs the unit tests on Python 3.8 to 3.13. It also installs FreeCAD from
+CI (`.github/workflows/ci.yml`) runs on pull requests into main (not for changes to the documentation alone),
+nightly and when started by hand; a newer push to a pull request cancels the run before it. It runs the unit
+tests on Python 3.8 to 3.13 (on macOS and Windows nightly and by hand). It also installs FreeCAD from
 conda-forge to run the headless integration suite (including every benchmark reference solution and the
 desktop app with a real FreeCAD as its engine), a replay
 of the recorded benchmark cassettes, and a GUI smoke test. The smoke test drives the real chat panel under
