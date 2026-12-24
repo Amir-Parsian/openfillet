@@ -163,14 +163,16 @@ def test_grouped_on_request():
 
 def test_compare_plan():
     procs, skipped = costing.compare_plan("aluminium", False)
-    assert procs == ["cnc"] and {s["process"] for s in skipped} == {"fdm", "sla", "sheet_metal", "injection_molding"}
+    assert procs == ["cnc", "cnc_turning"]
+    assert {s["process"] for s in skipped} == {"fdm", "sla", "sheet_metal", "injection_molding"}
     assert "die casting" in [s for s in skipped if s["process"] == "injection_molding"][0]["reason"]
-    assert costing.compare_plan("steel", True)[0] == ["cnc", "sheet_metal"]
-    assert costing.compare_plan("plastic", False)[0] == ["fdm", "sla", "cnc", "injection_molding"]
+    assert costing.compare_plan("steel", True)[0] == ["cnc", "cnc_turning", "sheet_metal"]
+    assert costing.compare_plan("plastic", False)[0] == ["fdm", "sla", "cnc", "cnc_turning", "injection_molding"]
     procs, skipped = costing.compare_plan("plastic", True)
     assert "sheet_metal" not in procs and skipped[0]["reason"].startswith("sheet metal parts are metal")
-    assert costing.compare_plan(None, True)[0] == ["fdm", "sla", "cnc", "injection_molding", "sheet_metal"]
-    assert costing.compare_plan("wood", False)[0] == ["cnc"]
+    assert costing.compare_plan(None, True)[0] == ["fdm", "sla", "cnc", "cnc_turning", "injection_molding",
+                                                   "sheet_metal"]
+    assert costing.compare_plan("wood", False)[0] == ["cnc", "cnc_turning"]
 
 
 def test_rank():

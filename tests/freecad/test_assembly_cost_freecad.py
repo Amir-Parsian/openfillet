@@ -96,12 +96,13 @@ def test_compare_processes(run, doc):
         for x in c["ranking"]:
             batch = [b for b in out["processes"][x["process"]]["batches"] if b["quantity"] == c["quantity"]][0]
             assert x["per_part"] == batch["per_part"]
-    assert {s["process"] for s in out["skipped"]} == {"sheet_metal"}
+    assert {s["process"] for s in out["skipped"]} == {"sheet_metal", "cnc_turning"}  # a block is not turned
     # a metal part: milled, not printed
     run("set_material", objects=["Block"], material="stainless steel 304")
     metal = run("estimate_cost", object="Block", process="compare")
     assert set(metal["processes"]) == {"cnc"} and "note" not in metal
-    assert {s["process"] for s in metal["skipped"]} == {"fdm", "sla", "sheet_metal", "injection_molding"}
+    assert {s["process"] for s in metal["skipped"]} == {"fdm", "sla", "sheet_metal", "injection_molding",
+                                                        "cnc_turning"}
     assert "molding_break_even" not in metal
     # sheet metal: laser and press brake against milling from a block
     sm = run("sheet_metal", thickness=2, width=40, length=80, material="steel S235",

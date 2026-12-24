@@ -10,6 +10,12 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- `estimate_cost` process `cnc_turning`: round parts (shafts, pins, bushes, flanges) turned from the next stocked
+  bar size on a CNC lathe, with the turning axis found from the faces (the revolved faces on one axis, spheres
+  centred on it, faced ends round about it); turning time from the removed volume and turned surface; the faces
+  that are not turned (flats, cross and off-axis holes, keyways) milled as features in a second setup. `auto`
+  picks it for round metal parts, `compare` includes it for turned parts. See
+  [docs/part-cost.md](docs/part-cost.md).
 - Quote sheets: `estimate_cost` and `estimate_assembly_cost` take `path` to write the estimate as a `.md` or
   `.csv` file in the project folder, a process, a comparison or an assembly, each marked as an estimate, not a
   quote. `bill_of_materials` takes `cost_batch` to add each part's rough unit and line cost per assembly. See

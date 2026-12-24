@@ -1,6 +1,6 @@
-"""Rough manufacturing cost estimates: 3D printing (FDM, SLA), CNC milling and laser-cut, bent sheet
-metal. Plain data and arithmetic, no FreeCAD, so every rule is unit-tested; ``cost_tools`` measures the
-part and calls these.
+"""Rough manufacturing cost estimates: 3D printing (FDM, SLA), CNC milling and turning, laser-cut, bent
+sheet metal and injection moulding. Plain data and arithmetic, no FreeCAD, so every rule is unit-tested;
+``cost_tools`` measures the part and calls these.
 
 Every rate is a parameter with a default below. The defaults are typical of a small European job shop
 or print service in 2025 and are meant to give the order of magnitude and the split between material,
@@ -15,6 +15,10 @@ Sources and basis of the defaults:
 * Metal removal rates (``REMOVAL``): conservative roughing rates for a 3-axis machining centre with
   solid carbide end mills, from the cutting data of tooling catalogues (chip load x spindle speed x
   width x depth), lowered for small parts and averaged with finishing passes.
+* Turning rates (``TURNING``): conservative roughing and finishing rates for a 2-axis CNC lathe with
+  carbide inserts, from the cutting data of insert makers (cutting speed x feed x depth of cut),
+  lowered for small diameters, interrupted cuts and finishing passes. Bar sizes (``BAR_SIZES``): the
+  common diameters of drawn and peeled round bar in stockholders' lists.
 * Laser cutting speeds (``LASER_SPEED``): fibre laser (3 to 6 kW) cutting speeds as published by
   laser makers, for nitrogen (stainless, aluminium) and oxygen (mild steel) cutting, rounded down.
 * Printing: the slicer module's rough model (``slicing.results.rough_estimate``: shell, infill,
@@ -26,7 +30,7 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-PROCESSES = ["fdm", "sla", "cnc", "sheet_metal", "injection_molding"]
+PROCESSES = ["fdm", "sla", "cnc", "cnc_turning", "sheet_metal", "injection_molding"]
 DEFAULT_QUANTITIES = [1, 10, 100]
 MOLDING_QUANTITIES = [100, 1000, 10000]  # injection moulding's default batches
 COMPARE_QUANTITIES = [1, 10, 100, 1000, 10000]  # process compare when moulding is one of them
@@ -63,6 +67,15 @@ REMOVAL: Dict[str, Tuple[float, float]] = {
     "steel": (8.0, 15.0), "cast iron": (8.0, 15.0), "stainless steel": (4.0, 10.0), "titanium": (2.0, 6.0),
 }
 
+# turning, by machining class: (roughing removal rate cm^3/min, finishing rate cm^2/min)
+TURNING: Dict[str, Tuple[float, float]] = {
+    "aluminium": (60.0, 60.0), "copper alloy": (40.0, 50.0), "plastic": (50.0, 60.0), "wood": (60.0, 60.0),
+    "steel": (20.0, 30.0), "cast iron": (20.0, 30.0), "stainless steel": (10.0, 20.0), "titanium": (4.0, 10.0),
+}
+# round bar diameters stocked, mm; above the last, sawn blanks in steps of 10 mm
+BAR_SIZES = [3, 4, 5, 6, 8, 10, 12, 14, 15, 16, 18, 20, 22, 25, 28, 30, 32, 35, 38, 40, 45, 50, 55, 60, 65, 70,
+             75, 80, 90, 100, 110, 120, 130, 140, 150, 160, 180, 200]
+
 # laser: thickness mm -> cutting speed mm/min, mild steel; other classes scale it
 LASER_SPEED: List[Tuple[float, float]] = [(0.5, 20000.0), (1.0, 12000.0), (2.0, 6000.0), (3.0, 4000.0),
                                           (4.0, 3000.0), (5.0, 2400.0), (6.0, 2000.0), (8.0, 1400.0),
@@ -89,6 +102,15 @@ RATES: Dict[str, Tuple[float, str]] = {
     "setup_cost": (40.0, "CNC: one setup (fixturing, zeroing, first-off check), per setup per batch"),
     "programming": (60.0, "CNC: CAM programming, per batch"),
     "handling_minutes": (2.0, "CNC: loading and unloading, per part per setup, minutes"),
+    # turning
+    "lathe_rate": (55.0, "CNC lathe time, per hour, with the operator"),
+    "turning_setup": (35.0, "turning: one lathe setup (jaws or collet, tools, first-off check), per batch"),
+    "turning_programming": (30.0, "turning: programming, per batch"),
+    "bar_allowance": (1.0, "turning: added to the largest diameter before rounding up to a bar size, mm"),
+    "part_off_mm": (3.0, "turning: bar length per part for facing and parting off, mm"),
+    "bar_minutes": (0.5, "turning: feeding the bar, parting off and unloading, per part, minutes"),
+    "feature_minutes": (1.0, "turning: milling or drilling one feature that is not turned (a flat, cross or "
+                             "off-axis hole, keyway), per part, minutes, besides its surface"),
     # sheet metal
     "laser_rate": (90.0, "laser cutter time, per hour"),
     "pierce_seconds": (1.0, "laser: time to pierce each contour, s"),
@@ -312,6 +334,66 @@ def cnc(volume: float, area: float, bbox: Sequence[float], density: float, price
 
 
 # --------------------------------------------------------------------------------------------
+# CNC turning
+# --------------------------------------------------------------------------------------------
+
+def bar_size(diameter: float) -> float:
+    """The smallest stocked bar at least ``diameter`` mm across (above 200 mm: the next 10 mm)."""
+    for d in BAR_SIZES:
+        if d >= diameter - 1e-9:
+            return float(d)
+    return float(10 * int(math.ceil(diameter / 10.0 - 1e-9)))
+
+
+def turning(volume: float, length: float, diameter: float, turned_area: float, other_area: float,
+            features: int, density: float, price: float, mclass: str, r: Dict[str, float], qs: Sequence[int],
+            currency: str = "EUR", turned_share: Optional[float] = None) -> Dict[str, Any]:
+    """Turning from round bar on a CNC lathe, with the features that are not turned (flats, cross and
+    off-axis holes, keyways) milled in a second setup. ``volume`` mm^3; ``length`` along the axis and
+    ``diameter`` the largest, mm; ``turned_area`` and ``other_area`` mm^2 (the surface turned about the
+    axis and the rest); ``features`` the groups of faces that are not turned.
+
+    Bar = the next bar size from diameter + bar_allowance, length + part_off_mm long. Turning time =
+    removed volume / roughing rate + turned area / finishing rate, plus bar_minutes, at lathe_rate. Each
+    feature: the other area / the milling finishing rate + feature_minutes, plus handling_minutes, at
+    machine_rate, in one more setup."""
+    bar_d = bar_size(diameter + r["bar_allowance"])
+    bar_len = length + r["part_off_mm"]
+    stock = math.pi / 4.0 * bar_d * bar_d * bar_len
+    removed = max(0.0, stock - volume)
+    mrr, finish = TURNING.get(mclass, TURNING["aluminium"])
+    turn_min = removed / 1000.0 / mrr + turned_area / 100.0 / finish
+    part = {"material": stock * density * 1e-9 * price,
+            "lathe_time": (turn_min + r["bar_minutes"]) / 60.0 * r["lathe_rate"]}
+    batch = {"programming": r["turning_programming"], "lathe_setup": r["turning_setup"]}
+    mill_min = 0.0
+    notes: List[str] = []
+    if features:
+        mill_min = other_area / 100.0 / REMOVAL.get(mclass, REMOVAL["aluminium"])[1] + features * r["feature_minutes"]
+        part["milling"] = (mill_min + r["handling_minutes"]) / 60.0 * r["machine_rate"]
+        batch["milling_setup"] = r["setup_cost"]
+        notes.append("%d feature(s) that are not turned (flats, cross or off-axis holes, keyways) are milled in a "
+                     "second setup; a lathe with live tooling makes them in the same setup, for less" % features)
+    if bar_d > BAR_SIZES[-1]:
+        notes.append("a %s mm bar is large: a sawn blank, a forging or a ring might cost less" % _fmt(bar_d))
+    if removed > 0.8 * stock:
+        notes.append("%d %% of the bar is turned away: a tube, a forging or a casting might cost less"
+                     % int(round(100 * removed / stock)))
+    details: Dict[str, Any] = {
+        "bar_diameter_mm": bar_d, "bar_length_mm": round(bar_len, 1), "largest_diameter_mm": round(diameter, 2),
+        "length_mm": round(length, 2), "stock_kg": round(stock * density * 1e-9, 3),
+        "removed_cm3": round(removed / 1000.0, 1), "machining_class": mclass, "removal_rate_cm3_min": mrr,
+        "finishing_rate_cm2_min": finish, "turning_minutes": round(turn_min, 1), "features": features,
+        "milling_minutes": round(mill_min, 1), "price_per_kg": price}
+    if turned_share is not None:
+        details["turned_share"] = round(turned_share, 3)
+    keys = ["lathe_rate", "turning_setup", "turning_programming", "bar_allowance", "part_off_mm", "bar_minutes"]
+    if features:
+        keys += ["feature_minutes", "machine_rate", "setup_cost", "handling_minutes"]
+    return _result("cnc_turning", currency, part, batch, qs, details, _pick(r, keys), notes)
+
+
+# --------------------------------------------------------------------------------------------
 # sheet metal
 # --------------------------------------------------------------------------------------------
 
@@ -377,17 +459,17 @@ def compare_plan(category: Optional[str], flat: bool) -> Tuple[List[str], List[D
     c = (category or "").lower()
     skipped = []
     if c in METAL_CATEGORIES:
-        procs = ["cnc"]
+        procs = ["cnc", "cnc_turning"]
         why = "a metal part: metal printing (powder bed, binder jetting) is not modelled"
         skipped += [{"process": "fdm", "reason": why}, {"process": "sla", "reason": why},
                     {"process": "injection_molding", "reason": "a metal part: die casting is not modelled"}]
     elif c == "wood":
-        procs = ["cnc"]
+        procs = ["cnc", "cnc_turning"]
         skipped += [{"process": "fdm", "reason": "wood is not printed"},
                     {"process": "sla", "reason": "wood is not printed"},
                     {"process": "injection_molding", "reason": "wood is not moulded"}]
     else:
-        procs = ["fdm", "sla", "cnc", "injection_molding"]
+        procs = ["fdm", "sla", "cnc", "cnc_turning", "injection_molding"]
     if flat and (not c or c in METAL_CATEGORIES):
         procs.append("sheet_metal")
     elif flat:

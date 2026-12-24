@@ -1,7 +1,7 @@
 """``estimate_cost``: a rough price per part and per batch for 3D printing (FDM, SLA), CNC milling and
-laser-cut, bent sheet metal. This module measures the part in FreeCAD (volume, area, size, the axis
-directions a cutter reaches, the flat pattern's cut length and bends) and :mod:`costing` does the
-arithmetic. The user guide is docs/part-cost.md.
+turning, laser-cut, bent sheet metal and injection moulding. This module measures the part in FreeCAD
+(volume, area, size, the axis directions a cutter reaches, the turning axis, the flat pattern's cut
+length and bends) and :mod:`costing` does the arithmetic. The user guide is docs/part-cost.md.
 """
 
 from __future__ import annotations
@@ -13,8 +13,8 @@ from . import materials as mat
 from .fc import FreeCADContext, r
 from .registry import ToolError, ToolRegistry, array, boolean, enum, num, string
 
-DEFAULT_MATERIAL = {"fdm": "PLA", "sla": None, "cnc": "aluminium 6061", "sheet_metal": "steel S235",
-                    "injection_molding": "ABS"}
+DEFAULT_MATERIAL = {"fdm": "PLA", "sla": None, "cnc": "aluminium 6061", "cnc_turning": "aluminium 6061",
+                    "sheet_metal": "steel S235", "injection_molding": "ABS"}
 METALS = costing.METAL_CATEGORIES
 
 
@@ -114,6 +114,74 @@ def _setups(ctx: FreeCADContext, obj) -> Dict[str, Any]:
     return costing.setup_summary(chosen, unreachable)
 
 
+def _vec(v) -> Tuple[float, float, float]:
+    return (float(v.x), float(v.y), float(v.z))
+
+
+def _face_info(face) -> Dict[str, Any]:
+    """A face as :func:`turning.analyse` reads it."""
+    s = face.Surface
+    name = type(s).__name__
+    info: Dict[str, Any] = {"area": face.Area, "kind": "other", "edges": [e.hashCode() for e in face.Edges]}
+    if name in ("Cylinder", "Cone", "Toroid"):
+        info.update(kind={"Cylinder": "cylinder", "Cone": "cone", "Toroid": "torus"}[name], axis=_vec(s.Axis),
+                    center=_vec(s.Center))
+    elif name == "SurfaceOfRevolution":
+        info.update(kind="revolution", axis=_vec(s.Direction), center=_vec(s.Location))
+    elif name == "Sphere":
+        info.update(kind="sphere", center=_vec(s.Center))
+    elif name == "Plane":
+        circles = []
+        other = False
+        for e in face.OuterWire.Edges:  # holes inside a faced end are features of their own
+            c = e.Curve
+            if type(c).__name__ == "Circle":
+                circles.append((_vec(c.Center), _vec(c.Axis)))
+            else:
+                other = True
+        info.update(kind="plane", axis=_vec(s.Axis), circles=circles, other_edges=other)
+    return info
+
+
+def _turned(ctx: FreeCADContext, obj) -> Optional[Dict[str, Any]]:
+    """The part's best turning axis (:func:`turning.analyse`), with its length along the axis and its
+    largest diameter about it; None for a mesh or a part with no solid."""
+    from . import turning
+
+    if _is_mesh(obj):
+        return None
+    shape = ctx.shape_of(obj)
+    if shape is None or shape.isNull() or not shape.Solids:
+        return None
+    tol = max(1e-4, 1e-5 * shape.BoundBox.DiagonalLength)
+    out = turning.analyse([_face_info(f) for f in shape.Faces], tol)
+    if "direction" not in out:
+        return out
+    App = ctx.App
+    p, d = out["point"], out["direction"]
+    m = App.Placement(App.Vector(), App.Rotation(App.Vector(*d), App.Vector(0, 0, 1))).multiply(
+        App.Placement(App.Vector(-p[0], -p[1], -p[2]), App.Rotation()))
+    local = shape.copy()
+    local.transformShape(m.toMatrix())
+    try:
+        bb = local.optimalBoundingBox()
+    except Exception:  # pragma: no cover - older OCC
+        bb = local.BoundBox
+    radius = max(-bb.XMin, bb.XMax, -bb.YMin, bb.YMax,
+                 max([(v.Point.x ** 2 + v.Point.y ** 2) ** 0.5 for v in local.Vertexes] or [0.0]))
+    out["length"] = bb.ZLength
+    out["diameter"] = 2.0 * radius
+    return out
+
+
+def _not_turned(obj, t: Optional[Dict[str, Any]]) -> str:
+    from . import turning
+
+    share = int(100 * (t or {}).get("share", 0.0))
+    return ("%s is not a turned part: %d %% of its surface is turned about one axis (a lathe part has %d %% or "
+            "more); estimate it as cnc" % (obj.Label, share, int(100 * turning.TURNED_SHARE)))
+
+
 def _auto_process(ctx: FreeCADContext, obj, a: Dict[str, Any]) -> Tuple[str, str]:
     if _flat(ctx, obj) is not None:
         return "sheet_metal", "it is sheet metal with a flat pattern"
@@ -134,6 +202,10 @@ def _auto_process(ctx: FreeCADContext, obj, a: Dict[str, Any]) -> Tuple[str, str
             except ToolError:
                 category = None
     if category in METALS:
+        t = _turned(ctx, obj)
+        if t and t["turned"]:
+            return "cnc_turning", ("its material (%s) is a metal and %d %% of its surface is turned about one axis"
+                                   % (category, int(100 * t["share"])))
         return "cnc", "its material (%s) is a metal" % category
     return "fdm", "it is not sheet metal and not a metal part"
 
@@ -297,6 +369,17 @@ def estimate(ctx: FreeCADContext, a: Dict[str, Any], obj=None) -> Dict[str, Any]
         mclass = costing.machining_class(category, name)
         out = costing.cnc(g["volume"], g["area"], g["bbox"], density, float(price), mclass, _setups(ctx, obj), used,
                           qs, currency, a.get("machining_time_min"))
+    elif process == "cnc_turning":
+        g = _geometry(ctx, obj)
+        if g["mesh"]:
+            raise ToolError("%s is a mesh; convert it to a solid (mesh_to_solid) to estimate turning" % obj.Label)
+        t = _turned(ctx, obj)
+        if not t or not t["turned"]:
+            raise ToolError(_not_turned(obj, t))
+        mclass = costing.machining_class(category, name)
+        out = costing.turning(g["volume"], t["length"], t["diameter"], t["turned_area"], t["other_area"],
+                              t["features"], density, float(price), mclass, used, qs, currency, t["share"])
+        out["details"]["axis"] = [r(x) for x in t["direction"]]
     else:
         found = _flat(ctx, obj)
         if found is None:
@@ -472,10 +555,13 @@ def register(reg: ToolRegistry) -> None:
         with the breakdown: fdm / sla printing (material from volume, supports, machine time; or the
         print time and filament slice_for_print reported), cnc milling (stock = bounding box +
         allowance, removal and finishing time by material, setups from the directions a cutter
-        reaches), sheet_metal (laser cut length and pierces from the flat pattern, bends, sheet area).
+        reaches), cnc_turning (round bar of the next size, turning time from the removed volume and
+        turned surface, features that are not turned milled in a second setup), sheet_metal (laser
+        cut length and pierces from the flat pattern, bends, sheet area).
         injection_molding (a mould made for the part: its cost from size, complexity and side actions
         for undercuts; cycle time from the wall; pellets; default quantities 100, 1000, 10000).
-        auto picks sheet_metal for sheet metal parts, cnc for metal, else fdm; compare ranks the
+        auto picks sheet_metal for sheet metal parts, cnc_turning for round metal parts, cnc for
+        other metal parts, else fdm; compare ranks the
         processes that suit the material at each quantity, with moulding's break-even. Every rate can be changed in 'rates'; the
         result lists those used. An estimate, not a quote.
         """,

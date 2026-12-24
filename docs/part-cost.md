@@ -12,6 +12,7 @@ of the language model.)
 - *"What would this bracket cost to mill in aluminium, 1, 10 and 100 off?"*
 - *"Is it cheaper to print it in PETG?"*
 - *"Price the enclosure as laser-cut, bent 1.5 mm steel."*
+- *"What does this shaft cost turned in stainless?"* (`cnc_turning`)
 - *"Our machine rate is 85 €/h and a setup costs 60 €: estimate again."* (`rates`)
 - *"Which is cheapest for this part at 1, 10 and 100: printing or milling?"* (`process: compare`)
 - *"What would 50 of this gearbox cost, and which parts cost the most?"* (`estimate_assembly_cost`)
@@ -20,9 +21,10 @@ The tools are in the on-request group `costing`; the assistant loads it when ask
 
 ## Processes
 
-`process` is `fdm`, `sla`, `cnc`, `sheet_metal` or `injection_molding`. With `auto` (the default) it is `sheet_metal` for a
-part made with `sheet_metal` or unfolded with `unfold_sheet_metal`, `cnc` for a part whose material is
-a metal, and `fdm` otherwise. The result says which process it chose and why.
+`process` is `fdm`, `sla`, `cnc`, `cnc_turning`, `sheet_metal` or `injection_molding`. With `auto` (the
+default) it is `sheet_metal` for a part made with `sheet_metal` or unfolded with
+`unfold_sheet_metal`; for a part whose material is a metal, `cnc_turning` when it is a turned part
+(below) and `cnc` otherwise; and `fdm` for the rest. The result says which process it chose and why.
 
 **FDM printing.** Filament and time come from the rough model `slice_for_print` uses without a
 slicer: shell, infill (`infill_percent`, default 15 %) and supports (`support_percent` of the part's
@@ -45,6 +47,22 @@ When the part has toolpaths, pass `generate_toolpaths`' time as `machining_time_
 it replaces the rough cutting time (handling per setup is still added). It covers only the setups that
 have toolpaths (`generate_toolpaths` mills from the top) and leaves out acceleration, so the machine
 takes somewhat longer.
+
+**CNC turning.** For round parts (shafts, pins, bushes, spacers, flanges), turned from round bar on a
+CNC lathe. The turning axis is found from the faces: cylinders, cones, tori and surfaces of
+revolution on one axis, spheres centred on it, and flat faces square to it whose outer edge is
+circles about it (faced ends and shoulders) are turned; the axis that turns the most surface is
+taken. A part is a turned part when that is 60 % of its surface or more; `cnc_turning` refuses other
+parts, saying how much is turned. The bar is the next stocked size up from the largest diameter
+plus `bar_allowance` (3 to 200 mm in the usual steps, above that the next 10 mm), the part's length
+plus `part_off_mm` long, bought at the material's price. Turning time = the removed volume / the
+roughing rate plus the turned surface / the finishing rate of the material class, plus `bar_minutes`
+per part, at `lathe_rate`. The faces that are not turned (flats, cross and off-axis holes, keyways)
+are grouped into features by shared edges; when there are any, they are milled in a second setup:
+their surface / the milling finishing rate plus `feature_minutes` per feature, plus
+`handling_minutes`, at `machine_rate`, and one `setup_cost` per batch. Per batch:
+`turning_programming` and `turning_setup`. `details` has the bar size and length, the largest
+diameter, the length along the axis, the axis, the turned share and the features.
 
 **Sheet metal.** From the flat pattern: laser time = cut length (every edge of the flat pattern,
 outline and cutouts) / the cutting speed for the thickness and material, plus `pierce_seconds` per
@@ -133,6 +151,13 @@ lists the rates it used.
 | `setup_cost` | 40 | CNC: one setup (fixturing, zeroing, first-off check), per setup per batch |
 | `programming` | 60 | CNC: CAM programming, per batch |
 | `handling_minutes` | 2 | CNC: loading and unloading, per part per setup, minutes |
+| `lathe_rate` | 55 | CNC lathe time, per hour, with the operator |
+| `turning_setup` | 35 | turning: one lathe setup (jaws or collet, tools, first-off check), per batch |
+| `turning_programming` | 30 | turning: programming, per batch |
+| `bar_allowance` | 1 | turning: added to the largest diameter before rounding up to a bar size, mm |
+| `part_off_mm` | 3 | turning: bar length per part for facing and parting off, mm |
+| `bar_minutes` | 0.5 | turning: feeding the bar, parting off and unloading, per part, minutes |
+| `feature_minutes` | 1 | turning: milling or drilling one feature that is not turned (a flat, cross or off-axis hole, keyway), per part, minutes, besides its surface |
 | `laser_rate` | 90 | laser cutter time, per hour |
 | `pierce_seconds` | 1 | laser: time to pierce each contour, s |
 | `laser_setup` | 20 | laser: loading the program and the sheet, per batch |
@@ -170,6 +195,20 @@ carbide end mills (from tooling makers' cutting data, lowered for small parts):
 | stainless steel | 4 | 10 |
 | titanium | 2 | 6 |
 
+Turning rates by material class, conservative values for a 2-axis CNC lathe with carbide inserts
+(from insert makers' cutting data, lowered for small diameters, interrupted cuts and finishing):
+
+| Class | Roughing, cm³/min | Finishing, cm²/min |
+|---|---|---|
+| aluminium | 60 | 60 |
+| copper alloy | 40 | 50 |
+| plastic | 50 | 60 |
+| wood | 60 | 60 |
+| steel | 20 | 30 |
+| cast iron | 20 | 30 |
+| stainless steel | 10 | 20 |
+| titanium | 4 | 10 |
+
 Laser cutting speeds for mild steel, mm/min by thickness (fibre laser, 3 to 6 kW, rounded down from
 makers' published data): 0.5 mm 20000, 1 mm 12000, 2 mm 6000, 3 mm 4000, 4 mm 3000, 5 mm 2400, 6 mm 2000, 8 mm 1400, 10 mm 1000, 12 mm 800, 15 mm 600, 20 mm 400. Stainless steel x 0.8, aluminium x 0.9, copper alloys and
 titanium x 0.5; above 20 mm the speed falls in proportion to the thickness.
@@ -180,13 +219,17 @@ With `process: compare`, `estimate_cost` estimates the part with every process t
 material and ranks them by the price per part at each quantity (`comparison`: the cheapest first;
 `processes`: each one's breakdown; `skipped`: the processes left out and why):
 
-- a metal part: CNC milling, and sheet metal when it has a flat pattern (metal printing is not
-  modelled);
-- a plastic part: FDM, SLA (always in resin), CNC milling and injection moulding of that plastic;
-- wood: CNC milling;
-- no material given or assigned: FDM in PLA, SLA in resin, CNC in aluminium 6061, moulding in ABS and,
-  with a flat pattern, sheet metal in steel S235, so the comparison is of processes and materials
-  together (the result says so). `price_per_kg` then needs a `material`.
+- a metal part: CNC milling and turning, and sheet metal when it has a flat pattern (metal printing
+  is not modelled);
+- a plastic part: FDM, SLA (always in resin), CNC milling and turning, and injection moulding of that
+  plastic;
+- wood: CNC milling and turning;
+- no material given or assigned: FDM in PLA, SLA in resin, milling and turning in aluminium 6061,
+  moulding in ABS and, with a flat pattern, sheet metal in steel S235, so the comparison is of
+  processes and materials together (the result says so). `price_per_kg` then needs a `material`.
+
+Turning is in the list only for turned parts; for others it is in `skipped`, with how much of the
+surface is turned.
 
 When moulding is one of them, the default quantities are 1, 10, 100, 1000 and 10000, and
 `molding_break_even` gives, for each other process, the batch size from which moulding costs less
@@ -197,8 +240,8 @@ per part (`null`: never).
 `estimate_assembly_cost` costs a whole assembly per unit and per batch of assemblies (default 1, 10,
 100), from its bill of materials (`bill_of_materials`, sub-assemblies opened up):
 
-- **Made parts** are estimated like `estimate_cost` with process `auto` (sheet metal, metal: milled,
-  else printed), or the process given for them in `processes`, e.g.
+- **Made parts** are estimated like `estimate_cost` with process `auto` (sheet metal; metal: turned when
+  round, else milled; else printed), or the process given for them in `processes`, e.g.
   `[{"part": "Cover", "process": "sla"}]`. A part used 4 times per assembly is made in batches of 4,
   40 and 400, so its setup and programming are shared by all of them.
 - **Standard parts** (made with `add_standard_part`, `fasten` or the print-pocket tools) are bought,
@@ -279,6 +322,12 @@ labour and the total per assembly under the table.
   are not modelled. Holes, threads, small tools and deep pockets take longer than the average rates
   assume. Setups are counted from up to 1200 surface samples, so a tiny feature on another side can be
   missed. A mesh can't be estimated for milling, and an open mesh not at all.
+- Turning assumes round bar on a 2-axis lathe, one part after another, and one more setup on a mill
+  for anything not turned (a lathe with live tooling or a sub-spindle does it for less). Hex and
+  square bar, tube, bar feeders' remnants, threading and grooving cycles, knurling and the second
+  side of a part held in soft jaws are not counted apart from their surface. Faces imported as
+  splines (from STEP or a mesh) are not recognised as round, so such a part may not count as turned.
+  A shaft with a large square flange is turned from bar the size of the flange's corners.
 - Sheet metal is laser cutting and press-brake bending only (no punching, welding, hardware insertion
   or finishing), with the flat pattern's bounding rectangle as the sheet used per part.
 - Injection moulding: the mould is costed from its size, the part's face count and its side actions,
