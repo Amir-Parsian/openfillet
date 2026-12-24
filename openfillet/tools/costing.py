@@ -30,7 +30,7 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-PROCESSES = ["fdm", "sla", "cnc", "cnc_turning", "sheet_metal", "injection_molding"]
+PROCESSES = ["fdm", "sla", "metal_printing", "cnc", "cnc_turning", "sheet_metal", "injection_molding"]
 DEFAULT_QUANTITIES = [1, 10, 100]
 MOLDING_QUANTITIES = [100, 1000, 10000]  # injection moulding's default batches
 COMPARE_QUANTITIES = [1, 10, 100, 1000, 10000]  # process compare when moulding is one of them
@@ -60,6 +60,12 @@ PELLET_PRICE_PER_KG: Dict[str, float] = {
     "abs": 2.6, "pla": 3.0, "petg": 3.0, "asa": 3.5, "pa12": 9.0, "pc": 4.0, "pom-c": 3.0, "peek": 95.0,
 }
 PELLET_PRICE_DEFAULT = 3.5  # other plastics
+
+# metal powder for laser powder bed fusion, EUR per kg (gas-atomised, 15-45 um, indicative, late 2025)
+POWDER_PRICE_PER_KG: Dict[str, float] = {"al-6061-t6": 70.0, "al-6082-t6": 70.0, "al-7075-t6": 90.0, "ss-304": 50.0,
+                                         "ss-316": 50.0, "ti-6al-4v": 300.0, "copper-c11000": 90.0}
+POWDER_BY_CATEGORY: Dict[str, float] = {"aluminium": 70.0, "stainless steel": 50.0, "steel": 60.0,
+                                        "titanium": 300.0, "copper alloy": 90.0}
 
 # machining class: (roughing removal rate cm^3/min, finishing rate cm^2/min)
 REMOVAL: Dict[str, Tuple[float, float]] = {
@@ -102,6 +108,14 @@ RATES: Dict[str, Tuple[float, str]] = {
     "resin_price": (RESIN_PRICE_PER_KG, "SLA resin, per kg"),
     "print_setup": (10.0, "printing: preparing the job and taking parts off, per batch"),
     "print_post": (1.0, "printing: removing supports and cleaning, per part (SLA: washing and curing too)"),
+    # metal printing (laser powder bed fusion)
+    "metal_printer_rate": (80.0, "metal printer time, per hour (machine, gas, operator share)"),
+    "metal_build_rate": (12.0, "metal printing: melting rate, cm^3 of part and supports per hour"),
+    "metal_layer_height": (0.04, "metal printing layer height, mm"),
+    "metal_recoat_seconds": (8.0, "metal printing: spreading one layer of powder, s"),
+    "metal_support_percent": (30.0, "metal printing: supports, % of the part's volume"),
+    "metal_build_setup": (150.0, "metal printing: preparing the build, powder handling and stress relief, per batch"),
+    "metal_post": (25.0, "metal printing: cutting off the plate, removing supports, blasting, per part"),
     # milling
     "stock_allowance": (3.0, "CNC: stock added to each side of the bounding box, mm"),
     "machine_rate": (60.0, "CNC machine time, per hour, with the operator"),
@@ -286,6 +300,32 @@ def sla(volume: float, height: float, r: Dict[str, float], qs: Sequence[int], cu
     return _result("sla", currency, part, {"setup": r["print_setup"]}, qs, details,
                    _pick(r, ("sla_printer_rate", "sla_layer_height", "sla_seconds_per_layer", "support_percent",
                              "resin_price", "print_setup", "print_post")), notes)
+
+
+def powder_price(key: Optional[str], category: Optional[str]) -> Optional[float]:
+    if key and key in POWDER_PRICE_PER_KG:
+        return POWDER_PRICE_PER_KG[key]
+    return POWDER_BY_CATEGORY.get((category or "").lower())
+
+
+def metal_print(volume: float, height: float, density: float, price: float, r: Dict[str, float], qs: Sequence[int],
+                currency: str = "EUR") -> Dict[str, Any]:
+    """Laser powder bed fusion, one part per build: melting time = (volume + supports) / metal_build_rate,
+    recoating = layers x metal_recoat_seconds, at metal_printer_rate; powder for the part and supports."""
+    melted = volume * (1 + r["metal_support_percent"] / 100.0)
+    kg = melted * density * 1e-9
+    layers = int(math.ceil(height / r["metal_layer_height"])) if r["metal_layer_height"] > 0 else 0
+    melt_h = melted / 1000.0 / r["metal_build_rate"] if r["metal_build_rate"] > 0 else 0.0
+    recoat_h = layers * r["metal_recoat_seconds"] / 3600.0
+    part = {"material": kg * price, "machine_time": (melt_h + recoat_h) * r["metal_printer_rate"],
+            "post_processing": r["metal_post"]}
+    notes = ["one part per build; parts that share a build share its recoating time, so batches cost less per "
+             "part than shown", "as printed: surfaces that fit or seal need machining afterwards, not counted"]
+    details = {"powder_kg": round(kg, 3), "layers": layers, "melting_h": round(melt_h, 2),
+               "recoating_h": round(recoat_h, 2), "print_time_h": round(melt_h + recoat_h, 2), "price_per_kg": price}
+    return _result("metal_printing", currency, part, {"setup": r["metal_build_setup"]}, qs, details,
+                   _pick(r, ("metal_printer_rate", "metal_build_rate", "metal_layer_height", "metal_recoat_seconds",
+                             "metal_support_percent", "metal_build_setup", "metal_post")), notes)
 
 
 # --------------------------------------------------------------------------------------------
@@ -496,17 +536,18 @@ def compare_plan(category: Optional[str], flat: bool) -> Tuple[List[str], List[D
     c = (category or "").lower()
     skipped = []
     if c in METAL_CATEGORIES:
-        procs = ["cnc", "cnc_turning"]
-        why = "a metal part: metal printing (powder bed, binder jetting) is not modelled"
+        procs = ["metal_printing", "cnc", "cnc_turning"]
+        why = "a metal part: printed in metal (metal_printing), not in plastic"
         skipped += [{"process": "fdm", "reason": why}, {"process": "sla", "reason": why},
                     {"process": "injection_molding", "reason": "a metal part: die casting is not modelled"}]
     elif c == "wood":
         procs = ["cnc", "cnc_turning"]
-        skipped += [{"process": "fdm", "reason": "wood is not printed"},
+        skipped += [{"process": "metal_printing", "reason": "wood is not printed"}, {"process": "fdm", "reason": "wood is not printed"},
                     {"process": "sla", "reason": "wood is not printed"},
                     {"process": "injection_molding", "reason": "wood is not moulded"}]
     else:
         procs = ["fdm", "sla", "cnc", "cnc_turning", "injection_molding"]
+        skipped.append({"process": "metal_printing", "reason": "metal printing is for metal parts"})
     if flat and (not c or c in METAL_CATEGORIES):
         procs.append("sheet_metal")
     elif flat:

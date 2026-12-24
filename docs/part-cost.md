@@ -21,7 +21,7 @@ The tools are in the on-request group `costing`; the assistant loads it when ask
 
 ## Processes
 
-`process` is `fdm`, `sla`, `cnc`, `cnc_turning`, `sheet_metal` or `injection_molding`. With `auto` (the
+`process` is `fdm`, `sla`, `metal_printing`, `cnc`, `cnc_turning`, `sheet_metal` or `injection_molding`. With `auto` (the
 default) it is `sheet_metal` for a part made with `sheet_metal` or unfolded with
 `unfold_sheet_metal`; for a part whose material is a metal, `sheet_metal` when it is a flat plate,
 `cnc_turning` when it is a turned part and `cnc` otherwise (all below); and `fdm` for the rest. The result says which process it chose and why.
@@ -36,6 +36,15 @@ shape is unchanged; the result says so. Per part: filament x price + print time 
 
 **SLA printing.** Resin = volume x (1 + `support_percent`) x 1.15 g/cm³ x `resin_price`; time = layers
 (height / `sla_layer_height`) x `sla_seconds_per_layer`, one part per build, at `sla_printer_rate`.
+
+**Metal printing.** Laser powder bed fusion of a metal part, one part per build, as modelled
+(height along Z). Powder = volume x (1 + `metal_support_percent`) x density x the powder price;
+time = that volume / `metal_build_rate` plus layers (height / `metal_layer_height`) x
+`metal_recoat_seconds`, at `metal_printer_rate`; per part `metal_post` (cutting off the plate,
+supports, blasting); per batch `metal_build_setup` (build preparation, powder, stress relief).
+Powder prices, EUR per kg (gas-atomised, indicative, late 2025): aluminium 70 (7075: 90), stainless
+steel 50, steel 60, titanium 300, copper 90. The part comes as printed: faces that fit or seal need
+machining, not counted.
 
 **CNC milling.** From a block: the stock is the part's bounding box plus `stock_allowance` on each
 side, bought at the material's price. Cutting time = the removed volume / the roughing rate plus the
@@ -188,6 +197,13 @@ with what is wrong.
 | `resin_price` | 60 | SLA resin, per kg |
 | `print_setup` | 10 | printing: preparing the job and taking parts off, per batch |
 | `print_post` | 1 | printing: removing supports and cleaning, per part (SLA: washing and curing too) |
+| `metal_printer_rate` | 80 | metal printer time, per hour (machine, gas, operator share) |
+| `metal_build_rate` | 12 | metal printing: melting rate, cm^3 of part and supports per hour |
+| `metal_layer_height` | 0.04 | metal printing layer height, mm |
+| `metal_recoat_seconds` | 8 | metal printing: spreading one layer of powder, s |
+| `metal_support_percent` | 30 | metal printing: supports, % of the part's volume |
+| `metal_build_setup` | 150 | metal printing: preparing the build, powder handling and stress relief, per batch |
+| `metal_post` | 25 | metal printing: cutting off the plate, removing supports, blasting, per part |
 | `stock_allowance` | 3 | CNC: stock added to each side of the bounding box, mm |
 | `machine_rate` | 60 | CNC machine time, per hour, with the operator |
 | `setup_cost` | 40 | CNC: one setup (fixturing, zeroing, first-off check), per setup per batch |
@@ -269,8 +285,8 @@ With `process: compare`, `estimate_cost` estimates the part with every process t
 material and ranks them by the price per part at each quantity (`comparison`: the cheapest first;
 `processes`: each one's breakdown; `skipped`: the processes left out and why):
 
-- a metal part: CNC milling and turning, and sheet metal when it has a flat pattern (metal printing
-  is not modelled);
+- a metal part: metal printing, CNC milling and turning, and sheet metal when it has a flat pattern
+  or is a flat plate;
 - a plastic part: FDM, SLA (always in resin), CNC milling and turning, and injection moulding of that
   plastic;
 - wood: CNC milling and turning;

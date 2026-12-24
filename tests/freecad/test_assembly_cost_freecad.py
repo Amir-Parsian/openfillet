@@ -100,11 +100,11 @@ def test_compare_processes(run, doc):
         for x in c["ranking"]:
             batch = [b for b in out["processes"][x["process"]]["batches"] if b["quantity"] == c["quantity"]][0]
             assert x["per_part"] == batch["per_part"]
-    assert {s["process"] for s in out["skipped"]} == {"sheet_metal", "cnc_turning"}  # a block is not turned
+    assert {s["process"] for s in out["skipped"]} == {"sheet_metal", "cnc_turning", "metal_printing"}
     # a metal part: milled, not printed
     run("set_material", objects=["Block"], material="stainless steel 304")
     metal = run("estimate_cost", object="Block", process="compare")
-    assert set(metal["processes"]) == {"cnc"} and "note" not in metal
+    assert set(metal["processes"]) == {"cnc", "metal_printing"} and "note" not in metal
     assert {s["process"] for s in metal["skipped"]} == {"fdm", "sla", "sheet_metal", "injection_molding",
                                                         "cnc_turning"}
     assert "molding_break_even" not in metal
@@ -112,7 +112,7 @@ def test_compare_processes(run, doc):
     sm = run("sheet_metal", thickness=2, width=40, length=80, material="steel S235",
              flanges=[{"edge": "front", "height": 20}])
     both = run("estimate_cost", object=sm["created"]["name"], process="compare", quantities=[10])
-    assert set(both["processes"]) == {"cnc", "sheet_metal"}
+    assert set(both["processes"]) == {"cnc", "sheet_metal", "metal_printing"}
     assert both["comparison"][0]["cheapest"] == "sheet_metal"
 
 

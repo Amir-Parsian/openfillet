@@ -312,3 +312,14 @@ def test_shop_rates_file(run, doc, tmp_path):
     assert broken.is_error and "shop-rates.json" in broken.text and "speed" in broken.text
     cleared = run("shop_rates", clear=True)
     assert cleared["exists"] is False and run("estimate_cost", object="Block")["currency"] == "EUR"
+
+
+def test_metal_printing(run, doc):
+    _block(run, material="titanium Ti-6Al-4V")
+    out = run("estimate_cost", object="Block", process="metal_printing", quantities=[1, 5])
+    d = out["details"]
+    assert d["layers"] == 500 and d["powder_kg"] == approx(48000 * 1.3 * 4430e-9, abs=0.002)
+    assert out["material"]["price_per_kg"] == 300 and out["per_part_costs"]["post_processing"] == 25
+    _check_totals(out)
+    res = run.raw("estimate_cost", object="Block", process="metal_printing", material="PETG")
+    assert res.is_error and "metal printing is for metals" in res.text

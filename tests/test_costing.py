@@ -163,13 +163,14 @@ def test_grouped_on_request():
 
 def test_compare_plan():
     procs, skipped = costing.compare_plan("aluminium", False)
-    assert procs == ["cnc", "cnc_turning"]
+    assert procs == ["metal_printing", "cnc", "cnc_turning"]
     assert {s["process"] for s in skipped} == {"fdm", "sla", "sheet_metal", "injection_molding"}
     assert "die casting" in [s for s in skipped if s["process"] == "injection_molding"][0]["reason"]
-    assert costing.compare_plan("steel", True)[0] == ["cnc", "cnc_turning", "sheet_metal"]
+    assert costing.compare_plan("steel", True)[0] == ["metal_printing", "cnc", "cnc_turning", "sheet_metal"]
     assert costing.compare_plan("plastic", False)[0] == ["fdm", "sla", "cnc", "cnc_turning", "injection_molding"]
     procs, skipped = costing.compare_plan("plastic", True)
-    assert "sheet_metal" not in procs and skipped[0]["reason"].startswith("sheet metal parts are metal")
+    reasons = {x["process"]: x["reason"] for x in skipped}
+    assert "sheet_metal" not in procs and reasons["sheet_metal"].startswith("sheet metal parts are metal")
     assert costing.compare_plan(None, True)[0] == ["fdm", "sla", "cnc", "cnc_turning", "injection_molding",
                                                    "sheet_metal"]
     assert costing.compare_plan("wood", False)[0] == ["cnc", "cnc_turning"]
@@ -356,3 +357,19 @@ def test_nest():
     assert long["sheets"] == 1 and long["last_sheet_used_mm"] == 1510
     with pytest.raises(ValueError):
         costing.nest([(3000, 1300)], 1250, 2500, 5)
+
+
+def test_metal_printing():
+    r = costing.rates()
+    out = costing.metal_print(10000.0, 40.0, 8000.0, 50.0, r, [1, 10])
+    d = out["details"]
+    melted = 10000 * 1.3
+    assert d["layers"] == 1000 and d["powder_kg"] == pytest.approx(melted * 8e-6, abs=1e-3)
+    hours = melted / 1000 / 12 + 1000 * 8 / 3600
+    assert d["print_time_h"] == pytest.approx(hours, abs=0.01)
+    assert out["per_part_costs"]["machine_time"] == pytest.approx(hours * 80, abs=0.01)
+    assert out["per_part_costs"]["post_processing"] == 25 and out["per_batch_costs"] == {"setup": 150.0}
+    assert costing.powder_price("ti-6al-4v", None) == 300 and costing.powder_price(None, "aluminium") == 70
+    assert costing.powder_price(None, "wood") is None
+    _, skipped = costing.compare_plan("plastic", False)
+    assert "metal_printing" in {s["process"] for s in skipped}

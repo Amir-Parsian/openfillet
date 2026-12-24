@@ -83,7 +83,7 @@ def test_compare_includes_turning_for_round_parts(run, doc):
     run("create_primitive", kind="box", length=60, width=40, height=20, label="Block")
     block = run("estimate_cost", object="Block", process="compare", material="steel S235")
     skipped = {s["process"]: s["reason"] for s in block["skipped"]}
-    assert set(block["processes"]) == {"cnc"} and "not a turned part" in skipped["cnc_turning"]
+    assert set(block["processes"]) == {"cnc", "metal_printing"} and "not a turned part" in skipped["cnc_turning"]
 
 
 def test_quote_sheet_names_turning(run, doc, tmp_path):

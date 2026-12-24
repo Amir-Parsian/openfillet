@@ -10,6 +10,9 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- `estimate_cost` process `metal_printing`: laser powder bed fusion of metal parts (powder with supports, melting
+  and recoating time, build setup with stress relief, post-processing), with metal powder prices; `compare`
+  includes it for metal parts.
 - `estimate_assembly_cost` nests sheet metal parts of the same material and thickness together on stock sheets
   (`sheet_width`, `sheet_length`, `nest_gap`) per batch of assemblies and charges the sheet used instead of
   each part's rectangle plus scrap (`nesting`: sheets, utilisation, both costs).

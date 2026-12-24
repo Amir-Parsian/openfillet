@@ -13,8 +13,8 @@ from . import materials as mat
 from .fc import FreeCADContext, r
 from .registry import ToolError, ToolRegistry, array, boolean, enum, num, string
 
-DEFAULT_MATERIAL = {"fdm": "PLA", "sla": None, "cnc": "aluminium 6061", "cnc_turning": "aluminium 6061",
-                    "sheet_metal": "steel S235", "injection_molding": "ABS"}
+DEFAULT_MATERIAL = {"fdm": "PLA", "sla": None, "metal_printing": "stainless steel 316", "cnc": "aluminium 6061",
+                    "cnc_turning": "aluminium 6061", "sheet_metal": "steel S235", "injection_molding": "ABS"}
 METALS = costing.METAL_CATEGORIES
 
 
@@ -507,6 +507,11 @@ def estimate(ctx: FreeCADContext, a: Dict[str, Any], obj=None) -> Dict[str, Any]
                         % (name, category))
     if price is None and process == "injection_molding":
         price = costing.pellet_price(key)
+    if process == "metal_printing":
+        if category not in METALS:
+            raise ToolError("metal printing is for metals, and %s is %s" % (name, category or "not a metal"))
+        if price is None:
+            price = costing.powder_price(key, category)
     if price is None and process != "sla":
         price = costing.price_per_kg(key, category)
         if price is None:
@@ -537,6 +542,11 @@ def estimate(ctx: FreeCADContext, a: Dict[str, Any], obj=None) -> Dict[str, Any]
         out["details"]["height_mm"] = r(height)
         out["notes"].append("printed as modelled (height %s mm along Z); orientation changes time and supports"
                             % r(height))
+    elif process == "metal_printing":
+        g = _geometry(ctx, obj)
+        out = costing.metal_print(g["volume"], g["bbox"][2], density, float(price), used, qs, currency)
+        out["details"]["height_mm"] = r(g["bbox"][2])
+        out["notes"].append("printed as modelled (height %s mm along Z)" % r(g["bbox"][2]))
     elif process == "injection_molding":
         pull = a.get("pull_direction") or "+Z"
         g = _geometry(ctx, obj)
@@ -863,7 +873,8 @@ def register(reg: ToolRegistry) -> None:
         """
         Rough manufacturing cost of a part, per part and per batch (quantities 1, 10, 100 by default),
         with the breakdown: fdm / sla printing (material from volume, supports, machine time; or the
-        print time and filament slice_for_print reported), cnc milling (stock = bounding box +
+        print time and filament slice_for_print reported), metal_printing (laser powder bed fusion:
+        powder, melting and recoating time, build setup, post-processing), cnc milling (stock = bounding box +
         allowance, removal and finishing time by material, setups from the directions a cutter
         reaches), cnc_turning (round bar of the next size, turning time from the removed volume and
         turned surface, features that are not turned milled in a second setup), sheet_metal (laser
