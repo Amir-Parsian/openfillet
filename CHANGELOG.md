@@ -10,6 +10,9 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- `estimate_assembly_cost` gives bought standard parts quantity price breaks (packs and reels: fasteners down to
+  x 0.3 from 10000, other parts to x 0.7 from 1000), per batch in `unit_prices`; prices given in `prices` are
+  kept as they are.
 - `estimate_cost` lasers flat plates: a part of constant thickness cut square (outline and holes), up to 25 mm
   and a quarter of its shorter side, is costed as `sheet_metal` from plate with no flat pattern; `auto` picks it
   for metal plates and `compare` includes it.

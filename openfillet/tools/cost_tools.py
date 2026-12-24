@@ -565,6 +565,8 @@ def estimate_assembly(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]:
                 continue
             line.update({"kind": "bought", "unit_price": unit,
                          "price_source": "given" if price is not None else "rule (docs/part-cost.md)"})
+            if price is None:  # rule prices fall with the quantity bought; a given price is taken as it is
+                line["unit_prices"] = {n: round(unit * costing.price_break(kind, n * q), 4) for n in qs}
             if row.get("designation"):
                 line["designation"] = row["designation"]
         else:
@@ -600,10 +602,12 @@ def estimate_assembly(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]:
             if line["kind"] == "made":
                 cost = line["totals"][n * line["quantity"]] / n
             else:
-                cost = line["unit_price"] * line["quantity"]
+                cost = line.get("unit_prices", {}).get(n, line["unit_price"]) * line["quantity"]
             costs.append({"assemblies": n, "per_assembly": round(cost, 2)})
         line["cost"] = costs
         line.pop("totals", None)
+        if "unit_prices" in line:
+            line["unit_prices"] = [{"assemblies": n, "unit_price": line["unit_prices"][n]} for n in qs]
     first = sorted(lines, key=lambda x: -x["cost"][0]["per_assembly"])
     out: Dict[str, Any] = {
         "estimate_only": costing.DISCLAIMER, "assembly": asm.Name, "label": asm.Label, "currency": currency,

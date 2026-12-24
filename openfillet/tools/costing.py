@@ -594,6 +594,22 @@ def bought_price(spec: Dict[str, Any], material: str = "") -> Optional[float]:
     return _money(p)
 
 
+# quantity price breaks for bought parts priced by the rules: (from this many bought at once, factor on the
+# unit price). Distributors' pack and reel prices, late 2025: fasteners and small parts fall furthest.
+SMALL_PART_BREAKS = [(1, 1.0), (100, 0.7), (1000, 0.45), (10000, 0.3)]
+OTHER_BREAKS = [(1, 1.0), (10, 0.9), (100, 0.8), (1000, 0.7)]
+
+
+def price_break(kind: Optional[str], quantity: int) -> float:
+    """The factor on a rule price when ``quantity`` are bought at once."""
+    small = kind in FASTENERS or kind == "magnet"
+    factor = 1.0
+    for n, f in SMALL_PART_BREAKS if small else OTHER_BREAKS:
+        if quantity >= n:
+            factor = f
+    return factor
+
+
 def fit_seconds(r: Dict[str, float], kind: Optional[str]) -> float:
     """Time to fit one part: a third for small fasteners."""
     return r["fit_seconds"] / 3.0 if kind in FASTENERS else r["fit_seconds"]
@@ -602,12 +618,14 @@ def fit_seconds(r: Dict[str, float], kind: Optional[str]) -> float:
 def assembly_batches(lines: List[Dict[str, Any]], labour_seconds: float, r: Dict[str, float],
                      qs: Sequence[int]) -> List[Dict[str, Any]]:
     """Per batch of assemblies. ``lines``: made parts {"quantity": q, "totals": {N*q: batch total}} and bought
-    parts {"quantity": q, "unit_price": p}; labour = seconds per assembly x assembly_rate."""
+    parts {"quantity": q, "unit_price": p} (or "unit_prices": {N: price when buying for N assemblies});
+    labour = seconds per assembly x assembly_rate."""
     out = []
     labour = labour_seconds / 3600.0 * r["assembly_rate"]
     for n in qs:
         made = sum(line["totals"][n * line["quantity"]] for line in lines if "totals" in line)
-        bought = sum(line["unit_price"] * line["quantity"] * n for line in lines if "unit_price" in line)
+        bought = sum(line.get("unit_prices", {}).get(n, line.get("unit_price", 0.0)) * line["quantity"] * n
+                     for line in lines if "unit_price" in line)
         total = made + bought + labour * n
         out.append({"assemblies": n, "per_assembly": _money(total / n), "total": _money(total),
                     "made_parts": _money(made), "bought_parts": _money(bought), "assembly_labour": _money(labour * n)})

@@ -321,3 +321,13 @@ def test_finish_keeps_the_mould_out_of_repeat_batches():
     rep = {b["quantity"]: b["total"] for b in out["repeat_batches"]}
     part = sum(out["per_part_costs"].values())
     assert rep[100] == pytest.approx(150 + 40 + 100 * part, abs=0.02)
+
+
+def test_price_breaks():
+    assert costing.price_break("hex_nut", 1) == 1.0 and costing.price_break("hex_nut", 99) == 1.0
+    assert costing.price_break("hex_nut", 100) == 0.7 and costing.price_break("washer", 20000) == 0.3
+    assert costing.price_break("ball_bearing", 10) == 0.9 and costing.price_break(None, 5000) == 0.7
+    lines = [{"quantity": 4, "unit_price": 0.1, "unit_prices": {1: 0.1, 100: 0.045}},
+             {"quantity": 1, "unit_price": 5.0}]  # a given price: no breaks
+    b = costing.assembly_batches(lines, 0.0, costing.rates(), [1, 100])
+    assert b[0]["bought_parts"] == pytest.approx(0.4 + 5.0) and b[1]["bought_parts"] == pytest.approx(18 + 500)

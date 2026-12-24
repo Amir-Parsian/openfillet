@@ -294,6 +294,11 @@ per part (`null`: never).
 | T-slot profiles | per metre (20x20: 8, 30x30: 14, 40x40: 20) + 1.5 per cut |
 | stainless fasteners | x 2.5 |
 
+The rule prices fall with the quantity bought for the batch (packs and reels; `unit_prices` per
+batch): screws, nuts, washers, pins, inserts and magnets x 0.7 from 100, x 0.45 from 1000, x 0.3 from
+10000; other parts x 0.9 from 10, x 0.8 from 100, x 0.7 from 1000. A price given in `prices` is taken
+as it is, at any quantity.
+
 - **Prices**: `prices`, e.g. `[{"part": "608", "unit_price": 4.5}]`, sets a part's unit price by its
   label, name or designation, and makes any part bought: a motor, a board, or a part you have a real
   quote for.
@@ -372,7 +377,7 @@ labour and the total per assembly under the table.
   cycle is from the nominal wall; thick sections cool longer than counted (`check_manufacturability`
   with `injection_molding` reports uneven walls). A mesh has no faces to count.
 - Assemblies: each part is estimated on its own (no shared setups between different parts, no
-  nesting of different sheet metal parts on one sheet); bought parts have one price at any quantity
-  (no volume discounts); only the parts in the bill of materials count (no glue, cables, packaging,
+  nesting of different sheet metal parts on one sheet); bought parts' price breaks are the typical
+  steps above, not a distributor's; only the parts in the bill of materials count (no glue, cables, packaging,
   testing). Parts linked from another file are estimated from their shape, but are not recognised as
   sheet metal. The size rules for bought parts give typical prices, not those of a brand.

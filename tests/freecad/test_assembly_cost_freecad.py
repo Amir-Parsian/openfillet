@@ -41,6 +41,10 @@ def test_assembly_cost_made_and_bought_parts(run, doc):
     bearing = rows["608"]
     assert bearing["kind"] == "bought" and bearing["quantity"] == 2
     assert bearing["unit_price"] == approx(1.0 + 0.0025 * 22 ** 2, abs=0.01)
+    # price breaks: 40 screws for 10 assemblies are still under 100, 20 bearings get the 10-off price
+    assert [x["unit_price"] for x in screw["unit_prices"]] == approx([screw["unit_price"]] * 2, abs=1e-4)
+    assert bearing["unit_prices"][1]["unit_price"] == approx(bearing["unit_price"] * 0.9, abs=1e-3)
+    assert bearing["cost"][1]["per_assembly"] == approx(2 * bearing["unit_price"] * 0.9, abs=0.01)
     plate = [p for p in out["parts"] if p["kind"] == "made" and p["process"] == "cnc"]
     assert len(plate) == 1 and plate[0]["material"].startswith("Aluminium 6082")
     cover = rows["Cover"]
