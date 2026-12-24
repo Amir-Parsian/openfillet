@@ -2,18 +2,17 @@ name: CI
 
 # Kept small to save runner time: a pull request into main runs the Linux jobs once per push to it (a newer
 # push cancels the run before it); macOS and Windows run nightly on main and when started by hand.
-# Changes to documentation alone do not run it.
+# Documentation changes run it too: the unit tests read README.md, CHANGELOG.md and files in docs/.
 on:
   pull_request:
     branches: [main]
-    paths-ignore: ["docs/**", "**/*.md", "LICENSE"]
   schedule:
     - cron: "17 3 * * *"  # nightly, 03:17 UTC, on main
   workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}  # a manual run never cancels the nightly
 
 jobs:
   unit:
