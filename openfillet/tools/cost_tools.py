@@ -22,6 +22,47 @@ def _is_mesh(obj: Any) -> bool:
     return obj.TypeId.startswith("Mesh::") or (hasattr(obj, "Mesh") and not hasattr(obj, "Shape"))
 
 
+def _fingerprint(ctx: FreeCADContext, obj) -> Tuple:
+    if _is_mesh(obj):
+        m = obj.Mesh
+        return ("mesh", round(m.Volume, 3), round(m.Area, 3), m.CountFacets)
+    s = ctx.shape_of(obj)
+    bb = s.BoundBox
+    return ("shape", round(s.Volume, 3), round(s.Area, 3), len(s.Faces),
+            tuple(round(x, 3) for x in (bb.XMin, bb.YMin, bb.ZMin, bb.XMax, bb.YMax, bb.ZMax)))
+
+
+def remember(ctx: FreeCADContext, obj, **values: Any) -> None:
+    """Keep a process result for the part (slice_for_print's print time and filament, generate_toolpaths'
+    cutting time) for this session, so estimate_cost uses it while the part's shape is unchanged."""
+    try:
+        fp = _fingerprint(ctx, obj)
+        key = (obj.Document.Name, obj.Name)
+        store = ctx.__dict__.setdefault("_cost_inputs", {})
+    except Exception:  # a part with no shape or document: nothing to key on
+        return
+    entry = store.get(key) or {}
+    if entry.get("_fp") != fp:
+        entry = {"_fp": fp}
+    entry.update(values)
+    store[key] = entry
+
+
+def recall(ctx: FreeCADContext, obj) -> Dict[str, Any]:
+    """What :func:`remember` kept for the part, if its shape is still the same."""
+    try:
+        entry = ctx.__dict__.get("_cost_inputs", {}).get((obj.Document.Name, obj.Name))
+    except Exception:
+        return {}
+    if not entry:
+        return {}
+    try:
+        same = entry.get("_fp") == _fingerprint(ctx, obj)
+    except Exception:  # pragma: no cover
+        same = False
+    return {k: v for k, v in entry.items() if k != "_fp"} if same else {}
+
+
 def _geometry(ctx: FreeCADContext, obj) -> Dict[str, Any]:
     """Volume (mm^3), area (mm^2) and bounding box size of the part, as it is placed."""
     if _is_mesh(obj):
@@ -431,8 +472,15 @@ def estimate(ctx: FreeCADContext, a: Dict[str, Any], obj=None) -> Dict[str, Any]
         g = _geometry(ctx, obj)
         height = g["bbox"][2]
         if process == "fdm":
-            out = costing.fdm(g["volume"], g["area"], height, density, float(price), used, qs, currency,
-                              a.get("print_time_h"), a.get("filament_g"))
+            pt, fg = a.get("print_time_h"), a.get("filament_g")
+            kept = recall(ctx, obj) if pt is None and fg is None else {}
+            if kept.get("print_time_h") is not None:
+                pt, fg = kept["print_time_h"], kept.get("filament_g")
+            out = costing.fdm(g["volume"], g["area"], height, density, float(price), used, qs, currency, pt, fg)
+            if kept.get("print_time_h") is not None:
+                out["details"]["basis"] = "slicer (the last slice_for_print of this shape)"
+                out["notes"].append("print time and filament from the last slice_for_print of this part (%s); "
+                                    "slice again after changing the settings" % kept.get("sliced_with", "slicer"))
         else:
             if a.get("price_per_kg") is not None:
                 used["resin_price"] = float(a["price_per_kg"])
@@ -454,8 +502,14 @@ def estimate(ctx: FreeCADContext, a: Dict[str, Any], obj=None) -> Dict[str, Any]
         if g["mesh"]:
             raise ToolError("%s is a mesh; convert it to a solid (mesh_to_solid) to estimate milling" % obj.Label)
         mclass = costing.machining_class(category, name)
+        mt = a.get("machining_time_min")
+        kept = recall(ctx, obj) if mt is None else {}
+        if kept.get("machining_time_min") is not None:
+            mt = kept["machining_time_min"]
         out = costing.cnc(g["volume"], g["area"], g["bbox"], density, float(price), mclass, _setups(ctx, obj), used,
-                          qs, currency, a.get("machining_time_min"), _holes(ctx, obj, mclass, used))
+                          qs, currency, mt, _holes(ctx, obj, mclass, used))
+        if kept.get("machining_time_min") is not None:
+            out["notes"].append("cutting time from the last generate_toolpaths of this part")
     elif process == "cnc_turning":
         g = _geometry(ctx, obj)
         if g["mesh"]:

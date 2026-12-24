@@ -29,7 +29,9 @@ default) it is `sheet_metal` for a part made with `sheet_metal` or unfolded with
 **FDM printing.** Filament and time come from the rough model `slice_for_print` uses without a
 slicer: shell, infill (`infill_percent`, default 15 %) and supports (`support_percent` of the part's
 volume), at the part's height as modelled. When the part has been sliced, pass the slicer's numbers
-(`print_time_h`, `filament_g`) and they are used instead. Per part: filament x price + print time x
+(`print_time_h`, `filament_g`) and they are used instead. After `slice_for_print` sliced one part
+with a slicer, its time and filament (per copy) are used without being passed, while the part's
+shape is unchanged; the result says so. Per part: filament x price + print time x
 `printer_rate` + `print_post`; per batch: `print_setup`.
 
 **SLA printing.** Resin = volume x (1 + `support_percent`) x 1.15 g/cm³ x `resin_price`; time = layers
@@ -46,8 +48,9 @@ angled setup (4/5-axis or a fixture) is added. Holes add drilling time: the hole
 `recognize_features` finds, each `hole_seconds` (twice with a counterbore or countersink) plus its
 depth at the drilling feed of the material class, and `tap_seconds` for each thread the hole or
 thread tool recorded (`details.drilling`). Per batch: `programming` plus `setup_cost` per setup.
-When the part has toolpaths, pass `generate_toolpaths`' time as `machining_time_min` (its `time_s` / 60):
-it replaces the rough cutting time (handling per setup is still added). It covers only the setups that
+When the part has toolpaths, `generate_toolpaths`' time replaces the rough cutting time (handling per
+setup is still added): it is used by itself after `generate_toolpaths` ran on the part in this
+session, while the shape is unchanged, or pass it as `machining_time_min` (its `time_s` / 60). It covers only the setups that
 have toolpaths (`generate_toolpaths` mills from the top) and leaves out acceleration, so the machine
 takes somewhat longer.
 
@@ -355,8 +358,9 @@ labour and the total per assembly under the table.
 - Prices and rates are defaults for a small European shop; change them for yours.
 - Printing assumes the part is printed as modelled (height along Z) and, for SLA, one part per build.
   FDM numbers without a slicer are rough.
-- `slice_for_print` and `generate_toolpaths` do not store their results on the part: pass the print
-  time and filament, or the machining time.
+- `slice_for_print` and `generate_toolpaths` results are kept for the session only, and per part:
+  after a restart, or a slice of several parts at once, pass the print time and filament, or the
+  machining time.
 - Milling assumes a block of stock and 3-axis setups (round parts: `cnc_turning`); castings, plate
   and profile stock are not modelled. Small tools and deep pockets take longer than the average rates assume; holes
   are counted as recognised, and threads only where the hole or thread tool recorded them (a tapped

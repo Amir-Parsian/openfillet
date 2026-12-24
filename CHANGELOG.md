@@ -10,6 +10,9 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- `estimate_cost` uses the last `slice_for_print` (one part, with a slicer: time and filament per copy) and the
+  last `generate_toolpaths` of a part in the session while its shape is unchanged, without `print_time_h`,
+  `filament_g` or `machining_time_min`; the result says so.
 - `estimate_assembly_cost` gives bought standard parts quantity price breaks (packs and reels: fasteners down to
   x 0.3 from 10000, other parts to x 0.7 from 1000), per batch in `unit_prices`; prices given in `prices` are
   kept as they are.

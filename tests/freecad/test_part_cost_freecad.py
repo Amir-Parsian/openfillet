@@ -71,6 +71,10 @@ def test_cnc_time_from_toolpaths(run, doc, tmp_path):
     assert timed["per_part_costs"]["material"] == rough["per_part_costs"]["material"]
     assert any("from the toolpaths" in n for n in timed["notes"])
     _check_totals(timed)
+    # without machining_time_min, the last toolpaths of this shape are used
+    kept = run("estimate_cost", object=name)
+    assert kept["details"]["cutting_basis"] == "toolpaths" and any("last generate_toolpaths" in n for n in kept["notes"])
+    assert kept["details"]["cutting_minutes"] == timed["details"]["cutting_minutes"]
 
 
 def test_cnc_side_hole_adds_a_setup_and_rates_change_it(run, doc):
@@ -261,3 +265,20 @@ def test_flat_plate_is_laser_cut(run, doc):
     res = run.raw("estimate_cost", object="Thick", process="sheet_metal")
     assert res.is_error and "not a flat plate" in res.text
     assert run("estimate_cost", object="Thick")["process"] == "cnc"
+
+
+def test_slicer_results_kept_for_the_shape(run, doc):
+    from openfillet.tools.cost_tools import remember
+
+    _block(run, material="PETG")
+    obj = doc.getObjectsByLabel("Block")[0]
+    remember(run.ctx, obj, print_time_h=3.0, filament_g=55.0, sliced_with="PrusaSlicer, PETG")
+    out = run("estimate_cost", object="Block", process="fdm")
+    assert out["details"]["print_time_h"] == 3.0 and out["details"]["filament_g"] == 55.0
+    assert any("PrusaSlicer, PETG" in n for n in out["notes"])
+    given = run("estimate_cost", object="Block", process="fdm", print_time_h=1.0)  # what is given wins
+    assert given["details"]["print_time_h"] == 1.0
+    obj.Length = 70  # a changed shape: the slice no longer applies
+    doc.recompute()
+    again = run("estimate_cost", object="Block", process="fdm")
+    assert again["details"]["basis"].startswith("rough")
