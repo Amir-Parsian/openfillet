@@ -531,9 +531,10 @@ def register(reg: ToolRegistry) -> None:
                       "pulley.", minimum=0),
         "radius_b": num("gears, belt: pitch radius of b's gear or pulley.", minimum=0),
         "pitch": num("screw: lead (mm per turn).", minimum=0),
-        "hand": enum("gears used as a worm drive (worm and wheel on axes that cross at right angles without "
-                     "meeting; radius and radius_b in the ratio starts : teeth, the worm's the smaller): the "
-                     "thread hand of the worm. Default right.", ["right", "left"]),
+        "hand": enum("gears whose axes cross without meeting (crossed helical gears, with radius and radius_b "
+                     "in the ratio of the teeth; a worm drive, in the ratio starts : teeth, the worm's the "
+                     "smaller): the hand of the teeth (of the gear with the larger helix angle, the worm, if the "
+                     "two differ). Default right.", ["right", "left"]),
     }
 
     @reg.tool(
@@ -939,8 +940,8 @@ def _joint_values(jtype: str, a: Dict[str, Any], current=None) -> Dict[str, Any]
 
 def _check_hand(jtype: str, a: Dict[str, Any]) -> None:
     if a.get("hand") and jtype != "gears":
-        raise ToolError("'hand' is the thread hand of a worm, for a gears joint used as a worm drive; this is a "
-                        "%s joint" % jtype)
+        raise ToolError("'hand' is the hand of the teeth, for a gears joint between crossed helical gears or a "
+                        "worm drive; this is a %s joint" % jtype)
 
 
 def _has_value_args(jtype: str, a: Dict[str, Any]) -> bool:
