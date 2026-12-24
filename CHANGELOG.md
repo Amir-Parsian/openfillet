@@ -10,6 +10,9 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- `estimate_cost` `finish`: anodising, hard anodising, powder coat, paint, zinc or nickel plating, passivation or
+  bead blasting, by surface area with the shop's set-up charge per batch, refused for materials it does not suit;
+  `finish_price_per_dm2` and `finish_setup` for your shop's prices.
 - CNC milling estimates count the drilling: each hole `recognize_features` finds adds `hole_seconds` (twice with
   a counterbore or countersink) and its depth at the material's drilling feed, each thread the hole or thread
   tool recorded adds `tap_seconds` (`details.drilling`).

@@ -221,3 +221,18 @@ def test_cnc_drilling_and_tapping_time(run, doc):
     # two holes: 15 s each plus their depth at 400 mm/min, and two taps of 20 s
     assert d["minutes"] == approx((2 * 15 + 2 * 20) / 60.0 + 2 * 12 / 400.0, abs=0.05)
     assert out["details"]["cutting_minutes"] > plain["details"]["cutting_minutes"]
+
+
+def test_finish_by_surface_area(run, doc):
+    _block(run, material="aluminium 6082")
+    out = run("estimate_cost", object="Block", process="cnc", finish="anodize", quantities=[1, 10])
+    area = 2 * (60 * 40 + 60 * 20 + 40 * 20)
+    assert out["details"]["finish"]["area_dm2"] == approx(area / 1e4, abs=0.01)
+    assert out["per_part_costs"]["finish"] == approx(area / 1e4 * 0.6, abs=0.01)
+    assert out["per_batch_costs"]["finish_setup"] == 60
+    _check_totals(out)
+    res = run.raw("estimate_cost", object="Block", process="cnc", finish="zinc_plate")
+    assert res.is_error and "zinc plating" in res.text
+    own = run("estimate_cost", object="Block", process="fdm", finish="paint", finish_price_per_dm2=1,
+              finish_setup=0, material="PETG")
+    assert own["per_part_costs"]["finish"] == approx(area / 1e4, abs=0.01)

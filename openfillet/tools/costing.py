@@ -692,3 +692,47 @@ def break_even(results: Dict[str, Dict[str, Any]], process: str = "injection_mol
             q = max(1, int(math.ceil((fm - fo) / (vo - vm) - 1e-9)))
         out.append({"against": proc, "from_quantity": q})
     return out
+
+
+# --------------------------------------------------------------------------------------------
+# surface finishes
+# --------------------------------------------------------------------------------------------
+
+# finish: (EUR per dm^2 of surface, set-up charge per batch EUR, material categories it suits (None: any),
+# label). Indicative prices of European finishing shops, late 2025, for small batches on racks or in barrels.
+FINISHES: Dict[str, Tuple[float, float, Optional[Tuple[str, ...]], str]] = {
+    "anodize": (0.6, 60.0, ("aluminium",), "anodising (sulphuric acid, Type II, clear or dyed)"),
+    "hard_anodize": (1.5, 100.0, ("aluminium",), "hard anodising (Type III)"),
+    "powder_coat": (0.5, 50.0, METAL_CATEGORIES, "powder coating"),
+    "paint": (0.6, 40.0, None, "wet spray paint, primer and top coat"),
+    "zinc_plate": (0.3, 40.0, ("steel", "cast iron"), "zinc plating (electroplated, passivated)"),
+    "nickel_plate": (0.8, 60.0, ("steel", "copper alloy", "aluminium"), "electroless nickel plating"),
+    "passivate": (0.2, 40.0, ("stainless steel",), "passivation"),
+    "bead_blast": (0.3, 30.0, METAL_CATEGORIES, "bead blasting"),
+}
+
+
+def finish(out: Dict[str, Any], name: str, area: float, category: Optional[str], qs: Sequence[int],
+           price_per_dm2: Optional[float] = None, setup: Optional[float] = None) -> Dict[str, Any]:
+    """Add a surface finish to an estimate: per part the surface ``area`` (mm^2) x the price per dm^2,
+    per batch the shop's set-up charge. Raises ValueError when the finish does not suit the material."""
+    if name not in FINISHES:
+        raise ValueError("unknown finish %r; finishes: %s" % (name, ", ".join(FINISHES)))
+    per_dm2, lot, suits, label = FINISHES[name]
+    c = (category or "").lower()
+    if suits is not None and c not in suits:
+        raise ValueError("%s is for %s, not %s" % (label, ", ".join(suits), c or "a material with no category"))
+    per_dm2 = per_dm2 if price_per_dm2 is None else float(price_per_dm2)
+    lot = lot if setup is None else float(setup)
+    out["per_part_costs"]["finish"] = _money(area / 1e4 * per_dm2)
+    out["per_batch_costs"]["finish_setup"] = _money(lot)
+    part = sum(out["per_part_costs"].values())
+    out["batches"] = batches(sum(out["per_batch_costs"].values()), part, qs)
+    if "repeat_batches" in out:  # moulding: the mould stays out of repeat batches
+        fixed = sum(v for k, v in out["per_batch_costs"].items() if k != "mould")
+        out["repeat_batches"] = batches(fixed, part, qs)
+    out["details"]["finish"] = {"name": name, "label": label, "area_dm2": round(area / 1e4, 2),
+                                "price_per_dm2": per_dm2, "setup": lot}
+    out.setdefault("notes", []).append("finish: %s over the whole surface (%s dm²); masking, threads kept clean and "
+                                       "racking marks are not counted" % (label, _fmt(round(area / 1e4, 2))))
+    return out

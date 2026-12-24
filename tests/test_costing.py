@@ -293,3 +293,31 @@ def test_cnc_adds_drilling():
     assert drilled["details"]["drilling"]["tapped"] == 4 and "tap_seconds" in drilled["rates"]
     timed = costing.cnc(40000.0, 8000.0, [60, 40, 20], 2700.0, 7.0, "aluminium", setups, r, [1], machining_time_min=5.0, holes=holes)
     assert timed["details"]["cutting_minutes"] == 5.0 and any("drilling" in n for n in timed["notes"])
+
+
+def test_finish():
+    r = costing.rates()
+    setups = costing.setup_summary(["+Z"], 0.0)
+    out = costing.cnc(40000.0, 8000.0, [60, 40, 20], 2700.0, 7.0, "aluminium", setups, r, [1, 10])
+    before = {b["quantity"]: b["total"] for b in out["batches"]}
+    costing.finish(out, "anodize", 8000.0, "aluminium", [1, 10])
+    assert out["per_part_costs"]["finish"] == pytest.approx(0.8 * 0.6, abs=0.005)
+    assert out["per_batch_costs"]["finish_setup"] == 60.0
+    after = {b["quantity"]: b["total"] for b in out["batches"]}
+    assert after[10] == pytest.approx(before[10] + 60 + 10 * 0.48, abs=0.1)  # costs are rounded to cents
+    assert out["details"]["finish"]["area_dm2"] == 0.8 and any("anodising" in n for n in out["notes"])
+    with pytest.raises(ValueError):
+        costing.finish(out, "anodize", 8000.0, "steel", [1])
+    with pytest.raises(ValueError):
+        costing.finish(out, "chrome", 8000.0, "steel", [1])
+    own = costing.finish(costing.sla(1000.0, 10.0, r, [1]), "paint", 5000.0, "plastic", [1], price_per_dm2=2, setup=0)
+    assert own["per_part_costs"]["finish"] == 1.0 and own["per_batch_costs"]["finish_setup"] == 0.0
+
+
+def test_finish_keeps_the_mould_out_of_repeat_batches():
+    r = costing.rates()
+    out = costing.molding(10000.0, 2000.0, (50, 40), 20, 2.0, 0, 1050.0, 2.6, r, [100, 1000])
+    costing.finish(out, "paint", 3000.0, "plastic", [100, 1000])
+    rep = {b["quantity"]: b["total"] for b in out["repeat_batches"]}
+    part = sum(out["per_part_costs"].values())
+    assert rep[100] == pytest.approx(150 + 40 + 100 * part, abs=0.02)

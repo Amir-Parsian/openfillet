@@ -202,6 +202,14 @@ def _holes(ctx: FreeCADContext, obj, mclass: str, used: Dict[str, float]) -> Opt
     return costing.drilling(groups, tapped, mclass, used)
 
 
+def _area(ctx: FreeCADContext, obj) -> float:
+    """The surface to finish, mm^2: the solid's area (a flat pattern: both sides)."""
+    if _is_mesh(obj):
+        return obj.Mesh.Area
+    shape = ctx.shape_of(obj)
+    return shape.Area if shape.Solids else 2.0 * shape.Area
+
+
 def _not_turned(obj, t: Optional[Dict[str, Any]]) -> str:
     from . import turning
 
@@ -426,6 +434,12 @@ def estimate(ctx: FreeCADContext, a: Dict[str, Any], obj=None) -> Dict[str, Any]
         out = costing.sheet_metal(cut, wires, len(bends), len(angles), box, t, density, float(price), mclass, used, qs,
                                   currency)
         out["details"]["flat_size_mm"] = [r(box[0]), r(box[1])]
+    if a.get("finish") and a["finish"] != "none":
+        try:
+            costing.finish(out, a["finish"], _area(ctx, obj), category or ("plastic" if process == "sla" else None),
+                           qs, a.get("finish_price_per_dm2"), a.get("finish_setup"))
+        except ValueError as exc:
+            raise ToolError(str(exc))
     out["object"] = obj.Name
     out["material"] = {"name": name, "density_kg_m3": round(density, 1), "source": msource}
     if price is not None and process != "sla":
@@ -590,8 +604,9 @@ def register(reg: ToolRegistry) -> None:
         for undercuts; cycle time from the wall; pellets; default quantities 100, 1000, 10000).
         auto picks sheet_metal for sheet metal parts, cnc_turning for round metal parts, cnc for
         other metal parts, else fdm; compare ranks the
-        processes that suit the material at each quantity, with moulding's break-even. Every rate can be changed in 'rates'; the
-        result lists those used. An estimate, not a quote.
+        processes that suit the material at each quantity, with moulding's break-even. finish adds
+        anodising, powder coat, paint, plating, passivation or bead blasting by surface area. Every
+        rate can be changed in 'rates'; the result lists those used. An estimate, not a quote.
         """,
         {
             "object": string("Part to estimate (solid, Body, sheet metal part or mesh for printing)."),
@@ -605,6 +620,12 @@ def register(reg: ToolRegistry) -> None:
             "filament_g": num("FDM: filament in grams from slice_for_print.", minimum=0),
             "pull_direction": enum("Injection moulding: the direction the mould opens.",
                                    ["+Z", "-Z", "+X", "-X", "+Y", "-Y"], default="+Z"),
+            "finish": enum("Surface finish over the whole part (docs/part-cost.md has the prices).",
+                           ["none"] + list(costing.FINISHES), default="none"),
+            "finish_price_per_dm2": num("Finish: your shop's price per dm² of surface (default from the table).",
+                                        minimum=0),
+            "finish_setup": num("Finish: your shop's set-up or lot charge per batch (default from the table).",
+                                minimum=0),
             "machining_time_min": num("CNC: cutting time in minutes from generate_toolpaths (time_s / 60), "
                                       "replacing the rough removal-rate time.", minimum=0),
             "rates": {"type": "object", "description": "Rates to change (see the result's rates, docs/part-cost.md).",

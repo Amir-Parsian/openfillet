@@ -91,6 +91,26 @@ a press. Default quantities 100, 1000 and 10000.
   batches without it, for repeat orders. `details` has the mould cost, toolmaker hours, side actions,
   wall, cooling and cycle time, projected area, clamp force and shot weight.
 
+## Surface finishes
+
+`finish` adds a finish over the whole surface of the part, with any process: per part the surface
+area x the price per dm², per batch the finishing shop's set-up charge. `finish_price_per_dm2` and
+`finish_setup` replace the table's prices with your shop's. `details.finish` has the area and prices.
+Indicative prices of European finishing shops, late 2025, for small batches:
+
+| Finish | Per dm² | Set-up per batch | For |
+|---|---|---|---|
+| `anodize` (Type II, clear or dyed) | 0.6 | 60 | aluminium |
+| `hard_anodize` (Type III) | 1.5 | 100 | aluminium |
+| `powder_coat` | 0.5 | 50 | metals |
+| `paint` (wet spray, primer and top coat) | 0.6 | 40 | any material |
+| `zinc_plate` (electroplated, passivated) | 0.3 | 40 | steel, cast iron |
+| `nickel_plate` (electroless) | 0.8 | 60 | steel, copper alloys, aluminium |
+| `passivate` | 0.2 | 40 | stainless steel |
+| `bead_blast` | 0.3 | 30 | metals |
+
+A finish that does not suit the material is refused (anodising steel, say).
+
 ## Material and price
 
 The material is the one given, else the part's own, else PLA (FDM), aluminium 6061 (CNC), steel
@@ -319,8 +339,9 @@ labour and the total per assembly under the table.
 
 ## Limits
 
-- An estimate, not a quote: no tolerances, surface finish, heat treatment, coating, inspection,
-  packaging, shipping, margin or tax. Real prices can differ by a factor of two either way.
+- An estimate, not a quote: no tolerances, surface roughness, heat treatment, inspection, packaging,
+  shipping, margin or tax. Finishes are priced by area over the whole surface: no masking, no
+  threads kept clean, no colour or thickness choice, no minimum charge beyond the set-up. Real prices can differ by a factor of two either way.
 - Prices and rates are defaults for a small European shop; change them for yours.
 - Printing assumes the part is printed as modelled (height along Z) and, for SLA, one part per build.
   FDM numbers without a slicer are rough.
