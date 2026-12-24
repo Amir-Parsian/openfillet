@@ -42,7 +42,10 @@ setup and is charged at `machine_rate`. Setups are counted from the directions a
 surface is sampled as in `check_manufacturability`, a ray from each point along each axis tells which
 of the six directions reach it, faces of the raw block are left out, and the fewest directions that
 reach every point are the setups. When more than 2 % of the surface is reached along no axis, one
-angled setup (4/5-axis or a fixture) is added. Per batch: `programming` plus `setup_cost` per setup.
+angled setup (4/5-axis or a fixture) is added. Holes add drilling time: the holes
+`recognize_features` finds, each `hole_seconds` (twice with a counterbore or countersink) plus its
+depth at the drilling feed of the material class, and `tap_seconds` for each thread the hole or
+thread tool recorded (`details.drilling`). Per batch: `programming` plus `setup_cost` per setup.
 When the part has toolpaths, pass `generate_toolpaths`' time as `machining_time_min` (its `time_s` / 60):
 it replaces the rough cutting time (handling per setup is still added). It covers only the setups that
 have toolpaths (`generate_toolpaths` mills from the top) and leaves out acceleration, so the machine
@@ -151,6 +154,8 @@ lists the rates it used.
 | `setup_cost` | 40 | CNC: one setup (fixturing, zeroing, first-off check), per setup per batch |
 | `programming` | 60 | CNC: CAM programming, per batch |
 | `handling_minutes` | 2 | CNC: loading and unloading, per part per setup, minutes |
+| `hole_seconds` | 15 | CNC: one hole's positioning, spot drilling and retracts, s (and again for a counterbore or countersink) |
+| `tap_seconds` | 20 | CNC: tapping one threaded hole, s |
 | `lathe_rate` | 55 | CNC lathe time, per hour, with the operator |
 | `turning_setup` | 35 | turning: one lathe setup (jaws or collet, tools, first-off check), per batch |
 | `turning_programming` | 30 | turning: programming, per batch |
@@ -194,6 +199,9 @@ carbide end mills (from tooling makers' cutting data, lowered for small parts):
 | cast iron | 8 | 15 |
 | stainless steel | 4 | 10 |
 | titanium | 2 | 6 |
+
+Drilling feed along the hole, mm/min: aluminium 400, copper alloy 300, plastic 400, wood 600, steel
+150, cast iron 150, stainless steel 80, titanium 50.
 
 Turning rates by material class, conservative values for a 2-axis CNC lathe with carbide inserts
 (from insert makers' cutting data, lowered for small diameters, interrupted cuts and finishing):
@@ -319,8 +327,9 @@ labour and the total per assembly under the table.
 - `slice_for_print` and `generate_toolpaths` do not store their results on the part: pass the print
   time and filament, or the machining time.
 - Milling assumes a block of stock and 3-axis setups; turned parts, castings, plate and profile stock
-  are not modelled. Holes, threads, small tools and deep pockets take longer than the average rates
-  assume. Setups are counted from up to 1200 surface samples, so a tiny feature on another side can be
+  are not modelled. Small tools and deep pockets take longer than the average rates assume; holes
+  are counted as recognised, and threads only where the hole or thread tool recorded them (a tapped
+  hole modelled as a plain one is drilled, not tapped). Setups are counted from up to 1200 surface samples, so a tiny feature on another side can be
   missed. A mesh can't be estimated for milling, and an open mesh not at all.
 - Turning assumes round bar on a 2-axis lathe, one part after another, and one more setup on a mill
   for anything not turned (a lathe with live tooling or a sub-spindle does it for less). Hex and

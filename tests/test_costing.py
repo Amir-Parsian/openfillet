@@ -268,3 +268,28 @@ def test_pellet_price_and_break_even():
     assert 5150 + q * 0.2 <= 10 + q * 5.0 and 5150 + (q - 1) * 0.2 > 10 + (q - 1) * 5.0
     assert out[1] == {"against": "cnc", "from_quantity": None}  # never cheaper per part
     assert costing.break_even({"fdm": fdm}) == []
+
+
+def test_drilling_and_tapping():
+    r = costing.rates({"tap_seconds": 30})
+    holes = [{"count": 4, "diameter": 5.5, "depth": 12.0, "head": True}, {"count": 2, "diameter": 5.0, "depth": 8.0}]
+    out = costing.drilling(holes, 5, "steel", r)
+    assert out["holes"] == 6 and out["tapped"] == 5 and out["feed_mm_min"] == 150
+    seconds = 4 * (2 * 15 + 12 / 150 * 60) + 2 * (15 + 8 / 150 * 60) + 5 * 30
+    assert out["minutes"] == pytest.approx(seconds / 60, abs=0.006)
+    assert costing.drilling(holes, 99, "steel", r)["tapped"] == 6  # never more threads than holes
+    rates = [costing.DRILL_FEED[c] for c in ("aluminium", "steel", "stainless steel", "titanium")]
+    assert rates == sorted(rates, reverse=True) and set(costing.DRILL_FEED) == set(costing.REMOVAL)
+
+
+def test_cnc_adds_drilling():
+    r = costing.rates()
+    setups = costing.setup_summary(["+Z"], 0.0)
+    base = costing.cnc(40000.0, 8000.0, [60, 40, 20], 2700.0, 7.0, "aluminium", setups, r, [1])
+    holes = costing.drilling([{"count": 4, "depth": 20.0}], 4, "aluminium", r)
+    drilled = costing.cnc(40000.0, 8000.0, [60, 40, 20], 2700.0, 7.0, "aluminium", setups, r, [1], holes=holes)
+    assert drilled["details"]["cutting_minutes"] == pytest.approx(base["details"]["cutting_minutes"] + holes["minutes"],
+                                                                 abs=0.11)  # each rounded to 0.1 min
+    assert drilled["details"]["drilling"]["tapped"] == 4 and "tap_seconds" in drilled["rates"]
+    timed = costing.cnc(40000.0, 8000.0, [60, 40, 20], 2700.0, 7.0, "aluminium", setups, r, [1], machining_time_min=5.0, holes=holes)
+    assert timed["details"]["cutting_minutes"] == 5.0 and any("drilling" in n for n in timed["notes"])

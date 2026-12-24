@@ -10,6 +10,9 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- CNC milling estimates count the drilling: each hole `recognize_features` finds adds `hole_seconds` (twice with
+  a counterbore or countersink) and its depth at the material's drilling feed, each thread the hole or thread
+  tool recorded adds `tap_seconds` (`details.drilling`).
 - `estimate_cost` process `cnc_turning`: round parts (shafts, pins, bushes, flanges) turned from the next stocked
   bar size on a CNC lathe, with the turning axis found from the faces (the revolved faces on one axis, spheres
   centred on it, faced ends round about it); turning time from the removed volume and turned surface; the faces

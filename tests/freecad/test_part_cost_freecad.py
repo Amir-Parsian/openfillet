@@ -205,3 +205,19 @@ def test_injection_molding_compare_and_errors(run, doc):
     assert res.is_error and "die casting" in res.text
     res = run.raw("estimate_cost", object=cup, process="injection_molding", material="ABS", rates={"cavities": 1.5})
     assert res.is_error and "whole number" in res.text
+
+
+def test_cnc_drilling_and_tapping_time(run, doc):
+    _block(run, material="aluminium 6082")
+    top = run("get_topology", object="Block", kind="faces", aligned="+z", at="max_z")["elements"][0]["name"]
+    plain = run("estimate_cost", object="Block", process="cnc")
+    assert "drilling" not in plain["details"] and "hole_seconds" not in plain["rates"]
+    cut = run("hole", object="Block", face=top, positions=[[10, 10, 20], [50, 10, 20]], size="M6", kind="tapped",
+              depth=12)
+    out = run("estimate_cost", object=cut["created"]["name"], process="cnc")
+    d = out["details"]["drilling"]
+    assert d["holes"] == 2 and d["tapped"] == 2
+    assert out["rates"]["hole_seconds"] == 15 and out["rates"]["tap_seconds"] == 20
+    # two holes: 15 s each plus their depth at 400 mm/min, and two taps of 20 s
+    assert d["minutes"] == approx((2 * 15 + 2 * 20) / 60.0 + 2 * 12 / 400.0, abs=0.05)
+    assert out["details"]["cutting_minutes"] > plain["details"]["cutting_minutes"]

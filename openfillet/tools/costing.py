@@ -67,6 +67,12 @@ REMOVAL: Dict[str, Tuple[float, float]] = {
     "steel": (8.0, 15.0), "cast iron": (8.0, 15.0), "stainless steel": (4.0, 10.0), "titanium": (2.0, 6.0),
 }
 
+# drilling feed along the hole, mm/min, by machining class (solid carbide or HSS drills, small holes)
+DRILL_FEED: Dict[str, float] = {
+    "aluminium": 400.0, "copper alloy": 300.0, "plastic": 400.0, "wood": 600.0,
+    "steel": 150.0, "cast iron": 150.0, "stainless steel": 80.0, "titanium": 50.0,
+}
+
 # turning, by machining class: (roughing removal rate cm^3/min, finishing rate cm^2/min)
 TURNING: Dict[str, Tuple[float, float]] = {
     "aluminium": (60.0, 60.0), "copper alloy": (40.0, 50.0), "plastic": (50.0, 60.0), "wood": (60.0, 60.0),
@@ -102,6 +108,9 @@ RATES: Dict[str, Tuple[float, str]] = {
     "setup_cost": (40.0, "CNC: one setup (fixturing, zeroing, first-off check), per setup per batch"),
     "programming": (60.0, "CNC: CAM programming, per batch"),
     "handling_minutes": (2.0, "CNC: loading and unloading, per part per setup, minutes"),
+    "hole_seconds": (15.0, "CNC: one hole's positioning, spot drilling and retracts, s (and again for a counterbore "
+                           "or countersink)"),
+    "tap_seconds": (20.0, "CNC: tapping one threaded hole, s"),
     # turning
     "lathe_rate": (55.0, "CNC lathe time, per hour, with the operator"),
     "turning_setup": (35.0, "turning: one lathe setup (jaws or collet, tools, first-off check), per batch"),
@@ -294,9 +303,10 @@ def setup_summary(directions: Sequence[str], unreachable_share: float) -> Dict[s
 
 def cnc(volume: float, area: float, bbox: Sequence[float], density: float, price: float, mclass: str,
         setup_info: Dict[str, Any], r: Dict[str, float], qs: Sequence[int], currency: str = "EUR",
-        machining_time_min: Optional[float] = None) -> Dict[str, Any]:
+        machining_time_min: Optional[float] = None, holes: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Milling from a block: stock = bounding box + allowance per side; roughing time = removed volume /
-    removal rate; finishing time = surface area / finishing rate; setups from the faces' directions.
+    removal rate; finishing time = surface area / finishing rate; setups from the faces' directions;
+    drilling and tapping (``holes``, from :func:`drilling`) added to the rough time.
     ``machining_time_min`` (e.g. generate_toolpaths' time) replaces the rough cutting time."""
     a = r["stock_allowance"]
     stock_dims = [x + 2 * a for x in bbox]
@@ -305,6 +315,8 @@ def cnc(volume: float, area: float, bbox: Sequence[float], density: float, price
     mrr, finish = REMOVAL.get(mclass, REMOVAL["aluminium"])
     n_setups = int(setup_info["count"])
     rough_minutes = removed / 1000.0 / mrr + area / 100.0 / finish
+    if holes and holes.get("holes"):
+        rough_minutes += holes["minutes"]
     minutes = rough_minutes if machining_time_min is None else float(machining_time_min)
     handling = r["handling_minutes"] * n_setups
     part = {"material": stock * density * 1e-9 * price,
@@ -321,6 +333,9 @@ def cnc(volume: float, area: float, bbox: Sequence[float], density: float, price
     if removed > 0.8 * stock:
         notes.append("%d %% of the stock is cut away: a casting, a weldment or a part made from plate and "
                      "profiles might cost less" % int(round(100 * removed / stock)))
+    if holes and holes.get("holes") and machining_time_min is not None:
+        notes.append("the toolpaths' time replaces the drilling and tapping time as well; add it if they do not "
+                     "drill the holes")
     details = {"stock_mm": [round(x, 1) for x in stock_dims], "stock_kg": round(stock * density * 1e-9, 3),
                "removed_cm3": round(removed / 1000.0, 1), "machining_class": mclass,
                "removal_rate_cm3_min": mrr, "finishing_rate_cm2_min": finish,
@@ -328,9 +343,28 @@ def cnc(volume: float, area: float, bbox: Sequence[float], density: float, price
                "cutting_basis": "toolpaths" if machining_time_min is not None else "removal and finishing rates",
                "setups": n_setups,
                "setup_directions": setup_info["directions"], "price_per_kg": price}
-    return _result("cnc", currency, part, batch, qs, details,
-                   _pick(r, ("stock_allowance", "machine_rate", "setup_cost", "programming", "handling_minutes")),
-                   notes)
+    keys = ["stock_allowance", "machine_rate", "setup_cost", "programming", "handling_minutes"]
+    if holes and holes.get("holes"):
+        details["drilling"] = {k: holes[k] for k in ("holes", "tapped", "minutes")}
+        keys += ["hole_seconds", "tap_seconds"]
+    return _result("cnc", currency, part, batch, qs, details, _pick(r, keys), notes)
+
+
+def drilling(holes: Sequence[Dict[str, Any]], tapped: int, mclass: str, r: Dict[str, float]) -> Dict[str, Any]:
+    """Drilling and tapping time. ``holes``: groups {count, diameter, depth, head (bool)} as recognize_features
+    finds them (depth: the length drilled); ``tapped``: how many are threaded (recorded by the hole or thread
+    tool). Per hole: hole_seconds (again with a head) + depth / the drilling feed; per thread: tap_seconds."""
+    feed = DRILL_FEED.get(mclass, DRILL_FEED["aluminium"])
+    seconds = 0.0
+    count = 0
+    for h in holes:
+        n = int(h["count"])
+        count += n
+        per = r["hole_seconds"] * (2 if h.get("head") else 1) + float(h["depth"]) / feed * 60.0
+        seconds += n * per
+    tapped = min(int(tapped), count)
+    seconds += tapped * r["tap_seconds"]
+    return {"holes": count, "tapped": tapped, "minutes": round(seconds / 60.0, 2), "feed_mm_min": feed}
 
 
 # --------------------------------------------------------------------------------------------

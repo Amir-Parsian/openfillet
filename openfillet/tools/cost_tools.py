@@ -174,6 +174,34 @@ def _turned(ctx: FreeCADContext, obj) -> Optional[Dict[str, Any]]:
     return out
 
 
+def _holes(ctx: FreeCADContext, obj, mclass: str, used: Dict[str, float]) -> Optional[Dict[str, Any]]:
+    """Drilling and tapping time from the holes recognize_features finds, the threads from the hole and
+    thread tools' records; None when the part has no holes or cannot be read."""
+    from .drawing_geometry import hole_metadata
+    from .recognition_tools import recognize
+
+    shape = ctx.shape_of(obj)
+    try:
+        found = recognize(ctx.App, shape, assume_tapped=False)
+    except Exception:  # several solids, too many faces: no drilling time, the rates' average applies
+        return None
+    groups = []
+    for row in found.get("holes") or []:
+        hs = row.get("_holes") or []
+        depth = row.get("depth") if not row["through"] else (hs[0].length if hs else None)
+        if not depth:
+            continue
+        groups.append({"count": row["count"], "diameter": row["diameter"], "depth": float(depth),
+                       "head": bool(row.get("head"))})
+    if not groups:
+        return None
+    try:
+        tapped = sum(len(e["positions"]) for e in hole_metadata(ctx, [obj]) if e.get("kind") == "tapped")
+    except Exception:
+        tapped = 0
+    return costing.drilling(groups, tapped, mclass, used)
+
+
 def _not_turned(obj, t: Optional[Dict[str, Any]]) -> str:
     from . import turning
 
@@ -368,7 +396,7 @@ def estimate(ctx: FreeCADContext, a: Dict[str, Any], obj=None) -> Dict[str, Any]
             raise ToolError("%s is a mesh; convert it to a solid (mesh_to_solid) to estimate milling" % obj.Label)
         mclass = costing.machining_class(category, name)
         out = costing.cnc(g["volume"], g["area"], g["bbox"], density, float(price), mclass, _setups(ctx, obj), used,
-                          qs, currency, a.get("machining_time_min"))
+                          qs, currency, a.get("machining_time_min"), _holes(ctx, obj, mclass, used))
     elif process == "cnc_turning":
         g = _geometry(ctx, obj)
         if g["mesh"]:
