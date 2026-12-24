@@ -615,6 +615,7 @@ def estimate(ctx: FreeCADContext, a: Dict[str, Any], obj=None) -> Dict[str, Any]
                            qs, a.get("finish_price_per_dm2"), a.get("finish_setup"))
         except ValueError as exc:
             raise ToolError(str(exc))
+    costing.markup(out, used["markup_percent"], qs)
     out["object"] = obj.Name
     out["material"] = {"name": name, "density_kg_m3": round(density, 1), "source": msource}
     if price is not None and process != "sla":
@@ -716,7 +717,8 @@ def estimate_assembly(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]:
             if row.get("designation"):
                 line["designation"] = row["designation"]
         else:
-            b: Dict[str, Any] = {"process": _lookup(processes, keys) or "auto", "rates": a.get("rates"),
+            b: Dict[str, Any] = {"process": _lookup(processes, keys) or "auto",
+                                 "rates": dict(a.get("rates") or {}, markup_percent=0),  # on the totals below
                                  "currency": currency, "quantities": sorted({n * q for n in qs})}
             if row.get("material"):
                 b["material"] = row["material"]
@@ -747,7 +749,7 @@ def estimate_assembly(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]:
         raise ToolError("nothing in %s could be estimated: %s" % (asm.Label, "; ".join(
             "%s: %s" % (s["label"], s["reason"]) for s in skipped) or "it has no parts"))
     nesting = _nest_sheets(lines, used, qs)
-    batches = costing.assembly_batches(lines, labour, used, qs)
+    batches = costing.assembly_markup(costing.assembly_batches(lines, labour, used, qs), used["markup_percent"])
     for line in lines:
         costs = []
         for n in qs:
@@ -768,6 +770,10 @@ def estimate_assembly(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]:
         "assembly_labour": {"seconds_per_assembly": round(labour), "rate": used["assembly_rate"]},
         "rates": {k: used[k] for k in ("assembly_rate", "fit_seconds")},
     }
+    if used["markup_percent"] > 0:
+        out["markup_percent"] = used["markup_percent"]
+        out["note_markup"] = ("batch totals include a markup of %s %%; the parts' costs do not"
+                              % costing._fmt(used["markup_percent"]))
     if nesting:
         out["nesting"] = nesting
         out["rates"].update({k: used[k] for k in ("sheet_width", "sheet_length", "nest_gap")})

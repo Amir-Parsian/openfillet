@@ -10,6 +10,8 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- Rate `markup_percent` (default 0): a margin on every cost of `estimate_cost`, and on the batch totals of
+  `estimate_assembly_cost` (the parts stay at cost), to turn an estimate into a selling price.
 - `estimate_cost` process `metal_printing`: laser powder bed fusion of metal parts (powder with supports, melting
   and recoating time, build setup with stress relief, post-processing), with metal powder prices; `compare`
   includes it for metal parts.

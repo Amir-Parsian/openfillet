@@ -159,6 +159,8 @@ RATES: Dict[str, Tuple[float, str]] = {
     "clamp_t_per_cm2": (0.5, "moulding: clamp force per cm^2 of projected area, tonnes"),
     "press_rate": (30.0, "moulding: press rate with the operator share, per hour, before tonnage"),
     "press_rate_per_t": (0.12, "moulding: press rate added per tonne of clamp force, per hour"),
+    # price
+    "markup_percent": (0.0, "your margin on top of every cost, % (0: the estimate is a cost, not a selling price)"),
     # assemblies (estimate_assembly_cost)
     "assembly_rate": (40.0, "assembly: fitting labour, per hour"),
     "fit_seconds": (60.0, "assembly: time to fit one part, s (a screw, nut, washer, pin or insert: a third of it)"),
@@ -880,3 +882,38 @@ def nest(rects: Sequence[Tuple[float, float]], width: float, length: float, gap:
     parts = sum(float(a) * float(b) for a, b in rects)
     return {"sheets": sheets, "last_sheet_used_mm": round(min(used, length), 1), "charged_mm2": round(area, 1),
             "parts_mm2": round(parts, 1), "utilisation": round(parts / area, 3) if area else 0.0}
+
+
+# --------------------------------------------------------------------------------------------
+# markup
+# --------------------------------------------------------------------------------------------
+
+def markup(out: Dict[str, Any], percent: float, qs: Sequence[int]) -> Dict[str, Any]:
+    """Add the shop's margin, ``percent`` of every per-part and per-batch cost, as a cost item of each."""
+    if percent <= 0:
+        return out
+    f = percent / 100.0
+    part_m = _money(sum(out["per_part_costs"].values()) * f)
+    mould = out["per_batch_costs"].get("mould", 0.0)
+    batch_m = _money(sum(out["per_batch_costs"].values()) * f)
+    out["per_part_costs"]["markup"] = part_m
+    out["per_batch_costs"]["markup"] = batch_m
+    part = sum(out["per_part_costs"].values())
+    out["batches"] = batches(sum(out["per_batch_costs"].values()), part, qs)
+    if "repeat_batches" in out:  # the mould and its markup stay out of repeat batches
+        fixed = sum(v for k, v in out["per_batch_costs"].items() if k != "mould") - mould * f
+        out["repeat_batches"] = batches(fixed, part, qs)
+    out.setdefault("notes", []).append("includes a markup of %s %% on every cost (markup_percent)" % _fmt(percent))
+    return out
+
+
+def assembly_markup(rows: List[Dict[str, Any]], percent: float) -> List[Dict[str, Any]]:
+    """The same margin on an assembly's batches (made and bought parts and labour)."""
+    if percent <= 0:
+        return rows
+    for b in rows:
+        m = _money(b["total"] * percent / 100.0)
+        b["markup"] = m
+        b["total"] = _money(b["total"] + m)
+        b["per_assembly"] = _money(b["total"] / b["assemblies"])
+    return rows

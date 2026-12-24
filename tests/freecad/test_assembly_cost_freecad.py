@@ -189,3 +189,15 @@ def test_sheet_metal_parts_are_nested_together(run, doc):
     assert out["rates"]["sheet_width"] == 1250
     small = run.raw("estimate_assembly_cost", rates={"sheet_width": 30, "sheet_length": 30})
     assert small.is_error and "does not fit" in small.text
+
+
+def test_markup_on_parts_and_assemblies(run, doc):
+    _fixture(run, doc)
+    cost = run("estimate_assembly_cost", quantities=[10])
+    priced = run("estimate_assembly_cost", quantities=[10], rates={"markup_percent": 30})
+    assert priced["batches"][0]["total"] == approx(cost["batches"][0]["total"] * 1.3, abs=0.05)
+    assert priced["markup_percent"] == 30 and "parts' costs do not" in priced["note_markup"]
+    assert _rows(priced)["Cover"]["cost"] == _rows(cost)["Cover"]["cost"]  # the parts stay at cost
+    part = run("estimate_cost", object="Cover", rates={"markup_percent": 30}, quantities=[10])
+    plain = run("estimate_cost", object="Cover", quantities=[10])
+    assert part["batches"][0]["total"] == approx(plain["batches"][0]["total"] * 1.3, abs=0.05)

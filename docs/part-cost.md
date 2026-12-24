@@ -174,6 +174,10 @@ prices, late 2025): ABS 2.6, PLA 3, PETG 3, ASA 3.5, PA12 9, PC 4, POM 3, PEEK 9
 Every rate is a parameter: pass the ones to change in `rates`, e.g. `{"machine_rate": 85}`. The result
 lists the rates it used.
 
+**Markup.** With `markup_percent` above 0 the estimate becomes a selling price: that share of every
+per-part and per-batch cost is added as a `markup` item (on an assembly, to each batch's total; the
+parts' own costs stay at cost). Keep it in `shop_rates` to apply it to every estimate.
+
 **Your shop's rates.** `shop_rates` keeps your own rates, material prices per kg and currency in
 `shop-rates.json` in the project folder, for every estimate there (`estimate_cost`,
 `estimate_assembly_cost`, and so the cost columns of `bill_of_materials`): *"Our machine rate is 85
@@ -227,6 +231,7 @@ with what is wrong.
 | `sheet_width` | 1250 | sheet: stock sheet width, mm (assemblies nest their sheet metal parts on it) |
 | `sheet_length` | 2500 | sheet: stock sheet length, mm |
 | `nest_gap` | 5 | sheet: gap between nested parts and to the sheet's edge, mm |
+| `markup_percent` | 0 | your margin on top of every cost, % (0: the estimate is a cost, not a selling price) |
 | `assembly_rate` | 40 | assembly: fitting labour, per hour |
 | `fit_seconds` | 60 | assembly: time to fit one part, s (a screw, nut, washer, pin or insert: a third of it) |
 | `mould_base` | 2000 | mould: base (plates, ejectors, sprue bushing), per mould |
@@ -389,7 +394,7 @@ labour and the total per assembly under the table.
 ## Limits
 
 - An estimate, not a quote: no tolerances, surface roughness, heat treatment, inspection, packaging,
-  shipping, margin or tax. Finishes are priced by area over the whole surface: no masking, no
+  shipping or tax, and no margin unless `markup_percent` adds one. Finishes are priced by area over the whole surface: no masking, no
   threads kept clean, no colour or thickness choice, no minimum charge beyond the set-up. Real prices can differ by a factor of two either way.
 - Prices and rates are defaults for a small European shop; change them for yours.
 - Printing assumes the part is printed as modelled (height along Z) and, for SLA, one part per build.

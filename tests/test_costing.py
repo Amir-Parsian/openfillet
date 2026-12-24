@@ -373,3 +373,19 @@ def test_metal_printing():
     assert costing.powder_price(None, "wood") is None
     _, skipped = costing.compare_plan("plastic", False)
     assert "metal_printing" in {s["process"] for s in skipped}
+
+
+def test_markup():
+    r = costing.rates()
+    out = costing.sla(10000.0, 20.0, r, [1, 10])
+    cost = {b["quantity"]: b["total"] for b in out["batches"]}
+    assert costing.markup(out, 0, [1, 10]) is out and "markup" not in out["per_part_costs"]
+    costing.markup(out, 25, [1, 10])
+    priced = {b["quantity"]: b["total"] for b in out["batches"]}
+    assert priced[10] == pytest.approx(cost[10] * 1.25, abs=0.1) and any("25 %" in n for n in out["notes"])
+    mould = costing.molding(10000.0, 2000.0, (50, 40), 20, 2.0, 0, 1050.0, 2.6, r, [100])
+    before = mould["repeat_batches"][0]["total"]
+    costing.markup(mould, 10, [100])
+    assert mould["repeat_batches"][0]["total"] == pytest.approx(before * 1.1, abs=1.0)  # cent-rounded part costs, x100
+    rows = costing.assembly_markup([{"assemblies": 10, "total": 200.0, "per_assembly": 20.0}], 20)
+    assert rows[0] == {"assemblies": 10, "total": 240.0, "per_assembly": 24.0, "markup": 40.0}
