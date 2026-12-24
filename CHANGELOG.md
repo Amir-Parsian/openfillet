@@ -10,6 +10,9 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- `estimate_cost` lasers flat plates: a part of constant thickness cut square (outline and holes), up to 25 mm
+  and a quarter of its shorter side, is costed as `sheet_metal` from plate with no flat pattern; `auto` picks it
+  for metal plates and `compare` includes it.
 - `estimate_cost` `finish`: anodising, hard anodising, powder coat, paint, zinc or nickel plating, passivation or
   bead blasting, by surface area with the shop's set-up charge per batch, refused for materials it does not suit;
   `finish_price_per_dm2` and `finish_setup` for your shop's prices.

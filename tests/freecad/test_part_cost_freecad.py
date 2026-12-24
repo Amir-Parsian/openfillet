@@ -1,5 +1,7 @@
 """estimate_cost with real FreeCAD geometry: printing, milling (setups from reachability) and sheet metal."""
 
+import math
+
 import pytest
 
 from openfillet.tools import costing
@@ -236,3 +238,26 @@ def test_finish_by_surface_area(run, doc):
     own = run("estimate_cost", object="Block", process="fdm", finish="paint", finish_price_per_dm2=1,
               finish_setup=0, material="PETG")
     assert own["per_part_costs"]["finish"] == approx(area / 1e4, abs=0.01)
+
+
+def test_flat_plate_is_laser_cut(run, doc):
+    run("create_primitive", kind="box", length=120, width=80, height=4, label="Base")
+    run("create_primitive", kind="cylinder", radius=5, height=10, position=[20, 20, -2], label="Hole")
+    run("boolean", operation="cut", base="Base", tools=["Hole"], label="Plate")
+    name = doc.getObjectsByLabel("Plate")[0].Name
+    run("set_material", objects=[name], material="steel S235")
+    out = run("estimate_cost", object=name)
+    assert out["process"] == "sheet_metal" and "flat plate 4 mm" in out["process_chosen"]
+    d = out["details"]
+    assert d["cut_from"] == "plate" and d["thickness_mm"] == approx(4) and d["bends"] == 0
+    assert d["contours"] == 2 and d["cut_length_mm"] == approx(2 * (120 + 80) + 2 * math.pi * 5, abs=0.1)
+    assert d["flat_size_mm"] == [120, 80] and "bend_setup" not in out["per_batch_costs"]
+    _check_totals(out)
+    compare = run("estimate_cost", object=name, process="compare", quantities=[10])
+    assert "sheet_metal" in compare["processes"]
+    # a chamfered or thick block is not a plate
+    run("create_primitive", kind="box", length=60, width=40, height=30, label="Thick")
+    run("set_material", objects=["Thick"], material="steel S235")
+    res = run.raw("estimate_cost", object="Thick", process="sheet_metal")
+    assert res.is_error and "not a flat plate" in res.text
+    assert run("estimate_cost", object="Thick")["process"] == "cnc"

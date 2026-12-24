@@ -23,8 +23,8 @@ The tools are in the on-request group `costing`; the assistant loads it when ask
 
 `process` is `fdm`, `sla`, `cnc`, `cnc_turning`, `sheet_metal` or `injection_molding`. With `auto` (the
 default) it is `sheet_metal` for a part made with `sheet_metal` or unfolded with
-`unfold_sheet_metal`; for a part whose material is a metal, `cnc_turning` when it is a turned part
-(below) and `cnc` otherwise; and `fdm` for the rest. The result says which process it chose and why.
+`unfold_sheet_metal`; for a part whose material is a metal, `sheet_metal` when it is a flat plate,
+`cnc_turning` when it is a turned part and `cnc` otherwise (all below); and `fdm` for the rest. The result says which process it chose and why.
 
 **FDM printing.** Filament and time come from the rough model `slice_for_print` uses without a
 slicer: shell, infill (`infill_percent`, default 15 %) and supports (`support_percent` of the part's
@@ -72,6 +72,11 @@ outline and cutouts) / the cutting speed for the thickness and material, plus `p
 contour, at `laser_rate`; bending = bends x `bend_cost`; sheet = the flat pattern's bounding rectangle
 plus `nesting_scrap_percent`, x thickness x density x price. Per batch: `laser_setup`, plus
 `bend_setup` for each different bend angle.
+
+A flat plate needs no flat pattern: a part of constant thickness whose faces are all either flat
+across the thickness or run straight through it (the outline and holes cut square, no chamfers or
+countersinks), at most 25 mm thick and a quarter of its shorter side, is laser cut from plate the
+same way with no bends (`details.cut_from: plate`).
 
 **Injection moulding.** A mould made for the part, opening along `pull_direction` (default `+Z`), and
 a press. Default quantities 100, 1000 and 10000.

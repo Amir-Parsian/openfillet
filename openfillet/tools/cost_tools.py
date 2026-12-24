@@ -69,6 +69,51 @@ def _flat(ctx: FreeCADContext, obj) -> Optional[Tuple[Any, Any, float, List[Dict
     return part, unfolded.Shape, float(data.get("thickness") or 0.0), list(data.get("bends") or [])
 
 
+PLATE_MAX_T = 25.0  # mm: thicker plates are sawn, waterjet cut or milled, not laser cut
+PLATE_RATIO = 0.25  # thickness at most this share of the plate's shorter side: else it is a block
+
+
+def _plate(ctx: FreeCADContext, obj) -> Optional[Tuple[Any, float]]:
+    """(face, thickness) when the part is a flat plate a laser cuts from plate without a flat pattern: one
+    solid of constant thickness, every face either flat across the thickness or running straight through
+    it (outline and holes cut square), at most PLATE_MAX_T thick and PLATE_RATIO of its shorter side.
+    None otherwise."""
+    if _is_mesh(obj):
+        return None
+    shape = ctx.shape_of(obj)
+    if shape is None or shape.isNull() or len(shape.Solids) != 1:
+        return None
+    planes = [f for f in shape.Faces if type(f.Surface).__name__ == "Plane"]
+    if not planes:
+        return None
+    top = max(planes, key=lambda f: f.Area)
+    n = top.Surface.Axis
+    n.normalize()
+    heights = [v.Point.dot(n) for v in shape.Vertexes]
+    if not heights:
+        return None
+    t = max(heights) - min(heights)
+    if t <= 0 or abs(shape.Volume - top.Area * t) > 1e-3 * shape.Volume + 1e-6:
+        return None
+    try:
+        bb = top.optimalBoundingBox()
+    except Exception:  # pragma: no cover - older OCC
+        bb = top.BoundBox
+    side = sorted([bb.XLength, bb.YLength, bb.ZLength], reverse=True)[1]
+    if t > PLATE_MAX_T or t > PLATE_RATIO * side:
+        return None
+    for f in shape.Faces:
+        u0, u1, v0, v1 = f.ParameterRange
+        for fu, fv in ((0.5, 0.5), (0.1, 0.9), (0.9, 0.1)):
+            try:
+                c = abs(f.normalAt(u0 + fu * (u1 - u0), v0 + fv * (v1 - v0)).dot(n))
+            except Exception:
+                return None
+            if 1e-6 < c < 1 - 1e-6:  # slanted: a chamfer, countersink or draft is not cut square
+                return None
+    return top, t
+
+
 def _material(ctx: FreeCADContext, obj, process: str, a: Dict[str, Any]):
     """(name, density kg/m^3, category, price key, where it came from)."""
     if process == "sla":  # always resin; its price is resin_price (or price_per_kg)
@@ -238,6 +283,10 @@ def _auto_process(ctx: FreeCADContext, obj, a: Dict[str, Any]) -> Tuple[str, str
             except ToolError:
                 category = None
     if category in METALS:
+        plate = _plate(ctx, obj)
+        if plate is not None:
+            return "sheet_metal", ("its material (%s) is a metal and it is a flat plate %s mm thick, laser cut"
+                                   % (category, costing._fmt(plate[1])))
         t = _turned(ctx, obj)
         if t and t["turned"]:
             return "cnc_turning", ("its material (%s) is a metal and %d %% of its surface is turned about one axis"
@@ -270,7 +319,9 @@ def compare(ctx: FreeCADContext, obj, a: Dict[str, Any]) -> Dict[str, Any]:
     if a.get("price_per_kg") is not None and not named:
         raise ToolError("with process compare, give the material that price_per_kg is for (each process "
                         "otherwise uses its usual material)")
-    procs, skipped = costing.compare_plan(category if named else None, _flat(ctx, obj) is not None)
+    plate = _plate(ctx, obj)
+    flat = _flat(ctx, obj) is not None or plate is not None
+    procs, skipped = costing.compare_plan(category if named else None, flat)
     if not a.get("quantities") and "injection_molding" in procs:
         a = dict(a, quantities=costing.COMPARE_QUANTITIES)
     results: Dict[str, Dict[str, Any]] = {}
@@ -418,22 +469,33 @@ def estimate(ctx: FreeCADContext, a: Dict[str, Any], obj=None) -> Dict[str, Any]
         out["details"]["axis"] = [r(x) for x in t["direction"]]
     else:
         found = _flat(ctx, obj)
+        plate = _plate(ctx, obj) if found is None else None
+        if found is None and plate is None:
+            raise ToolError("%s has no flat pattern and is not a flat plate (constant thickness, cut square, at "
+                            "most %s mm thick): make it with sheet_metal, unfold a bent solid with unfold_sheet_metal "
+                            "first, or mill it (cnc)" % (obj.Label, costing._fmt(PLATE_MAX_T)))
         if found is None:
-            raise ToolError("%s has no flat pattern: make it with sheet_metal, or unfold a bent solid with "
-                            "unfold_sheet_metal first" % obj.Label)
+            found = (obj, plate[0], plate[1], [])
         part, flat, t, bends = found
         if t <= 0:
             raise ToolError("the flat pattern of %s has no recorded thickness; unfold it again" % part.Label)
         edges = flat.Edges
         wires = sum(len(f.Wires) for f in flat.Faces) or len(flat.Wires)
         cut = sum(e.Length for e in edges)
-        bb = flat.BoundBox
+        try:
+            bb = flat.optimalBoundingBox()
+        except Exception:  # pragma: no cover - older OCC
+            bb = flat.BoundBox
         box = sorted([bb.XLength, bb.YLength, bb.ZLength], reverse=True)[:2]
         angles = {round(float(b.get("angle") or 90.0)) for b in bends}
         mclass = costing.machining_class(category, name)
         out = costing.sheet_metal(cut, wires, len(bends), len(angles), box, t, density, float(price), mclass, used, qs,
                                   currency)
         out["details"]["flat_size_mm"] = [r(box[0]), r(box[1])]
+        if plate is not None:
+            out["details"]["cut_from"] = "plate"
+            out["notes"].append("a flat plate %s mm thick, laser cut from plate (no flat pattern needed); holes are "
+                                "cut, not drilled or tapped" % costing._fmt(t))
     if a.get("finish") and a["finish"] != "none":
         try:
             costing.finish(out, a["finish"], _area(ctx, obj), category or ("plastic" if process == "sla" else None),
