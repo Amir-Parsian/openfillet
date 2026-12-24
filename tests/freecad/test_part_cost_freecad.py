@@ -282,3 +282,33 @@ def test_slicer_results_kept_for_the_shape(run, doc):
     doc.recompute()
     again = run("estimate_cost", object="Block", process="fdm")
     assert again["details"]["basis"].startswith("rough")
+
+
+def test_shop_rates_file(run, doc, tmp_path):
+    run.ctx.file_root = str(tmp_path)
+    _block(run, material="aluminium 6082")
+    empty = run("shop_rates")
+    assert empty["exists"] is False and empty["changed"] is False and empty["rates"] == {}
+    set_ = run("shop_rates", rates={"machine_rate": 85, "setup_cost": 60}, currency="CHF",
+               prices_per_kg=[{"material": "aluminium 6082", "price": 9.5}])
+    assert set_["exists"] and (tmp_path / "shop-rates.json").is_file()
+    assert set_["rates"] == {"machine_rate": 85, "setup_cost": 60} and set_["currency"] == "CHF"
+    out = run("estimate_cost", object="Block", process="cnc")
+    assert out["rates"]["machine_rate"] == 85 and out["per_batch_costs"]["setups"] == 60
+    assert out["currency"] == "CHF" and out["shop_rates"] == "shop-rates.json"
+    assert out["material"]["price_per_kg"] == 9.5 and out["material"]["price_source"] == "shop-rates.json"
+    assert not any("exchange" in n for n in out.get("notes", []))
+    # the call's own values win
+    own = run("estimate_cost", object="Block", process="cnc", rates={"machine_rate": 70}, price_per_kg=8, currency="EUR")
+    assert own["rates"]["machine_rate"] == 70 and own["per_batch_costs"]["setups"] == 60
+    assert own["material"]["price_per_kg"] == 8 and own["currency"] == "EUR"
+    # reset one rate, remove a price, then clear
+    back = run("shop_rates", reset_rates=["setup_cost"], prices_per_kg=[{"material": "aluminium 6082"}])
+    assert back["rates"] == {"machine_rate": 85} and back["prices_per_kg"] == {}
+    bad = run.raw("shop_rates", rates={"machine_rate": -5})
+    assert bad.is_error
+    (tmp_path / "shop-rates.json").write_text('{"rates": {"speed": 3}}', encoding="utf-8")
+    broken = run.raw("estimate_cost", object="Block", process="cnc")
+    assert broken.is_error and "shop-rates.json" in broken.text and "speed" in broken.text
+    cleared = run("shop_rates", clear=True)
+    assert cleared["exists"] is False and run("estimate_cost", object="Block")["currency"] == "EUR"

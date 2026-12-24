@@ -58,8 +58,9 @@ WEBSITE = "https://github.com/Amir-Parsian/openfillet"
 
 # Tools without ``mutates`` (no undo transaction) that still change the document or the view. Tools with
 # an ``overwrite`` parameter (export_file, export_2d, export_drawing, ...) write files: see writes_files().
-# recompute rebuilds every touched feature, so shapes can change (outside an undo step).
-CHANGES_STATE = frozenset({"manage_document", "set_appearance", "set_view", "undo", "recompute"})
+# recompute rebuilds every touched feature, so shapes can change (outside an undo step). shop_rates writes the
+# project's shop-rates.json, merging what it is given (it replaces nothing it is not asked to).
+CHANGES_STATE = frozenset({"manage_document", "set_appearance", "set_view", "undo", "recompute", "shop_rates"})
 # Tools that can destroy work: deleting objects, arbitrary code, and saving over files (manage_document
 # save_as). File writers with an ``overwrite`` parameter count too: they replace files when it is true, and
 # run_variants replaces the files of a variant when it runs again.

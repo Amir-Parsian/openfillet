@@ -331,3 +331,15 @@ def test_price_breaks():
              {"quantity": 1, "unit_price": 5.0}]  # a given price: no breaks
     b = costing.assembly_batches(lines, 0.0, costing.rates(), [1, 100])
     assert b[0]["bought_parts"] == pytest.approx(0.4 + 5.0) and b[1]["bought_parts"] == pytest.approx(18 + 500)
+
+
+def test_shop_file_is_checked():
+    out = costing.shop({"currency": " CHF ", "rates": {"machine_rate": "85"}, "prices_per_kg": {"Aluminium 6082": 9},
+                        "note": "Workshop B"})
+    assert out == {"currency": "CHF", "rates": {"machine_rate": 85.0}, "prices_per_kg": {"Aluminium 6082": 9.0},
+                   "note": "Workshop B"}
+    assert costing.shop({}) == {"rates": {}, "prices_per_kg": {}}
+    for bad in ([], {"rates": {"nope": 1}}, {"rates": {"machine_rate": -1}}, {"prices_per_kg": {"PLA": "cheap"}},
+                {"prices_per_kg": {"PLA": -2}}, {"currency": 5}, {"colour": "red"}, {"rates": [1]}):
+        with pytest.raises(ValueError):
+            costing.shop(bad)

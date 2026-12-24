@@ -435,14 +435,58 @@ def _molding_geometry(ctx: FreeCADContext, obj, pull: str) -> Dict[str, Any]:
             "side_actions": sides, "internal": len(sideways) < len(under), "mesh": model.is_mesh}
 
 
-def estimate(ctx: FreeCADContext, a: Dict[str, Any], obj=None) -> Dict[str, Any]:
-    obj = obj if obj is not None else ctx.get(a["object"])
+def load_shop(ctx: FreeCADContext) -> Dict[str, Any]:
+    """The project's shop rates file (costing.SHOP_FILE), checked; {} when there is none."""
+    import json
+    import os
+
+    from .io_tools import resolve_path
+
+    try:
+        path = resolve_path(ctx, costing.SHOP_FILE)
+    except ToolError:
+        return {}
+    if not os.path.isfile(path):
+        return {}
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = costing.shop(json.load(fh))
+    except (ValueError, OSError) as exc:
+        raise ToolError("%s: %s; fix it with shop_rates, or remove the file" % (costing.SHOP_FILE, exc))
+    data["path"] = path
+    return data
+
+
+def _shop_price(shop: Dict[str, Any], name: str, key: Optional[str]) -> Optional[float]:
+    for given, price in (shop.get("prices_per_kg") or {}).items():
+        if given.lower() == (name or "").lower():
+            return price
+        try:
+            m = mat.find_material(given).material
+        except ToolError:
+            continue
+        if m is not None and key and m.key == key:
+            return price
+    return None
+
+
+def _setup(ctx: FreeCADContext, a: Dict[str, Any]) -> Tuple[Dict[str, Any], List[int], Dict[str, float], str]:
+    """(shop file, quantities, rates, currency): the call's values over the shop's over the defaults."""
+    shop = load_shop(ctx)
+    merged = dict(shop.get("rates") or {})
+    merged.update(a.get("rates") or {})
     try:
         qs = costing.quantities(a.get("quantities"))
-        used = costing.rates(a.get("rates"))
+        used = costing.rates(merged)
     except ValueError as exc:
         raise ToolError(str(exc))
-    currency = (a.get("currency") or "EUR").strip() or "EUR"
+    currency = (a.get("currency") or shop.get("currency") or "EUR").strip() or "EUR"
+    return shop, qs, used, currency
+
+
+def estimate(ctx: FreeCADContext, a: Dict[str, Any], obj=None) -> Dict[str, Any]:
+    obj = obj if obj is not None else ctx.get(a["object"])
+    shop, qs, used, currency = _setup(ctx, a)
     process = a.get("process") or "auto"
     if process == "compare":
         return compare(ctx, obj, a)
@@ -453,6 +497,11 @@ def estimate(ctx: FreeCADContext, a: Dict[str, Any], obj=None) -> Dict[str, Any]
         process, why = _auto_process(ctx, obj, a)
     name, density, category, key, msource = _material(ctx, obj, process, a)
     price = a.get("price_per_kg")
+    price_source = "given" if price is not None else "table (late 2025)"
+    if price is None and process != "sla":
+        price = _shop_price(shop, name, key)
+        if price is not None:
+            price_source = costing.SHOP_FILE
     if process == "injection_molding" and (category or "plastic") != "plastic":
         raise ToolError("injection moulding is for plastics, and %s is %s (die casting is not modelled)"
                         % (name, category))
@@ -462,7 +511,7 @@ def estimate(ctx: FreeCADContext, a: Dict[str, Any], obj=None) -> Dict[str, Any]
         price = costing.price_per_kg(key, category)
         if price is None:
             raise ToolError("no price for %s; give price_per_kg (%s per kg)" % (name, currency))
-    if currency != "EUR" and a.get("price_per_kg") is None:
+    if currency != "EUR" and price_source.startswith("table"):
         note_currency = ("the default prices and rates are in EUR; with currency %s give price_per_kg and the rates "
                          "in %s (no exchange rates are applied)" % (currency, currency))
     else:
@@ -560,7 +609,9 @@ def estimate(ctx: FreeCADContext, a: Dict[str, Any], obj=None) -> Dict[str, Any]
     out["material"] = {"name": name, "density_kg_m3": round(density, 1), "source": msource}
     if price is not None and process != "sla":
         out["material"]["price_per_kg"] = float(price)
-        out["material"]["price_source"] = "given" if a.get("price_per_kg") is not None else "table (late 2025)"
+        out["material"]["price_source"] = price_source
+    if shop:
+        out["shop_rates"] = costing.SHOP_FILE
     if why:
         out["process_chosen"] = why
     if msource == "assumed":
@@ -586,12 +637,7 @@ def estimate_assembly(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]:
     from .assembly_tools import bom_rows, find_assembly
 
     asm = find_assembly(ctx, a.get("assembly"))
-    try:
-        qs = costing.quantities(a.get("quantities"))
-        used = costing.rates(a.get("rates"))
-    except ValueError as exc:
-        raise ToolError(str(exc))
-    currency = (a.get("currency") or "EUR").strip() or "EUR"
+    shop, qs, used, currency = _setup(ctx, a)
     processes = {x["part"]: x["process"] for x in a.get("processes") or []}
     prices = {x["part"]: float(x["unit_price"]) for x in a.get("prices") or []}
     known = set()
@@ -673,7 +719,9 @@ def estimate_assembly(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]:
     if skipped:
         out["not_estimated"] = skipped
         out["note"] = "%d part(s) are left out of the totals (not_estimated)" % len(skipped)
-    if currency != "EUR":
+    if shop:
+        out["shop_rates"] = costing.SHOP_FILE
+    if currency != "EUR" and not shop.get("currency"):
         out["currency_note"] = ("the default prices and rates are in EUR; with currency %s give the prices and "
                                 "rates in %s (no exchange rates are applied)" % (currency, currency))
     return out
@@ -701,6 +749,61 @@ def write_report(ctx: FreeCADContext, a: Dict[str, Any], result: Dict[str, Any],
         fh.write(cost_report.render(result, fmt, title))
     result["written"] = path
     return result
+
+
+def shop_rates(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]:
+    """Show, change or clear the project's shop rates file."""
+    import json
+    import os
+
+    from .io_tools import resolve_path
+
+    path = resolve_path(ctx, costing.SHOP_FILE)
+    current = {} if a.get("clear") else {k: v for k, v in load_shop(ctx).items() if k != "path"}
+    data: Dict[str, Any] = {"currency": current.get("currency"), "rates": dict(current.get("rates") or {}),
+                            "prices_per_kg": dict(current.get("prices_per_kg") or {})}
+    if current.get("note"):
+        data["note"] = current["note"]
+    changed = bool(a.get("clear"))
+    if a.get("currency"):
+        data["currency"] = a["currency"]
+        changed = True
+    for k, v in (a.get("rates") or {}).items():
+        data["rates"][k] = v
+        changed = True
+    for k in a.get("reset_rates") or []:
+        data["rates"].pop(k, None)
+        changed = True
+    for x in a.get("prices_per_kg") or []:
+        name = mat.find_material(x["material"]).name  # a material the estimates know, by its full name
+        for old in [n for n in data["prices_per_kg"] if n.lower() == name.lower()]:
+            data["prices_per_kg"].pop(old)
+        if x.get("price") is None:
+            continue
+        data["prices_per_kg"][name] = x["price"]
+        changed = True
+    if data["currency"] is None:
+        data.pop("currency")
+    try:
+        checked = costing.shop(data)
+    except ValueError as exc:
+        raise ToolError(str(exc))
+    if changed:
+        if a.get("clear") and not (checked.get("rates") or checked.get("prices_per_kg") or checked.get("currency")):
+            if os.path.exists(path):
+                os.remove(path)
+        else:
+            folder = os.path.dirname(path)
+            if folder and not os.path.isdir(folder):
+                os.makedirs(folder, exist_ok=True)
+            with open(path, "w", encoding="utf-8", newline="\n") as fh:
+                json.dump(checked, fh, indent=2, sort_keys=True)
+                fh.write("\n")
+    out: Dict[str, Any] = {"file": costing.SHOP_FILE, "exists": os.path.exists(path), "changed": changed}
+    out.update(checked)
+    out["defaults"] = "every other rate and price is the default (docs/part-cost.md); a call's own rates, " \
+                      "price_per_kg and currency override the file"
+    return out
 
 
 REPORT_PARAMS = {
@@ -790,3 +893,30 @@ def register(reg: ToolRegistry) -> None:
     def estimate_assembly_cost(ctx: FreeCADContext, a: Dict[str, Any]):
         out = estimate_assembly(ctx, a)
         return write_report(ctx, a, out, out["label"])
+
+    @reg.tool(
+        "shop_rates",
+        """
+        Your shop's own rates, material prices and currency for every cost estimate in this project,
+        kept in shop-rates.json in the project folder (shareable, under version control): estimate_cost
+        and estimate_assembly_cost use them instead of the defaults, and a call's own rates,
+        price_per_kg and currency still win. With no arguments, shows what is set. Rate names are
+        those of estimate_cost's rates (docs/part-cost.md).
+        """,
+        {
+            "rates": {"type": "object", "description": "Rates to set, e.g. {machine_rate: 85, setup_cost: 60}.",
+                      "properties": {k: {"type": "number", "minimum": 0} for k in costing.RATES}},
+            "reset_rates": array({"type": "string", "enum": list(costing.RATES)}, "Rates to set back to the default."),
+            "prices_per_kg": array({"type": "object", "properties": {
+                "material": string("Material, e.g. 'aluminium 6082'."),
+                "price": num("Price per kg in the shop's currency; leave out to remove the material's price.",
+                             minimum=0)},
+                "required": ["material"]}, "Material prices per kg."),
+            "currency": string("Currency label for the shop's prices and rates, e.g. CHF (no conversion)."),
+            "clear": boolean("Start again from the defaults (with the other arguments, set only those).",
+                             default=False),
+        },
+        category="inspect",
+    )
+    def _shop_rates(ctx: FreeCADContext, a: Dict[str, Any]):
+        return shop_rates(ctx, a)

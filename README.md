@@ -150,7 +150,8 @@ installing anything else.
     assemblies as multi-part objects. See [docs/printing.md](docs/printing.md).
   - manufacturing cost estimates: a rough price per part and per batch (1, 10, 100) for 3D printing, CNC
     milling, CNC turning from bar (round parts found from their faces) or laser-cut, bent sheet metal,
-    with material, machine time and setup costs and every rate adjustable; injection moulding with the mould's cost (size, complexity, side actions for undercuts) and
+    with material, machine time and setup costs and every rate adjustable (your shop's rates and prices can
+    be saved in the project); injection moulding with the mould's cost (size, complexity, side actions for undercuts) and
     the cycle from the wall; a comparison of the processes that suit the part, with moulding's break-even
     quantity; and the cost of a whole assembly, its
     made parts, bought standard parts (screws, bearings, ...) and fitting labour, with the largest
@@ -206,7 +207,7 @@ installing anything else.
 OpenFillet is at 0.1, its first public release. This is what to expect; each guide in [docs](docs/) lists
 its own limits in more detail.
 
-**Tested.** CI builds parts with the 87 tools in FreeCAD 1.0 and the latest FreeCAD release, on Linux: each
+**Tested.** CI builds parts with the 88 tools in FreeCAD 1.0 and the latest FreeCAD release, on Linux: each
 of the 52 benchmark tasks has a reference solution that must pass its geometric checks, and the README demo
 runs there as a test. The unit tests and the installers also run on macOS and Windows. FreeCAD 0.21 is
 supported on a best-effort basis.

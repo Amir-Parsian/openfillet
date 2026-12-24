@@ -754,3 +754,45 @@ def finish(out: Dict[str, Any], name: str, area: float, category: Optional[str],
     out.setdefault("notes", []).append("finish: %s over the whole surface (%s dm²); masking, threads kept clean and "
                                        "racking marks are not counted" % (label, _fmt(round(area / 1e4, 2))))
     return out
+
+
+# --------------------------------------------------------------------------------------------
+# the shop's own rates and prices (shop-rates.json in the project folder)
+# --------------------------------------------------------------------------------------------
+
+SHOP_FILE = "shop-rates.json"
+
+
+def shop(data: Any) -> Dict[str, Any]:
+    """The checked contents of a shop rates file: {"currency": str, "rates": {rate: number},
+    "prices_per_kg": {material name: number}}. Raises ValueError with what is wrong."""
+    if not isinstance(data, dict):
+        raise ValueError("a shop rates file holds a JSON object")
+    unknown = sorted(set(data) - {"currency", "rates", "prices_per_kg", "note"})
+    if unknown:
+        raise ValueError("unknown entries %s; a shop rates file has currency, rates, prices_per_kg and note"
+                         % ", ".join(unknown))
+    out: Dict[str, Any] = {"rates": {}, "prices_per_kg": {}}
+    if data.get("currency") is not None:
+        if not isinstance(data["currency"], str) or not data["currency"].strip():
+            raise ValueError("currency is a label such as EUR or CHF")
+        out["currency"] = data["currency"].strip()
+    if data.get("note"):
+        out["note"] = str(data["note"])
+    given = data.get("rates") or {}
+    if not isinstance(given, dict):
+        raise ValueError("rates is an object of rate names and numbers")
+    rates(given)  # raises for unknown names and bad values
+    out["rates"] = {k: float(v) for k, v in given.items()}
+    prices = data.get("prices_per_kg") or {}
+    if not isinstance(prices, dict):
+        raise ValueError("prices_per_kg is an object of material names and prices")
+    for name, value in prices.items():
+        try:
+            x = float(value)
+        except (TypeError, ValueError):
+            raise ValueError("the price of %s must be a number" % name)
+        if x < 0 or math.isnan(x):
+            raise ValueError("the price of %s cannot be negative" % name)
+        out["prices_per_kg"][str(name)] = x
+    return out

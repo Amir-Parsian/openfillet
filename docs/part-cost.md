@@ -13,7 +13,7 @@ of the language model.)
 - *"Is it cheaper to print it in PETG?"*
 - *"Price the enclosure as laser-cut, bent 1.5 mm steel."*
 - *"What does this shaft cost turned in stainless?"* (`cnc_turning`)
-- *"Our machine rate is 85 €/h and a setup costs 60 €: estimate again."* (`rates`)
+- *"Our machine rate is 85 €/h and a setup costs 60 €: estimate again."* (`rates`; to keep them, `shop_rates`)
 - *"Which is cheapest for this part at 1, 10 and 100: printing or milling?"* (`process: compare`)
 - *"What would 50 of this gearbox cost, and which parts cost the most?"* (`estimate_assembly_cost`)
 
@@ -164,6 +164,17 @@ prices, late 2025): ABS 2.6, PLA 3, PETG 3, ASA 3.5, PA12 9, PC 4, POM 3, PEEK 9
 
 Every rate is a parameter: pass the ones to change in `rates`, e.g. `{"machine_rate": 85}`. The result
 lists the rates it used.
+
+**Your shop's rates.** `shop_rates` keeps your own rates, material prices per kg and currency in
+`shop-rates.json` in the project folder, for every estimate there (`estimate_cost`,
+`estimate_assembly_cost`, and so the cost columns of `bill_of_materials`): *"Our machine rate is 85
+CHF an hour and aluminium costs 9 CHF a kilo: use that from now on."* A call's own `rates`,
+`price_per_kg` and `currency` still win; results made with the file say `shop_rates`. With no
+arguments it shows what is set; `reset_rates` sets rates back to the default, a price left out
+removes that material's price, `clear` removes the file. The file is plain JSON
+(`{"currency": "CHF", "rates": {"machine_rate": 85}, "prices_per_kg": {"Aluminium 6082": 9}}`), so it
+can be shared or kept under version control; a file with unknown rates or bad values is refused
+with what is wrong.
 
 | Rate | Default | Meaning |
 |---|---|---|

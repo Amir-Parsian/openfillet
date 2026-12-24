@@ -242,6 +242,12 @@ FEATURES: Tuple[Feature, ...] = (
        "assembly cost bom bill of materials price product unit how much budget bought parts fasteners screws "
        "bearings labour batch quantity estimate cheapest compare process",
        "estimate_assembly_cost", "What would 50 of this gearbox cost, and which parts cost the most?"),
+    _f("shop-rates", "Shop rates and prices", "Inspect",
+       "Your shop's machine rates, setup costs, material prices and currency, saved in the project for every "
+       "cost estimate.",
+       "shop rates prices my rate hourly machine rate setup cost material price per kg currency defaults costing "
+       "settings quote",
+       "shop_rates", "Our machine rate is 85 CHF an hour and aluminium costs 9 CHF a kilo: use that from now on."),
     _f("stress", "Stress analysis (FEA)", "Inspect",
        "Check whether a part holds under a load: stress, deflection and safety factor, coloured on the part; "
        "or its natural frequencies, to avoid resonance.",

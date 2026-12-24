@@ -10,6 +10,9 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- `shop_rates`: your shop's rates, material prices and currency in `shop-rates.json` in the project folder, used
+  by `estimate_cost`, `estimate_assembly_cost` and the costed bill of materials instead of the defaults (a call's
+  own values still win); checked when read, with `reset_rates` and `clear`.
 - `estimate_cost` uses the last `slice_for_print` (one part, with a slicer: time and filament per copy) and the
   last `generate_toolpaths` of a part in the session while its shape is unchanged, without `print_time_h`,
   `filament_g` or `machining_time_min`; the result says so.
