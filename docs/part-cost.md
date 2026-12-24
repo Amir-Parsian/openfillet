@@ -326,8 +326,8 @@ labour and the total per assembly under the table.
   FDM numbers without a slicer are rough.
 - `slice_for_print` and `generate_toolpaths` do not store their results on the part: pass the print
   time and filament, or the machining time.
-- Milling assumes a block of stock and 3-axis setups; turned parts, castings, plate and profile stock
-  are not modelled. Small tools and deep pockets take longer than the average rates assume; holes
+- Milling assumes a block of stock and 3-axis setups (round parts: `cnc_turning`); castings, plate
+  and profile stock are not modelled. Small tools and deep pockets take longer than the average rates assume; holes
   are counted as recognised, and threads only where the hole or thread tool recorded them (a tapped
   hole modelled as a plain one is drilled, not tapped). Setups are counted from up to 1200 surface samples, so a tiny feature on another side can be
   missed. A mesh can't be estimated for milling, and an open mesh not at all.
