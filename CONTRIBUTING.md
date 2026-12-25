@@ -38,7 +38,8 @@ request: CI runs them on FreeCAD 1.0 and the latest version.
 - **The standard library only.** OpenFillet runs inside FreeCAD's bundled Python, where users can't easily
   install packages. Optional extras (such as `pywebview`) must stay optional.
 - **Python 3.8 syntax**, the oldest Python that supported FreeCAD versions bundle.
-- **Linux, macOS and Windows.** CI runs the unit tests on all three.
+- **Linux, macOS and Windows.** CI runs the unit tests on Linux for each pull request and on all three
+  nightly.
 - **A test** that fails without the change, when there is something to test. Tests never call a real model
   service; use the scripted model in `tests/scripted_model.py` or a recorded cassette.
 - **Documentation**, when users will notice the change: the README or the page in `docs/`, and a line under
