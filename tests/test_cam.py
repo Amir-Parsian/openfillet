@@ -400,3 +400,34 @@ def test_setup_sheet():
     assert text.startswith("# Setup sheet: Plate") and "96 x 76 x 11 mm" in text and "`Plate.nc`" in text
     assert "| Pocket / deep | 2m 0s | -6 |" in text and "| T1 | 6 mm 2-flute carbide end mill | 10610 | 849 |" in text
     assert "## Check before running" in text and "- check the clamps" in text
+
+
+def test_thread_milling_paths():
+    from openfillet.tools.cam_tools import plan_thread_milling, thread_mill_commands, thread_spec
+
+    rec = {"size": "M6", "drill_diameter": 5.0, "depth": 12, "thread_depth": 10,
+           "thread": {"designation": "M6", "pitch": 1.0}}
+    spec = thread_spec(rec)
+    assert spec["major"] == 6 and spec["lead"] == 1 and not spec["left_hand"]
+    hole = {"ref": "H1", "x": 10.0, "y": 20.0, "z_top": 0.0, "diameter": 5.0, "thread_spec": dict(spec, length=10.0)}
+    ok, warnings = plan_thread_milling([hole], 3.5)
+    assert ok == [hole] and not warnings
+    cmds = thread_mill_commands(ok, 3.5, 5.0, 300.0, 100.0)
+    arcs = [p for g, p in cmds if g == "G3"]
+    assert len(arcs) == 11 and arcs[0]["Z"] == pytest.approx(-9) and arcs[-1]["Z"] == pytest.approx(1)
+    assert arcs[0]["X"] == pytest.approx(11.25) and arcs[0]["I"] == pytest.approx(-1.25)  # (6 - 3.5) / 2 out
+    plunge = next(p for g, p in cmds if g == "G1" and "Z" in p)
+    assert plunge["Z"] == pytest.approx(-10)
+    text = gcode.post(gcode.Program("T", "linuxcnc", [gcode.Operation("Thread", gcode.Tool(4, 3.5, "thread mill", 3),
+                                                                      8000, cmds)]))[0]
+    a = gcode.analyze(text)
+    assert a["operations"][0]["min_z"] == pytest.approx(-10)
+    assert "(T4: 3.5 mm carbide thread mill)" in text
+    left = dict(hole, thread_spec=dict(spec, length=10.0, left_hand=True, starts=2, lead=2.0))
+    lcmds = thread_mill_commands([left], 3.5, 5.0, 300.0, 100.0)
+    assert not any(g == "G3" for g, _ in lcmds) and sum(1 for g, _ in lcmds if g == "G2") == 2 * 6
+    too_big, w = plan_thread_milling([hole], 4.9)
+    assert not too_big and "does not fit" in w[0]
+    taper = dict(hole, thread_spec=dict(spec, length=10.0, taper=True))
+    assert "taper" in plan_thread_milling([taper], 3)[1][0]
+    assert thread_spec({"size": "M6", "thread": None}) is None

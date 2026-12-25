@@ -194,9 +194,79 @@ def drillable(recs: Sequence[Dict[str, Any]], bottom: float) -> Tuple[List[Dict[
         if head.get("type") == "countersink":
             warnings.append("hole %s has a countersink: the drilling makes the hole only; cut the countersink with "
                             "a countersink or chamfer tool" % r["ref"])
-        out.append({"ref": r["ref"], "x": float(p[0]), "y": float(p[1]), "z_top": z_top, "depth": depth,
-                    "diameter": d, "through": through, "thread": bool(rec.get("thread"))})
+        hole = {"ref": r["ref"], "x": float(p[0]), "y": float(p[1]), "z_top": z_top, "depth": depth,
+                "diameter": d, "through": through, "thread": bool(rec.get("thread"))}
+        spec = thread_spec(rec)
+        if spec:
+            spec["length"] = (z_top - bottom) if through else float(rec.get("thread_depth") or rec.get("depth") or 0)
+            hole["thread_spec"] = spec
+        out.append(hole)
     return out, other, warnings
+
+
+def thread_spec(rec: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The thread of a tapped hole record, for thread milling: major diameter, pitch, lead, hand, starts."""
+    t = rec.get("thread")
+    if not isinstance(t, dict) or not rec.get("size"):
+        return None
+    try:
+        from . import standards
+
+        major = float(standards.thread_profile(str(rec["size"]))["major"])
+    except Exception:
+        return None
+    pitch = float(t.get("pitch") or 0)
+    if pitch <= 0:
+        return None
+    return {"designation": t.get("designation") or rec["size"], "major": major, "pitch": pitch,
+            "lead": float(t.get("lead") or pitch), "starts": int(t.get("starts") or 1),
+            "left_hand": bool(t.get("left_hand")), "taper": bool(t.get("taper"))}
+
+
+def thread_mill_commands(holes: Sequence[Dict[str, Any]], tool_d: float, clear: float, feed: float,
+                         plunge: float) -> List[Tuple[str, Dict[str, float]]]:
+    """Helical thread milling, one pass per start: the tool goes down the drilled hole's centre to the
+    thread's bottom, moves out to the thread, and climbs one lead per turn (G3 for right-hand threads, G2
+    for left-hand: climb milling) until it is above the top, then back to the centre and up."""
+    cmds: List[Tuple[str, Dict[str, float]]] = []
+    for h in holes:
+        t = h["thread_spec"]
+        x, y = h["x"], h["y"]
+        radius = (t["major"] - tool_d) / 2.0
+        bottom = h["z_top"] - t["length"]
+        turns = int(math.ceil(t["length"] / t["lead"])) + 1
+        g = "G2" if t["left_hand"] else "G3"
+        for k in range(t["starts"]):
+            a = 2 * math.pi * k / t["starts"]
+            sx, sy = x + radius * math.cos(a), y + radius * math.sin(a)
+            cmds += [("G0", {"Z": clear}), ("G0", {"X": x, "Y": y}), ("G0", {"Z": h["z_top"] + 1.0}),
+                     ("G1", {"Z": bottom, "F": plunge}), ("G1", {"X": sx, "Y": sy, "F": feed / 2.0})]
+            z = bottom
+            for _ in range(turns):
+                z += t["lead"]
+                cmds.append((g, {"X": sx, "Y": sy, "Z": z, "I": x - sx, "J": y - sy, "F": feed}))
+            cmds += [("G1", {"X": x, "Y": y, "F": feed / 2.0}), ("G0", {"Z": clear})]
+    return cmds
+
+
+def plan_thread_milling(holes: Sequence[Dict[str, Any]], tool_d: float) -> Tuple[List[Dict[str, Any]], List[str]]:
+    """The tapped holes a thread mill of ``tool_d`` can cut, and warnings about the others."""
+    out, warnings = [], []
+    for h in holes:
+        t = h.get("thread_spec")
+        if not t:
+            continue
+        if t["taper"]:
+            warnings.append("hole %s: %s is a taper thread: not thread milled (tap it)" % (h["ref"], t["designation"]))
+        elif tool_d >= 0.95 * h["diameter"]:
+            warnings.append("hole %s: the %s mm thread mill does not fit its %s mm drilled hole: not thread milled; "
+                            "use a smaller one (about %s mm) or tap it"
+                            % (h["ref"], _n(tool_d), _n(h["diameter"]), _n(round(0.7 * h["diameter"], 1))))
+        elif t["length"] <= 0:
+            continue
+        else:
+            out.append(h)
+    return out, warnings
 
 
 def flat_area(shape, names: Sequence[str]) -> float:
@@ -449,6 +519,17 @@ def build_operations(ctx: FreeCADContext, shape, plan: Dict[str, Any]) -> Tuple[
                                        plan["breakthrough"])
                 label = "Drill %d hole%s, %s mm" % (len(holes), "" if len(holes) == 1 else "s", _n(d))
                 ops.insert(at + i, gcode.Operation(label, dtool, dspeeds.rpm, cmds))
+            at += len(used)
+            if plan.get("thread_mill"):
+                ttool, tsp = plan["thread_mill"]
+                threads, more = plan_thread_milling(plan["holes"], ttool.diameter)
+                warnings += more
+                if threads:
+                    cmds = thread_mill_commands(threads, ttool.diameter, stock_top + CLEARANCE, tsp.feed, tsp.plunge)
+                    names = sorted({h["thread_spec"]["designation"] for h in threads})
+                    label = "Thread mill %d hole%s, %s" % (len(threads), "" if len(threads) == 1 else "s",
+                                                          ", ".join(names))
+                    ops.insert(at, gcode.Operation(label, ttool, tsp.rpm, cmds))
         return ops, warnings
     finally:
         scratch.close()
@@ -668,6 +749,27 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
     for number, dia in enumerate(sorted({h["diameter"] for h in used}), start=2):  # T2, T3 ... smallest first
         ds = feeds.drill(material.key, dia, "hss", max_rpm, min_rpm)
         drills[dia] = (gcode.Tool(number, dia, "drill", 2, "hss"), ds)
+    thread_mill = None
+    if a.get("thread_mill_diameter"):
+        td = float(a["thread_mill_diameter"])
+        try:
+            tsp = feeds.end_mill(material.key, td, int(a.get("thread_mill_flutes") or 3), "carbide", max_rpm, min_rpm)
+        except ValueError as e:
+            raise ToolError(str(e))
+        threaded = [h for h in used if h.get("thread_spec")]
+        if threaded:
+            # the feed at the tool's centre is slower than at its edge on an inside arc; full-depth threads
+            # take half the side-milling feed
+            major = min(h["thread_spec"]["major"] for h in threaded)
+            tsp.feed = tsp.feed * max(0.1, (major - td) / major) * 0.5
+            tsp.plunge = tsp.feed
+            thread_mill = (gcode.Tool(len(drills) + 2, td, "thread mill", int(a.get("thread_mill_flutes") or 3),
+                                      "carbide"), tsp)
+        else:
+            warnings.append("thread_mill_diameter: there are no tapped holes from the hole tool to thread mill")
+    elif any(h.get("thread_spec") for h in used):
+        warnings.append("tapped holes are drilled to the tap drill size only: tap them, or give thread_mill_diameter "
+                        "to thread mill them")
     through_xy = [(h["x"], h["y"]) for h in top_holes if h["through"]]
     through_xy += [flip_point((h["x"], h["y"], 0), center, under_axis)[:2] for h in bottom_holes
                    if h["through"] and flip != "none"]
@@ -677,7 +779,7 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
     common = {"operations": operations, "top": bb.ZMax, "bottom": bb.ZMin, "margin": margin, "tool": tool,
               "speeds": sp, "strategy": a.get("strategy") or "offset", "tabs": tabs, "tab_height": tab_height,
               "tab_width": float(a.get("tab_width") or max(6.0, 2 * d)), "breakthrough": breakthrough,
-              "drills": drills}
+              "drills": drills, "thread_mill": thread_mill}
     setups = [dict(common, name="top", shape=shape, stock_top=stock_top, floors=pocket_floors(shape, top_holes),
                    top_faces=top_faces(shape), cutouts=cutouts, outline=flip == "none", holes=top_holes)]
     if flip != "none":
@@ -775,6 +877,9 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
     for dia, (dt, ds) in sorted(drills.items()):
         tools.append({"number": dt.number, "tool": dt.describe(), "rpm": ds.rpm, "feed_mm_min": round(ds.feed),
                       "peck_mm": round(ds.depth_per_pass, 2) or None})
+    if thread_mill and any(o["operation"].startswith("Thread mill") for _, _, _, r in results for o in r["operations"]):
+        tt, ts = thread_mill
+        tools.append({"number": tt.number, "tool": tt.describe(), "rpm": ts.rpm, "feed_mm_min": round(ts.feed)})
     origin_text = "X0 Y0 at the stock's %s, Z0 on its top" % ("centre" if zero == "center" else "front left corner")
     out: Dict[str, Any] = {"post": post_name, "material": material.name}
     if options["units"] != "mm":
@@ -901,6 +1006,11 @@ def register(reg: ToolRegistry) -> None:
                          "cuts the outline last; writes <name>-top and <name>-bottom programs.", FLIPS),
             "zero": enum("Work zero in X Y: corner (default, front left) or center (best with flip: it "
                          "cancels an error in the stock's size).", ZEROS),
+            "thread_mill_diameter": num("Thread mill the tapped holes the hole tool made, after drilling them, with a "
+                                        "single-form thread mill of this diameter in mm (smaller than the tap "
+                                        "drill; about 0.7 x it). Without it tapped holes are only drilled.",
+                                        minimum=0.5, maximum=30),
+            "thread_mill_flutes": integer("Thread mill flutes (default 3).", minimum=1, maximum=8),
             "units": enum("Program units: mm (default, G21) or inch (G20).", list(gcode.UNITS)),
             "coolant": enum("Coolant: none (default), mist (M7) or flood (M8); off (M9) at tool changes and "
                             "the end.", list(gcode.COOLANTS)),

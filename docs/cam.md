@@ -37,7 +37,18 @@ spoilboard, or on parallels in a vise.
 | `pocket` | Clears every flat floor below the top (pockets, steps, counterbores, blind holes wide enough for the tool) down to its depth, one operation per depth. `strategy`: `offset` (default) or `adaptive` (constant tool load, kinder to small machines, slower to compute). |
 | `profile` | Cuts out the inner openings that go through the part (cut-outs and round holes the hole tool didn't make; not drilled holes, nor the mouth of a pocket from below), then the outline, `breakthrough` (default 0.2 mm) below the part, with `tabs` holding tabs (default 4, `tab_height` 2 mm) so the part stays in the sheet. |
 
-The operations run in that order: facing, drilling, pockets, profiles. Give `operations` to choose some
+**Thread milling.** With `thread_mill_diameter` (a single-form thread mill, smaller than the tap
+drill: about 0.7 x it; `thread_mill_flutes`, default 3), the tapped holes the `hole` tool made are
+thread milled after drilling, one operation for all of them. For each hole the tool goes down the
+drilled hole's centre to the thread's bottom (its `thread_depth`, or the hole's depth; through holes:
+the part's bottom), moves out to the thread's major diameter and climbs one lead per turn on a helix
+(G3 for right-hand threads, G2 for left-hand: climb milling) until it is above the top. Multi-start
+threads get one pass per start. The feed is half the end mill's side-milling feed, slowed further for
+the tool's centre on the inside arc. Taper threads (NPT, BSPT) and holes the thread mill does not fit
+are reported, not milled. Without it, tapped holes are drilled to the tap drill size and the tool says
+to tap them.
+
+The operations run in that order: facing, drilling, thread milling, pockets, profiles. Give `operations` to choose some
 of them.
 
 Depths come from the model, and the tool sets them on every operation. FreeCAD's defaults differ between
@@ -178,7 +189,9 @@ project folder and replaces an existing file only with `overwrite`, like other e
 - Holes are drilled only when the `hole` tool made them. Other round holes that go through are milled
   by the cut-out profile when they are larger than the tool, and reported when they are smaller.
 - Countersinks and counterbores: the counterbore's floor is pocketed, but a countersink needs a
-  countersink tool, so the tool warns. Threads are not milled: tap them after drilling.
+  countersink tool, so the tool warns. Threads are milled only with `thread_mill_diameter`, in one pass
+  at full depth: a large or fine thread in a hard material may need several radial passes, which the
+  tool does not make.
 - One end mill per program, plus the drills.
 - Tested with FreeCAD 1.0 and 26.3 on Linux. The programs were checked by reading them back, not on
   a machine.

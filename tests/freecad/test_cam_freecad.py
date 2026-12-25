@@ -301,3 +301,24 @@ def test_preview_and_setup_sheet(run, doc, root, Part, App):
               path="two.nc")
     assert two["previews"] == ["two-top.svg", "two-bottom.svg"] and two["setup_sheet"] == "two-setup.md"
     assert "Setup 2 of 2: bottom" in (root / "two-setup.md").read_text(encoding="utf-8")
+
+
+def test_thread_milling(run, doc, root, Part, App):
+    obj = plate(doc, Part, App)
+    run("hole", object="Plate", face=top_face(obj), positions=[[20, 45, 10]], size="M6", kind="tapped", depth=8,
+        thread_depth=6)
+    part = doc.Objects[-1]
+    plain = run("generate_toolpaths", object=part.Name, material="aluminium", tool_diameter=4,
+                operations=["drill"], path="plain.nc")
+    assert any("give thread_mill_diameter" in w for w in plain["warnings"])
+    res = run("generate_toolpaths", object=part.Name, material="aluminium", tool_diameter=4, operations=["drill"],
+              thread_mill_diameter=3.5, post="linuxcnc", path="thread.ngc", setup_sheet=True)
+    by = ops(res)
+    assert list(by) == ["Drill 1 hole, 5 mm", "Thread mill 1 hole, M6-6H"]
+    assert by["Thread mill 1 hole, M6-6H"]["min_z"] == pytest.approx(-6)  # the thread's depth, not the drill's
+    assert res["tools"][-1]["tool"] == "3.5 mm carbide thread mill" and res["tools"][-1]["number"] == 3
+    text = read(root, res)
+    assert "T3 M6" in text and "G3 X" in text and " Z" in text.split("G3 X", 1)[1].splitlines()[0]
+    big = run("generate_toolpaths", object=part.Name, material="aluminium", tool_diameter=4, operations=["drill"],
+              thread_mill_diameter=5, path="big.nc")
+    assert any("does not fit" in w for w in big["warnings"]) and "Thread mill 1 hole, M6-6H" not in ops(big)

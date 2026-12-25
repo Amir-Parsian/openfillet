@@ -10,6 +10,9 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- `generate_toolpaths` `thread_mill_diameter`: thread mills the tapped holes the hole tool made, on a helix one lead
+  per turn (right- and left-hand, multi-start), after drilling; taper threads and holes the tool does not fit are
+  reported.
 - `generate_toolpaths` `preview` (an SVG of the toolpaths from above, cuts shaded by depth) and `setup_sheet`
   (`<name>-setup.md` for the operator: stock, zero, tools, operations with times, warnings).
 - `generate_toolpaths` times count acceleration and corners (`acceleration`, default 300 mm/s^2, Grbl's junction
