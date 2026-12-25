@@ -222,5 +222,7 @@ project folder and replaces an existing file only with `overwrite`, like other e
 - The simulation is from above, on a grid: undercuts, side walls cut by a tool's flank and features
   smaller than about two columns are not judged, and it does not simulate the machine (no axis limits,
   no holder or clamp collisions).
+- FreeCAD 1.0's Profile operation crashed (taking FreeCAD with it) on a test part chamfered both on its
+  outline and on a through hole's rim; either chamfer alone, and FreeCAD 1.1 and later, work.
 - Tested with FreeCAD 1.0 and 26.3 on Linux. The programs were checked by reading them back, not on
   a machine.
