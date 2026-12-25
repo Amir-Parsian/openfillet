@@ -480,3 +480,52 @@ def test_two_row_frames_on_a_surface_clear_the_view():
             assert box.y0 == pytest.approx(15 + g.BAND_GAP, abs=0.01)
         else:
             assert box.y1 == pytest.approx(-15 - g.BAND_GAP, abs=0.01)
+
+
+# ----------------------------------------------------------------------
+# surface texture: second requirement, machining allowance, all around
+# ----------------------------------------------------------------------
+
+def test_surface_symbol_with_a_second_requirement_and_an_allowance():
+    h = g.H
+    spec = g.normalize_surface({"value": "Ra 0.8", "second": "rz 4", "allowance": 0.5, "method": "ground"})
+    assert (spec["second"], spec["allowance"]) == ("Rz 4", 0.5)
+    assert g.describe(spec) == "√ machined, ground, Ra 0.8, Rz 4, allowance 0.5 mm"
+    one = g.normalize_surface({"value": "Ra 0.8", "method": "ground"})
+    assert g.surface_size(spec)[2] == pytest.approx(g.surface_size(one)[2] + g.LINE_PITCH * h)  # a longer leg
+    assert g.surface_size(spec)[0] > g.surface_size(one)[0]  # room for the allowance on the left
+    c = ds.Canvas(100, 100)
+    g.draw_surface(c, (50, 50), spec)
+    texts = {it["text"]: it for it in c.items if it["kind"] == "text"}
+    assert set(texts) == {"Ra 0.8", "Rz 4", "0.5", "ground"}
+    assert texts["Rz 4"]["y"] == pytest.approx(texts["Ra 0.8"]["y"] - g.LINE_PITCH * h)
+    assert texts["Rz 4"]["x"] == pytest.approx(texts["Ra 0.8"]["x"])
+    assert texts["Rz 4"]["y"] > 50 + 0.5 * h  # above the tip, inside the V's opening
+    allowance = texts["0.5"]
+    assert allowance["x"] + allowance["length"] < 50 - 1.2 * h / g.TAN60  # clear of the V's left leg
+    box = g.items_box(c.items)
+    left, right, top = g.surface_size(spec)
+    assert box.x0 == pytest.approx(50 - left, abs=0.3) and box.y1 == pytest.approx(50 + top, abs=0.3)
+
+
+def test_surface_symbol_all_around():
+    h = g.H
+    spec = g.normalize_surface({"value": "Ra 3.2", "all_around": True})
+    assert g.describe(spec) == "√ machined, Ra 3.2, all around"
+    c = ds.Canvas(100, 100)
+    g.draw_surface(c, (0, 0), spec)
+    ring = [it["arc"] for it in c.items if it.get("arc")]
+    assert len(ring) == 1
+    cx, cy, r = ring[0][:3]
+    assert (cx, cy) == pytest.approx((3 * h / g.TAN60, 3 * h)) and r == pytest.approx(g.ALL_AROUND * h)
+
+
+@pytest.mark.parametrize("spec,match", [
+    ({"second": "Rz 4"}, "under the first"),
+    ({"value": "Ra 1.6", "second": "shiny"}, "second"),
+    ({"value": "Ra 1.6", "allowance": 0}, "positive"),
+    ({"value": "Ra 1.6", "allowance": 1, "process": "removal_prohibited"}, "material removal"),
+])
+def test_surface_extras_that_are_refused(spec, match):
+    with pytest.raises(ValueError, match=match):
+        g.normalize_surface(spec)

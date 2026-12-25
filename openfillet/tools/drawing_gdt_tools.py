@@ -74,6 +74,10 @@ def _schemas() -> Dict[str, Dict[str, Any]]:
         "process": string("removal_required (default), removal_prohibited or any."),
         "lay": string("= ⊥ X M C R P."),
         "method": string("e.g. 'ground'."),
+        "second": string("A second requirement under the first, e.g. 'Rz 12.5'."),
+        "allowance": {"type": "number", "description": "Machining allowance in mm, left of the symbol.",
+                      "exclusiveMinimum": 0},
+        "all_around": boolean("The same texture on all surfaces around the outline (a circle on the symbol)."),
     }, **_target_schema(surface_only=True)))
     return {"datum": datum, "frame": frame, "surface": surface}
 

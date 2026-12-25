@@ -196,3 +196,17 @@ def test_projected_composite_all_around_and_between(run, doc, plate, tmp_path):
         assert expected in found, expected
     dxf = run("export_drawing", path=str(tmp_path / "plate.dxf"))
     assert dxf["exported"].endswith(".dxf")
+
+
+def test_surface_second_requirement_allowance_and_all_around(run, doc, plate, tmp_path):
+    drawing(run)
+    res = run("add_gdt", surfaces=[{"value": "Ra 0.8", "second": "Rz 4", "allowance": 0.3, "face": "top"},
+                                   {"value": "Ra 6.3", "process": "removal_prohibited", "all_around": True,
+                                    "face": "left"}])
+    texts = sorted(a["text"] for a in res["added"])
+    assert texts == ["√ machined, Ra 0.8, Rz 4, allowance 0.3 mm", "√ no material removal, Ra 6.3, all around"]
+    assert "layout_problems" not in res
+    svg = run("export_drawing", path=str(tmp_path / "plate.svg"))
+    found = [t.text or "" for t in ET.parse(svg["exported"]).getroot().iter(SVG + "text")]
+    for expected in ("Ra 0.8", "Rz 4", "0.3", "Ra 6.3"):
+        assert expected in found, expected

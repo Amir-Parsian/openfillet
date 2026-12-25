@@ -307,23 +307,15 @@ def normalize_surface(spec: Dict[str, Any]) -> Dict[str, Any]:
     value = spec.get("value")
     if value is None and spec.get("ra") is not None:
         value = spec["ra"]
-    text = ""
-    if value is not None and str(value).strip():
-        raw = str(value).strip()
-        try:
-            number = float(raw)
-        except ValueError:
-            m = _SURFACE_PARAM.match(raw)
-            if not m:
-                raise ValueError("value must be a parameter and a number in µm, e.g. 'Ra 3.2' or 'Rz 6.3', or "
-                                 "just a number for Ra; got %r" % raw)
-            param = m.group(1)
-            param = param[0].upper() + param[1:].lower() if len(param) == 2 else param
-            text = "%s %s" % (param, m.group(2).strip())
-        else:
-            if not number > 0:
-                raise ValueError("the roughness value must be positive, got %r" % raw)
-            text = "Ra %s" % sheet.fmt_num(number, 3)
+    text = _requirement(value, "value")
+    second = _requirement(spec.get("second"), "second")
+    if second and not text:
+        raise ValueError("a second requirement goes under the first: give 'value' too")
+    allowance = spec.get("allowance")
+    if allowance is not None and str(allowance).strip() != "":
+        allowance = _positive(allowance, "allowance (the machining allowance)")
+    else:
+        allowance = None
     lay = str(spec.get("lay") or "").strip()
     if lay:
         lay = _LAY_ALIASES.get(_key(lay), lay)
@@ -334,7 +326,36 @@ def normalize_surface(spec: Dict[str, Any]) -> Dict[str, Any]:
     method = str(spec.get("method") or "").strip()
     if not (text or lay or method) and process == "any":
         raise ValueError("a basic surface symbol alone says nothing: give a value such as 'Ra 3.2'")
-    return {"type": "surface", "process": process, "value": text, "lay": lay, "method": method}
+    out = {"type": "surface", "process": process, "value": text, "lay": lay, "method": method}
+    if second:
+        out["second"] = second
+    if allowance is not None:
+        if process == "removal_prohibited":
+            raise ValueError("a machining allowance needs material removal: leave out process removal_prohibited")
+        out["allowance"] = allowance
+    if spec.get("all_around"):
+        out["all_around"] = True
+    return out
+
+
+def _requirement(value: Any, what: str) -> str:
+    """'Ra 3.2', 'rz 6.3' or 1.6 -> the requirement text written on the symbol ('' for none)."""
+    if value is None or not str(value).strip():
+        return ""
+    raw = str(value).strip()
+    try:
+        number = float(raw)
+    except ValueError:
+        m = _SURFACE_PARAM.match(raw)
+        if not m:
+            raise ValueError("%s must be a parameter and a number in µm, e.g. 'Ra 3.2' or 'Rz 6.3', or "
+                             "just a number for Ra; got %r" % (what, raw))
+        param = m.group(1)
+        param = param[0].upper() + param[1:].lower() if len(param) == 2 else param
+        return "%s %s" % (param, m.group(2).strip())
+    if not number > 0:
+        raise ValueError("the roughness value must be positive, got %r" % raw)
+    return "Ra %s" % sheet.fmt_num(number, 3)
 
 
 def describe(spec: Dict[str, Any]) -> str:
@@ -367,8 +388,14 @@ def describe(spec: Dict[str, Any]) -> str:
         out.append(spec["method"])
     if spec.get("value"):
         out.append(spec["value"])
+    if spec.get("second"):
+        out.append(spec["second"])
     if spec.get("lay"):
         out.append("lay %s" % spec["lay"])
+    if spec.get("allowance"):
+        out.append("allowance %s mm" % format_value(spec["allowance"]))
+    if spec.get("all_around"):
+        out.append("all around")
     return ", ".join(out)
 
 
@@ -608,11 +635,25 @@ SURFACE_SHORT = 1.4  # ISO 1302: short leg H1 = 1.4h
 SURFACE_LONG = 3.0  # long leg H2 = 3h (for one line of requirement)
 
 
+LINE_PITCH = 1.45  # from one requirement line to the next, in h
+
+
+def _long_leg(spec: Dict[str, Any], h: float) -> float:
+    """The long leg grows by a line for a second requirement (ISO 1302: H2 depends on the lines)."""
+    return SURFACE_LONG * h + (LINE_PITCH * h if spec.get("second") else 0.0)
+
+
+def _allowance_text(spec: Dict[str, Any]) -> str:
+    return format_value(spec["allowance"]) if spec.get("allowance") else ""
+
+
 def surface_size(spec: Dict[str, Any], h: float = H) -> Tuple[float, float, float]:
     """(left, right, top) extents of a surface texture symbol around its tip (local, upright)."""
-    h1, h2 = SURFACE_SHORT * h, SURFACE_LONG * h
+    h1, h2 = SURFACE_SHORT * h, _long_leg(spec, h)
     left = h1 / TAN60
-    texts = [sheet.text_width(spec.get("value") or "", FONT), sheet.text_width(spec.get("method") or "", FONT)]
+    if spec.get("allowance"):
+        left = max(left, 1.2 * h / TAN60 + 0.4 * h + sheet.text_width(_allowance_text(spec), FONT))
+    texts = [sheet.text_width(spec.get(k) or "", FONT) for k in ("value", "second", "method")]
     start = (h2 - 0.35 * h) / TAN60 + 0.35 * h
     right = max(h2 / TAN60 + 1.2 * h, start + max(texts) + 0.5 * h)
     if spec.get("lay"):
@@ -626,7 +667,7 @@ def draw_surface(canvas: Canvas, tip: Point, spec: Dict[str, Any], angle: float 
     The requirement goes under the long leg's extension line (position a), the manufacturing method
     above it (c) and the lay symbol beside the V (d)."""
     at = local(tip, angle)
-    h1, h2 = SURFACE_SHORT * h, SURFACE_LONG * h
+    h1, h2 = SURFACE_SHORT * h, _long_leg(spec, h)
     left, right, _top = surface_size(spec, h)
     short_end = (-h1 / TAN60, h1)
     top = (h2 / TAN60, h2)
@@ -638,6 +679,12 @@ def draw_surface(canvas: Canvas, tip: Point, spec: Dict[str, Any], angle: float 
     start = (h2 - 0.35 * h) / TAN60 + 0.35 * h
     if spec.get("value"):
         _text(canvas, at, angle, start, h2 - 1.35 * h, spec["value"])
+    if spec.get("second"):  # position b, under a
+        _text(canvas, at, angle, start, h2 - (1.35 + LINE_PITCH) * h, spec["second"])
+    if spec.get("allowance"):  # position e, left of the V
+        _text(canvas, at, angle, -1.2 * h / TAN60 - 0.4 * h, 0.2 * h, _allowance_text(spec), FONT, "end")
+    if spec.get("all_around"):  # a circle where the long leg meets the extension line
+        _circle(canvas, at, top[0], top[1], ALL_AROUND * h)
     if spec.get("method"):
         _text(canvas, at, angle, h2 / TAN60 + 0.35 * h, h2 + 0.45 * h, spec["method"])
     lay = spec.get("lay")
