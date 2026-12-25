@@ -138,11 +138,14 @@ installing anything else.
   - manufacturing checks: 3D printing (FDM/SLA overhangs, bridges, thin walls, small holes, build volume,
     print orientation) and CNC milling, sheet metal and injection moulding (corner radii, undercuts, drill
     sizes, draft); the web app highlights each issue's faces. See [docs/dfm.md](docs/dfm.md).
-  - CNC toolpaths: facing, pockets (offset or adaptive), drilling of the holes the hole tool made, and
-    cut-outs and the outline with holding tabs, milled from the top with FreeCAD's CAM workbench, and
-    from the bottom in a second setup after turning the stock over (with how to zero it again); feeds
-    and speeds from the stock material and the end mill; G-code for Grbl, LinuxCNC, Mach3/4 or Marlin
-    with the machining time. See [docs/cam.md](docs/cam.md).
+  - CNC toolpaths: facing, pockets (offset or adaptive), drilling and thread milling of the holes the
+    hole tool made, 45 degree chamfers with a V-bit, and cut-outs and the outline with holding tabs,
+    milled from the top with FreeCAD's CAM workbench, and from the bottom in a second setup after
+    turning the stock over (with how to zero it again); feeds and speeds from the stock material and the
+    end mill; G-code for Grbl, LinuxCNC, Mach3/4 or Marlin in mm or inches, with coolant, Z probing on a
+    touch plate or an air cut; the machining time with acceleration; a material-removal simulation that
+    finds gouges and rapids through the stock; an SVG preview and a setup sheet. See
+    [docs/cam.md](docs/cam.md).
   - slicing for 3D printing: G-code (or Prusa binary G-code, or a Bambu .gcode.3mf) from the slicer you
     have installed (PrusaSlicer, OrcaSlicer, Bambu Studio, ElegooSlicer; CuraEngine experimental) with its
     profile for your printer, with print time, filament and cost, and a bed-size check for common printers;
@@ -243,8 +246,9 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
   helical and bevel gears; bearings and T-slot profiles are simplified inside ([standard parts](docs/standard-parts.md#limits)).
 - Stress analysis: one solid at a time, fixed supports only, no contact, plasticity, buckling or fatigue;
   modal analysis without damping or amplitudes ([stress analysis](docs/fem.md#limits)).
-- CNC: setups on the part's sides (only top and bottom), chamfers and countersinks, 3D surfaces (only flat
-  floors and vertical walls), more than one end mill per program ([CAM](docs/cam.md#limits)).
+- CNC: setups on the part's sides (only top and bottom), countersinks and chamfers other than 45 degrees, 3D
+  surfaces (only flat floors and vertical walls), more than one end mill per program
+  ([CAM](docs/cam.md#limits)).
 - The add-on's panel has no version history; its **Undo turn** goes back one request at a time
   ([history](docs/history.md)).
 - FreeCAD from Flatpak or snap cannot be the engine (see [Install and start](#install-and-start)).

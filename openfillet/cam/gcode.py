@@ -384,6 +384,7 @@ class Segment:
     seconds: float = 0.0
     points: List[Tuple[float, float, float]] = field(default_factory=list)  # arc points for bounds
     arc: Optional[Tuple[float, float, float, float, float]] = None  # centre x, y, radius, start angle, sweep
+    tool: int = 0  # the T number from the operation's comment
 
     def path(self, pieces: int = 24) -> List[Tuple[float, float, float]]:
         """The move as points: its ends, and for an arc points along it."""
@@ -408,20 +409,22 @@ def parse(text: str, rapid_rate: float = 3000.0) -> List[Segment]:
     cycle: Optional[Dict[str, float]] = None
     cycle_g = ""
     op = ""
+    tool = 0
     out: List[Segment] = []
 
     def add(kind: str, end: List[float], length: float, f: float, points=None, arc=None) -> None:
         start = tuple(pos)
         secs = length / (rapid_rate if kind == "rapid" else max(f, 1e-9)) * 60.0 if length else 0.0
         out.append(Segment(kind, start, tuple(end), length, f if kind != "rapid" else 0.0, op, secs, points or [],
-                           arc))
+                           arc, tool))
         pos[:] = end
 
     for raw in text.splitlines():
         code, comment = _strip(raw)
-        m = re.match(r"\s*OP\s+\d+\s*:\s*(.*?)(?:,\s*T\d+)?\s*$", comment)
+        m = re.match(r"\s*OP\s+\d+\s*:\s*(.*?)(?:,\s*T(\d+))?\s*$", comment)
         if m:
             op = m.group(1)
+            tool = int(m.group(2)) if m.group(2) else 0
         words = [(a.upper(), float(b)) for a, b in _WORD.findall(code)]
         if not words:
             continue

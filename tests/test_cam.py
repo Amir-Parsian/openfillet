@@ -440,3 +440,42 @@ def test_chamfer_paths():
     cmds = chamfer_commands(found, 15, 900, 300)
     assert cmds[:4] == [("G0", {"Z": 15}), ("G0", {"X": 0, "Y": 0}), ("G0", {"Z": 11.0}), ("G1", {"Z": 8.5, "F": 300})]
     assert cmds[4] == ("G1", {"X": 60, "Y": 0, "Z": 8.5, "F": 900}) and cmds[-1] == ("G0", {"Z": 15})
+
+
+def _square(z, x0=0.0, y0=0.0, x1=40.0, y1=40.0):
+    return [((x0, y0, z), (x1, y0, z), (x1, y1, z)), ((x0, y0, z), (x1, y1, z), (x0, y1, z))]
+
+
+def test_simulation_finds_gouges_leftovers_and_rapid_crashes():
+    from openfillet.cam import simulate
+
+    tools = {1: ("end mill", 6.0), 2: ("drill", 5.0)}
+    box = (0.0, 0.0, 40.0, 40.0)
+    part = _square(-2.0)  # the part's top is 2 mm below the stock's top: face it off
+    face = "\n".join(["(OP 1: Face, T1)", "G0 X-5 Y0 Z5", "G1 Z-2 F300"] +
+                     ["G1 X45 Y%d\nG1 X-5 Y%d" % (y, y + 2) for y in range(0, 44, 4)] + ["G0 Z5"])
+    ok = simulate.simulate(gcode.parse(face), tools, box, 10, part)
+    assert ok["gouges"]["area_mm2"] == 0 and ok["left_on_part"]["area_mm2"] == 0
+    deep = face + "\n(OP 2: Oops, T1)\nG0 X20 Y20\nG1 Z-3 F300\nG0 Z5\n"
+    bad = simulate.simulate(gcode.parse(deep), tools, box, 10, part)
+    assert bad["gouges"]["deepest_mm"] == pytest.approx(1) and math.hypot(bad["gouges"]["at"][0] - 20, bad["gouges"]["at"][1] - 20) <= 3.2  # in the circle
+    assert 20 < bad["gouges"]["area_mm2"] < 36  # a 6 mm circle: 28 mm2
+    half = simulate.simulate(gcode.parse("\n".join(face.splitlines()[:8])), tools, box, 10, part)
+    assert half["left_on_part"]["highest_mm"] == pytest.approx(2) and half["left_on_part"]["area_mm2"] > 500
+    crash = simulate.simulate(gcode.parse("(OP 1: P, T1)\nG0 X5 Y5 Z5\nG0 Z-1\nG0 X30\n"), tools, box, 10)
+    assert crash["rapids_into_stock"]["count"] == 2 and "gouges" not in crash  # down into it, then across
+    drilled = simulate.simulate(gcode.parse("(OP 1: D, T2)\nG0 X20 Y20 Z5\nG1 Z-5 F100\nG0 Z5\n"), tools, box, 10)
+    assert drilled["columns"] > 1000
+    skipped = simulate.simulate(gcode.parse("(OP 1: T, T3)\nG0 X20 Y20 Z5\nG1 Z-5 F100\n"),
+                                {3: ("thread mill", 4.0)}, box, 10, _square(0.0))
+    assert skipped["gouges"]["area_mm2"] == 0  # thread milling is left out
+
+
+def test_drill_points_are_cones():
+    from openfillet.cam import simulate
+
+    grid = simulate.Grid((0, 0, 20, 20), 0.25, 0.0)
+    simulate._cut(grid, (10, 10, -5), (10, 10, -5), 2.5, simulate.CONE["drill"])
+    centre = grid.h[grid.at(10.1, 10.1)]
+    edge = grid.h[grid.at(12.3, 10.1)]
+    assert centre == pytest.approx(-5, abs=0.15) and edge == pytest.approx(-5 + 2.2 * 0.6, abs=0.2)

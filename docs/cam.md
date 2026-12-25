@@ -143,6 +143,26 @@ rigid machine can go faster. Override any of them with `rpm`, `feed`, `plunge_fe
 - After writing the program, the tool reads it back. It warns if the tool would leave the stock or
   go deeper than the stock's bottom plus `breakthrough`.
 
+### Simulation
+
+`simulate: true` runs each program over the stock before you do. The stock is a height map seen from
+above (a grid of up to about 160,000 columns, at least 0.1 mm and at most half the smallest tool's radius
+apart); every move lowers the columns under the tool to its tip, raised by the tool's shape: flat for
+end mills, a 118 degree cone for drills, 90 degrees for V-bits. The part is a height map of its highest
+surface, from its triangles. Then:
+
+- **gouges**, where the program cut into the part, become a warning with how deep, how large and where;
+- **rapid moves through material** (a G0 that would plunge into or cross uncut stock) become a warning;
+- **material left on the part** (`left_on_part`: area, volume, the highest spot) is reported, not
+  warned: inside corners always keep the tool's radius, so some is expected; a lot means an operation
+  is missing or stops short.
+
+A column counts as gouged or left only beyond the part under it and its neighbours (by 0.05 mm), so the
+grid's steps at the walls don't count, and anything narrower than a column or two can hide. Thread
+milling is left out (it cuts past the modelled hole, on purpose). With `flip` each setup is checked for
+gouges and rapids on its own, from a full block, and material left is not reported. It takes a few
+seconds; the result's `simulation` (per setup with `flip`) has the numbers.
+
 ### Preview and setup sheet
 
 - `preview: true` writes an SVG next to each program (`Plate.svg`, or `-top.svg` and `-bottom.svg`
@@ -175,8 +195,8 @@ Both replace existing files only with `overwrite`, like the program.
 OpenFillet writes the G-code itself from FreeCAD's toolpaths instead of using FreeCAD's
 post-processors, which changed between 1.0 and later releases. The program is the same on every FreeCAD.
 
-**Simulate every program before you run it** (CAMotics, your controller's preview, or an air cut above
-the stock), and check the feeds for your machine.
+**Simulate every program before you run it** (`simulate`, then CAMotics, your controller's preview, or
+an air cut above the stock), and check the feeds for your machine.
 
 ## Safety
 
@@ -198,6 +218,9 @@ project folder and replaces an existing file only with `overwrite`, like other e
   countersink tool, so the tool warns. Threads are milled only with `thread_mill_diameter`, in one pass
   at full depth: a large or fine thread in a hard material may need several radial passes, which the
   tool does not make.
-- One end mill per program, plus the drills.
+- One end mill per program, plus the drills, the thread mill and the V-bit.
+- The simulation is from above, on a grid: undercuts, side walls cut by a tool's flank and features
+  smaller than about two columns are not judged, and it does not simulate the machine (no axis limits,
+  no holder or clamp collisions).
 - Tested with FreeCAD 1.0 and 26.3 on Linux. The programs were checked by reading them back, not on
   a machine.

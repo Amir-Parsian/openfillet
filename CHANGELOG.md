@@ -10,6 +10,8 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- `generate_toolpaths` `simulate`: removes material on a height map from above with each tool's shape and compares
+  it with the part; gouges and rapid moves through material become warnings, material left on the part is reported.
 - `generate_toolpaths` `chamfer_tool_diameter`: cuts the part's 45 degree chamfers (straight edges and round holes)
   with a 90 degree V-bit along their lower edges, before the profiles; chamfers too big for the V-bit are reported.
 - `generate_toolpaths` `thread_mill_diameter`: thread mills the tapped holes the hole tool made, on a helix one lead

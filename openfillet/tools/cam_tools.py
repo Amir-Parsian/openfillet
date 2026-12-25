@@ -692,6 +692,44 @@ def flip_note(axis: str, zero: str, size: Tuple[float, float]) -> str:
             "clamp it on the margin around the part." % (turn, where))
 
 
+def _simulate(ctx: FreeCADContext, shape, text: str, rapid: float, origin: Tuple[float, float, float],
+              size: Tuple[float, float], shift: Tuple[float, float], depth: float,
+              tools: Dict[int, Tuple[str, float]], leftover: bool, air_cut: float) -> Dict[str, Any]:
+    """Run the program over the stock and compare with the part (see openfillet.cam.simulate)."""
+    from ..cam import simulate
+
+    box = (-shift[0], -shift[1], size[0] - shift[0], size[1] - shift[1])
+    segs = gcode.parse(text, rapid)
+    if air_cut:
+        for s in segs:  # check the real program the air cut stands for
+            s.start = (s.start[0], s.start[1], s.start[2] - air_cut)
+            s.end = (s.end[0], s.end[1], s.end[2] - air_cut)
+            if s.points:
+                s.points = [(p[0], p[1], p[2] - air_cut) for p in s.points]
+    points, facets = shape.tessellate(0.05)
+    pts = [(p.x - origin[0], p.y - origin[1], p.z - origin[2]) for p in points]
+    triangles = [(pts[f[0]], pts[f[1]], pts[f[2]]) for f in facets]
+    out = simulate.simulate(segs, tools, box, depth, triangles, leftover=leftover)
+    out["note"] = ("a check from above on a %s mm grid: inside corners keep the tool's radius, so some material "
+                   "is always left there; thread milling is not simulated" % _n(out["resolution_mm"]))
+    return out
+
+
+def _simulation_warnings(sim: Dict[str, Any], setup: str) -> List[str]:
+    where = " (%s setup)" % setup if setup else ""
+    out = []
+    g = sim.get("gouges") or {}
+    if g.get("area_mm2"):
+        out.append("simulation%s: the tool cuts up to %s mm into the part, over %s mm2, worst at X%s Y%s"
+                   % (where, _n(g["deepest_mm"]), _n(g["area_mm2"]), _n(g["at"][0]), _n(g["at"][1])))
+    r = sim.get("rapids_into_stock")
+    if r:
+        out.append("simulation%s: %d rapid move%s through material, first at X%s Y%s Z%s" % (
+            where, r["count"], "" if r["count"] == 1 else "s", _n(r["first_at"][0]), _n(r["first_at"][1]),
+            _n(r["first_at"][2])))
+    return out
+
+
 def _program(name: str, ops: List[gcode.Operation], post_name: str, origin: Tuple[float, float, float],
              notes: List[str], rapid: float, floor: float, size: Tuple[float, float],
              shift: Tuple[float, float], options: Optional[Dict[str, Any]] = None) -> Tuple[str, Dict[str, Any], List[str]]:
@@ -894,6 +932,12 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
     else:
         shift = (0.0, 0.0)
         where = "top of the stock, at its front left corner"
+    tool_kinds = {1: ("end mill", d)}
+    for dt, _ in drills.values():
+        tool_kinds[dt.number] = ("drill", dt.diameter)
+    for extra in (thread_mill, chamfer_tool):
+        if extra:
+            tool_kinds[extra[0].number] = (extra[0].kind, extra[0].diameter)
     results = []
     for i, setup in enumerate(setups):
         sbb = setup["shape"].BoundBox
@@ -917,6 +961,11 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
         name = obj.Label if flip == "none" else "%s, %s setup" % (obj.Label, setup["name"])
         text, report, more = _program(name, ops, post_name, origin, notes, rapid, floor, (sx, sy), shift, options)
         warnings += more
+        if a.get("simulate"):
+            report["simulation"] = _simulate(ctx, setup["shape"], text, rapid, origin, (sx, sy), shift,
+                                             thickness + setup["stock_top"], tool_kinds, flip == "none",
+                                             options["air_cut"])
+            warnings += _simulation_warnings(report["simulation"], setup["name"] if flip != "none" else "")
         results.append((setup, paths[i], text, report))
 
     if not results:
@@ -969,13 +1018,16 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
         out.update({"file": shown[0], "time": report["time"], "time_s": report["time_s"],
                     "operations": report["operations"], "cut_box_mm": report.get("cut_box"),
                     "lines": text.count("\n")})
+        if report.get("simulation"):
+            out["simulation"] = report["simulation"]
     else:
         out.update({"files": shown, "time": gcode.format_duration(total), "time_s": round(total, 1),
                     "operations": [dict(o, setup=s["name"]) for s, _, _, r in results for o in r["operations"]],
                     "setups": [{"setup": s["name"], "file": f, "time": r["time"], "time_s": r["time_s"],
                                 "operations": [o["operation"] for o in r["operations"]],
                                 "zero": origin_text if s["name"] == "top" else flip_note(flip, zero, (sx, sy)),
-                                "cut_box_mm": r.get("cut_box"), "lines": t.count("\n")}
+                                "cut_box_mm": r.get("cut_box"), "lines": t.count("\n"),
+                                **({"simulation": r["simulation"]} if r.get("simulation") else {})}
                                for (s, _, t, r), f in zip(results, shown)]})
     out["tools"] = tools
     from .cost_tools import remember
@@ -1100,6 +1152,9 @@ def register(reg: ToolRegistry) -> None:
                                "each tool is loaded. The program pauses for the plate.", minimum=0, maximum=50),
             "air_cut": num("Dry run: run the whole program this many mm higher, above the stock (cuts nothing).",
                            minimum=0, maximum=200),
+            "simulate": boolean("Check the programs by removing material on a height map from above: gouges "
+                                "into the part and rapid moves through the stock become warnings; material left "
+                                "on the part is reported. Takes a few seconds.", default=False),
             "preview": boolean("Also write an SVG picture of each program's toolpaths from above (cuts shaded by "
                                "depth, rapids dashed), next to it.", default=False),
             "setup_sheet": boolean("Also write <name>-setup.md for the operator: stock, zero, tools, operations "

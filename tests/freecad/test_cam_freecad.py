@@ -194,8 +194,11 @@ def test_one_setup_points_at_the_bottom_features(run, doc, root, Part, App):
 def test_flip_mills_the_bottom_in_a_second_setup(run, doc, root, Part, App, axis):
     part = two_sided(doc, Part, App, run)
     res = run("generate_toolpaths", object=part.Name, material="aluminium", tool_diameter=6, margin=8, flip=axis,
-              post="linuxcnc")
+              post="linuxcnc", simulate=True)
     stem = part.Label
+    for setup in res["setups"]:  # each setup checked for gouges on its own; leftovers only for one setup
+        assert setup["simulation"]["gouges"]["area_mm2"] == 0 and "left_on_part" not in setup["simulation"]
+    assert not any(w.startswith("simulation") for w in res["warnings"])
     assert res["files"] == [stem + "-top.ngc", stem + "-bottom.ngc"]
     top, bottom = res["setups"]
     assert top["setup"] == "top" and bottom["setup"] == "bottom"
@@ -312,7 +315,8 @@ def test_thread_milling(run, doc, root, Part, App):
                 operations=["drill"], path="plain.nc")
     assert any("give thread_mill_diameter" in w for w in plain["warnings"])
     res = run("generate_toolpaths", object=part.Name, material="aluminium", tool_diameter=4, operations=["drill"],
-              thread_mill_diameter=3.5, post="linuxcnc", path="thread.ngc", setup_sheet=True)
+              thread_mill_diameter=3.5, post="linuxcnc", path="thread.ngc", setup_sheet=True, simulate=True)
+    assert res["simulation"]["gouges"]["area_mm2"] == 0  # the drill's point fits the hole's; threads are left out
     by = ops(res)
     assert list(by) == ["Drill 1 hole, 5 mm", "Thread mill 1 hole, M6-6H"]
     assert by["Thread mill 1 hole, M6-6H"]["min_z"] == pytest.approx(-6)  # the thread's depth, not the drill's
@@ -336,7 +340,9 @@ def test_chamfers_with_a_v_bit(run, doc, root, Part, App):
     obj.Shape = shape
     doc.recompute()
     res = run("generate_toolpaths", object="Chamfered", material="aluminium", chamfer_tool_diameter=6,
-              operations=["profile"], tabs=0)
+              operations=["profile"], tabs=0, simulate=True)
+    sim = res["simulation"]
+    assert sim["gouges"]["area_mm2"] == 0 and "rapids_into_stock" not in sim  # the V-bit's cone lies on the chamfers
     by = ops(res)
     name = next(n for n in by if n.startswith("Chamfer"))
     assert name == "Chamfer 5 edges with the V-bit"  # four outer edges and the hole's rim
@@ -348,3 +354,23 @@ def test_chamfers_with_a_v_bit(run, doc, root, Part, App):
                 operations=["profile"], tabs=0, path="small.nc")
     assert any("larger than the 3 mm V-bit" in w for w in small["warnings"])
     assert "Chamfer 1 edge with the V-bit" in ops(small)  # only the 1 mm rim fits
+
+
+def test_simulation(run, doc, root, Part, App):
+    import time
+
+    plate(doc, Part, App)
+    t0 = time.time()
+    res = run("generate_toolpaths", object="Plate", material="aluminium", tool_diameter=6, stock_top=1, margin=8,
+              simulate=True)
+    took = time.time() - t0
+    sim = res["simulation"]
+    assert sim["gouges"]["area_mm2"] == 0 and "rapids_into_stock" not in sim
+    left = sim["left_on_part"]
+    # the pocket's four inside corners keep the 3 mm radius: about 4 x 9 x (1 - pi/4) = 7.7 mm2, 5 mm high
+    assert 2 < left["area_mm2"] < 40 and left["highest_mm"] == pytest.approx(5, abs=0.1)
+    assert not any(w.startswith("simulation") for w in res["warnings"]) and took < 60
+    # a program that stops short of the pocket's floor leaves it all
+    shallow = run("generate_toolpaths", object="Plate", material="aluminium", tool_diameter=6, operations=["pocket"],
+                  simulate=True, path="shallow.nc", depth_per_pass=1)
+    assert shallow["simulation"]["left_on_part"]["area_mm2"] > 0
