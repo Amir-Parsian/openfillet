@@ -57,6 +57,17 @@ def _schemas() -> Dict[str, Dict[str, Any]]:
         "diameter": boolean("Ø zone (default: on for an axis)."),
         "modifier": string("M or L (features of size only)."),
         "datums": array({"type": "string"}, "e.g. ['A', 'B(M)'] or ['A-B']."),
+        "projected_height": {"type": "number", "description": "Projected tolerance zone Ⓟ: its height in mm "
+                             "above the surface (e.g. the thickness of the mating part).", "exclusiveMinimum": 0},
+        "composite": object_schema({
+            "tolerance": {"type": "number", "description": "Lower row: the smaller zone (pattern to itself).",
+                          "exclusiveMinimum": 0},
+            "datums": array({"type": "string"}, "Lower row: the upper row's first datums, e.g. ['A']."),
+            "modifier": string("Lower row: M or L (default: as the upper row)."),
+        }, required=["tolerance"]),
+        "all_around": boolean("Profile tolerances: all around the outline (a circle on the leader)."),
+        "between": array({"type": "string"}, "Profile tolerances: the two points that limit the zone, e.g. "
+                         "['J', 'K'] (J ↔ K)."),
     }, **_target_schema()), required=["characteristic", "tolerance"])
     surface = object_schema(dict({
         "value": string("e.g. 'Ra 3.2', 'Rz 6.3' or 1.6 (Ra)."),

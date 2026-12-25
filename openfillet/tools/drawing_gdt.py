@@ -231,8 +231,71 @@ def normalize_frame(spec: Dict[str, Any], feature_of_size: bool) -> Dict[str, An
             (modifier in ("M", "L") and name in ("flatness", "circularity", "cylindricity", "concentricity",
                                                   "symmetry")):
         raise ValueError("%s cannot be applied at %s" % (name, MODIFIERS[modifier]))
-    return {"type": "frame", "characteristic": name, "tolerance": tol, "diameter": diameter,
-            "modifier": modifier, "datums": datums}
+    out = {"type": "frame", "characteristic": name, "tolerance": tol, "diameter": diameter,
+           "modifier": modifier, "datums": datums}
+    _frame_extras(out, spec, feature_of_size)
+    return out
+
+
+def _positive(value: Any, what: str) -> float:
+    try:
+        x = float(value)
+    except (TypeError, ValueError):
+        raise ValueError("%s must be a number of mm, got %r" % (what, value))
+    if not (x > 0 and math.isfinite(x)):
+        raise ValueError("%s must be a positive number of mm, got %r" % (what, value))
+    return x
+
+
+def _frame_extras(out: Dict[str, Any], spec: Dict[str, Any], feature_of_size: bool) -> None:
+    """The projected zone height (Ⓟ 12), all around, between, and the lower row of a composite frame."""
+    name = out["characteristic"]
+    if spec.get("projected_height") is not None:
+        out["projected_height"] = _positive(spec["projected_height"], "projected_height")
+        if out["modifier"] not in ("", "P"):
+            raise ValueError("a projected tolerance zone (Ⓟ) takes the modifier's place: leave out modifier %s"
+                             % out["modifier"])
+        if CHARACTERISTICS[name][2] not in ("location", "orientation"):
+            raise ValueError("a projected tolerance zone applies to location and orientation tolerances "
+                             "(position, perpendicularity ...), not %s" % name)
+        out["modifier"] = "P"
+    if spec.get("all_around"):
+        if CHARACTERISTICS[name][2] != "profile":
+            raise ValueError("'all around' applies to profile tolerances (profile_line, profile_surface), not %s"
+                             % name)
+        if feature_of_size:
+            raise ValueError("'all around' marks the leader to a surface: attach the frame to a face")
+        out["all_around"] = True
+    between = spec.get("between")
+    if between:
+        letters = [str(x).strip().upper() for x in (between if isinstance(between, (list, tuple))
+                                                    else re.split(r"[\s,;↔-]+", str(between))) if str(x).strip()]
+        if len(letters) != 2 or any(len(x) != 1 or not x.isalpha() for x in letters) or letters[0] == letters[1]:
+            raise ValueError("between takes two different letters for the two points or lines that limit the "
+                             "zone, e.g. ['J', 'K']; got %r" % (between,))
+        if CHARACTERISTICS[name][2] != "profile":
+            raise ValueError("'between' limits a profile tolerance (profile_line, profile_surface), not %s" % name)
+        out["between"] = letters
+    lower = spec.get("composite")
+    if lower:
+        if name not in ("position", "profile_line", "profile_surface"):
+            raise ValueError("composite frames are for position and profile tolerances, not %s" % name)
+        if not isinstance(lower, dict):
+            lower = {"tolerance": lower}
+        tol = _positive(lower.get("tolerance"), "the composite row's tolerance")
+        if tol >= out["tolerance"]:
+            raise ValueError("the lower row of a composite frame refines the upper one: its tolerance (%s) must "
+                             "be smaller than %s" % (format_value(tol), format_value(out["tolerance"])))
+        datums = [parse_datum_ref(d) for d in split_datums(lower.get("datums"))]
+        upper = [d["letters"] for d in out["datums"]]
+        letters = [d["letters"] for d in datums]
+        if letters != upper[:len(letters)]:
+            raise ValueError("the lower row of a composite frame repeats the upper row's datums in order, or the "
+                             "first of them (upper: %s; lower: %s)" % (" ".join(upper) or "none",
+                                                                        " ".join(letters) or "none"))
+        out["composite"] = {"tolerance": tol, "modifier": modifier_letter(lower.get("modifier"))
+                            if lower.get("modifier") else out["modifier"] if out["modifier"] in ("M", "L") else "",
+                            "datums": datums}
 
 
 def normalize_surface(spec: Dict[str, Any]) -> Dict[str, Any]:
@@ -279,13 +342,25 @@ def describe(spec: Dict[str, Any]) -> str:
     if spec["type"] == "datum":
         return "datum %s" % spec["letter"]
     if spec["type"] == "frame":
-        tol = ("Ø" if spec.get("diameter") else "") + format_value(spec["tolerance"])
-        if spec.get("modifier"):
-            tol += " " + _CIRCLED[spec["modifier"]]
-        parts = [CHARACTERISTICS[spec["characteristic"]][0], tol]
-        for d in spec.get("datums") or []:
-            parts.append(d["letters"] + (" " + _CIRCLED[d["modifier"]] if d.get("modifier") else ""))
-        return "|" + "|".join(parts) + "|"
+        def row(r: Dict[str, Any]) -> List[str]:
+            tol = ("Ø" if spec.get("diameter") else "") + format_value(r["tolerance"])
+            if r.get("modifier"):
+                tol += " " + _CIRCLED[r["modifier"]]
+            if r.get("modifier") == "P" and spec.get("projected_height") and r is spec:
+                tol += " " + format_value(spec["projected_height"])
+            out = [tol]
+            for d in r.get("datums") or []:
+                out.append(d["letters"] + (" " + _CIRCLED[d["modifier"]] if d.get("modifier") else ""))
+            return out
+
+        text = "|" + "|".join([CHARACTERISTICS[spec["characteristic"]][0]] + row(spec)) + "|"
+        if spec.get("composite"):
+            text += " over |" + "|".join(row(spec["composite"])) + "|"
+        if spec.get("between"):
+            text += " %s ↔ %s" % tuple(spec["between"])
+        if spec.get("all_around"):
+            text += ", all around"
+        return text
     words = {"any": "√", "removal_required": "√ machined", "removal_prohibited": "√ no material removal"}
     out = [words[spec["process"]]]
     if spec.get("method"):
@@ -409,46 +484,91 @@ def _tokens_width(tokens: Sequence[Tuple[str, str]], h: float) -> float:
     return w
 
 
-def frame_cells(spec: Dict[str, Any], h: float = H) -> List[Dict[str, Any]]:
-    """The compartments of a feature control frame: [{'w': width, 'symbol' or 'tokens': ...}]."""
-    cells: List[Dict[str, Any]] = [{"w": 2 * h, "symbol": spec["characteristic"]}]
-    tol = [("t", ("Ø" if spec.get("diameter") else "") + format_value(spec["tolerance"]))]
-    if spec.get("modifier"):
-        tol.append(("m", spec["modifier"]))
-    for d in [None] + list(spec.get("datums") or []):
+def _row_cells(spec: Dict[str, Any], row: Dict[str, Any], h: float, projected: bool) -> List[Dict[str, Any]]:
+    tol = [("t", ("Ø" if spec.get("diameter") else "") + format_value(row["tolerance"]))]
+    if row.get("modifier"):
+        tol.append(("m", row["modifier"]))
+    if projected and row.get("modifier") == "P" and spec.get("projected_height"):
+        tol.append(("t", format_value(spec["projected_height"])))
+    cells = []
+    for d in [None] + list(row.get("datums") or []):
         tokens = tol if d is None else [("t", d["letters"])] + ([("m", d["modifier"])] if d.get("modifier") else [])
         cells.append({"w": max(2 * h, _tokens_width(tokens, h) + h), "tokens": tokens})
     return cells
 
 
+def frame_rows(spec: Dict[str, Any], h: float = H) -> List[List[Dict[str, Any]]]:
+    """The compartments after the characteristic symbol, row by row from the top (two rows for a composite
+    frame, which shares one symbol compartment)."""
+    rows = [_row_cells(spec, spec, h, True)]
+    if spec.get("composite"):
+        rows.append(_row_cells(spec, spec["composite"], h, False))
+    return rows
+
+
+def frame_cells(spec: Dict[str, Any], h: float = H) -> List[Dict[str, Any]]:
+    """The compartments of a feature control frame's first row: [{'w': width, 'symbol' or 'tokens': ...}]."""
+    return [{"w": 2 * h, "symbol": spec["characteristic"]}] + frame_rows(spec, h)[0]
+
+
+BETWEEN_ARROW = 2.4  # length of the 'between' double arrow, in h
+
+
+def _between_width(spec: Dict[str, Any], h: float) -> float:
+    if not spec.get("between"):
+        return 0.0
+    a, b = spec["between"]
+    return 0.8 * h + sheet.text_width(a, h / CAP) + (BETWEEN_ARROW + 0.8) * h + sheet.text_width(b, h / CAP)
+
+
 def frame_size(spec: Dict[str, Any], h: float = H) -> Tuple[float, float]:
-    return (sum(c["w"] for c in frame_cells(spec, h)), 2 * h)
+    rows = frame_rows(spec, h)
+    w = 2 * h + max(sum(c["w"] for c in r) for r in rows)
+    return (w + _between_width(spec, h), 2 * h * len(rows))
 
 
 def draw_frame(canvas: Canvas, at: Mapper, angle: float, u0: float, v0: float, spec: Dict[str, Any],
                h: float = H) -> float:
-    """A feature control frame with its bottom left corner at local (u0, v0). Returns its width."""
-    cells = frame_cells(spec, h)
-    w = sum(c["w"] for c in cells)
-    _poly(canvas, at, [(u0, v0), (u0 + w, v0), (u0 + w, v0 + 2 * h), (u0, v0 + 2 * h)], closed=True)
-    u = u0
-    for i, c in enumerate(cells):
-        if i:
-            _poly(canvas, at, [(u, v0), (u, v0 + 2 * h)])
-        if "symbol" in c:
-            draw_characteristic(canvas, at, c["symbol"], u + c["w"] / 2.0, v0 + h, h)
-        else:
+    """A feature control frame with its bottom left corner at local (u0, v0): one row, or two sharing the
+    symbol compartment (composite), then the 'between' indication beside it. Returns its width."""
+    rows = frame_rows(spec, h)
+    n = len(rows)
+    top = v0 + 2 * h * n
+    _poly(canvas, at, [(u0, v0), (u0 + 2 * h, v0), (u0 + 2 * h, top), (u0, top)], closed=True)
+    draw_characteristic(canvas, at, spec["characteristic"], u0 + h, v0 + h * n, h)
+    width = 2 * h
+    for i, cells in enumerate(rows):
+        rv = top - 2 * h * (i + 1)
+        rw = sum(c["w"] for c in cells)
+        width = max(width, 2 * h + rw)
+        _poly(canvas, at, [(u0 + 2 * h, rv), (u0 + 2 * h + rw, rv), (u0 + 2 * h + rw, rv + 2 * h),
+                           (u0 + 2 * h, rv + 2 * h)], closed=True)
+        u = u0 + 2 * h
+        for j, c in enumerate(cells):
+            if j:
+                _poly(canvas, at, [(u, rv), (u, rv + 2 * h)])
             x = u + (c["w"] - _tokens_width(c["tokens"], h)) / 2.0
-            for j, (kind, value) in enumerate(c["tokens"]):
-                if j:
+            for k, (kind, value) in enumerate(c["tokens"]):
+                if k:
                     x += 0.25 * h
                 if kind == "m":
-                    draw_modifier(canvas, at, angle, value, x + MODIFIER_WIDTH * h / 2.0, v0 + h, h)
+                    draw_modifier(canvas, at, angle, value, x + MODIFIER_WIDTH * h / 2.0, rv + h, h)
                     x += MODIFIER_WIDTH * h
                 else:
-                    x += _text(canvas, at, angle, x, v0 + 0.5 * h, value, h / CAP)
-        u += c["w"]
-    return w
+                    x += _text(canvas, at, angle, x, rv + 0.5 * h, value, h / CAP)
+            u += c["w"]
+    if spec.get("between"):
+        a, b = spec["between"]
+        rv = top - 2 * h
+        x = u0 + width + 0.8 * h
+        x += _text(canvas, at, angle, x, rv + 0.5 * h, a, h / CAP) + 0.4 * h
+        y = rv + h
+        _poly(canvas, at, [(x, y), (x + BETWEEN_ARROW * h, y)])
+        _arrow(canvas, at, (x + h, y), (x, y), 0.7 * h, 0.5 * h)
+        _arrow(canvas, at, (x + (BETWEEN_ARROW - 1) * h, y), (x + BETWEEN_ARROW * h, y), 0.7 * h, 0.5 * h)
+        x += (BETWEEN_ARROW + 0.4) * h
+        _text(canvas, at, angle, x, rv + 0.5 * h, b, h / CAP)
+    return width + _between_width(spec, h)
 
 
 TRIANGLE_SIDE = 1.2  # datum triangle: equilateral, side 1.2h
@@ -483,6 +603,7 @@ def draw_datum(canvas: Canvas, base: Point, direction: Point, letter: str, h: fl
     _text(canvas, at, angle, 0.0, -0.5 * h, letter, FONT, "middle")
 
 
+ALL_AROUND = 0.6  # radius of the 'all around' circle, in h
 SURFACE_SHORT = 1.4  # ISO 1302: short leg H1 = 1.4h
 SURFACE_LONG = 3.0  # long leg H2 = 3h (for one line of requirement)
 
@@ -668,19 +789,22 @@ def draw_face_item(canvas: Canvas, spec: Dict[str, Any], place: Dict[str, Any], 
         return
     if kind == "frame":
         w, fh = frame_size(spec, h)
+        down = fh - h  # the leader meets the middle of the first row
         if k == 1:
-            q = _reach(p, n, side, _level(side, edge, BAND_GAP + h))
+            q = _reach(p, n, side, _level(side, edge, BAND_GAP + (down if side == "top" else h)))
             end = (q[0] + flip * ELBOW, q[1])
             u0 = end[0] if flip > 0 else end[0] - w
-            corner = (u0, q[1] - h)
+            corner = (u0, q[1] - down)
             leader = [p, q, end]
         else:
             q = _reach(p, n, side, _level(side, edge, BAND_GAP))
-            corner = (q[0] if side == "right" else q[0] - w, q[1] - h)
+            corner = (q[0] if side == "right" else q[0] - w, q[1] - down)
             leader = [p, q]
         if not body_only:
             canvas.polyline(leader, LINE)
             canvas.arrow(p, (-n[0], -n[1]))
+            if spec.get("all_around"):  # ISO 1101 / ASME Y14.5: a circle where the leader bends
+                canvas.circle(q[0], q[1], ALL_AROUND * h, LINE)
         if not leader_only:
             draw_frame(canvas, local(corner), 0.0, 0.0, 0.0, spec, h)
         return
@@ -804,7 +928,7 @@ def stack_extent(specs: Sequence[Dict[str, Any]], h: float = H) -> float:
     """How far frames and a datum symbol hung under a dimension reach below its line or shoulder."""
     frames = [s for s in specs if s["type"] == "frame"]
     datum = any(s["type"] == "datum" for s in specs)
-    out = STACK_GAP + len(frames) * 2 * h if frames else 0.0
+    out = STACK_GAP + sum(frame_size(f, h)[1] for f in frames) if frames else 0.0
     if datum:
         out += TRIANGLE_SIDE * h * math.sqrt(3.0) / 2.0 + 0.8 * h + 2 * h
     return out
@@ -848,8 +972,9 @@ def draw_stack(canvas: Canvas, specs: Sequence[Dict[str, Any]], frame: Dict[str,
         u0 = {"left": 0.0, "right": -w, "center": -w / 2.0}[frame["align"]]
         if s is frames[0]:
             first_u = u0
-        draw_frame(canvas, at, angle, u0, v - 2 * h, s, h)
-        v -= 2 * h
+        fh = frame_size(s, h)[1]
+        draw_frame(canvas, at, angle, u0, v - fh, s, h)
+        v -= fh
     for d in datums[:1]:
         if frames:
             bu = first_u + h

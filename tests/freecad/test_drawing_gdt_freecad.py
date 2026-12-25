@@ -169,3 +169,30 @@ def test_cylinder_surfaces_and_view_edges(run, doc, plate):
     edge = next(e for e in info["view"]["edges"] if e["kind"] == "line" and not e.get("hidden"))
     res = run("add_gdt", surfaces=[{"value": 3.2, "view": "front", "element": edge["name"]}])
     assert res["added"][0]["text"].endswith("Ra 3.2")
+
+
+def test_projected_composite_all_around_and_between(run, doc, plate, tmp_path):
+    page = drawing(run)
+    res = run("add_gdt", datums=[{"letter": "A", "face": "bottom"}, {"letter": "B", "face": "left"}],
+              frames=[{"characteristic": "position", "tolerance": 0.4, "modifier": "M", "datums": ["A", "B"],
+                       "composite": {"tolerance": 0.1, "datums": ["A"]}, "dimension": "holes"},
+                      {"characteristic": "perpendicularity", "tolerance": 0.05, "datums": ["A"],
+                       "projected_height": 12, "dimension": "holes"},
+                      {"characteristic": "profile_surface", "tolerance": 0.3, "datums": ["A"], "all_around": True,
+                       "face": "top"},
+                      {"characteristic": "profile_line", "tolerance": 0.2, "between": ["J", "K"], "face": "right"}])
+    texts = {a["id"]: a["text"] for a in res["added"]}
+    assert texts["frame:1"] == "|⌖|Ø0.4 Ⓜ|A|B| over |Ø0.1 Ⓜ|A|"
+    assert texts["frame:2"] == "|⊥|Ø0.05 Ⓟ 12|A|"
+    assert texts["frame:3"] == "|⌓|0.3|A|, all around"
+    assert texts["frame:4"] == "|⌒|0.2| J ↔ K"
+    assert "layout_problems" not in res and run("get_drawing_info")["fits"]
+    bad = run.raw("add_gdt", frames=[{"characteristic": "position", "tolerance": 0.1, "datums": ["A"],
+                                      "composite": {"tolerance": 0.2}, "dimension": "holes"}])
+    assert bad.is_error and "smaller" in bad.text
+    svg = run("export_drawing", path=str(tmp_path / "plate.svg"))
+    found = [t.text or "" for t in ET.parse(svg["exported"]).getroot().iter(SVG + "text")]
+    for expected in ("Ø0.4", "Ø0.1", "12", "0.3", "J", "K"):
+        assert expected in found, expected
+    dxf = run("export_drawing", path=str(tmp_path / "plate.dxf"))
+    assert dxf["exported"].endswith(".dxf")

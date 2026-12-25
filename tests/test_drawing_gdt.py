@@ -374,3 +374,109 @@ def test_visible_stretch_accepts_curves_seen_edge_on():
     # s runs along t2 = (-1, 0), so x = -s
     assert (round(lo, 6), round(hi, 6)) == (-10.0, 10.0)
     assert _visible_stretch(_Geom([bulge, hidden], 1), (0.0, 1.0), 12.5, -10.0, 10.0) is None
+
+
+# ----------------------------------------------------------------------
+# projected zones, composite frames, all around and between
+# ----------------------------------------------------------------------
+
+def test_projected_tolerance_zone_with_its_height():
+    spec = g.normalize_frame({"characteristic": "position", "tolerance": 0.2, "projected_height": 12,
+                              "datums": "A B"}, True)
+    assert spec["modifier"] == "P" and spec["projected_height"] == 12
+    assert g.describe(spec) == "|⌖|Ø0.2 Ⓟ 12|A|B|"
+    c = ds.Canvas(100, 100)
+    g.draw_frame(c, g.local((0, 0)), 0.0, 0.0, 0.0, spec)
+    assert [it["text"] for it in c.items if it["kind"] == "text"] == ["Ø0.2", "P", "12", "A", "B"]
+    plain = g.normalize_frame({"characteristic": "position", "tolerance": 0.2, "datums": "A B"}, True)
+    assert g.frame_size(spec)[0] > g.frame_size(plain)[0]
+
+
+@pytest.mark.parametrize("spec,match", [
+    ({"characteristic": "position", "tolerance": 0.2, "projected_height": 12, "modifier": "M", "datums": "A"},
+     "modifier"),
+    ({"characteristic": "flatness", "tolerance": 0.2, "projected_height": 12}, "location and orientation"),
+    ({"characteristic": "position", "tolerance": 0.2, "projected_height": -1, "datums": "A"}, "positive"),
+])
+def test_projected_zones_that_are_refused(spec, match):
+    with pytest.raises(ValueError, match=match):
+        g.normalize_frame(spec, True)
+
+
+def test_composite_position_frame_has_two_rows_and_one_symbol():
+    h = g.H
+    spec = g.normalize_frame({"characteristic": "position", "tolerance": 0.5, "modifier": "M", "datums": "A B C",
+                              "composite": {"tolerance": 0.1, "datums": ["A"]}}, True)
+    assert spec["composite"] == {"tolerance": 0.1, "modifier": "M",
+                                 "datums": [{"letters": "A", "modifier": ""}]}
+    assert g.describe(spec) == "|⌖|Ø0.5 Ⓜ|A|B|C| over |Ø0.1 Ⓜ|A|"
+    w, height = g.frame_size(spec)
+    assert height == pytest.approx(4 * h)
+    c = ds.Canvas(100, 100)
+    g.draw_frame(c, g.local((0, 0)), 0.0, 0.0, 0.0, spec)
+    box = g.items_box(c.items)
+    assert box.h == pytest.approx(4 * h, abs=0.01) and box.w == pytest.approx(w, abs=0.01)
+    texts = [it["text"] for it in c.items if it["kind"] == "text"]
+    assert texts == ["Ø0.5", "M", "A", "B", "C", "Ø0.1", "M", "A"]
+    position_circles = [it for it in c.items if it.get("arc") and abs(it["arc"][2] - 0.42 * h) < 1e-6]
+    assert len(position_circles) == 1 and position_circles[0]["arc"][1] == pytest.approx(2 * h)  # centred
+    # stacked under a callout, the composite frame takes both rows
+    assert g.stack_extent([spec]) == pytest.approx(g.STACK_GAP + 4 * h)
+
+
+@pytest.mark.parametrize("composite,match", [
+    ({"tolerance": 0.6, "datums": ["A"]}, "smaller"),
+    ({"tolerance": 0.1, "datums": ["B"]}, "repeats"),
+    ({"tolerance": 0.1, "datums": ["A", "C"]}, "repeats"),
+])
+def test_composite_rows_that_are_refused(composite, match):
+    with pytest.raises(ValueError, match=match):
+        g.normalize_frame({"characteristic": "position", "tolerance": 0.5, "datums": "A B C",
+                           "composite": composite}, True)
+    with pytest.raises(ValueError, match="composite"):
+        g.normalize_frame({"characteristic": "flatness", "tolerance": 0.5, "composite": {"tolerance": 0.1}}, False)
+
+
+def test_all_around_profile_draws_a_circle_at_the_bend():
+    spec = g.normalize_frame({"characteristic": "profile_surface", "tolerance": 0.3, "datums": "A",
+                              "all_around": True}, False)
+    assert g.describe(spec) == "|⌓|0.3|A|, all around"
+    res = g.place_face_items([entry("f", spec, [-40, 15], [40, 15], [0, 1])], BOUNDS)
+    c = ds.Canvas(1, 1)
+    g.draw_face_item(c, spec, res["placed"]["f"])
+    rings = [it for it in c.items if it.get("arc") and abs(it["arc"][2] - g.ALL_AROUND * g.H) < 1e-6]
+    assert len(rings) == 1 and rings[0]["arc"][1] == pytest.approx(15 + g.BAND_GAP + g.H)
+    for bad, fos, match in (({"characteristic": "flatness", "tolerance": 0.1, "all_around": True}, False, "profile"),
+                            ({"characteristic": "profile_line", "tolerance": 0.1, "all_around": True}, True, "face")):
+        with pytest.raises(ValueError, match=match):
+            g.normalize_frame(bad, fos)
+
+
+def test_between_indication_beside_the_frame():
+    spec = g.normalize_frame({"characteristic": "profile_line", "tolerance": 0.2, "between": "J K"}, False)
+    assert spec["between"] == ["J", "K"] and g.describe(spec) == "|⌒|0.2| J ↔ K"
+    plain = g.normalize_frame({"characteristic": "profile_line", "tolerance": 0.2}, False)
+    c = ds.Canvas(100, 100)
+    w = g.draw_frame(c, g.local((0, 0)), 0.0, 0.0, 0.0, spec)
+    assert w == pytest.approx(g.frame_size(spec)[0]) and w > g.frame_size(plain)[0] + 3 * g.H
+    assert [it["text"] for it in c.items if it["kind"] == "text"][-2:] == ["J", "K"]
+    assert len([it for it in c.items if it.get("fill")]) == 2  # the double arrow
+    assert g.items_box(c.items).w == pytest.approx(w, abs=0.2)
+    for bad in ("J", "J J", ["J", "K", "L"]):
+        with pytest.raises(ValueError, match="two different letters"):
+            g.normalize_frame({"characteristic": "profile_line", "tolerance": 0.2, "between": bad}, False)
+    with pytest.raises(ValueError, match="profile"):
+        g.normalize_frame({"characteristic": "flatness", "tolerance": 0.2, "between": "J K"}, False)
+
+
+def test_two_row_frames_on_a_surface_clear_the_view():
+    spec = g.normalize_frame({"characteristic": "profile_surface", "tolerance": 0.5, "datums": "A B",
+                              "composite": {"tolerance": 0.1, "datums": "A"}}, False)
+    for normal, a, b in (([0, 1], [-40, 15], [40, 15]), ([0, -1], [-40, -15], [40, -15])):
+        res = g.place_face_items([entry("f", spec, a, b, normal)], BOUNDS)
+        box = g.items_box(g._drawn(spec, res["placed"]["f"], g.H, body_only=True))
+        assert box.h == pytest.approx(4 * g.H, abs=0.01)
+        if normal[1] > 0:
+            assert box.y0 == pytest.approx(15 + g.BAND_GAP, abs=0.01)
+        else:
+            assert box.y1 == pytest.approx(-15 - g.BAND_GAP, abs=0.01)
