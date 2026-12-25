@@ -431,3 +431,12 @@ def test_thread_milling_paths():
     taper = dict(hole, thread_spec=dict(spec, length=10.0, taper=True))
     assert "taper" in plan_thread_milling([taper], 3)[1][0]
     assert thread_spec({"size": "M6", "thread": None}) is None
+
+
+def test_chamfer_paths():
+    from openfillet.tools.cam_tools import chamfer_commands
+
+    found = [{"face": "Face3", "size": 1.5, "z": 8.5, "edges": [[(0, 0, 8.5), (60, 0, 8.5)]]}]
+    cmds = chamfer_commands(found, 15, 900, 300)
+    assert cmds[:4] == [("G0", {"Z": 15}), ("G0", {"X": 0, "Y": 0}), ("G0", {"Z": 11.0}), ("G1", {"Z": 8.5, "F": 300})]
+    assert cmds[4] == ("G1", {"X": 60, "Y": 0, "Z": 8.5, "F": 900}) and cmds[-1] == ("G0", {"Z": 15})

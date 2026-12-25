@@ -48,7 +48,14 @@ the tool's centre on the inside arc. Taper threads (NPT, BSPT) and holes the thr
 are reported, not milled. Without it, tapped holes are drilled to the tap drill size and the tool says
 to tap them.
 
-The operations run in that order: facing, drilling, thread milling, pockets, profiles. Give `operations` to choose some
+**Chamfers.** With `chamfer_tool_diameter` (a 90 degree V-bit), the part's 45 degree chamfers that
+face the cutter (made with the `chamfer` tool, on straight edges or round a hole or boss) are cut with
+the V-bit's side: its tip follows each chamfer's lower edge, at the chamfer's depth. Chamfers up to
+0.45 x the V-bit's diameter are cut; larger ones and other angles are reported. They are cut before the
+profiles, while the stock still holds the part (on an outer edge the V-bit's other side cuts a groove in
+the waste around it). With `flip`, the bottom's chamfers are cut in the bottom setup.
+
+The operations run in that order: facing, drilling, thread milling, pockets, chamfers, profiles. Give `operations` to choose some
 of them.
 
 Depths come from the model, and the tool sets them on every operation. FreeCAD's defaults differ between
@@ -180,9 +187,8 @@ project folder and replaces an existing file only with `overwrite`, like other e
 ## Limits
 
 - Top and bottom only: faces that need the part clamped on its side are reported, not machined. The
-  bottom setup machines flat floors and holes. Chamfers on either side are not machined (they need a
-  chamfer tool, and FreeCAD's Deburr operation was not tested here on both 1.0 and 26.3); countersinks
-  are reported. There is no probing cycle in the programs: zero by hand or with your controller's probe
+  bottom setup machines flat floors and holes. Chamfers are machined only with `chamfer_tool_diameter`,
+  and only at 45 degrees; fillets on edges are not machined, and countersinks are reported. There is no probing cycle in the programs: zero by hand or with your controller's probe
   routine.
 - 2.5D only: flat floors and vertical walls. Slopes, fillets on floors and 3D surfaces need 3D
   operations (FreeCAD's Surface and Waterline), which this tool doesn't offer yet.

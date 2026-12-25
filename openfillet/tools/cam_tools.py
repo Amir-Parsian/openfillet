@@ -269,6 +269,55 @@ def plan_thread_milling(holes: Sequence[Dict[str, Any]], tool_d: float) -> Tuple
     return out, warnings
 
 
+def chamfers(shape) -> List[Dict[str, Any]]:
+    """The 45 degree chamfers that face up (planar, or conical round a hole or boss): their name, size
+    (height) and lower edges as point lists. A 90 degree V-bit with its tip on the lower edge cuts the
+    chamfer with its side."""
+    out = []
+    for i, f in enumerate(shape.Faces):
+        kind = f.Surface.__class__.__name__
+        if kind not in ("Plane", "Cone"):
+            continue
+        try:
+            u0, u1, v0, v1 = f.ParameterRange
+            n = f.normalAt((u0 + u1) / 2.0, (v0 + v1) / 2.0)
+        except Exception:
+            continue
+        if abs(n.z - math.sqrt(0.5)) > 0.02:
+            continue
+        z_low, z_high = f.BoundBox.ZMin, f.BoundBox.ZMax
+        lower = []
+        for e in f.Edges:
+            if abs(e.BoundBox.ZMin - z_low) < EPS and abs(e.BoundBox.ZMax - z_low) < EPS:
+                try:
+                    pts = e.discretize(Deflection=0.01)
+                except Exception:
+                    pts = [v.Point for v in e.Vertexes]
+                lower.append([(p.x, p.y, p.z) for p in pts])
+        if lower:
+            out.append({"face": "Face%d" % (i + 1), "size": z_high - z_low, "z": z_low, "edges": lower})
+    return out
+
+
+def chamfer_commands(found: Sequence[Dict[str, Any]], clear: float, feed: float,
+                     plunge: float) -> List[Tuple[str, Dict[str, float]]]:
+    cmds: List[Tuple[str, Dict[str, float]]] = []
+    for c in found:
+        for pts in c["edges"]:
+            x, y, z = pts[0]
+            cmds += [("G0", {"Z": clear}), ("G0", {"X": x, "Y": y}), ("G0", {"Z": z + c["size"] + 1.0}),
+                     ("G1", {"Z": z, "F": plunge})]
+            first = True
+            for p in pts[1:]:
+                params = {"X": p[0], "Y": p[1], "Z": p[2]}
+                if first:
+                    params["F"] = feed
+                    first = False
+                cmds.append(("G1", params))
+            cmds.append(("G0", {"Z": clear}))
+    return cmds
+
+
 def flat_area(shape, names: Sequence[str]) -> float:
     return sum(shape.getElement(n).Area for n in names)
 
@@ -501,6 +550,23 @@ def build_operations(ctx: FreeCADContext, shape, plan: Dict[str, Any]) -> Tuple[
         doc.recompute()
 
         ops: List[gcode.Operation] = []
+        if plan.get("chamfer_tool"):
+            vtool, vsp = plan["chamfer_tool"]
+            found = chamfers(shape)
+            cut = [c for c in found if c["size"] <= 0.45 * vtool.diameter + EPS]
+            for c in found:
+                if c not in cut:
+                    warnings.append("chamfer %s is %s mm: larger than the %s mm V-bit can cut; not machined"
+                                    % (c["face"], _n(c["size"]), _n(vtool.diameter)))
+            if cut:
+                cmds = chamfer_commands(cut, stock_top + CLEARANCE, vsp.feed, vsp.plunge)
+                chamfer_op = gcode.Operation("Chamfer %d edge%s with the V-bit" % (
+                    sum(len(c["edges"]) for c in cut), "" if sum(len(c["edges"]) for c in cut) == 1 else "s"),
+                    vtool, vsp.rpm, cmds)
+            else:
+                chamfer_op = None
+        else:
+            chamfer_op = None
         for label, op, kind in made:
             cmds = _commands(op)
             if not _moves(cmds):
@@ -508,6 +574,9 @@ def build_operations(ctx: FreeCADContext, shape, plan: Dict[str, Any]) -> Tuple[
                                 % (label, _n(tool.diameter)))
                 continue
             ops.append(gcode.Operation(label, tool, sp.rpm, cmds))
+        if chamfer_op is not None:  # before the profiles, while the part is held by the stock
+            at = next((i for i, o in enumerate(ops) if o.label.startswith("Profile")), len(ops))
+            ops.insert(at, chamfer_op)
         if plan["holes"]:
             drills = plan["drills"]
             at = 1 if ops and made and made[0][2] == "face" and ops[0].label == made[0][0] else 0
@@ -770,6 +839,15 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
     elif any(h.get("thread_spec") for h in used):
         warnings.append("tapped holes are drilled to the tap drill size only: tap them, or give thread_mill_diameter "
                         "to thread mill them")
+    chamfer_tool = None
+    if a.get("chamfer_tool_diameter"):
+        vd = float(a["chamfer_tool_diameter"])
+        try:
+            vsp = feeds.end_mill(material.key, vd, 2, "carbide", max_rpm, min_rpm)
+        except ValueError as e:
+            raise ToolError(str(e))
+        number = len(drills) + 2 + (1 if thread_mill else 0)
+        chamfer_tool = (gcode.Tool(number, vd, "v-bit", 2, "carbide"), vsp)
     through_xy = [(h["x"], h["y"]) for h in top_holes if h["through"]]
     through_xy += [flip_point((h["x"], h["y"], 0), center, under_axis)[:2] for h in bottom_holes
                    if h["through"] and flip != "none"]
@@ -779,7 +857,7 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
     common = {"operations": operations, "top": bb.ZMax, "bottom": bb.ZMin, "margin": margin, "tool": tool,
               "speeds": sp, "strategy": a.get("strategy") or "offset", "tabs": tabs, "tab_height": tab_height,
               "tab_width": float(a.get("tab_width") or max(6.0, 2 * d)), "breakthrough": breakthrough,
-              "drills": drills, "thread_mill": thread_mill}
+              "drills": drills, "thread_mill": thread_mill, "chamfer_tool": chamfer_tool}
     setups = [dict(common, name="top", shape=shape, stock_top=stock_top, floors=pocket_floors(shape, top_holes),
                    top_faces=top_faces(shape), cutouts=cutouts, outline=flip == "none", holes=top_holes)]
     if flip != "none":
@@ -877,9 +955,10 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
     for dia, (dt, ds) in sorted(drills.items()):
         tools.append({"number": dt.number, "tool": dt.describe(), "rpm": ds.rpm, "feed_mm_min": round(ds.feed),
                       "peck_mm": round(ds.depth_per_pass, 2) or None})
-    if thread_mill and any(o["operation"].startswith("Thread mill") for _, _, _, r in results for o in r["operations"]):
-        tt, ts = thread_mill
-        tools.append({"number": tt.number, "tool": tt.describe(), "rpm": ts.rpm, "feed_mm_min": round(ts.feed)})
+    for extra, prefix in ((thread_mill, "Thread mill"), (chamfer_tool, "Chamfer")):
+        if extra and any(o["operation"].startswith(prefix) for _, _, _, r in results for o in r["operations"]):
+            tt, ts = extra
+            tools.append({"number": tt.number, "tool": tt.describe(), "rpm": ts.rpm, "feed_mm_min": round(ts.feed)})
     origin_text = "X0 Y0 at the stock's %s, Z0 on its top" % ("centre" if zero == "center" else "front left corner")
     out: Dict[str, Any] = {"post": post_name, "material": material.name}
     if options["units"] != "mm":
@@ -1011,6 +1090,9 @@ def register(reg: ToolRegistry) -> None:
                                         "drill; about 0.7 x it). Without it tapped holes are only drilled.",
                                         minimum=0.5, maximum=30),
             "thread_mill_flutes": integer("Thread mill flutes (default 3).", minimum=1, maximum=8),
+            "chamfer_tool_diameter": num("Cut the part's 45 degree chamfers that face the cutter with a 90 degree "
+                                         "V-bit of this diameter in mm, its tip on each chamfer's lower edge "
+                                         "(chamfers up to 0.45 x the diameter).", minimum=1, maximum=50),
             "units": enum("Program units: mm (default, G21) or inch (G20).", list(gcode.UNITS)),
             "coolant": enum("Coolant: none (default), mist (M7) or flood (M8); off (M9) at tool changes and "
                             "the end.", list(gcode.COOLANTS)),

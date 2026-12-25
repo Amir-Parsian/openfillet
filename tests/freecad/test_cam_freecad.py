@@ -322,3 +322,29 @@ def test_thread_milling(run, doc, root, Part, App):
     big = run("generate_toolpaths", object=part.Name, material="aluminium", tool_diameter=4, operations=["drill"],
               thread_mill_diameter=5, path="big.nc")
     assert any("does not fit" in w for w in big["warnings"]) and "Thread mill 1 hole, M6-6H" not in ops(big)
+
+
+def test_chamfers_with_a_v_bit(run, doc, root, Part, App):
+    box = Part.makeBox(60, 40, 10)
+    top_edges = [e for e in box.Edges if abs(e.BoundBox.ZMin - 10) < 1e-6 and abs(e.BoundBox.ZMax - 10) < 1e-6]
+    shape = box.makeChamfer(1.5, top_edges)
+    hole = Part.makeCylinder(5, 10, App.Vector(30, 20, 0))
+    shape = shape.cut(hole)
+    ring = [e for e in shape.Edges if e.Curve.__class__.__name__ == "Circle" and abs(e.BoundBox.ZMax - 10) < 1e-6]
+    shape = shape.makeChamfer(1.0, ring)
+    obj = doc.addObject("Part::Feature", "Chamfered")
+    obj.Shape = shape
+    doc.recompute()
+    res = run("generate_toolpaths", object="Chamfered", material="aluminium", chamfer_tool_diameter=6,
+              operations=["profile"], tabs=0)
+    by = ops(res)
+    name = next(n for n in by if n.startswith("Chamfer"))
+    assert name == "Chamfer 5 edges with the V-bit"  # four outer edges and the hole's rim
+    names = list(by)
+    assert names.index(name) < names.index(next(n for n in names if n.startswith("Profile of the outline")))
+    assert by[name]["min_z"] == pytest.approx(-1.5, abs=1e-3)  # the tip on the outer chamfers' lower edge
+    assert any(t["tool"] == "6 mm 90 degree carbide v-bit" for t in res["tools"])
+    small = run("generate_toolpaths", object="Chamfered", material="aluminium", chamfer_tool_diameter=3,
+                operations=["profile"], tabs=0, path="small.nc")
+    assert any("larger than the 3 mm V-bit" in w for w in small["warnings"])
+    assert "Chamfer 1 edge with the V-bit" in ops(small)  # only the 1 mm rim fits
