@@ -250,7 +250,7 @@ it once with `openfillet consent --grant PROFILE` (see [Addon Index](addon-index
 
 ## CI
 
-- `.github/workflows/ci.yml` (every push): unit tests for tasks, checks, reports, cassettes and the runner;
+- `.github/workflows/ci.yml` (pull requests into main, nightly, by hand): unit tests for tasks, checks, reports, cassettes and the runner;
   on FreeCAD, every reference solution, a scripted record and replay, and a replay of `bench/cassettes` with
   `--min-pass-rate 1`.
 - `.github/workflows/bench.yml` (started by hand): runs real models with the repository secrets
