@@ -589,7 +589,11 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
     zero = a.get("zero") or "corner"
     suffixes = ["-top", "-bottom"] if flip != "none" else [""]
     paths = [_output(ctx, a, obj.Label, ext, sfx) for sfx in suffixes]
-    for path in paths:
+    extra_paths = ([os.path.splitext(p)[0] + ".svg" for p in paths] if a.get("preview") else [])
+    sheet_path = (_output(ctx, a, obj.Label, ".md", "-setup") if a.get("setup_sheet") else None)
+    if sheet_path and a.get("path"):
+        sheet_path = os.path.splitext(sheet_path)[0] + ".md"
+    for path in paths + extra_paths + ([sheet_path] if sheet_path else []):
         if os.path.exists(path) and not a.get("overwrite"):
             raise ToolError("%s already exists; set overwrite=true to replace it, or give another path"
                             % (a.get("path") if len(paths) == 1 and a.get("path") else os.path.basename(path)))
@@ -745,12 +749,28 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
         warnings += [n for n in ds.notes if n not in warnings]
 
     root = getattr(ctx, "file_root", None)
-    shown = []
-    for _, path, text, _ in results:
+
+    def rel(path: str) -> str:
+        return os.path.relpath(path, os.path.realpath(root)).replace(os.sep, "/") if root else path
+
+    def write(path: str, text: str) -> None:
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         with open(path, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(text)
-        shown.append(os.path.relpath(path, os.path.realpath(root)).replace(os.sep, "/") if root else path)
+
+    shown = []
+    previews = []
+    box = (-sx / 2.0, -sy / 2.0, sx / 2.0, sy / 2.0) if zero == "center" else (0.0, 0.0, sx, sy)
+    for setup, path, text, _ in results:
+        write(path, text)
+        shown.append(rel(path))
+        if a.get("preview"):
+            from ..cam import preview
+
+            svg_path = os.path.splitext(path)[0] + ".svg"
+            title = obj.Label if flip == "none" else "%s, %s setup" % (obj.Label, setup["name"])
+            write(svg_path, preview.svg(gcode.parse(text, rapid), box, thickness + setup["stock_top"], title))
+            previews.append(rel(svg_path))
     tools = [{"number": 1, "tool": tool.describe(), **sp.as_dict()}]
     for dia, (dt, ds) in sorted(drills.items()):
         tools.append({"number": dt.number, "tool": dt.describe(), "rpm": ds.rpm, "feed_mm_min": round(ds.feed),
@@ -782,6 +802,11 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
                                                  if len(warnings) > MAX_WARNINGS else [])
     if flip == "none" and results[0][3].get("time_at_full_feed_s") is not None:
         out["time_at_full_feed_s"] = results[0][3]["time_at_full_feed_s"]
+    if previews:
+        out["previews"] = previews
+    if sheet_path:
+        write(sheet_path, setup_sheet(obj.Label, out, warnings))
+        out["setup_sheet"] = rel(sheet_path)
     out["note"] = (("Time counts speeding up, slowing down and corners at %s mm/s^2 (set acceleration to your "
                     "machine's), rapids at %s mm/min. " % (_n(accel), _n(rapid)) if accel else
                     "Time counts feeds and rapids at %s mm/min without acceleration, so the machine takes longer. "
@@ -789,6 +814,42 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
                    "Feeds and speeds are starting values for light machines (%s); check them for your machine "
                    "and simulate the program before running it." % feeds.SOURCES.split(";")[0])
     return out
+
+
+def _cell(v: Any) -> str:
+    return str(v).replace("|", "/").replace("\n", " ")
+
+
+def setup_sheet(label: str, out: Dict[str, Any], warnings: Sequence[str]) -> str:
+    """A Markdown setup sheet for the machine operator: stock, zero, tools, operations and times, warnings."""
+    size = out["stock"]["size_mm"]
+    lines = ["# Setup sheet: %s" % label, "",
+             "- Controller: %s%s" % (out["post"], ", inch" if out.get("units") else ""),
+             "- Material: %s" % out["material"],
+             "- Stock: %s x %s x %s mm" % tuple(_n(v) for v in size),
+             "- Zero: %s" % out["stock"]["origin"],
+             "- Total time: %s (estimate)" % out["time"], ""]
+    setups = out.get("setups") or [{"setup": "top", "file": out["file"], "time": out["time"],
+                                    "zero": out["stock"]["origin"]}]
+    for i, s in enumerate(setups):
+        lines += ["## Setup %d of %d: %s" % (i + 1, len(setups), s["setup"]), "",
+                  "- Program: `%s` (%s)" % (s["file"], s["time"]), "- Zero: %s" % s["zero"], ""]
+        lines += ["| Operation | Time | Deepest Z (mm) |", "| --- | --- | --- |"]
+        for o in out["operations"]:
+            if o.get("setup", "top") == s["setup"] or len(setups) == 1:
+                lines.append("| %s | %s | %s |" % (_cell(o["operation"]), gcode.format_duration(o["time_s"]),
+                                                    "" if o.get("min_z") is None else _n(o["min_z"])))
+        lines.append("")
+    lines += ["## Tools", "", "| Tool | Description | rpm | Feed (mm/min) |", "| --- | --- | --- | --- |"]
+    for t in out["tools"]:
+        lines.append("| T%d | %s | %s | %s |" % (t["number"], _cell(t["tool"]), t.get("rpm", ""),
+                                                 t.get("feed_mm_min", "")))
+    lines.append("")
+    if warnings:
+        lines += ["## Check before running", ""] + ["- %s" % w for w in warnings] + [""]
+    lines += ["Simulate the program first (CAMotics, your controller's preview or an air cut), and check the "
+              "feeds for your machine. Made by OpenFillet.", ""]
+    return "\n".join(lines)
 
 
 def register(reg: ToolRegistry) -> None:
@@ -847,6 +908,10 @@ def register(reg: ToolRegistry) -> None:
                                "each tool is loaded. The program pauses for the plate.", minimum=0, maximum=50),
             "air_cut": num("Dry run: run the whole program this many mm higher, above the stock (cuts nothing).",
                            minimum=0, maximum=200),
+            "preview": boolean("Also write an SVG picture of each program's toolpaths from above (cuts shaded by "
+                               "depth, rapids dashed), next to it.", default=False),
+            "setup_sheet": boolean("Also write <name>-setup.md for the operator: stock, zero, tools, operations "
+                                   "with times, warnings.", default=False),
             "path": string("Output file (default: the part's name with the post's extension, in the project "
                            "folder); with flip, -top and -bottom are added to its name."),
             "overwrite": boolean("Replace an existing file.", default=False),

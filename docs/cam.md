@@ -125,6 +125,18 @@ rigid machine can go faster. Override any of them with `rpm`, `feed`, `plunge_fe
 - After writing the program, the tool reads it back. It warns if the tool would leave the stock or
   go deeper than the stock's bottom plus `breakthrough`.
 
+### Preview and setup sheet
+
+- `preview: true` writes an SVG next to each program (`Plate.svg`, or `-top.svg` and `-bottom.svg`
+  with `flip`): the toolpaths from above, over the stock's outline, read back from the G-code itself.
+  Cuts are shaded by depth (light near the top, dark at the bottom), rapids are dashed, and a circle
+  marks X0 Y0. It opens in a browser or the project's file list.
+- `setup_sheet: true` writes `<name>-setup.md` for whoever runs the machine: controller, material, stock
+  size, where to zero, each setup's program with its operations, times and deepest Z, the tools with
+  speeds and feeds, and the warnings to check before running.
+
+Both replace existing files only with `overwrite`, like the program.
+
 ### Units, coolant, probing and air cuts
 
 - `units: inch` writes G20 and every length and feed in inches (4 decimals). The tool's results stay in

@@ -383,6 +383,16 @@ class Segment:
     op: str
     seconds: float = 0.0
     points: List[Tuple[float, float, float]] = field(default_factory=list)  # arc points for bounds
+    arc: Optional[Tuple[float, float, float, float, float]] = None  # centre x, y, radius, start angle, sweep
+
+    def path(self, pieces: int = 24) -> List[Tuple[float, float, float]]:
+        """The move as points: its ends, and for an arc points along it."""
+        if not self.arc:
+            return [self.start, self.end]
+        cx, cy, r, a0, sweep = self.arc
+        n = max(2, int(pieces * abs(sweep) / (2 * math.pi)) + 1)
+        return [(cx + r * math.cos(a0 + sweep * i / n), cy + r * math.sin(a0 + sweep * i / n),
+                 self.start[2] + (self.end[2] - self.start[2]) * i / n) for i in range(n + 1)]
 
 
 def parse(text: str, rapid_rate: float = 3000.0) -> List[Segment]:
@@ -400,10 +410,11 @@ def parse(text: str, rapid_rate: float = 3000.0) -> List[Segment]:
     op = ""
     out: List[Segment] = []
 
-    def add(kind: str, end: List[float], length: float, f: float, points=None) -> None:
+    def add(kind: str, end: List[float], length: float, f: float, points=None, arc=None) -> None:
         start = tuple(pos)
         secs = length / (rapid_rate if kind == "rapid" else max(f, 1e-9)) * 60.0 if length else 0.0
-        out.append(Segment(kind, start, tuple(end), length, f if kind != "rapid" else 0.0, op, secs, points or []))
+        out.append(Segment(kind, start, tuple(end), length, f if kind != "rapid" else 0.0, op, secs, points or [],
+                           arc))
         pos[:] = end
 
     for raw in text.splitlines():
@@ -521,7 +532,7 @@ def parse(text: str, rapid_rate: float = 3000.0) -> List[Segment]:
                 if 0.0 < t < 1.0:
                     a = a0 + sweep * t
                     pts.append((cx + r0 * math.cos(a), cy + r0 * math.sin(a), pos[2] + (end[2] - pos[2]) * t))
-            add("feed", end, length, feed, pts)
+            add("feed", end, length, feed, pts, (cx, cy, r0, a0, sweep))
     return out
 
 

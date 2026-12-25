@@ -368,3 +368,35 @@ def test_acceleration_and_corners():
     assert gcode.analyze(straight)["time_s"] == pytest.approx(20) and "time_at_full_feed_s" not in gcode.analyze(straight)
     dwell = gcode.analyze("G0 X0 Y0 Z0\nG1 X100 F600\nG4 P1\nG1 X200\n", acceleration=100)
     assert dwell["time_s"] == pytest.approx(21.2, abs=0.05)  # stops for the 1 s dwell
+
+
+def test_preview_svg():
+    from xml.etree import ElementTree
+
+    from openfillet.cam import preview
+
+    text = gcode.post(program("grbl"))[0]
+    svg = preview.svg(gcode.parse(text, 2500), (0, 0, 80, 60), 11, "Plate <A&B>")
+    root = ElementTree.fromstring(svg)  # well-formed, title escaped
+    ns = "{http://www.w3.org/2000/svg}"
+    assert root.find(ns + "title").text == "Plate <A&B>"
+    lines_ = root.findall(ns + "polyline")
+    colours = {l.get("stroke") for l in lines_}
+    assert preview.RAPID in colours and any(c in preview.SHADES for c in colours)
+    assert any(l.get("stroke-dasharray") for l in lines_)
+    arc = gcode.parse("G0 X10 Y0 Z0\nG1 Z-1 F100\nG3 X10 Y0 I-10 J0 F600\n")[-1]
+    pts = arc.path()
+    assert len(pts) > 20 and all(abs(math.hypot(x, y) - 10) < 1e-9 for x, y, _ in pts)  # drawn as a circle
+
+
+def test_setup_sheet():
+    from openfillet.tools.cam_tools import setup_sheet
+
+    out = {"post": "grbl", "material": "Aluminium alloys", "stock": {"size_mm": [96, 76, 11], "origin": "X0 Y0 corner"},
+           "time": "4m 2s", "file": "Plate.nc",
+           "operations": [{"operation": "Pocket | deep", "time_s": 120, "min_z": -6}],
+           "tools": [{"number": 1, "tool": "6 mm 2-flute carbide end mill", "rpm": 10610, "feed_mm_min": 849}]}
+    text = setup_sheet("Plate", out, ["check the clamps"])
+    assert text.startswith("# Setup sheet: Plate") and "96 x 76 x 11 mm" in text and "`Plate.nc`" in text
+    assert "| Pocket / deep | 2m 0s | -6 |" in text and "| T1 | 6 mm 2-flute carbide end mill | 10610 | 849 |" in text
+    assert "## Check before running" in text and "- check the clamps" in text

@@ -10,6 +10,8 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- `generate_toolpaths` `preview` (an SVG of the toolpaths from above, cuts shaded by depth) and `setup_sheet`
+  (`<name>-setup.md` for the operator: stock, zero, tools, operations with times, warnings).
 - `generate_toolpaths` times count acceleration and corners (`acceleration`, default 300 mm/s^2, Grbl's junction
   deviation model), with `time_at_full_feed_s` for comparison.
 - `generate_toolpaths` options: `units: inch` (G20), `coolant` (mist M7 / flood M8, off at tool changes and the

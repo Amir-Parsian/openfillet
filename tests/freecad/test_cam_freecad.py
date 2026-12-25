@@ -278,3 +278,26 @@ def test_inch_coolant_probe_and_air_cut(run, doc, root, Part, App):
     marlin = run("generate_toolpaths", object="Plate", material="aluminium", operations=["pocket"], post="marlin",
                  probe_plate=10)
     assert any("G38_PROBE_TARGET" in w for w in marlin["warnings"])
+
+
+def test_preview_and_setup_sheet(run, doc, root, Part, App):
+    from xml.etree import ElementTree
+
+    plate(doc, Part, App)
+    res = run("generate_toolpaths", object="Plate", material="aluminium", preview=True, setup_sheet=True)
+    assert res["previews"] == ["Plate.svg"] and res["setup_sheet"] == "Plate-setup.md"
+    svg = ElementTree.parse(str(root / "Plate.svg")).getroot()
+    assert len(svg.findall("{http://www.w3.org/2000/svg}polyline")) > 3
+    sheet = (root / "Plate-setup.md").read_text(encoding="utf-8")
+    assert "# Setup sheet: Plate" in sheet and "`Plate.nc`" in sheet and "Profile of the outline" in sheet
+    again = run.raw("generate_toolpaths", object="Plate", material="aluminium", preview=True, path="other.nc")
+    assert not again.is_error  # its own names
+    blocked = run.raw("generate_toolpaths", object="Plate", material="aluminium", setup_sheet=True, path="x.nc")
+    assert not blocked.is_error and (root / "x-setup.md").is_file()
+    (root / "y.svg").write_text("keep", encoding="utf-8")
+    kept = run.raw("generate_toolpaths", object="Plate", material="aluminium", preview=True, path="y.nc")
+    assert kept.is_error and "overwrite" in kept.text and (root / "y.svg").read_text(encoding="utf-8") == "keep"
+    two = run("generate_toolpaths", object="Plate", material="aluminium", flip="y", preview=True, setup_sheet=True,
+              path="two.nc")
+    assert two["previews"] == ["two-top.svg", "two-bottom.svg"] and two["setup_sheet"] == "two-setup.md"
+    assert "Setup 2 of 2: bottom" in (root / "two-setup.md").read_text(encoding="utf-8")
