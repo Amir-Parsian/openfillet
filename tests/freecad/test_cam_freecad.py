@@ -73,7 +73,7 @@ def test_pocketed_plate(run, doc, root, Part, App):
     assert next(o for n, o in by.items() if n.startswith("Pocket"))["min_z"] == pytest.approx(-6)
     assert by["Profile of the cut-outs"]["min_z"] == pytest.approx(-11.2)  # 0.2 mm into the spoilboard
     text = read(root, res)
-    a = gcode.analyze(text, top=0)
+    a = gcode.analyze(text, top=0, acceleration=300)
     assert a["time_s"] == pytest.approx(res["time_s"]) and res["time_s"] > 60
     # every cut stays over the 96 x 76 mm stock, and no deeper than the breakthrough
     assert res["stock"]["size_mm"] == [96, 76, 11]
@@ -267,6 +267,10 @@ def test_inch_coolant_probe_and_air_cut(run, doc, root, Part, App):
     pocket = next(iter(ops(res).values()))
     assert pocket["min_z"] == pytest.approx(-5, abs=0.01)  # reported in mm
     assert res["time_s"] == pytest.approx(mm["time_s"], rel=0.02)
+    assert mm["time_at_full_feed_s"] < mm["time_s"]  # speeding up, slowing down and corners take time
+    flat = run("generate_toolpaths", object="Plate", material="aluminium", operations=["pocket"], acceleration=0,
+               path="flat.nc")
+    assert flat["time_s"] == pytest.approx(mm["time_at_full_feed_s"]) and "time_at_full_feed_s" not in flat
     dry = run("generate_toolpaths", object="Plate", material="aluminium", operations=["pocket"], air_cut=15,
               path="dry.nc")
     assert next(iter(ops(dry).values()))["min_z"] == pytest.approx(10)

@@ -117,7 +117,11 @@ rigid machine can go faster. Override any of them with `rpm`, `feed`, `plunge_fe
 - X0 Y0 is the stock's front left corner and Z0 its top. Set your work zero there.
 - The program starts with comments naming the stock size, the material and every tool.
 - The machining time counts each move at its feed and rapids at `rapid_rate` (default 3000 mm/min),
-  without acceleration, so the real time is longer.
+  with the machine speeding up and slowing down at `acceleration` (default 300 mm/s^2; set your
+  machine's, or 0 to leave it out). It plans like a controller does: corners slow the tool by Grbl's
+  junction deviation model (0.01 mm), straight joins keep full speed, a reversal or a dwell stops it.
+  `time_at_full_feed_s` is the time without acceleration, for comparison. Each axis's own limits and
+  the arcs' centripetal limit are not modelled, so the real time can still be longer.
 - After writing the program, the tool reads it back. It warns if the tool would leave the stock or
   go deeper than the stock's bottom plus `breakthrough`.
 

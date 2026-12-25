@@ -352,3 +352,19 @@ def test_air_cut_runs_everything_higher():
     assert "AIR CUT" in text and "G0 Z25" in lines(text)
     plate = lines(gcode.post(with_options("grbl", air_cut=20, probe=15))[0])
     assert "G92 Z15" in plate  # Z0 stays on the stock's top
+
+
+def test_acceleration_and_corners():
+    straight = "G21 G90\nG0 X0 Y0 Z0\nG1 X100 F600\nG1 X200\n"
+    # 200 mm at 10 mm/s, plus v/a to speed up and to stop: 20 + 0.1 s; the straight join keeps full speed
+    a = gcode.analyze(straight, acceleration=100)
+    assert a["time_s"] == pytest.approx(20.1, abs=0.05) and a["time_at_full_feed_s"] == pytest.approx(20)
+    back = gcode.analyze("G0 X0 Y0 Z0\nG1 X100 F600\nG1 X0\n", acceleration=100)
+    assert back["time_s"] == pytest.approx(20.2, abs=0.05)  # it stops to turn round
+    corner = gcode.analyze("G0 X0 Y0 Z0\nG1 X100 F600\nG1 Y100\n", acceleration=100)["time_s"]
+    assert 20.1 < corner <= 20.2  # a right angle slows it nearly to a stop (Grbl junction deviation)
+    short = gcode.analyze("G0 X0 Y0 Z0\nG1 X1 F6000\n", acceleration=100)  # too short to reach 100 mm/s
+    assert short["time_s"] == pytest.approx(0.2, abs=0.05)
+    assert gcode.analyze(straight)["time_s"] == pytest.approx(20) and "time_at_full_feed_s" not in gcode.analyze(straight)
+    dwell = gcode.analyze("G0 X0 Y0 Z0\nG1 X100 F600\nG4 P1\nG1 X200\n", acceleration=100)
+    assert dwell["time_s"] == pytest.approx(21.2, abs=0.05)  # stops for the 1 s dwell

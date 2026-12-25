@@ -43,6 +43,7 @@ CLEARANCE = 5.0  # mm above the stock for moves between operations
 RETRACT = 2.0  # mm above the stock: the drilling retract plane
 DRILL_POINT = 0.3  # a 118 degree drill's tip is 0.3 x its diameter long
 MAX_WARNINGS = 8
+ACCELERATION = 300.0  # mm/s^2 for the time estimate: a modest hobby router or benchtop mill
 
 
 # ----------------------------------------------------------------------
@@ -548,14 +549,15 @@ def _program(name: str, ops: List[gcode.Operation], post_name: str, origin: Tupl
     program's units, coolant, probe and air_cut (see gcode.Program)."""
     warnings: List[str] = []
     program = gcode.Program(name, post_name, ops, origin=origin, safe_z=origin[2] + CLEARANCE,
-                            rapid_feed=rapid, notes=notes, **(options or {}))
+                            rapid_feed=rapid, notes=notes,
+                            **{k: v for k, v in (options or {}).items() if k != "acceleration_mm_s2"})
     try:
         text, dropped = gcode.post(program)
     except ValueError as e:
         raise ToolError("could not write the G-code: %s" % e)
     if dropped:
         warnings.append("left out of the G-code: %s" % ", ".join("%s (x%d)" % kv for kv in sorted(dropped.items())))
-    report = gcode.analyze(text, rapid, top=0.0)
+    report = gcode.analyze(text, rapid, top=0.0, acceleration=(options or {}).get("acceleration_mm_s2"))
     # the tool must stay over the stock (plus its radius around the outline) and above the bed
     box = report.get("cut_box")
     if box:
@@ -694,6 +696,8 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
     options = {"units": a.get("units") or "mm", "coolant": a.get("coolant") or "none",
                "probe": float(a["probe_plate"]) if a.get("probe_plate") is not None else None,
                "air_cut": float(a.get("air_cut") or 0.0)}
+    accel = float(a["acceleration"]) if a.get("acceleration") is not None else ACCELERATION
+    options["acceleration_mm_s2"] = accel
     if options["probe"] is not None and post_name == "marlin":
         warnings.append("Marlin probes Z with G38.2 only when it was built with G38_PROBE_TARGET; check yours")
     if options["air_cut"]:
@@ -776,9 +780,14 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
     out["stock"] = {"size_mm": [round(sx, 3), round(sy, 3), round(thickness + stock_top, 3)], "origin": origin_text}
     out["warnings"] = warnings[:MAX_WARNINGS] + (["and %d more" % (len(warnings) - MAX_WARNINGS)]
                                                  if len(warnings) > MAX_WARNINGS else [])
-    out["note"] = ("Time counts feeds and rapids at %s mm/min without acceleration, so the machine takes longer. "
+    if flip == "none" and results[0][3].get("time_at_full_feed_s") is not None:
+        out["time_at_full_feed_s"] = results[0][3]["time_at_full_feed_s"]
+    out["note"] = (("Time counts speeding up, slowing down and corners at %s mm/s^2 (set acceleration to your "
+                    "machine's), rapids at %s mm/min. " % (_n(accel), _n(rapid)) if accel else
+                    "Time counts feeds and rapids at %s mm/min without acceleration, so the machine takes longer. "
+                    % _n(rapid)) +
                    "Feeds and speeds are starting values for light machines (%s); check them for your machine "
-                   "and simulate the program before running it." % (_n(rapid), feeds.SOURCES.split(";")[0]))
+                   "and simulate the program before running it." % feeds.SOURCES.split(";")[0])
     return out
 
 
@@ -824,6 +833,8 @@ def register(reg: ToolRegistry) -> None:
             "plunge_feed": num("Override the plunge feed, mm/min.", minimum=1),
             "depth_per_pass": num("Override the depth of cut per pass, mm.", minimum=0.01),
             "rapid_rate": num("Rapid speed for the time estimate, mm/min (default 3000).", minimum=100),
+            "acceleration": num("Machine acceleration for the time estimate, mm/s^2 (default 300; 0 for none).",
+                                minimum=0),
             "flip": enum("Second setup from the bottom: none (default), x (turn the stock over front to back) "
                          "or y (left to right). Mills floors facing down and holes drilled from below, and "
                          "cuts the outline last; writes <name>-top and <name>-bottom programs.", FLIPS),

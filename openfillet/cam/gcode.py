@@ -529,11 +529,80 @@ def _dist(a: Sequence[float], b: Sequence[float]) -> float:
     return math.sqrt(sum((x - y) ** 2 for x, y in zip(a, b)))
 
 
-def analyze(text: str, rapid_rate: float = 3000.0, top: float = 0.0) -> Dict[str, Any]:
-    """Machining time (feed moves at their feed, rapids at ``rapid_rate``, no acceleration), path
-    lengths, and the box the tool's tip moves in while below ``top`` (Z of the stock's top), in total
-    and per operation."""
+JUNCTION_DEVIATION = 0.01  # mm, Grbl's default: how far a corner may be rounded at speed
+
+
+def _direction(s: Segment, at_end: bool) -> Tuple[float, float, float]:
+    pts = [s.start] + list(s.points) + [s.end]
+    a, b = (pts[-2], pts[-1]) if at_end else (pts[0], pts[1])
+    d = _dist(a, b)
+    if d < 1e-12:
+        d = _dist(s.start, s.end) or 1.0
+        a, b = s.start, s.end
+    return ((b[0] - a[0]) / d, (b[1] - a[1]) / d, (b[2] - a[2]) / d)
+
+
+def _corner_speed(prev: Segment, nxt: Segment, accel: float) -> float:
+    """The speed (mm/s) the tool can keep through the corner between two moves: Grbl's junction deviation
+    model, so a straight continuation keeps full speed and a reversal stops."""
+    u, v = _direction(prev, True), _direction(nxt, False)
+    cos_theta = -(u[0] * v[0] + u[1] * v[1] + u[2] * v[2])
+    if cos_theta >= 0.999999:
+        return 0.0
+    if cos_theta <= -0.999999:
+        return math.inf
+    sin_half = math.sqrt(0.5 * (1.0 - cos_theta))
+    return math.sqrt(accel * JUNCTION_DEVIATION * sin_half / (1.0 - sin_half))
+
+
+def _move_time(length: float, v0: float, v1: float, vmax: float, accel: float) -> float:
+    """Seconds for a move of ``length`` mm entered at v0 and left at v1 (mm/s): speed up to vmax, cruise,
+    slow down (a trapezoid, or a triangle when the move is too short to reach vmax)."""
+    d_acc = max(0.0, (vmax * vmax - v0 * v0) / (2 * accel))
+    d_dec = max(0.0, (vmax * vmax - v1 * v1) / (2 * accel))
+    if d_acc + d_dec <= length:
+        return (vmax - v0) / accel + (vmax - v1) / accel + (length - d_acc - d_dec) / vmax
+    peak = math.sqrt(max(0.0, (2 * accel * length + v0 * v0 + v1 * v1) / 2.0))
+    return max(0.0, (peak - v0) / accel) + max(0.0, (peak - v1) / accel)
+
+
+def accelerate(segs: List[Segment], acceleration: float, rapid_rate: float) -> None:
+    """Recompute each move's seconds with ``acceleration`` (mm/s^2): every move starts from and ends at the
+    speed its corners allow (a look-ahead over the whole program, as a planner does), and stops at dwells
+    and at the program's start and end."""
+    if not acceleration or acceleration <= 0:
+        return
+    moves = [i for i, s in enumerate(segs) if s.kind in ("rapid", "feed") and s.length > 1e-9]
+    if not moves:
+        return
+    vmax = [(rapid_rate if segs[i].kind == "rapid" else max(segs[i].feed, 1e-9)) / 60.0 for i in moves]
+    n = len(moves)
+    junction = [0.0] * (n + 1)  # speed limit at the start of move k (junction[n]: the end)
+    for k in range(1, n):
+        a, b = moves[k - 1], moves[k]
+        if any(segs[j].kind == "dwell" for j in range(a + 1, b)):
+            continue  # a dwell stops the tool
+        junction[k] = min(_corner_speed(segs[a], segs[b], acceleration), vmax[k - 1], vmax[k])
+    # backward: each move must be able to slow down to the next limit
+    for k in range(n - 1, -1, -1):
+        reach = math.sqrt(junction[k + 1] ** 2 + 2 * acceleration * segs[moves[k]].length)
+        junction[k] = min(junction[k], reach)
+    # forward: and to speed up from the one before
+    for k in range(n):
+        reach = math.sqrt(junction[k] ** 2 + 2 * acceleration * segs[moves[k]].length)
+        junction[k + 1] = min(junction[k + 1], reach)
+    for k, i in enumerate(moves):
+        segs[i].seconds = _move_time(segs[i].length, junction[k], junction[k + 1], vmax[k], acceleration)
+
+
+def analyze(text: str, rapid_rate: float = 3000.0, top: float = 0.0,
+            acceleration: Optional[float] = None) -> Dict[str, Any]:
+    """Machining time (feed moves at their feed, rapids at ``rapid_rate``; with ``acceleration`` in
+    mm/s^2, speeding up, slowing down and cornering too), path lengths, and the box the tool's tip moves in
+    while below ``top`` (Z of the stock's top), in total and per operation."""
     segs = parse(text, rapid_rate)
+    full_speed = sum(s.seconds for s in segs)
+    accelerate(segs, acceleration or 0.0, rapid_rate)
     total = sum(s.seconds for s in segs)
     ops: Dict[str, Dict[str, Any]] = {}
     lo = [math.inf] * 3
@@ -557,7 +626,8 @@ def analyze(text: str, rapid_rate: float = 3000.0, top: float = 0.0) -> Dict[str
                       "min_z": None if o["min_z"] == math.inf else round(o["min_z"], 3)})
     cut = sum(s.length for s in segs if s.kind == "feed")
     rapid = sum(s.length for s in segs if s.kind == "rapid")
-    return {"time_s": round(total, 1), "time": format_duration(total), "cut_length_mm": round(cut, 1),
+    extra = {"time_at_full_feed_s": round(full_speed, 1), "acceleration_mm_s2": acceleration} if acceleration else {}
+    return {"time_s": round(total, 1), "time": format_duration(total), **extra, "cut_length_mm": round(cut, 1),
             "rapid_length_mm": round(rapid, 1), "operations": by_op,
             "cut_box": None if lo[0] == math.inf else {"min": [round(v, 3) for v in lo], "max": [round(v, 3) for v in hi]}}
 
