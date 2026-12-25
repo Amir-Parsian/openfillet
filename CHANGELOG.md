@@ -10,6 +10,9 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- `generate_toolpaths` options: `units: inch` (G20), `coolant` (mist M7 / flood M8, off at tool changes and the
+  end), `probe_plate` (zero Z on a touch plate with G38.2 / G31 and G92 after every tool is loaded) and `air_cut`
+  (a dry run that high above the stock).
 - Rate `markup_percent` (default 0): a margin on every cost of `estimate_cost`, and on the batch totals of
   `estimate_assembly_cost` (the parts stay at cost), to turn an estimate into a selling price.
 - `estimate_cost` process `metal_printing`: laser powder bed fusion of metal parts (powder with supports, melting

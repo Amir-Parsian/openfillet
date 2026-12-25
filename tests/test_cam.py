@@ -289,3 +289,66 @@ def test_stop_is_seen_through_the_turns_cancel_token():
     assert not _cancelled(ctx)
     token.cancel()
     assert _cancelled(ctx)
+
+
+# ----------------------------------------------------------------------
+# program options: inch, coolant, probing, air cut
+# ----------------------------------------------------------------------
+
+def with_options(dialect, **kw):
+    p = program(dialect)
+    for k, v in kw.items():
+        setattr(p, k, v)
+    return p
+
+
+def test_inch_programs():
+    text, _ = gcode.post(with_options("linuxcnc", units="inch"))
+    code = lines(text)
+    assert code[0].startswith("G20 G90") and "Units inch" in text
+    assert "G1 Z-0.1969 F11.8" in code  # 5 mm at 300 mm/min
+    assert "G83 X2.7953 Y1.2205 Z-0.4331 R0.0787 Q0.1575 F9.4" in code
+    mm = gcode.analyze(gcode.post(program("linuxcnc"))[0], rapid_rate=2500)
+    inch = gcode.analyze(text, rapid_rate=2500)  # read back in mm
+    assert inch["cut_length_mm"] == pytest.approx(mm["cut_length_mm"], rel=1e-3)
+    assert inch["time_s"] == pytest.approx(mm["time_s"], rel=1e-2)
+    assert [o["min_z"] for o in inch["operations"]] == pytest.approx([-5, -11], abs=0.01)
+    marlin = lines(gcode.post(with_options("marlin", units="inch"))[0])
+    assert marlin[0] == "G20" and "G0 Z0.1969 F98.4" in marlin
+    with pytest.raises(ValueError, match="units"):
+        gcode.post(with_options("grbl", units="cm"))
+
+
+def test_coolant():
+    code = lines(gcode.post(with_options("linuxcnc", coolant="flood"))[0])
+    assert code[1:5] == ["T1 M6", "S12000 M3", "G4 P2", "M8"]
+    i = code.index("T2 M6")
+    assert code[i - 3:i] == ["G0 Z5", "M9", "M5"] and code[i + 1:i + 4] == ["S3000 M3", "G4 P2", "M8"]
+    assert code[-4:] == ["G0 Z5", "M9", "M5", "M2"]
+    assert "M7" in lines(gcode.post(with_options("grbl", coolant="mist"))[0])
+    assert not any(l in ("M7", "M8", "M9") for l in lines(gcode.post(program("grbl"))[0]))
+    with pytest.raises(ValueError, match="coolant"):
+        gcode.post(with_options("grbl", coolant="oil"))
+
+
+def test_probing_zeroes_z_after_every_tool():
+    text, _ = gcode.post(with_options("grbl", probe=15))
+    code = lines(text)
+    assert code.count("G38.2 Z-25 F100") == 2 and code.count("G92 Z15") == 2
+    first = code.index("G38.2 Z-25 F100")
+    assert code[first - 1] == "M0" and code[first + 1:first + 4] == ["G92 Z15", "G0 Z5", "M0"]
+    assert code[first + 4] == "S12000 M3"  # the spindle starts after the plate is away
+    assert "touch plate" in text
+    assert "G31 Z-25 F100" in lines(gcode.post(with_options("mach3", probe=15))[0])
+    a = gcode.analyze(text, rapid_rate=2500)  # the probing move is skipped; G92 says where the tool is
+    assert [o["min_z"] for o in a["operations"]] == [-5, -11]
+    assert "G38.2 Z-0.9843 F3.9" in lines(gcode.post(with_options("grbl", probe=15, units="inch"))[0])
+
+
+def test_air_cut_runs_everything_higher():
+    text, _ = gcode.post(with_options("grbl", air_cut=20))
+    a = gcode.analyze(text, rapid_rate=2500)
+    assert [o["min_z"] for o in a["operations"]] == [15, 9] and a["cut_box"] is None
+    assert "AIR CUT" in text and "G0 Z25" in lines(text)
+    plate = lines(gcode.post(with_options("grbl", air_cut=20, probe=15))[0])
+    assert "G92 Z15" in plate  # Z0 stays on the stock's top

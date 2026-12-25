@@ -113,13 +113,30 @@ rigid machine can go faster. Override any of them with `rpm`, `feed`, `plunge_fe
 | `mach3`, `mach4` | Mach3 / Mach4 | `.tap` | As LinuxCNC, ends with M30. |
 | `marlin` | Marlin-firmware routers (MPCNC, LowRider) | `.gcode` | `;` comments, rapids with an explicit feed, M0 for tool changes. |
 
-- Units are millimetres, absolute coordinates.
+- Units are millimetres (or inches with `units: inch`), absolute coordinates.
 - X0 Y0 is the stock's front left corner and Z0 its top. Set your work zero there.
 - The program starts with comments naming the stock size, the material and every tool.
 - The machining time counts each move at its feed and rapids at `rapid_rate` (default 3000 mm/min),
   without acceleration, so the real time is longer.
 - After writing the program, the tool reads it back. It warns if the tool would leave the stock or
   go deeper than the stock's bottom plus `breakthrough`.
+
+### Units, coolant, probing and air cuts
+
+- `units: inch` writes G20 and every length and feed in inches (4 decimals). The tool's results stay in
+  mm.
+- `coolant: mist` (M7) or `flood` (M8) turns coolant on once the spindle is up to speed, and off (M9)
+  before each tool change and at the end.
+- `probe_plate`: the thickness of your touch plate in mm. After each tool is loaded, the program pauses
+  (M0) for you to put the plate on the stock's top under the tool and connect the probe, then moves down
+  slowly until it touches (`G38.2 Z-25 F100`; `G31` on Mach3/4), sets that height to the plate's
+  thickness (`G92`), lifts, and pauses again for you to take the plate away. Z0 stays on the stock's top,
+  and every tool after a manual change is zeroed again. Marlin probes only when built with
+  `G38_PROBE_TARGET`. A `G92` offset stays active until your controller resets it: clear it (for example
+  `G92.1`) before running a program that does not probe.
+- `air_cut`: a dry run. The whole program runs that many mm higher, above the stock, so you can watch the
+  moves without cutting. Its header and the tool's warnings say so, and its reported depths are that much
+  higher. Make the real program without it.
 
 OpenFillet writes the G-code itself from FreeCAD's toolpaths instead of using FreeCAD's
 post-processors, which changed between 1.0 and later releases. The program is the same on every FreeCAD.

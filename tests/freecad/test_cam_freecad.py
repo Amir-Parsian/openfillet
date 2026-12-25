@@ -254,3 +254,23 @@ def test_flip_warns_when_the_part_has_little_to_rest_on(run, doc, root, Part, Ap
     res = run("generate_toolpaths", object="Boss", material="mdf", tool_diameter=6, flip="x", tabs=0)
     assert any("rests on its flat top, 3 %" in w for w in res["warnings"])
     assert res["setups"][-1]["operations"] == ["Profile of the outline"]
+
+
+def test_inch_coolant_probe_and_air_cut(run, doc, root, Part, App):
+    plate(doc, Part, App)
+    mm = run("generate_toolpaths", object="Plate", material="aluminium", operations=["pocket"], path="mm.nc")
+    res = run("generate_toolpaths", object="Plate", material="aluminium", operations=["pocket"], units="inch",
+              coolant="mist", probe_plate=12.7, path="in.nc")
+    text = read(root, res)
+    assert "G20 G90" in text and "M7" in text and "M9" in text and "G38.2 Z-0.9843" in text and "G92 Z0.5" in text
+    assert res["units"].startswith("inch")
+    pocket = next(iter(ops(res).values()))
+    assert pocket["min_z"] == pytest.approx(-5, abs=0.01)  # reported in mm
+    assert res["time_s"] == pytest.approx(mm["time_s"], rel=0.02)
+    dry = run("generate_toolpaths", object="Plate", material="aluminium", operations=["pocket"], air_cut=15,
+              path="dry.nc")
+    assert next(iter(ops(dry).values()))["min_z"] == pytest.approx(10)
+    assert "AIR CUT" in read(root, dry) and any("AIR CUT" in w for w in dry["warnings"])
+    marlin = run("generate_toolpaths", object="Plate", material="aluminium", operations=["pocket"], post="marlin",
+                 probe_plate=10)
+    assert any("G38_PROBE_TARGET" in w for w in marlin["warnings"])

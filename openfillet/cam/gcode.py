@@ -13,6 +13,11 @@ Dialects (``DIALECTS``):
 - ``mach3`` / ``mach4``: as LinuxCNC; ends with M30.
 - ``marlin`` (Marlin-firmware routers such as MPCNC and LowRider): ``;`` comments, no canned cycles,
   G0 with an explicit feed, ``G4 S`` in seconds, M0 for tool changes.
+
+Options on a :class:`Program`: ``units`` mm (G21) or inch (G20, every length and feed converted);
+``coolant`` mist (M7) or flood (M8), off (M9) at tool changes and the end; ``probe`` the thickness of a
+touch plate, to zero Z with G38.2 (G31 on Mach3/4) and G92 after every tool is loaded; ``air_cut`` mm to
+run the whole program that much higher, above the stock, as a dry run.
 """
 
 import math
@@ -34,6 +39,13 @@ DIALECTS: Dict[str, Dict[str, Any]] = {
                "header": ["G21", "G90"], "end": ["M5"], "dwell": "G4 S%s", "rapid_feed": True},
 }
 POSTS = tuple(DIALECTS)
+UNITS = ("mm", "inch")
+COOLANTS = ("none", "mist", "flood")
+COOLANT_CODES = {"mist": "M7", "flood": "M8"}
+INCH = 25.4
+PROBE_TRAVEL = 25.0  # mm the probe moves down at most
+PROBE_FEED = 100.0  # mm/min
+LENGTHS = "XYZRIJKQ"
 SPINDLE_WAIT = 2  # seconds to let the spindle get up to speed
 MOTION = ("G0", "G1", "G2", "G3")
 CYCLES = ("G81", "G82", "G83")
@@ -44,11 +56,15 @@ PASSED = MOTION + CYCLES + ("G4", "G80", "G90", "G91", "G98", "G99", "G17")
 class Tool:
     number: int
     diameter: float
-    kind: str = "end mill"  # or "drill"
+    kind: str = "end mill"  # or "drill", "thread mill", "v-bit"
     flutes: int = 2
     material: str = "carbide"
 
     def describe(self) -> str:
+        if self.kind in ("thread mill", "v-bit"):
+            extra = " 90 degree" if self.kind == "v-bit" else ""
+            return "%s mm%s %s %s" % (_num(self.diameter), extra, self.material.upper() if self.material == "hss"
+                                      else self.material, self.kind)
         if self.kind == "drill":
             return "%s mm %s drill" % (_num(self.diameter), self.material.upper() if self.material == "hss" else self.material)
         return "%s mm %d-flute %s end mill" % (_num(self.diameter), self.flutes,
@@ -72,6 +88,10 @@ class Program:
     safe_z: float = 5.0  # model Z for moves between tools
     rapid_feed: float = 3000.0  # mm/min, written on G0 for Marlin
     notes: List[str] = field(default_factory=list)  # header comments
+    units: str = "mm"  # or "inch": G20, lengths and feeds divided by 25.4
+    coolant: str = "none"  # mist (M7) or flood (M8)
+    probe: Optional[float] = None  # touch plate thickness, mm: probe Z after loading each tool
+    air_cut: float = 0.0  # mm: run everything this much higher, a dry run above the stock
 
 
 def _num(v: float, places: int = 3) -> str:
@@ -97,6 +117,12 @@ class _Writer:
         self.pos: List[Optional[float]] = [None, None, None]  # machine coordinates
         self.retract_to_r = False  # G99 (else G98: back to the Z before the cycle)
         self.in_cycle = False
+        if program.units not in UNITS:
+            raise ValueError("units are mm or inch")
+        if program.coolant not in COOLANTS:
+            raise ValueError("coolant is none, mist or flood")
+        self.scale = 1.0 / INCH if program.units == "inch" else 1.0
+        self.places = 4 if program.units == "inch" else 3
 
     def comment(self, text: str) -> None:
         text = re.sub(r"[()\n\r;]", " ", text).strip()
@@ -108,7 +134,9 @@ class _Writer:
         self.lines.append(line)
 
     def xyz(self, params: Dict[str, float]) -> Dict[str, float]:
+        """Model coordinates (mm) to the program's: from the origin, raised by the air cut, in its units."""
         ox, oy, oz = self.p.origin
+        oz -= self.p.air_cut
         out = {}
         for k, v in params.items():
             k = k.upper()
@@ -118,11 +146,16 @@ class _Writer:
                 v -= oy
             elif k in ("Z", "R"):
                 v -= oz
+            if k in LENGTHS or k == "F":
+                v *= self.scale
             out[k] = float(v)
         return out
 
+    def length(self, mm: float) -> float:
+        return mm * self.scale
+
     def words(self, params: Dict[str, float], keys: str) -> str:
-        return " ".join("%s%s" % (k, _num(params[k])) for k in keys if k in params)
+        return " ".join("%s%s" % (k, _num(params[k], self.places)) for k in keys if k in params)
 
     def move(self, g: str, params: Dict[str, float]) -> None:
         parts = [g]
@@ -132,15 +165,16 @@ class _Writer:
         if g in ("G2", "G3"):
             parts.append(self.words(params, "IJK"))
         if g == "G0":
-            if self.d["rapid_feed"] and self.feed != self.p.rapid_feed:
-                parts.append("F%s" % _num(self.p.rapid_feed, 0))
-                self.feed = self.p.rapid_feed
+            rapid = self.length(self.p.rapid_feed)
+            if self.d["rapid_feed"] and self.feed != rapid:
+                parts.append("F%s" % _num(rapid, 1 if self.scale != 1 else 0))
+                self.feed = rapid
         else:
             f = params.get("F") or self.cut_feed
             if not f:
                 raise ValueError("a cutting move without a feed rate")
             if f != self.feed:
-                parts.append("F%s" % _num(f, 0))
+                parts.append("F%s" % _num(f, 1 if self.scale != 1 else 0))
                 self.feed = f
             self.cut_feed = f
         if not coords or all(self.pos[i] is not None and abs(self.pos[i] - params[k]) < 1e-9
@@ -155,12 +189,12 @@ class _Writer:
         if self.d["canned"]:
             line = [g, self.words(params, "XYZ"), self.words(params, "R")]
             if g == "G83" and "Q" in params:
-                line.append("Q%s" % _num(params["Q"]))
+                line.append("Q%s" % _num(params["Q"], self.places))
             if g == "G82" and "P" in params:
                 line.append("P%s" % _num(params["P"]))
             f = params.get("F")
             if f:
-                line.append("F%s" % _num(f, 0))
+                line.append("F%s" % _num(f, 1 if self.scale != 1 else 0))
                 self.feed = self.cut_feed = f
             self.emit(" ".join(x for x in line if x))
             self.in_cycle = True
@@ -190,7 +224,7 @@ class _Writer:
                 depth -= q
                 self.move("G1", {"Z": depth, "F": f})
                 self.move("G0", {"Z": r})
-                self.move("G0", {"Z": depth + min(0.5, q / 2.0)})
+                self.move("G0", {"Z": depth + min(self.length(0.5), q / 2.0)})
             self.move("G1", {"Z": z, "F": f})
         else:
             self.move("G1", {"Z": z, "F": f})
@@ -229,25 +263,57 @@ class _Writer:
             pass
         # G90 / G17 are in the header already
 
+    def safe(self) -> Dict[str, float]:
+        return self.xyz({"Z": self.p.safe_z})
+
+    def probe_z(self, t: Tool) -> None:
+        """Zero Z on a touch plate: the tool comes down on it slowly, and the plate's top becomes Z = its
+        thickness (the stock's top stays Z0)."""
+        plate = float(self.p.probe or 0.0)
+        self.comment("Probe Z for T%d: put the %s mm touch plate on the stock's top under the tool, "
+                     "connect the probe, then resume" % (t.number, _num(plate)))
+        self.emit("M0")
+        g = "G31" if self.p.dialect in ("mach3", "mach4") else "G38.2"
+        self.emit("%s Z-%s F%s" % (g, _num(self.length(PROBE_TRAVEL), self.places),
+                                   _num(self.length(PROBE_FEED), 1 if self.scale != 1 else 0)))
+        self.feed = None
+        self.emit("G92 Z%s" % _num(self.length(plate), self.places))  # real heights: the air cut is in the moves
+        self.pos = [self.pos[0], self.pos[1], None]
+        self.move("G0", self.safe())
+        self.comment("Remove the touch plate, then resume")
+        self.emit("M0")
+
+    def coolant(self, on: bool) -> None:
+        code = COOLANT_CODES.get(self.p.coolant)
+        if code:
+            self.emit(code if on else "M9")
+
     def tool_change(self, op: Operation, first: bool) -> None:
         t = op.tool
-        safe = {"Z": self.p.safe_z - self.p.origin[2]}
         if not first:
+            self.coolant(False)
             self.emit("M5")
-            self.move("G0", safe)
+            self.move("G0", self.safe())
         if self.d["m6"]:
             self.emit("T%d M6" % t.number)
         elif not first:
             self.comment("Change to tool %d: %s, then resume" % (t.number, t.describe()))
             self.emit("M0")
+        if self.p.probe is not None:
+            self.probe_z(t)
         self.emit("S%d M3" % op.rpm)
         if self.d["dwell"]:
             self.emit(self.d["dwell"] % SPINDLE_WAIT)
+        self.coolant(True)
 
     def write(self) -> str:
         p = self.p
         self.comment("%s, made by OpenFillet" % p.name)
-        self.comment("Post: %s. Units mm. Origin X0 Y0 Z0: %s" % (self.d["name"], "; ".join(p.notes[:1]) or "model origin"))
+        self.comment("Post: %s. Units %s. Origin X0 Y0 Z0: %s" % (self.d["name"], "inch" if self.scale != 1 else "mm",
+                                                               "; ".join(p.notes[:1]) or "model origin"))
+        if p.air_cut:
+            self.comment("AIR CUT: every move is %s mm above the real program, clear of the stock. A dry run only: "
+                         "it cuts nothing" % _num(p.air_cut))
         for note in p.notes[1:]:
             self.comment(note)
         tools = []
@@ -259,7 +325,7 @@ class _Writer:
         if tools and not self.d["m6"]:
             self.comment("Load T%d before starting" % tools[0].number)
         for line in self.d["header"]:
-            self.emit(line)
+            self.emit(line.replace("G21", "G20") if self.scale != 1 else line)
         current = None
         rpm = None
         for i, op in enumerate(p.operations):
@@ -276,7 +342,8 @@ class _Writer:
                 self.emit("G80")
                 self.in_cycle = False
         self.comment("End")
-        self.move("G0", {"Z": p.safe_z - p.origin[2]})
+        self.move("G0", self.safe())
+        self.coolant(False)
         for line in self.d["end"]:
             self.emit(line)
         return "\n".join(self.lines) + "\n"
@@ -319,9 +386,11 @@ class Segment:
 
 
 def parse(text: str, rapid_rate: float = 3000.0) -> List[Segment]:
-    """The tool's moves, in order, with their times. Understands absolute G0/G1/G2/G3 (XY plane), G4,
-    the drilling cycles G81/G82/G83 with G98/G99, and comments ``OP n: label`` that name operations."""
+    """The tool's moves, in order, with their times, in mm. Understands absolute G0/G1/G2/G3 (XY plane),
+    G4, the drilling cycles G81/G82/G83 with G98/G99, G20/G21, a probing move (G38.2, G31: skipped, the
+    tool is where the next G92 says) and comments ``OP n: label`` that name operations."""
     pos = [0.0, 0.0, 0.0]
+    scale = 1.0
     known = [False, False, False]
     motion = "G0"
     feed = 0.0
@@ -346,7 +415,18 @@ def parse(text: str, rapid_rate: float = 3000.0) -> List[Segment]:
         if not words:
             continue
         gs = [v for a, v in words if a == "G"]
-        vals = {a: v for a, v in words if a != "G"}
+        if 20 in gs:
+            scale = INCH
+        elif 21 in gs:
+            scale = 1.0
+        vals = {a: (v * scale if a in LENGTHS or a == "F" else v) for a, v in words if a != "G"}
+        if any(abs(g - 38.2) < 1e-6 or abs(g - 31) < 1e-6 for g in gs):
+            continue  # a probing move ends wherever the probe touches
+        if 92 in gs:
+            for i, k in enumerate("XYZ"):
+                if k in vals:
+                    pos[i] = vals[k]
+            continue
         if "F" in vals:
             feed = vals["F"]
         new_motion = None

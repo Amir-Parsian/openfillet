@@ -543,11 +543,12 @@ def flip_note(axis: str, zero: str, size: Tuple[float, float]) -> str:
 
 def _program(name: str, ops: List[gcode.Operation], post_name: str, origin: Tuple[float, float, float],
              notes: List[str], rapid: float, floor: float, size: Tuple[float, float],
-             shift: Tuple[float, float]) -> Tuple[str, Dict[str, Any], List[str]]:
-    """Post one setup's operations and read them back: (text, analysis, warnings)."""
+             shift: Tuple[float, float], options: Optional[Dict[str, Any]] = None) -> Tuple[str, Dict[str, Any], List[str]]:
+    """Post one setup's operations and read them back: (text, analysis, warnings). ``options``: the
+    program's units, coolant, probe and air_cut (see gcode.Program)."""
     warnings: List[str] = []
     program = gcode.Program(name, post_name, ops, origin=origin, safe_z=origin[2] + CLEARANCE,
-                            rapid_feed=rapid, notes=notes)
+                            rapid_feed=rapid, notes=notes, **(options or {}))
     try:
         text, dropped = gcode.post(program)
     except ValueError as e:
@@ -690,6 +691,15 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
             warnings.append("the part has no flat bottom: zero Z of the bottom setup on the stock around the part")
 
     rapid = float(a.get("rapid_rate") or 3000)
+    options = {"units": a.get("units") or "mm", "coolant": a.get("coolant") or "none",
+               "probe": float(a["probe_plate"]) if a.get("probe_plate") is not None else None,
+               "air_cut": float(a.get("air_cut") or 0.0)}
+    if options["probe"] is not None and post_name == "marlin":
+        warnings.append("Marlin probes Z with G38.2 only when it was built with G38_PROBE_TARGET; check yours")
+    if options["air_cut"]:
+        warnings.append("AIR CUT: the program runs %s mm above the stock and cuts nothing; the depths reported are "
+                        "%s mm higher too. Make the real program without air_cut" % (_n(options["air_cut"]),
+                                                                                     _n(options["air_cut"])))
     if zero == "center":
         shift = (sx / 2.0, sy / 2.0)
         where = "top of the stock, at its centre"
@@ -717,7 +727,7 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
         holes = setup["holes"]
         floor = -(thickness + setup["stock_top"]) - breakthrough - max([DRILL_POINT * h["diameter"] for h in holes] or [0])
         name = obj.Label if flip == "none" else "%s, %s setup" % (obj.Label, setup["name"])
-        text, report, more = _program(name, ops, post_name, origin, notes, rapid, floor, (sx, sy), shift)
+        text, report, more = _program(name, ops, post_name, origin, notes, rapid, floor, (sx, sy), shift, options)
         warnings += more
         results.append((setup, paths[i], text, report))
 
@@ -743,6 +753,8 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
                       "peck_mm": round(ds.depth_per_pass, 2) or None})
     origin_text = "X0 Y0 at the stock's %s, Z0 on its top" % ("centre" if zero == "center" else "front left corner")
     out: Dict[str, Any] = {"post": post_name, "material": material.name}
+    if options["units"] != "mm":
+        out["units"] = "inch (the results here are in mm)"
     total = sum(r["time_s"] for _, _, _, r in results)
     if flip == "none":
         _, _, text, report = results[0]
@@ -817,6 +829,13 @@ def register(reg: ToolRegistry) -> None:
                          "cuts the outline last; writes <name>-top and <name>-bottom programs.", FLIPS),
             "zero": enum("Work zero in X Y: corner (default, front left) or center (best with flip: it "
                          "cancels an error in the stock's size).", ZEROS),
+            "units": enum("Program units: mm (default, G21) or inch (G20).", list(gcode.UNITS)),
+            "coolant": enum("Coolant: none (default), mist (M7) or flood (M8); off (M9) at tool changes and "
+                            "the end.", list(gcode.COOLANTS)),
+            "probe_plate": num("Touch plate thickness in mm: zero Z with a probing move (G38.2; G31 on Mach) after "
+                               "each tool is loaded. The program pauses for the plate.", minimum=0, maximum=50),
+            "air_cut": num("Dry run: run the whole program this many mm higher, above the stock (cuts nothing).",
+                           minimum=0, maximum=200),
             "path": string("Output file (default: the part's name with the post's extension, in the project "
                            "folder); with flip, -top and -bottom are added to its name."),
             "overwrite": boolean("Replace an existing file.", default=False),
