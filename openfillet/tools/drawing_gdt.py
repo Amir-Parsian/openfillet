@@ -188,6 +188,53 @@ def normalize_datum(letter: Any) -> Dict[str, Any]:
     return {"type": "datum", "letter": raw}
 
 
+TARGET_KINDS = ("point", "line", "area")
+_TARGET_RE = re.compile(r"^([A-Z])\s*([1-9][0-9]?)$")
+
+
+def normalize_target(spec: Dict[str, Any]) -> Dict[str, Any]:
+    """A datum target (ISO 5459, ASME Y14.5): 'label' such as A1 (the datum letter and the target's number),
+    'kind' point, line or area, and for an area its 'size' (a number for a round area, Ø6, or text such as
+    '10x20'), written in the upper half of the target circle."""
+    raw = re.sub(r"\s+", "", str(spec.get("label") or "").upper())
+    m = _TARGET_RE.match(raw)
+    if not m or m.group(1) not in DATUM_LETTERS:
+        raise ValueError("a datum target needs a label of its datum letter and a number, e.g. 'A1' (not I, O or "
+                         "Q), got %r" % spec.get("label"))
+    kind = _key(spec.get("kind") or "point")
+    if kind not in TARGET_KINDS:
+        raise ValueError("kind must be point, line or area, got %r" % spec.get("kind"))
+    size = spec.get("size")
+    text = ""
+    if size is not None and str(size).strip():
+        try:
+            number: Optional[float] = float(size)
+        except (TypeError, ValueError):
+            number = None
+        if number is not None:
+            text = "Ø" + format_value(_positive(number, "size"))
+        else:
+            text = str(size).strip().replace("x", "×").replace("X", "×").replace("*", "×")
+            if not re.match(r"^Ø?[0-9.]+(×[0-9.]+)?$", text):
+                raise ValueError("size is the target area's size: a number for a round area (its diameter) or "
+                                 "'10x20' for a rectangle, got %r" % size)
+    if kind == "area" and not text:
+        raise ValueError("an area target needs its size, e.g. size 6 (a Ø6 area) or '10x20'")
+    if kind != "area" and text:
+        raise ValueError("only an area target has a size; this one is a %s target" % kind)
+    out = {"type": "target", "label": m.group(1) + m.group(2), "datum": m.group(1), "kind": kind, "size": text}
+    if spec.get("at") is not None:
+        try:
+            at = float(spec["at"])
+        except (TypeError, ValueError):
+            at = -1.0
+        if not 0.0 <= at <= 1.0:
+            raise ValueError("at is where the target lies along the surface's outline, from 0 (one end) to 1 (the "
+                             "other), got %r" % spec["at"])
+        out["at"] = at
+    return out
+
+
 def normalize_frame(spec: Dict[str, Any], feature_of_size: bool) -> Dict[str, Any]:
     """Check and complete a feature control frame. ``feature_of_size`` says whether it is attached to a
     size dimension (an axis or median plane) rather than to a surface."""
@@ -362,6 +409,8 @@ def describe(spec: Dict[str, Any]) -> str:
     """One-line text of an annotation, as tool results show it."""
     if spec["type"] == "datum":
         return "datum %s" % spec["letter"]
+    if spec["type"] == "target":
+        return "datum target %s (%s%s)" % (spec["label"], spec["kind"], " " + spec["size"] if spec.get("size") else "")
     if spec["type"] == "frame":
         def row(r: Dict[str, Any]) -> List[str]:
             tol = ("Ø" if spec.get("diameter") else "") + format_value(r["tolerance"])
@@ -631,6 +680,33 @@ def draw_datum(canvas: Canvas, base: Point, direction: Point, letter: str, h: fl
 
 
 ALL_AROUND = 0.6  # radius of the 'all around' circle, in h
+TARGET_RADIUS = 1.8  # datum target circle, in h (ISO 5459: about 3.5 times the lettering height across)
+
+
+def draw_target(canvas: Canvas, point: Point, centre: Point, spec: Dict[str, Any], h: float = H,
+                body: bool = True, leader: bool = True) -> None:
+    """A datum target: the X on the surface at ``point``, a leader (no arrow) to the circle at ``centre``,
+    divided by a horizontal line, the label (A1) in its lower half and an area's size in its upper half."""
+    r = TARGET_RADIUS * h
+    if leader:
+        x = 0.55 * h
+        canvas.line(point[0] - x, point[1] - x, point[0] + x, point[1] + x, LINE)
+        canvas.line(point[0] - x, point[1] + x, point[0] + x, point[1] - x, LINE)
+        d = (point[0] - centre[0], point[1] - centre[1])
+        n = math.hypot(*d)
+        if n > r + 1e-6:
+            edge = (centre[0] + d[0] / n * r, centre[1] + d[1] / n * r)
+            canvas.line(edge[0], edge[1], point[0], point[1], LINE)
+    if not body:
+        return
+    canvas.circle(centre[0], centre[1], r, LINE)
+    canvas.line(centre[0] - r, centre[1], centre[0] + r, centre[1], LINE)
+    canvas.text(centre[0], centre[1] - 0.5 * r - 0.5 * h, spec["label"], FONT, "middle")
+    if spec.get("size"):
+        size = min(FONT, FONT * 1.7 * r / max(sheet.text_width(spec["size"], FONT), 1e-6))
+        canvas.text(centre[0], centre[1] + 0.5 * r - 0.5 * h * size / FONT, spec["size"], size, "middle")
+
+
 SURFACE_SHORT = 1.4  # ISO 1302: short leg H1 = 1.4h
 SURFACE_LONG = 3.0  # long leg H2 = 3h (for one line of requirement)
 
@@ -834,6 +910,14 @@ def draw_face_item(canvas: Canvas, spec: Dict[str, Any], place: Dict[str, Any], 
         if not leader_only:
             draw_datum(canvas, p, n, spec["letter"], h, square)
         return
+    if kind == "target":
+        r = TARGET_RADIUS * h
+        q = _reach(p, n, side, _level(side, edge, BAND_GAP + r))
+        along = (-out[1], out[0]) if side in ("top", "bottom") else (out[1], -out[0])
+        k2 = 1.2 * r * flip
+        centre = (q[0] + along[0] * k2, q[1] + along[1] * k2)
+        draw_target(canvas, p, centre, spec, h, body=not leader_only, leader=not body_only)
+        return
     if kind == "frame":
         w, fh = frame_size(spec, h)
         down = fh - h  # the leader meets the middle of the first row
@@ -915,7 +999,10 @@ def place_face_items(entries: Sequence[Dict[str, Any]], bounds: Tuple[float, flo
             modes = ["direct", "leader"]
         best: Optional[Tuple[float, Dict[str, Any], Rect, Rect]] = None
         for mode in modes:
-            for t in _TS if (p1[0], p1[1]) != (p2[0], p2[1]) else (0.0,):
+            ts = _TS if (p1[0], p1[1]) != (p2[0], p2[1]) else (0.0,)
+            if spec.get("at") is not None:
+                ts = (float(spec["at"]),)  # a datum target lies where it is put
+            for t in ts:
                 p = (p1[0] + (p2[0] - p1[0]) * t, p1[1] + (p2[1] - p1[1]) * t)
                 outward = p[0] >= centre_x
                 for flip in ((not outward), outward):

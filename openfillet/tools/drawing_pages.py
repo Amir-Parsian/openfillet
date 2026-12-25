@@ -1224,7 +1224,8 @@ def page_summary(ctx: FreeCADContext, page: Any, meta: Dict[str, Any]) -> Dict[s
 # ----------------------------------------------------------------------
 
 GDT_ROLE = "gdt:"
-GDT_LAYERS = {"datum": gdt.LAYER_GDT, "frame": gdt.LAYER_GDT, "surface": gdt.LAYER_SURFACE}
+GDT_LAYERS = {"datum": gdt.LAYER_GDT, "frame": gdt.LAYER_GDT, "target": gdt.LAYER_GDT,
+              "surface": gdt.LAYER_SURFACE}
 
 
 def gdt_targets(page: Any, meta: Dict[str, Any], geoms: Dict[str, ViewGeom]

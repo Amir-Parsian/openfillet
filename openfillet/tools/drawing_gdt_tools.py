@@ -79,7 +79,14 @@ def _schemas() -> Dict[str, Dict[str, Any]]:
                       "exclusiveMinimum": 0},
         "all_around": boolean("The same texture on all surfaces around the outline (a circle on the symbol)."),
     }, **_target_schema(surface_only=True)))
-    return {"datum": datum, "frame": frame, "surface": surface}
+    target = object_schema(dict({
+        "label": string("Datum letter and number, e.g. 'A1'."),
+        "kind": string("point (default), line or area."),
+        "size": string("Area targets: a diameter such as '6' or a rectangle such as '10x20'."),
+        "at": {"type": "number", "description": "Where along the surface's outline in the view, 0 to 1 "
+               "(default: spread out by the layout).", "minimum": 0, "maximum": 1},
+    }, **_target_schema(surface_only=True)), required=["label"])
+    return {"datum": datum, "frame": frame, "surface": surface, "target": target}
 
 
 # ----------------------------------------------------------------------
@@ -382,6 +389,8 @@ def register(reg: ToolRegistry) -> None:
             "datums": array(schemas["datum"], "Datum feature symbols."),
             "frames": array(schemas["frame"], "Feature control frames."),
             "surfaces": array(schemas["surface"], "Surface texture symbols."),
+            "targets": array(schemas["target"], "Datum targets (ISO 5459): points, lines or areas on a surface "
+                             "that establish a datum, e.g. [{label A1, face bottom}]."),
             "remove": array({"type": "string"}, "Ids to remove (datum:A, frame:2) or 'all'."),
         },
         mutates=True,
@@ -390,8 +399,8 @@ def register(reg: ToolRegistry) -> None:
     def add_gdt(ctx: FreeCADContext, a: Dict[str, Any]):
         page = get_page(ctx, a.get("page"))
         meta = load_meta(page)
-        if not a.get("datums") and not a.get("frames") and not a.get("surfaces") and not a.get("remove"):
-            raise ToolError("nothing to do: pass datums, frames, surfaces or remove")
+        if not any(a.get(k) for k in ("datums", "frames", "surfaces", "targets", "remove")):
+            raise ToolError("nothing to do: pass datums, frames, surfaces, targets or remove")
         settle(ctx, part_views(page))
         records: List[Dict[str, Any]] = [dict(r) for r in meta.get("gdt") or []]
         removed: List[str] = []
@@ -444,6 +453,17 @@ def register(reg: ToolRegistry) -> None:
                 raise ToolError(str(exc))
             target, _dim = _resolve(ctx, page, meta, item, False)
             add({"id": _next_id(records, "surface"), "spec": spec, "target": target, "on": target.pop("on", "")})
+        for item in a.get("targets") or []:
+            try:
+                spec = gdt.normalize_target(item)
+            except ValueError as exc:
+                raise ToolError(str(exc))
+            target, _dim = _resolve(ctx, page, meta, item, False)
+            rid = "target:%s" % spec["label"]
+            if any(r["id"] == rid for r in records):
+                records = [r for r in records if r["id"] != rid]
+                hints.append("datum target %s was already on the drawing and has been moved" % spec["label"])
+            add({"id": rid, "spec": spec, "target": target, "on": target.pop("on", "")})
         stacks: Dict[str, List[str]] = {}
         for r in records:
             if r["target"]["kind"] == "dimension":
@@ -465,6 +485,7 @@ def register(reg: ToolRegistry) -> None:
             out["removed"] = removed
         out["gdt"] = list(listing.values())
         defined = {r["spec"]["letter"] for r in records if r["spec"]["type"] == "datum"}
+        defined |= {r["spec"]["datum"] for r in records if r["spec"]["type"] == "target"}
         referenced = []
         for r in records:
             for d in r["spec"].get("datums") or []:

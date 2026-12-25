@@ -210,3 +210,22 @@ def test_surface_second_requirement_allowance_and_all_around(run, doc, plate, tm
     found = [t.text or "" for t in ET.parse(svg["exported"]).getroot().iter(SVG + "text")]
     for expected in ("Ra 0.8", "Rz 4", "0.3", "Ra 6.3"):
         assert expected in found, expected
+
+
+def test_datum_targets(run, doc, plate, tmp_path):
+    drawing(run)
+    res = run("add_gdt", targets=[{"label": "A1", "face": "bottom", "at": 0.2},
+                                  {"label": "A2", "face": "bottom", "at": 0.8, "kind": "area", "size": 8}],
+              frames=[{"characteristic": "flatness", "tolerance": 0.05, "face": "top"},
+                      {"characteristic": "perpendicularity", "tolerance": 0.05, "datums": ["A"], "face": "left"}])
+    texts = {a["id"]: a["text"] for a in res["added"]}
+    assert texts["target:A1"] == "datum target A1 (point)" and texts["target:A2"] == "datum target A2 (area Ø8)"
+    assert not any("referenced but not" in n for n in res.get("notes", []))  # the targets establish datum A
+    assert "layout_problems" not in res
+    moved = run("add_gdt", targets=[{"label": "A1", "face": "bottom", "at": 0.3}])
+    assert any("moved" in n for n in moved["notes"])
+    svg = run("export_drawing", path=str(tmp_path / "plate.svg"))
+    found = [t.text or "" for t in ET.parse(svg["exported"]).getroot().iter(SVG + "text")]
+    assert "A1" in found and "A2" in found and "Ø8" in found
+    gone = run("add_gdt", remove=["target:A2"])
+    assert gone["removed"] == ["target:A2"]

@@ -322,7 +322,7 @@ def test_add_gdt_is_registered():
     tool = reg.get("add_gdt")
     assert tool.mutates and not tool.requires_gui and tool.category == "drawing"
     props = tool.parameters["properties"]
-    assert set(props) == {"page", "datums", "frames", "surfaces", "remove"}
+    assert set(props) == {"page", "datums", "frames", "surfaces", "targets", "remove"}
     assert {"characteristic", "tolerance", "modifier", "datums", "face", "dimension"} <= \
         set(props["frames"]["items"]["properties"])
     assert "dimension" not in props["surfaces"]["items"]["properties"]
@@ -529,3 +529,45 @@ def test_surface_symbol_all_around():
 def test_surface_extras_that_are_refused(spec, match):
     with pytest.raises(ValueError, match=match):
         g.normalize_surface(spec)
+
+
+# ----------------------------------------------------------------------
+# datum targets
+# ----------------------------------------------------------------------
+
+def test_datum_target_specifications():
+    t = g.normalize_target({"label": "a 1"})
+    assert t == {"type": "target", "label": "A1", "datum": "A", "kind": "point", "size": ""}
+    assert g.describe(t) == "datum target A1 (point)"
+    area = g.normalize_target({"label": "B2", "kind": "area", "size": 6, "at": 0.25})
+    assert (area["size"], area["at"]) == ("Ø6", 0.25) and g.describe(area) == "datum target B2 (area Ø6)"
+    assert g.normalize_target({"label": "C1", "kind": "area", "size": "10x20"})["size"] == "10×20"
+    for bad, match in (({"label": "A"}, "number"), ({"label": "O1"}, "number"), ({"label": "A1", "kind": "blob"},
+                       "kind"), ({"label": "A1", "kind": "area"}, "needs its size"),
+                       ({"label": "A1", "size": 6}, "only an area"), ({"label": "A1", "kind": "area", "size": -2},
+                       "positive"), ({"label": "A1", "kind": "area", "size": "big"}, "size"),
+                       ({"label": "A1", "at": 1.5}, "from 0")):
+        with pytest.raises(ValueError, match=match):
+            g.normalize_target(bad)
+
+
+def test_datum_target_is_drawn_outside_the_view_with_an_x_on_the_surface():
+    h = g.H
+    t1 = g.normalize_target({"label": "A1", "at": 0.25})
+    t2 = g.normalize_target({"label": "A2", "kind": "area", "size": 6, "at": 0.75})
+    res = g.place_face_items([entry("t1", t1, [-40, -15], [40, -15], [0, -1]),
+                              entry("t2", t2, [-40, -15], [40, -15], [0, -1])], BOUNDS)
+    assert res["placed"]["t1"]["anchor"] == pytest.approx([-20, -15])  # where it was put
+    assert res["placed"]["t2"]["anchor"] == pytest.approx([20, -15])
+    assert not res["boxes"]["t1"].overlaps(res["boxes"]["t2"])
+    for key, spec in (("t1", t1), ("t2", t2)):
+        c = ds.Canvas(1, 1)
+        g.draw_face_item(c, spec, res["placed"][key])
+        circle = [it["arc"] for it in c.items if it.get("arc")]
+        assert len(circle) == 1 and circle[0][2] == pytest.approx(g.TARGET_RADIUS * h)
+        assert circle[0][1] == pytest.approx(-15 - g.BAND_GAP - g.TARGET_RADIUS * h)
+        body = g.items_box(g._drawn(spec, res["placed"][key], h, body_only=True))
+        assert body.y1 <= -15 - g.BAND_GAP + 1e-6  # the circle stays clear of the view
+        texts = [it["text"] for it in c.items if it["kind"] == "text"]
+        assert texts == ([spec["label"], "Ø6"] if spec["size"] else [spec["label"]])
+        assert not any(it.get("fill") for it in c.items)  # no arrowhead: the leader ends at the X
