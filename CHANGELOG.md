@@ -10,6 +10,14 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- `add_gdt` frame options: `projected_height` (Ⓟ 12), `composite` (a two-row frame whose lower row refines the
+  upper one), `all_around` and `between` (J ↔ K) for profile tolerances, `unequal` (Ⓤ, unequally disposed profile
+  zones) and `common_zone` (CZ).
+- `add_gdt` `targets`: datum targets (ISO 5459), point, line or area, drawn as an X on the surface with a leader to
+  the divided target circle.
+- Surface texture symbols take a second requirement (`second`), the machining allowance (`allowance`) and
+  `all_around`.
+- `break_view` `style`: round bars and tubes get the conventional S-break (auto), others the zigzag.
 - `generate_toolpaths` `simulate`: removes material on a height map from above with each tool's shape and compares
   it with the part; gouges and rapid moves through material become warnings, material left on the part is reported.
 - `generate_toolpaths` `chamfer_tool_diameter`: cuts the part's 45 degree chamfers (straight edges and round holes)

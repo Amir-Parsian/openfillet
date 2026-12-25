@@ -132,7 +132,8 @@ installing anything else.
   - drawings: dimensioned engineering drawings (TechDraw) on ISO sheets with grid zones and a filled-in
     title block (general tolerance, surface finish), views in first- or third-angle projection, overall
     dimensions, hole callouts and positions, centre lines, section (also offset and aligned), detail and
-    broken views, tolerances and ISO 286 fits, GD&T (datums and feature control frames) and surface
+    broken views (zigzag or S-breaks), tolerances and ISO 286 fits, GD&T (datums, datum targets, feature
+    control frames with composite rows, projected and common zones) and surface
     texture symbols, notes, and a parts list with balloons for assemblies; exported as PDF, SVG and
     layered DXF, also without the GUI ([guide](docs/drawings.md))
   - manufacturing checks: 3D printing (FDM/SLA overhangs, bridges, thin walls, small holes, build volume,

@@ -336,7 +336,7 @@ FEATURES: Tuple[Feature, ...] = (
        "Add a section view through the middle of the part to the drawing."),
     _f("broken-view", "Broken view", "Drawings",
        "Show a long part shortened on its drawing, with break lines; lengths stay true.",
-       "break broken view shorten long shaft rail extrusion drawing", "break_view",
+       "break broken view shorten long shaft rail extrusion drawing s-break round bar tube", "break_view",
        "Show the shaft shortened on the drawing with a break."),
     _f("detail-view", "Detail view", "Drawings",
        "Show a small region of a view enlarged, e.g. DETAIL A (2:1), circled and lettered on its view.",
@@ -351,6 +351,7 @@ FEATURES: Tuple[Feature, ...] = (
        "Datum symbols, feature control frames (position, flatness, perpendicularity ...) and surface "
        "texture symbols (Ra 3.2) on a drawing.",
        "gd&t gdt geometric tolerance tolerancing datum feature control frame position flatness "
+       "datum target composite frame projected tolerance zone all around between unequal common zone "
        "perpendicularity parallelism runout profile mmc surface finish roughness ra texture symbol",
        "add_gdt",
        "Datum A on the bottom face, position Ø0.1 Ⓜ A on the holes, flatness 0.05 on the top, Ra 1.6 on top."),
