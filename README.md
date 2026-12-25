@@ -148,14 +148,16 @@ installing anything else.
     profile for your printer, with print time, filament and cost, and a bed-size check for common printers;
     a rough estimate when no slicer is installed. 3MF exports keep names, colours, materials and
     assemblies as multi-part objects. See [docs/printing.md](docs/printing.md).
-  - manufacturing cost estimates: a rough price per part and per batch (1, 10, 100) for 3D printing, CNC
-    milling or laser-cut, bent sheet metal, with material, machine time and setup costs and every rate
-    adjustable; injection moulding with the mould's cost (size, complexity, side actions for undercuts) and
-    the cycle from the wall; a comparison of the processes that suit the part, with moulding's break-even
-    quantity; and the cost of a whole assembly, its
-    made parts, bought standard parts (screws, bearings, ...) and fitting labour, with the largest
-    costs; quote sheets (.md, .csv) to share, and costs in the bill of materials; an estimate, not a
-    quote. See [docs/part-cost.md](docs/part-cost.md).
+  - manufacturing cost estimates: a rough price per part and per batch (1, 10, 100) for 3D printing in
+    plastic or metal, CNC milling (with drilling and tapping), CNC turning from bar (round parts found
+    from their faces), laser-cut sheet metal or plate, and injection moulding with the mould's cost
+    (size, complexity, side actions for undercuts) and the cycle from the wall; surface finishes by area;
+    material, machine time and setup costs, every rate adjustable, and your shop's rates, prices and
+    markup saved in the project; the last slicer and toolpath times reused; a comparison of the
+    processes that suit the part, with moulding's break-even quantity; and the cost of a whole assembly:
+    made parts, bought standard parts with price breaks, sheet metal nested on stock sheets and fitting
+    labour, with the largest costs; quote sheets (.md, .csv) to share, and costs in the bill of
+    materials; an estimate, not a quote. See [docs/part-cost.md](docs/part-cost.md).
   - stress analysis (FEA): will the part hold? Fixed faces, forces, pressures and its own weight;
     peak von Mises stress and deflection with where they are, the safety factor against yield and a
     colour stress plot (also on the part in the web app's 3D view), solved with Gmsh and CalculiX like
@@ -206,7 +208,7 @@ installing anything else.
 OpenFillet is at 0.1, its first public release. This is what to expect; each guide in [docs](docs/) lists
 its own limits in more detail.
 
-**Tested.** CI builds parts with the 87 tools in FreeCAD 1.0 and the latest FreeCAD release, on Linux: each
+**Tested.** CI builds parts with the 88 tools in FreeCAD 1.0 and the latest FreeCAD release, on Linux: each
 of the 52 benchmark tasks has a reference solution that must pass its geometric checks, and the README demo
 runs there as a test. The unit tests and the installers also run on macOS and Windows. FreeCAD 0.21 is
 supported on a best-effort basis.
@@ -898,7 +900,9 @@ python -m pytest tests --ignore=tests/freecad      # unit tests, no FreeCAD need
 python -m pytest tests/freecad                      # integration tests, run with FreeCAD's Python
 ```
 
-CI (`.github/workflows/ci.yml`) runs the unit tests on Python 3.8 to 3.13. It also installs FreeCAD from
+CI (`.github/workflows/ci.yml`) runs on pull requests into main, nightly and when started by hand; a newer
+push to a pull request cancels the run before it. It runs the unit tests on Python 3.8 to 3.13 (on macOS
+and Windows nightly and by hand). It also installs FreeCAD from
 conda-forge to run the headless integration suite (including every benchmark reference solution and the
 desktop app with a real FreeCAD as its engine), a replay
 of the recorded benchmark cassettes, and a GUI smoke test. The smoke test drives the real chat panel under

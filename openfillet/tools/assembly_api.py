@@ -290,14 +290,16 @@ WORM_HAND_PROP = "WormHand"
 
 
 def worm_hand(joint) -> str:
-    """'right' or 'left': the thread hand of the worm, when a gears joint is a worm drive (right if not set)."""
+    """'right' or 'left': the hand of the teeth when a gears joint's axes cross without meeting (crossed
+    helical gears, or a worm drive: the worm's thread hand); right if not set."""
     return "left" if str(getattr(joint, WORM_HAND_PROP, "") or "").lower() == "left" else "right"
 
 
 def set_worm_hand(joint, hand: str) -> None:
     if not hasattr(joint, WORM_HAND_PROP):
         joint.addProperty("App::PropertyString", WORM_HAND_PROP, "Copilot",
-                          "Thread hand of the worm when this gears joint is a worm drive: right or left")
+                          "Hand of the teeth when this gears joint is between crossed axes (crossed helical gears, a "
+                          "worm drive): right or left")
     setattr(joint, WORM_HAND_PROP, hand)
 
 

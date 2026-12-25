@@ -41,6 +41,10 @@ def test_assembly_cost_made_and_bought_parts(run, doc):
     bearing = rows["608"]
     assert bearing["kind"] == "bought" and bearing["quantity"] == 2
     assert bearing["unit_price"] == approx(1.0 + 0.0025 * 22 ** 2, abs=0.01)
+    # price breaks: 40 screws for 10 assemblies are still under 100, 20 bearings get the 10-off price
+    assert [x["unit_price"] for x in screw["unit_prices"]] == approx([screw["unit_price"]] * 2, abs=1e-4)
+    assert bearing["unit_prices"][1]["unit_price"] == approx(bearing["unit_price"] * 0.9, abs=1e-3)
+    assert bearing["cost"][1]["per_assembly"] == approx(2 * bearing["unit_price"] * 0.9, abs=0.01)
     plate = [p for p in out["parts"] if p["kind"] == "made" and p["process"] == "cnc"]
     assert len(plate) == 1 and plate[0]["material"].startswith("Aluminium 6082")
     cover = rows["Cover"]
@@ -96,18 +100,19 @@ def test_compare_processes(run, doc):
         for x in c["ranking"]:
             batch = [b for b in out["processes"][x["process"]]["batches"] if b["quantity"] == c["quantity"]][0]
             assert x["per_part"] == batch["per_part"]
-    assert {s["process"] for s in out["skipped"]} == {"sheet_metal"}
+    assert {s["process"] for s in out["skipped"]} == {"sheet_metal", "cnc_turning", "metal_printing"}
     # a metal part: milled, not printed
     run("set_material", objects=["Block"], material="stainless steel 304")
     metal = run("estimate_cost", object="Block", process="compare")
-    assert set(metal["processes"]) == {"cnc"} and "note" not in metal
-    assert {s["process"] for s in metal["skipped"]} == {"fdm", "sla", "sheet_metal", "injection_molding"}
+    assert set(metal["processes"]) == {"cnc", "metal_printing"} and "note" not in metal
+    assert {s["process"] for s in metal["skipped"]} == {"fdm", "sla", "sheet_metal", "injection_molding",
+                                                        "cnc_turning"}
     assert "molding_break_even" not in metal
     # sheet metal: laser and press brake against milling from a block
     sm = run("sheet_metal", thickness=2, width=40, length=80, material="steel S235",
              flanges=[{"edge": "front", "height": 20}])
     both = run("estimate_cost", object=sm["created"]["name"], process="compare", quantities=[10])
-    assert set(both["processes"]) == {"cnc", "sheet_metal"}
+    assert set(both["processes"]) == {"cnc", "sheet_metal", "metal_printing"}
     assert both["comparison"][0]["cheapest"] == "sheet_metal"
 
 
@@ -159,3 +164,40 @@ def test_quote_sheets_and_costed_bom(run, doc, tmp_path):
     assert "cost" not in plain and all("unit_cost" not in row for row in plain["rows"])
     res = run.raw("bill_of_materials", cost_batch=10, flatten=False)
     assert res.is_error and "flatten" in res.text
+
+
+def test_sheet_metal_parts_are_nested_together(run, doc):
+    a = run("sheet_metal", thickness=2, width=50, length=40, material="steel S235",
+            flanges=[{"edge": "front", "height": 20}])["created"]["name"]
+    b = run("sheet_metal", thickness=2, width=80, length=60, material="steel S235")["created"]["name"]
+    run("create_assembly", label="Box")
+    run("add_part", source=a)
+    run("add_part", source=a, position=[0, 100, 0])
+    run("add_part", source=b, position=[200, 0, 0])
+    out = run("estimate_assembly_cost", quantities=[1, 100])
+    assert len(out["nesting"]) == 1
+    nest = out["nesting"][0]
+    assert nest["thickness_mm"] == approx(2) and nest["sheet_mm"] == [1250, 2500] and len(nest["parts"]) == 2
+    one, many = nest["batches"]
+    assert one["sheets"] == 1 and many["assemblies"] == 100 and many["utilisation"] > one["utilisation"]
+    # a hundred sets fill the sheet better than each part's own rectangle plus 20 % scrap
+    assert many["sheet_cost"] < many["instead_of"]
+    for i, b in enumerate(out["batches"]):
+        parts = sum(p["cost"][i]["per_assembly"] for p in out["parts"])
+        labour = out["assembly_labour"]["seconds_per_assembly"] / 3600.0 * 40
+        assert b["per_assembly"] == approx(parts + labour, abs=0.05)
+    assert out["rates"]["sheet_width"] == 1250
+    small = run.raw("estimate_assembly_cost", rates={"sheet_width": 30, "sheet_length": 30})
+    assert small.is_error and "does not fit" in small.text
+
+
+def test_markup_on_parts_and_assemblies(run, doc):
+    _fixture(run, doc)
+    cost = run("estimate_assembly_cost", quantities=[10])
+    priced = run("estimate_assembly_cost", quantities=[10], rates={"markup_percent": 30})
+    assert priced["batches"][0]["total"] == approx(cost["batches"][0]["total"] * 1.3, abs=0.05)
+    assert priced["markup_percent"] == 30 and "parts' costs do not" in priced["note_markup"]
+    assert _rows(priced)["Cover"]["cost"] == _rows(cost)["Cover"]["cost"]  # the parts stay at cost
+    part = run("estimate_cost", object="Cover", rates={"markup_percent": 30}, quantities=[10])
+    plain = run("estimate_cost", object="Cover", quantities=[10])
+    assert part["batches"][0]["total"] == approx(plain["batches"][0]["total"] * 1.3, abs=0.05)

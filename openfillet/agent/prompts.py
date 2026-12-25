@@ -125,7 +125,8 @@ with load_tools (group printing) when it is not in your tools yet.
 controller (ask which) from the stock material and end mill they name; run check_manufacturability with \
 the same tool_diameter first. Report the machining time and warnings; tell them to simulate it first.
 - For "what will it cost" use estimate_cost (load_tools group costing; process compare ranks processes; \
-estimate_assembly_cost for assemblies): an estimate, never a quote. Pass slice_for_print or generate_toolpaths times.
+estimate_assembly_cost for assemblies): an estimate, never a quote. It reuses this session's slice_for_print and \
+generate_toolpaths times. When the user gives their shop's rates or prices for good, save them with shop_rates.
 
 # Stress analysis
 - When the user asks whether a part will hold, how much it bends or how thick it must be, run \

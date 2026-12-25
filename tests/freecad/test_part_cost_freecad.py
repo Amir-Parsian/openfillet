@@ -1,5 +1,7 @@
 """estimate_cost with real FreeCAD geometry: printing, milling (setups from reachability) and sheet metal."""
 
+import math
+
 import pytest
 
 from openfillet.tools import costing
@@ -69,6 +71,10 @@ def test_cnc_time_from_toolpaths(run, doc, tmp_path):
     assert timed["per_part_costs"]["material"] == rough["per_part_costs"]["material"]
     assert any("from the toolpaths" in n for n in timed["notes"])
     _check_totals(timed)
+    # without machining_time_min, the last toolpaths of this shape are used
+    kept = run("estimate_cost", object=name)
+    assert kept["details"]["cutting_basis"] == "toolpaths" and any("last generate_toolpaths" in n for n in kept["notes"])
+    assert kept["details"]["cutting_minutes"] == timed["details"]["cutting_minutes"]
 
 
 def test_cnc_side_hole_adds_a_setup_and_rates_change_it(run, doc):
@@ -205,3 +211,115 @@ def test_injection_molding_compare_and_errors(run, doc):
     assert res.is_error and "die casting" in res.text
     res = run.raw("estimate_cost", object=cup, process="injection_molding", material="ABS", rates={"cavities": 1.5})
     assert res.is_error and "whole number" in res.text
+
+
+def test_cnc_drilling_and_tapping_time(run, doc):
+    _block(run, material="aluminium 6082")
+    top = run("get_topology", object="Block", kind="faces", aligned="+z", at="max_z")["elements"][0]["name"]
+    plain = run("estimate_cost", object="Block", process="cnc")
+    assert "drilling" not in plain["details"] and "hole_seconds" not in plain["rates"]
+    cut = run("hole", object="Block", face=top, positions=[[10, 10, 20], [50, 10, 20]], size="M6", kind="tapped",
+              depth=12)
+    out = run("estimate_cost", object=cut["created"]["name"], process="cnc")
+    d = out["details"]["drilling"]
+    assert d["holes"] == 2 and d["tapped"] == 2
+    assert out["rates"]["hole_seconds"] == 15 and out["rates"]["tap_seconds"] == 20
+    # two holes: 15 s each plus their depth at 400 mm/min, and two taps of 20 s
+    assert d["minutes"] == approx((2 * 15 + 2 * 20) / 60.0 + 2 * 12 / 400.0, abs=0.05)
+    assert out["details"]["cutting_minutes"] > plain["details"]["cutting_minutes"]
+
+
+def test_finish_by_surface_area(run, doc):
+    _block(run, material="aluminium 6082")
+    out = run("estimate_cost", object="Block", process="cnc", finish="anodize", quantities=[1, 10])
+    area = 2 * (60 * 40 + 60 * 20 + 40 * 20)
+    assert out["details"]["finish"]["area_dm2"] == approx(area / 1e4, abs=0.01)
+    assert out["per_part_costs"]["finish"] == approx(area / 1e4 * 0.6, abs=0.01)
+    assert out["per_batch_costs"]["finish_setup"] == 60
+    _check_totals(out)
+    res = run.raw("estimate_cost", object="Block", process="cnc", finish="zinc_plate")
+    assert res.is_error and "zinc plating" in res.text
+    own = run("estimate_cost", object="Block", process="fdm", finish="paint", finish_price_per_dm2=1,
+              finish_setup=0, material="PETG")
+    assert own["per_part_costs"]["finish"] == approx(area / 1e4, abs=0.01)
+
+
+def test_flat_plate_is_laser_cut(run, doc):
+    run("create_primitive", kind="box", length=120, width=80, height=4, label="Base")
+    run("create_primitive", kind="cylinder", radius=5, height=10, position=[20, 20, -2], label="Hole")
+    run("boolean", operation="cut", base="Base", tools=["Hole"], label="Plate")
+    name = doc.getObjectsByLabel("Plate")[0].Name
+    run("set_material", objects=[name], material="steel S235")
+    out = run("estimate_cost", object=name)
+    assert out["process"] == "sheet_metal" and "flat plate 4 mm" in out["process_chosen"]
+    d = out["details"]
+    assert d["cut_from"] == "plate" and d["thickness_mm"] == approx(4) and d["bends"] == 0
+    assert d["contours"] == 2 and d["cut_length_mm"] == approx(2 * (120 + 80) + 2 * math.pi * 5, abs=0.1)
+    assert d["flat_size_mm"] == [120, 80] and "bend_setup" not in out["per_batch_costs"]
+    _check_totals(out)
+    compare = run("estimate_cost", object=name, process="compare", quantities=[10])
+    assert "sheet_metal" in compare["processes"]
+    # a chamfered or thick block is not a plate
+    run("create_primitive", kind="box", length=60, width=40, height=30, label="Thick")
+    run("set_material", objects=["Thick"], material="steel S235")
+    res = run.raw("estimate_cost", object="Thick", process="sheet_metal")
+    assert res.is_error and "not a flat plate" in res.text
+    assert run("estimate_cost", object="Thick")["process"] == "cnc"
+
+
+def test_slicer_results_kept_for_the_shape(run, doc):
+    from openfillet.tools.cost_tools import remember
+
+    _block(run, material="PETG")
+    obj = doc.getObjectsByLabel("Block")[0]
+    remember(run.ctx, obj, print_time_h=3.0, filament_g=55.0, sliced_with="PrusaSlicer, PETG")
+    out = run("estimate_cost", object="Block", process="fdm")
+    assert out["details"]["print_time_h"] == 3.0 and out["details"]["filament_g"] == 55.0
+    assert any("PrusaSlicer, PETG" in n for n in out["notes"])
+    given = run("estimate_cost", object="Block", process="fdm", print_time_h=1.0)  # what is given wins
+    assert given["details"]["print_time_h"] == 1.0
+    obj.Length = 70  # a changed shape: the slice no longer applies
+    doc.recompute()
+    again = run("estimate_cost", object="Block", process="fdm")
+    assert again["details"]["basis"].startswith("rough")
+
+
+def test_shop_rates_file(run, doc, tmp_path):
+    run.ctx.file_root = str(tmp_path)
+    _block(run, material="aluminium 6082")
+    empty = run("shop_rates")
+    assert empty["exists"] is False and empty["changed"] is False and empty["rates"] == {}
+    set_ = run("shop_rates", rates={"machine_rate": 85, "setup_cost": 60}, currency="CHF",
+               prices_per_kg=[{"material": "aluminium 6082", "price": 9.5}])
+    assert set_["exists"] and (tmp_path / "shop-rates.json").is_file()
+    assert set_["rates"] == {"machine_rate": 85, "setup_cost": 60} and set_["currency"] == "CHF"
+    out = run("estimate_cost", object="Block", process="cnc")
+    assert out["rates"]["machine_rate"] == 85 and out["per_batch_costs"]["setups"] == 60
+    assert out["currency"] == "CHF" and out["shop_rates"] == "shop-rates.json"
+    assert out["material"]["price_per_kg"] == 9.5 and out["material"]["price_source"] == "shop-rates.json"
+    assert not any("exchange" in n for n in out.get("notes", []))
+    # the call's own values win
+    own = run("estimate_cost", object="Block", process="cnc", rates={"machine_rate": 70}, price_per_kg=8, currency="EUR")
+    assert own["rates"]["machine_rate"] == 70 and own["per_batch_costs"]["setups"] == 60
+    assert own["material"]["price_per_kg"] == 8 and own["currency"] == "EUR"
+    # reset one rate, remove a price, then clear
+    back = run("shop_rates", reset_rates=["setup_cost"], prices_per_kg=[{"material": "aluminium 6082"}])
+    assert back["rates"] == {"machine_rate": 85} and back["prices_per_kg"] == {}
+    bad = run.raw("shop_rates", rates={"machine_rate": -5})
+    assert bad.is_error
+    (tmp_path / "shop-rates.json").write_text('{"rates": {"speed": 3}}', encoding="utf-8")
+    broken = run.raw("estimate_cost", object="Block", process="cnc")
+    assert broken.is_error and "shop-rates.json" in broken.text and "speed" in broken.text
+    cleared = run("shop_rates", clear=True)
+    assert cleared["exists"] is False and run("estimate_cost", object="Block")["currency"] == "EUR"
+
+
+def test_metal_printing(run, doc):
+    _block(run, material="titanium Ti-6Al-4V")
+    out = run("estimate_cost", object="Block", process="metal_printing", quantities=[1, 5])
+    d = out["details"]
+    assert d["layers"] == 500 and d["powder_kg"] == approx(48000 * 1.3 * 4430e-9, abs=0.002)
+    assert out["material"]["price_per_kg"] == 300 and out["per_part_costs"]["post_processing"] == 25
+    _check_totals(out)
+    res = run.raw("estimate_cost", object="Block", process="metal_printing", material="PETG")
+    assert res.is_error and "metal printing is for metals" in res.text

@@ -768,6 +768,56 @@ def test_motion_study_follows_a_worm_drive(App, doc, run, solver, hand):
     assert study["restored"] is True
 
 
+@pytest.mark.parametrize("hand", ["right", "left"])
+def test_motion_study_follows_crossed_helical_gears(App, doc, run, solver, hand):
+    """A helical pinion (r 10) turning about X + Z on a grounded bearing, its axis passing 30 mm from a
+    wheel (r 20) turning about Z: the axes cross at 45 degrees, and the wheel turns half the pinion's
+    turn, the way the hand of the teeth says."""
+    import Part
+
+    if tuple(int(v) for v in App.Version()[:2]) < (1, 1):
+        pytest.skip("FreeCAD 1.0 has no working gear joints")
+    tilt = App.Rotation(App.Vector(0, 1, 0), 45)  # these parts' Z axis points along X + Z
+    d = tilt.multVec(App.Vector(0, 0, 1))
+    at = App.Placement(App.Vector(0, 30, 4), tilt)
+    feature(doc, "Plate", Part.makeBox(100, 100, 5, App.Vector(-50, -50, -5)))
+    feature(doc, "Wheel", Part.makeCylinder(20, 8))
+    feature(doc, "Bearing", Part.makeCylinder(2, 6, App.Vector(0, 0, 6)), at)
+    feature(doc, "Pinion", Part.makeCylinder(10, 8, App.Vector(0, 0, -4)), at)
+    doc.recompute()
+    run("create_assembly", label="CrossedHelical")
+    n = {k: run("add_part", source=k)["added"]["name"] for k in ("Plate", "Wheel", "Pinion")}
+    n["Bearing"] = run("add_part", source="Bearing", grounded=True)["added"]["name"]
+
+    def circle(obj, radius, test):
+        return local_element(doc.getObject(obj), "Edge", lambda e: type(e.Curve).__name__ == "Circle"
+                             and abs(e.Curve.Radius - radius) < 1e-9 and test(e.Curve.Center))
+
+    run("add_joint", type="revolute", a=n["Plate"], b=n["Wheel"], label="Output")
+    run("add_joint", type="revolute", a=n["Bearing"], b=n["Pinion"], label="Motor")
+    before = bb_list(bbox(doc.getObject(n["Pinion"])))
+    out = run("add_joint", type="gears", a="%s:%s" % (n["Pinion"], circle("Pinion", 10, lambda c: c.x > 0)),
+              b="%s:%s" % (n["Wheel"], circle("Wheel", 20, lambda c: c.z > 7.5)), radius=10, radius_b=20,
+              hand=hand, label="Mesh")
+    assert out["type"] == "gears"
+    assert close(bb_list(bbox(doc.getObject(n["Pinion"]))), before)  # nothing moved
+    assert close(bb_list(bbox(doc.getObject(n["Wheel"]))), [-20, -20, 0, 20, 20, 8])
+    study = run("motion_study", joint="Motor", end=120, relative=True, steps=4)
+    assert "blocked" not in study, study
+    assert study["couplings"][0]["turns"] == doc.getObject(n["Wheel"]).Label
+    assert abs(study["couplings"][0]["ratio"]) == pytest.approx(0.5)
+    for i, s in enumerate(study["steps"]):
+        pl = {p["part"]: p for p in s["placements"]}[n["Pinion"]]
+        rot = App.Rotation(App.Vector(*pl["rotation_axis"]), pl["rotation_angle_deg"]).multiply(tilt.inverted())
+        pinion = math.degrees(rot.Angle) * (1 if rot.Axis.dot(d) >= 0 else -1)  # about +d
+        wheel, _ = turned(s, n["Wheel"])
+        assert abs(pinion) == pytest.approx(30 * i, abs=0.05)
+        # the pinion on the +Y side of the wheel: right-hand teeth turn the wheel the same way about +Z
+        # as the pinion about X + Z, left-hand ones the other way
+        assert wheel == pytest.approx((1 if hand == "right" else -1) * pinion / 2.0, abs=0.05)
+    assert study["restored"] is True
+
+
 @pytest.mark.parametrize("drive", ["Motor", "Guide"])
 def test_motion_study_follows_a_rack_and_pinion(App, doc, run, solver, drive):
     """A pinion (r 10) turning about Z at the origin and a rack along X on its +Y side, sliding on a

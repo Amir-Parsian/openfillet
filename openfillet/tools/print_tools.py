@@ -458,6 +458,12 @@ def slice_for_print(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]:
             if plan.price is not None:
                 est["price_per_kg"] = plan.price
             out["estimate"] = est
+            if len(objs) == 1 and est.get("print_time_s") and copies:
+                from .cost_tools import remember
+
+                remember(ctx, objs[0], print_time_h=est["print_time_s"] / 3600.0 / copies,
+                         filament_g=(est.get("filament_g") or 0.0) / copies or None,
+                         sliced_with="%s, %s" % (slicer.name, est["filament"] or "default filament"))
             if plan.notes:
                 out["notes"] = plan.notes
         shutil.copyfile(os.path.join(work, "model.3mf"), base + ".3mf")

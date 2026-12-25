@@ -393,7 +393,14 @@ raw block's faces); for sheet metal the flat pattern of `sheet_metal` or `unfold
 back each row's part object), estimates the made parts at quantity x batch and prices the standard parts
 from their `CopilotStandardPart` data (`costing.bought_price`). Injection moulding measures the part with
 the `dfm` model: projected area along the pull, `footprint`, the median of `wall_thickness`, and side actions
-from `reachability` and `greedy_cover` over the faces the two mould halves miss. `tools/cost_report.py` turns
+from `reachability` and `greedy_cover` over the faces the two mould halves miss. Turning describes each face
+(its surface type, axis, outer-wire circles, edge keys) for `tools/turning.py`, which picks the axis that turns
+the most surface and groups the other faces into features by shared edges (no FreeCAD, unit-tested); the
+length and largest diameter come from the shape turned onto that axis. Milling adds drilling time from
+`recognition_tools.recognize` and the hole and thread tools' records (`drawing_geometry.hole_metadata`); flat
+plates are found from their faces (constant thickness, cut square); `shop_rates` keeps `shop-rates.json` in the
+project folder, merged under each call's own rates; `slice_for_print` and `generate_toolpaths` leave their
+times with `cost_tools.remember`, keyed by the part's shape. `tools/cost_report.py` turns
 the results into quote sheets (Markdown, CSV); `bill_of_materials` takes its cost columns from
 `estimate_assembly`. The user guide is [part-cost.md](part-cost.md).
 

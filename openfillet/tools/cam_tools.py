@@ -758,6 +758,9 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
                                 "cut_box_mm": r.get("cut_box"), "lines": t.count("\n")}
                                for (s, _, t, r), f in zip(results, shown)]})
     out["tools"] = tools
+    from .cost_tools import remember
+
+    remember(ctx, obj, machining_time_min=total / 60.0)
     out["stock"] = {"size_mm": [round(sx, 3), round(sy, 3), round(thickness + stock_top, 3)], "origin": origin_text}
     out["warnings"] = warnings[:MAX_WARNINGS] + (["and %d more" % (len(warnings) - MAX_WARNINGS)]
                                                  if len(warnings) > MAX_WARNINGS else [])

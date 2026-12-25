@@ -761,7 +761,9 @@ def follow_couplings(asm, driven: List[Tuple[Any, List[float], float]]
     and the carrier (arm) for a planet gear, so planetary trains are followed too: with the sun driven
     and the ring held, the carrier and planets turn; with the carrier driven, the sun turns; and so on.
     Bevel gears (axes that meet) turn by the same ratio about their axes pointing away from where the
-    axes meet, so right-angle drives and bevel differentials are followed as well, and worm drives.
+    axes meet, so right-angle drives and bevel differentials are followed as well. Gears whose axes
+cross without meeting (crossed helical gears, worm drives) turn by the ratio of the radii, which way
+the hand of their teeth says. Helical gears on parallel axes turn like spur gears.
     A rack-and-pinion joint moves the rack along its slider by the pinion's pitch radius times its turn,
     or carries the pinion's carriage along a fixed rack. Each driven joint (revolute, cylindrical or
     slider) gives one more equation; the system is solved for every step.
@@ -821,30 +823,20 @@ def _cross(u, v):
     return type(u)(u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x)
 
 
-def _worm(c, za, zb, qa, qb, ta, tb, da, db, gap) -> Tuple[float, List[float]]:
-    """A gears joint whose axes cross without meeting: a worm drive, the worm on the side with the
-    smaller radius (radius : radius_b is starts : teeth). Turning a right-hand worm by an angle about its
-    axis moves its thread back along the axis by that fraction of its lead, which turns the wheel where
-    they mesh. Returns B's turn per A's (about each one's coupling axis) and the equation's coefficients."""
-    if abs(za.dot(zb)) > 0.1:
-        raise ToolError("the axes of %s's gears pass each other %.3g mm apart but not at right angles: motion "
-                        "studies follow worm drives (axes crossing at right angles) and bevel gears (axes that "
-                        "meet), not crossed helical or hypoid gears" % (c.Label, gap))
-    if abs(abs(da) - abs(db)) < _EPS:
-        raise ToolError("%s looks like a worm drive (its axes cross without meeting), but its radii are equal, so "
-                        "the study can't tell the worm from the wheel; give radius and radius_b in the ratio "
-                        "starts : teeth (edit_joint)" % c.Label)
-    worm_a = abs(da) < abs(db)
-    k = abs(da / db) if worm_a else abs(db / da)  # the wheel's turns per turn of the worm
+def _crossed(c, za, zb, qa, qb, ta, tb, da, db, gap) -> Tuple[float, List[float]]:
+    """A gears joint whose axes cross without meeting: crossed helical gears, or a worm drive (the
+    worm a helical gear with a few long teeth), meshing where the axes come closest. The radii are in
+    the ratio of the teeth (starts : teeth for a worm), so B turns da/db of A's turn. Which way follows
+    from the hand of the teeth and the side each gear is on: turning a right-hand gear about its axis
+    moves its teeth back along the axis where they mesh, like a screw, which pushes the other gear
+    round. The two gears of a crossed helical pair usually share a hand; if not, the hand that counts
+    is the one of the gear with the larger helix angle (the worm). Returns B's turn per A's (about each
+    one's coupling axis) and the equation's coefficients."""
     hand = 1.0 if api.worm_hand(c) == "right" else -1.0
-    a, b = (za, zb) if worm_a else (zb, za)  # the worm's axis, the wheel's
-    q_worm, q_wheel = (qa, qb) if worm_a else (qb, qa)
-    n = q_worm.sub(q_wheel) * (1.0 / gap)  # from the wheel's axis toward the worm's
-    s = a.dot(_cross(b, n))
-    f = -hand * k / s  # wheel's turn about b per worm's turn about a
-    t_worm, t_wheel = (ta, tb) if worm_a else (tb, ta)
-    coef = [y - f * x for x, y in zip(t_worm, t_wheel)]
-    return (f if worm_a else 1.0 / f), coef
+    n = qa.sub(qb) * (1.0 / gap)  # from B's axis toward A's
+    s = za.dot(_cross(zb, n))  # the same from either side: a.(b x n) = b.(a x -n)
+    f = -hand * abs(da / db) * (1.0 if s > 0 else -1.0)  # B's turn about zb per A's about za
+    return f, [y - f * x for x, y in zip(ta, tb)]
 
 
 def _rack(asm, c, rack, pinion, frame, mounting, parts, axis, rel, shift):
@@ -1078,7 +1070,7 @@ def _follow(asm, members: List[Any], driven: List[Tuple[Any, List[float], float]
             pa_at, pb_at = api.jcs_global(asm, c, 1).Base, api.jcs_global(asm, c, 2).Base
             qa, qb, gap = _closest(pa_at, za, pb_at, zb)
             if gap > 1e-3:
-                ratio, coef = _worm(c, za, zb, qa, qb, ta, tb, da, db, gap)
+                ratio, coef = _crossed(c, za, zb, qa, qb, ta, tb, da, db, gap)
                 rows.append((coef, [0.0] * nd))
                 centre[c.Name], ratios[c.Name] = hold, ratio
                 live.append(c)

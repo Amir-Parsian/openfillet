@@ -11,8 +11,8 @@ from typing import Any, Dict, List, Sequence
 
 FORMATS = {".csv": "csv", ".md": "markdown", ".markdown": "markdown"}
 
-LABELS = {"fdm": "FDM printing", "sla": "SLA printing", "cnc": "CNC milling", "sheet_metal": "Sheet metal",
-          "injection_molding": "Injection moulding"}
+LABELS = {"fdm": "FDM printing", "sla": "SLA printing", "metal_printing": "Metal printing", "cnc": "CNC milling", "cnc_turning": "CNC turning",
+          "sheet_metal": "Sheet metal", "injection_molding": "Injection moulding"}
 
 
 def _money(x: Any) -> str:

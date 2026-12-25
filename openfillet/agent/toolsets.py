@@ -59,9 +59,10 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
                    ("analyze_stress", "stress_results")),
     "variants": ("design variants / configurations: run a table of parameter sets or a sweep, check, measure "
                  "and export each, stored in the document", ("run_variants",)),
-    "costing": ("rough manufacturing cost per part and per batch (3D printing, CNC milling, sheet metal, injection "
-                "moulding), with the breakdown; compare processes; cost a whole assembly with its bought parts",
-                ("estimate_cost", "estimate_assembly_cost")),
+    "costing": ("rough manufacturing cost per part and per batch (3D printing in plastic or metal, CNC milling and "
+                "turning, sheet metal and plate, injection moulding, finishes), with the breakdown; compare "
+                "processes; cost a whole assembly with its bought parts; the shop's own rates and prices",
+                ("estimate_cost", "estimate_assembly_cost", "shop_rates")),
 }
 
 

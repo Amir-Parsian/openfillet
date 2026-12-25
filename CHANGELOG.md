@@ -10,6 +10,38 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- Rate `markup_percent` (default 0): a margin on every cost of `estimate_cost`, and on the batch totals of
+  `estimate_assembly_cost` (the parts stay at cost), to turn an estimate into a selling price.
+- `estimate_cost` process `metal_printing`: laser powder bed fusion of metal parts (powder with supports, melting
+  and recoating time, build setup with stress relief, post-processing), with metal powder prices; `compare`
+  includes it for metal parts.
+- `estimate_assembly_cost` nests sheet metal parts of the same material and thickness together on stock sheets
+  (`sheet_width`, `sheet_length`, `nest_gap`) per batch of assemblies and charges the sheet used instead of
+  each part's rectangle plus scrap (`nesting`: sheets, utilisation, both costs).
+- `shop_rates`: your shop's rates, material prices and currency in `shop-rates.json` in the project folder, used
+  by `estimate_cost`, `estimate_assembly_cost` and the costed bill of materials instead of the defaults (a call's
+  own values still win); checked when read, with `reset_rates` and `clear`.
+- `estimate_cost` uses the last `slice_for_print` (one part, with a slicer: time and filament per copy) and the
+  last `generate_toolpaths` of a part in the session while its shape is unchanged, without `print_time_h`,
+  `filament_g` or `machining_time_min`; the result says so.
+- `estimate_assembly_cost` gives bought standard parts quantity price breaks (packs and reels: fasteners down to
+  x 0.3 from 10000, other parts to x 0.7 from 1000), per batch in `unit_prices`; prices given in `prices` are
+  kept as they are.
+- `estimate_cost` lasers flat plates: a part of constant thickness cut square (outline and holes), up to 25 mm
+  and a quarter of its shorter side, is costed as `sheet_metal` from plate with no flat pattern; `auto` picks it
+  for metal plates and `compare` includes it.
+- `estimate_cost` `finish`: anodising, hard anodising, powder coat, paint, zinc or nickel plating, passivation or
+  bead blasting, by surface area with the shop's set-up charge per batch, refused for materials it does not suit;
+  `finish_price_per_dm2` and `finish_setup` for your shop's prices.
+- CNC milling estimates count the drilling: each hole `recognize_features` finds adds `hole_seconds` (twice with
+  a counterbore or countersink) and its depth at the material's drilling feed, each thread the hole or thread
+  tool recorded adds `tap_seconds` (`details.drilling`).
+- `estimate_cost` process `cnc_turning`: round parts (shafts, pins, bushes, flanges) turned from the next stocked
+  bar size on a CNC lathe, with the turning axis found from the faces (the revolved faces on one axis, spheres
+  centred on it, faced ends round about it); turning time from the removed volume and turned surface; the faces
+  that are not turned (flats, cross and off-axis holes, keyways) milled as features in a second setup. `auto`
+  picks it for round metal parts, `compare` includes it for turned parts. See
+  [docs/part-cost.md](docs/part-cost.md).
 - Quote sheets: `estimate_cost` and `estimate_assembly_cost` take `path` to write the estimate as a `.md` or
   `.csv` file in the project folder, a process, a comparison or an assembly, each marked as an estimate, not a
   quote. `bill_of_materials` takes `cost_batch` to add each part's rough unit and line cost per assembly. See
@@ -22,14 +54,16 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   [docs/part-cost.md](docs/part-cost.md).
 - `motion_study` follows bevel gears: a `gears` joint between gears whose axes meet (right-angle drives, bevel
   differentials with spider gears on pins in the carrier) turns each gear about its own joint's axis by the
-  ratio of the pitch radii. Crossed or hypoid axes, and belts between axes at an angle, are refused with an
-  explanation.
+  ratio of the pitch radii. Belts between axes at an angle are refused with an explanation.
 - Worm drives: `add_joint` and `edit_joint` take `hand` (the worm's thread hand) for a gears joint between a
   worm and its wheel, with the radii in the ratio starts : teeth, and `motion_study` turns the wheel by that
   ratio, the way the hand and the worm's side of the wheel say.
 - `motion_study` follows rack-and-pinion joints: turning the pinion slides the rack along its slider by
   2π × the pitch radius per turn, driving the rack's slider turns the pinion, and with the rack fixed the pinion
   carries its carriage along it (a gantry).
+- `motion_study` follows crossed helical gears: a `gears` joint between gears whose axes cross at any angle
+  without meeting, with the radii in the ratio of the teeth and `hand` the hand of their teeth, turns the
+  other gear by that ratio. Helical gears on parallel axes already turned like spur gears.
 
 ### Changed
 

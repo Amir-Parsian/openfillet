@@ -94,3 +94,7 @@ def test_slicing_with_prusaslicer(run, doc, root, Part, monkeypatch):
     est = res["estimate"]
     assert 4 < est["filament_cm3"] < 10 and est["print_time_s"] > 15 * 60 and est["cost"] > 0
     json.dumps(res)
+    # estimate_cost uses the slice, per copy
+    cost = run("estimate_cost", object="Cube", process="fdm", material="PLA")
+    assert cost["details"]["print_time_h"] == pytest.approx(est["print_time_s"] / 3600.0 / 2, abs=0.01)
+    assert cost["details"]["basis"].startswith("slicer")

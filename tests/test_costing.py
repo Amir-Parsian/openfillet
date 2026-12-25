@@ -163,14 +163,17 @@ def test_grouped_on_request():
 
 def test_compare_plan():
     procs, skipped = costing.compare_plan("aluminium", False)
-    assert procs == ["cnc"] and {s["process"] for s in skipped} == {"fdm", "sla", "sheet_metal", "injection_molding"}
+    assert procs == ["metal_printing", "cnc", "cnc_turning"]
+    assert {s["process"] for s in skipped} == {"fdm", "sla", "sheet_metal", "injection_molding"}
     assert "die casting" in [s for s in skipped if s["process"] == "injection_molding"][0]["reason"]
-    assert costing.compare_plan("steel", True)[0] == ["cnc", "sheet_metal"]
-    assert costing.compare_plan("plastic", False)[0] == ["fdm", "sla", "cnc", "injection_molding"]
+    assert costing.compare_plan("steel", True)[0] == ["metal_printing", "cnc", "cnc_turning", "sheet_metal"]
+    assert costing.compare_plan("plastic", False)[0] == ["fdm", "sla", "cnc", "cnc_turning", "injection_molding"]
     procs, skipped = costing.compare_plan("plastic", True)
-    assert "sheet_metal" not in procs and skipped[0]["reason"].startswith("sheet metal parts are metal")
-    assert costing.compare_plan(None, True)[0] == ["fdm", "sla", "cnc", "injection_molding", "sheet_metal"]
-    assert costing.compare_plan("wood", False)[0] == ["cnc"]
+    reasons = {x["process"]: x["reason"] for x in skipped}
+    assert "sheet_metal" not in procs and reasons["sheet_metal"].startswith("sheet metal parts are metal")
+    assert costing.compare_plan(None, True)[0] == ["fdm", "sla", "cnc", "cnc_turning", "injection_molding",
+                                                   "sheet_metal"]
+    assert costing.compare_plan("wood", False)[0] == ["cnc", "cnc_turning"]
 
 
 def test_rank():
@@ -266,3 +269,123 @@ def test_pellet_price_and_break_even():
     assert 5150 + q * 0.2 <= 10 + q * 5.0 and 5150 + (q - 1) * 0.2 > 10 + (q - 1) * 5.0
     assert out[1] == {"against": "cnc", "from_quantity": None}  # never cheaper per part
     assert costing.break_even({"fdm": fdm}) == []
+
+
+def test_drilling_and_tapping():
+    r = costing.rates({"tap_seconds": 30})
+    holes = [{"count": 4, "diameter": 5.5, "depth": 12.0, "head": True}, {"count": 2, "diameter": 5.0, "depth": 8.0}]
+    out = costing.drilling(holes, 5, "steel", r)
+    assert out["holes"] == 6 and out["tapped"] == 5 and out["feed_mm_min"] == 150
+    seconds = 4 * (2 * 15 + 12 / 150 * 60) + 2 * (15 + 8 / 150 * 60) + 5 * 30
+    assert out["minutes"] == pytest.approx(seconds / 60, abs=0.006)
+    assert costing.drilling(holes, 99, "steel", r)["tapped"] == 6  # never more threads than holes
+    rates = [costing.DRILL_FEED[c] for c in ("aluminium", "steel", "stainless steel", "titanium")]
+    assert rates == sorted(rates, reverse=True) and set(costing.DRILL_FEED) == set(costing.REMOVAL)
+
+
+def test_cnc_adds_drilling():
+    r = costing.rates()
+    setups = costing.setup_summary(["+Z"], 0.0)
+    base = costing.cnc(40000.0, 8000.0, [60, 40, 20], 2700.0, 7.0, "aluminium", setups, r, [1])
+    holes = costing.drilling([{"count": 4, "depth": 20.0}], 4, "aluminium", r)
+    drilled = costing.cnc(40000.0, 8000.0, [60, 40, 20], 2700.0, 7.0, "aluminium", setups, r, [1], holes=holes)
+    assert drilled["details"]["cutting_minutes"] == pytest.approx(base["details"]["cutting_minutes"] + holes["minutes"],
+                                                                 abs=0.11)  # each rounded to 0.1 min
+    assert drilled["details"]["drilling"]["tapped"] == 4 and "tap_seconds" in drilled["rates"]
+    timed = costing.cnc(40000.0, 8000.0, [60, 40, 20], 2700.0, 7.0, "aluminium", setups, r, [1], machining_time_min=5.0, holes=holes)
+    assert timed["details"]["cutting_minutes"] == 5.0 and any("drilling" in n for n in timed["notes"])
+
+
+def test_finish():
+    r = costing.rates()
+    setups = costing.setup_summary(["+Z"], 0.0)
+    out = costing.cnc(40000.0, 8000.0, [60, 40, 20], 2700.0, 7.0, "aluminium", setups, r, [1, 10])
+    before = {b["quantity"]: b["total"] for b in out["batches"]}
+    costing.finish(out, "anodize", 8000.0, "aluminium", [1, 10])
+    assert out["per_part_costs"]["finish"] == pytest.approx(0.8 * 0.6, abs=0.005)
+    assert out["per_batch_costs"]["finish_setup"] == 60.0
+    after = {b["quantity"]: b["total"] for b in out["batches"]}
+    assert after[10] == pytest.approx(before[10] + 60 + 10 * 0.48, abs=0.1)  # costs are rounded to cents
+    assert out["details"]["finish"]["area_dm2"] == 0.8 and any("anodising" in n for n in out["notes"])
+    with pytest.raises(ValueError):
+        costing.finish(out, "anodize", 8000.0, "steel", [1])
+    with pytest.raises(ValueError):
+        costing.finish(out, "chrome", 8000.0, "steel", [1])
+    own = costing.finish(costing.sla(1000.0, 10.0, r, [1]), "paint", 5000.0, "plastic", [1], price_per_dm2=2, setup=0)
+    assert own["per_part_costs"]["finish"] == 1.0 and own["per_batch_costs"]["finish_setup"] == 0.0
+
+
+def test_finish_keeps_the_mould_out_of_repeat_batches():
+    r = costing.rates()
+    out = costing.molding(10000.0, 2000.0, (50, 40), 20, 2.0, 0, 1050.0, 2.6, r, [100, 1000])
+    costing.finish(out, "paint", 3000.0, "plastic", [100, 1000])
+    rep = {b["quantity"]: b["total"] for b in out["repeat_batches"]}
+    part = sum(out["per_part_costs"].values())
+    assert rep[100] == pytest.approx(150 + 40 + 100 * part, abs=0.02)
+
+
+def test_price_breaks():
+    assert costing.price_break("hex_nut", 1) == 1.0 and costing.price_break("hex_nut", 99) == 1.0
+    assert costing.price_break("hex_nut", 100) == 0.7 and costing.price_break("washer", 20000) == 0.3
+    assert costing.price_break("ball_bearing", 10) == 0.9 and costing.price_break(None, 5000) == 0.7
+    lines = [{"quantity": 4, "unit_price": 0.1, "unit_prices": {1: 0.1, 100: 0.045}},
+             {"quantity": 1, "unit_price": 5.0}]  # a given price: no breaks
+    b = costing.assembly_batches(lines, 0.0, costing.rates(), [1, 100])
+    assert b[0]["bought_parts"] == pytest.approx(0.4 + 5.0) and b[1]["bought_parts"] == pytest.approx(18 + 500)
+
+
+def test_shop_file_is_checked():
+    out = costing.shop({"currency": " CHF ", "rates": {"machine_rate": "85"}, "prices_per_kg": {"Aluminium 6082": 9},
+                        "note": "Workshop B"})
+    assert out == {"currency": "CHF", "rates": {"machine_rate": 85.0}, "prices_per_kg": {"Aluminium 6082": 9.0},
+                   "note": "Workshop B"}
+    assert costing.shop({}) == {"rates": {}, "prices_per_kg": {}}
+    for bad in ([], {"rates": {"nope": 1}}, {"rates": {"machine_rate": -1}}, {"prices_per_kg": {"PLA": "cheap"}},
+                {"prices_per_kg": {"PLA": -2}}, {"currency": 5}, {"colour": "red"}, {"rates": [1]}):
+        with pytest.raises(ValueError):
+            costing.shop(bad)
+
+
+def test_nest():
+    out = costing.nest([(100, 50)] * 10, 1250, 2500, 5)  # one row of ten, 50 mm deep
+    assert out["sheets"] == 1 and out["last_sheet_used_mm"] == 60 and out["charged_mm2"] == 1250 * 60
+    assert out["utilisation"] == pytest.approx(50000 / 75000, abs=1e-3)
+    big = costing.nest([(1000, 1200)] * 3, 1250, 2500, 5)  # turned to lie 1200 across, two rows a sheet
+    assert big["sheets"] == 2 and big["last_sheet_used_mm"] == 1010
+    assert big["charged_mm2"] == 1250 * 2500 + 1250 * 1010
+    long = costing.nest([(1240, 1500)], 1250, 2500, 5)  # too wide across: it lies along the sheet
+    assert long["sheets"] == 1 and long["last_sheet_used_mm"] == 1510
+    with pytest.raises(ValueError):
+        costing.nest([(3000, 1300)], 1250, 2500, 5)
+
+
+def test_metal_printing():
+    r = costing.rates()
+    out = costing.metal_print(10000.0, 40.0, 8000.0, 50.0, r, [1, 10])
+    d = out["details"]
+    melted = 10000 * 1.3
+    assert d["layers"] == 1000 and d["powder_kg"] == pytest.approx(melted * 8e-6, abs=1e-3)
+    hours = melted / 1000 / 12 + 1000 * 8 / 3600
+    assert d["print_time_h"] == pytest.approx(hours, abs=0.01)
+    assert out["per_part_costs"]["machine_time"] == pytest.approx(hours * 80, abs=0.01)
+    assert out["per_part_costs"]["post_processing"] == 25 and out["per_batch_costs"] == {"setup": 150.0}
+    assert costing.powder_price("ti-6al-4v", None) == 300 and costing.powder_price(None, "aluminium") == 70
+    assert costing.powder_price(None, "wood") is None
+    _, skipped = costing.compare_plan("plastic", False)
+    assert "metal_printing" in {s["process"] for s in skipped}
+
+
+def test_markup():
+    r = costing.rates()
+    out = costing.sla(10000.0, 20.0, r, [1, 10])
+    cost = {b["quantity"]: b["total"] for b in out["batches"]}
+    assert costing.markup(out, 0, [1, 10]) is out and "markup" not in out["per_part_costs"]
+    costing.markup(out, 25, [1, 10])
+    priced = {b["quantity"]: b["total"] for b in out["batches"]}
+    assert priced[10] == pytest.approx(cost[10] * 1.25, abs=0.1) and any("25 %" in n for n in out["notes"])
+    mould = costing.molding(10000.0, 2000.0, (50, 40), 20, 2.0, 0, 1050.0, 2.6, r, [100])
+    before = mould["repeat_batches"][0]["total"]
+    costing.markup(mould, 10, [100])
+    assert mould["repeat_batches"][0]["total"] == pytest.approx(before * 1.1, abs=1.0)  # cent-rounded part costs, x100
+    rows = costing.assembly_markup([{"assemblies": 10, "total": 200.0, "per_assembly": 20.0}], 20)
+    assert rows[0] == {"assemblies": 10, "total": 240.0, "per_assembly": 24.0, "markup": 40.0}
