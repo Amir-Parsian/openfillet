@@ -748,19 +748,56 @@ def test_a_bevel_differential(monkeypatch):
         follow_couplings(None, [(carrier, [0.0, 90.0], 0.0)])
 
 
-def test_crossed_helical_axes_and_bevel_belts_are_refused(monkeypatch):
-    from openfillet.tools.assembly_motion import follow_couplings
-
+def _crossed_helical(hand=None, side=5):
+    """Helical gears whose axes pass ``side`` mm apart at 45 degrees: a pinion (radius 10) about X + Z
+    through the origin and a wheel (radius 20) about Z on the line x = 0, y = side."""
     motor = joint("Motor", "Revolute", "Plate", "Pinion", z1=(1.0, 0.0, 1.0))
     out = joint("Output", "Revolute", "Plate", "Wheel")
-    # the axes pass 5 mm apart at 45 degrees: crossed helical gears
-    mesh = bevel("Mesh", "Pinion", "Wheel", (1.0, 0.0, 1.0), Z, (30, 0, 30), (0, 5, 20), 10, 20)
-    _fake_drive(monkeypatch, [motor, out, mesh])
-    with pytest.raises(ToolError, match="not at right angles"):
-        follow_couplings(None, [(motor, [0.0, 90.0], 0.0)])
-    mesh.at2, mesh.t = (0, 0, 20), "Belt"
+    mesh = bevel("Mesh", "Pinion", "Wheel", (1.0, 0.0, 1.0), Z, (30, 0, 30), (0, side, 20), 10, 20)
+    if hand:
+        mesh.WormHand = hand
+    return [motor, out, mesh]
+
+
+@pytest.mark.parametrize("hand, side, turn", [
+    (None, 5, -45.0),  # right-hand teeth: the wheel turns half the pinion's turn, backwards about +Z
+    ("left", 5, 45.0),
+    (None, -5, 45.0),  # the wheel on the other side of the pinion
+])
+def test_crossed_helical_gears(monkeypatch, hand, side, turn):
+    from openfillet.tools.assembly_motion import follow_couplings
+
+    js = _crossed_helical(hand, side)
+    _fake_drive(monkeypatch, js)
+    extra, info, _rest = follow_couplings(None, [(js[0], [0.0, 90.0], 0.0)])
+    assert [(j.Name, vals[-1]) for j, vals, _c in extra] == [("Output", pytest.approx(turn))]
+    assert info[0]["turns"] == "Wheel" and info[0]["ratio"] == pytest.approx(turn / 90.0)
+    # and back: driving the wheel turns the pinion by the inverse ratio
+    extra, _info, _rest = follow_couplings(None, [(js[1], [0.0, turn], 0.0)])
+    assert [(j.Name, vals[-1]) for j, vals, _c in extra] == [("Motor", pytest.approx(90.0))]
+
+
+def test_crossed_helical_gears_with_equal_teeth(monkeypatch):
+    from openfillet.tools.assembly_motion import follow_couplings
+
+    js = _worm_drive()  # axes crossing at right angles
+    js[2].Distance = js[2].Distance2 = 10
+    _fake_drive(monkeypatch, js)
+    extra, _info, _rest = follow_couplings(None, [(js[0], [0.0, 90.0], 0.0)])
+    assert [(j.Name, vals[-1]) for j, vals, _c in extra] == [("Output", pytest.approx(90.0))]
+
+
+def test_belts_between_axes_at_an_angle_are_refused(monkeypatch):
+    from openfillet.tools.assembly_motion import follow_couplings
+
+    js = _crossed_helical()
+    js[2].t = "Belt"
+    _fake_drive(monkeypatch, js)
     with pytest.raises(ToolError, match="belts on parallel axes"):
-        follow_couplings(None, [(motor, [0.0, 90.0], 0.0)])
+        follow_couplings(None, [(js[0], [0.0, 90.0], 0.0)])
+    js[2].at2 = (0, 0, 20)  # axes that meet
+    with pytest.raises(ToolError, match="belts on parallel axes"):
+        follow_couplings(None, [(js[0], [0.0, 90.0], 0.0)])
 
 
 def _worm_drive(hand=None, swap=False, side=25):
@@ -793,22 +830,12 @@ def test_a_worm_drive(monkeypatch, hand, swap, side, turn):
     assert info[0]["turns"] == "Wheel" and abs(info[0]["ratio"]) == pytest.approx(round(1 / 30.0, 4))
 
 
-def test_a_worm_drive_needs_the_ratio_of_starts_to_teeth(monkeypatch):
-    from openfillet.tools.assembly_motion import follow_couplings
-
-    js = _worm_drive()
-    js[2].Distance = js[2].Distance2 = 10
-    _fake_drive(monkeypatch, js)
-    with pytest.raises(ToolError, match="starts : teeth"):
-        follow_couplings(None, [(js[0], [0.0, 90.0], 0.0)])
-
-
 def test_hand_is_only_for_gears():
     from openfillet.tools.assembly_tools import _check_hand
 
     _check_hand("gears", {"hand": "left"})
     _check_hand("belt", {})
-    with pytest.raises(ToolError, match="thread hand of a worm"):
+    with pytest.raises(ToolError, match="hand of the teeth"):
         _check_hand("belt", {"hand": "left"})
 
 

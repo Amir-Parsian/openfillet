@@ -50,10 +50,13 @@ assembly: you can open it, drag parts, edit joints and add your own in the Assem
      radii (`radius`, `radius_b`; gears turn opposite ways, a belt's pulleys the same way); `screw`
      takes the `pitch` (lead: how far the nut moves per turn). A screw or rack-and-pinion joint
      couples a turning part with a sliding one, and FreeCAD ignores it unless one of the two parts
-     has a slider joint, so the copilot refuses it until that slider exists. A worm drive is a
-     `gears` joint between the worm and its wheel with `radius` and `radius_b` in the ratio
+     has a slider joint, so the copilot refuses it until that slider exists. Helical gears on
+     parallel axes are a `gears` joint like spur gears. Crossed helical gears (axes that cross
+     without meeting) are a `gears` joint with `radius` and `radius_b` in the ratio of the teeth
+     and `hand`, the hand of their teeth (`right`, the default, or `left`; if the two gears differ,
+     that of the one with the larger helix angle). A worm drive is the same with the ratio
      starts : teeth (1 and 30 for a single-start worm and a 30-tooth wheel; the smaller one is the
-     worm) and `hand`, the worm's thread hand (`right`, the default, or `left`).
+     worm) and the worm's thread hand.
    - Limits: revolute and cylindrical joints take `min_angle` / `max_angle` (degrees), slider and
      cylindrical joints `min_length` / `max_length` (mm). They are on FreeCAD's own scale, which the
      result reports as `position`: the angle of the second part's joint coordinate system about the
@@ -132,9 +135,12 @@ the lid open to 110 degrees without hitting the hinge?"*:
   references, sets which way. A differential's spider gears turn on pins in the carrier: hold one
   wheel (drive its joint with `also`) or drive both, and the study turns the other wheel and the
   spiders.
-- Worm drives too: a `gears` joint between a worm and its wheel, whose axes cross at right angles
-  without meeting. The wheel turns starts/teeth of the worm's turn; which way follows from the
-  worm's `hand` and the side of the wheel it is on. The study can also turn the worm from the wheel,
+- Helical gears on parallel axes turn like spur gears. Crossed helical gears too: a `gears` joint
+  between gears whose axes cross at any angle without meeting. The second gear turns by the ratio of
+  the radii (the teeth); which way follows from the `hand` of the teeth and the side of the other gear
+  each is on.
+- Worm drives too, the same way: the wheel turns starts/teeth of the worm's turn, which way the
+  worm's `hand` and its side of the wheel say. The study can also turn the worm from the wheel,
   which a real self-locking worm would not allow.
 - Rack and pinion too: a `rack_pinion` joint (the rack as `a`, the pinion as `b`). Turning the pinion
   slides the rack along its slider joint by the pitch radius times the turn (2π × radius per turn), and
@@ -249,9 +255,10 @@ same for the project's model.
   result says from which step. Collisions between steps are not seen, so use enough steps for thin
   parts.
 - Through gears and belts a motion study follows coupled parts whose axes are parallel, bevel
-  gears whose axes meet, and worm drives whose axes cross at right angles; crossed helical and
-  hypoid gears (axes that pass each other at another angle) and belts between axes at an angle stop
-  the study with an error. When the two gears of a pair turn on different
+  gears whose axes meet, and crossed helical gears and worm drives whose axes cross without meeting.
+  A `gears` joint between crossed axes is always taken as crossed helical gears meshing where the
+  axes come closest, so hypoid gears (offset bevel gears) are not followed correctly, and belts
+  between axes at an angle stop the study with an error. When the two gears of a pair turn on different
   moving parts and neither gear's axis is the other part's axis of rotation, the gears could not
   stay in mesh, and the study stops with an error. Couplings that nothing driven turns are listed
   under `couplings_not_followed`.
