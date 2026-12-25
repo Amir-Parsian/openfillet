@@ -229,3 +229,15 @@ def test_datum_targets(run, doc, plate, tmp_path):
     assert "A1" in found and "A2" in found and "Ø8" in found
     gone = run("add_gdt", remove=["target:A2"])
     assert gone["removed"] == ["target:A2"]
+
+
+def test_unequal_profile_and_common_zone(run, doc, plate, tmp_path):
+    drawing(run)
+    res = run("add_gdt", frames=[{"characteristic": "profile_surface", "tolerance": 0.4, "unequal": 0.3,
+                                  "datums": ["A"], "face": "right"},
+                                 {"characteristic": "flatness", "tolerance": 0.02, "common_zone": True,
+                                  "face": "top"}])
+    assert sorted(a["text"] for a in res["added"]) == ["|⌓|0.4 Ⓤ 0.3|A|", "|⏥|0.02 CZ|"]
+    svg = run("export_drawing", path=str(tmp_path / "plate.svg"))
+    found = [t.text or "" for t in ET.parse(svg["exported"]).getroot().iter(SVG + "text")]
+    assert "CZ" in found and "U" in found and "0.3" in found

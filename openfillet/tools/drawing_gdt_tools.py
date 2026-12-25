@@ -66,6 +66,9 @@ def _schemas() -> Dict[str, Dict[str, Any]]:
             "modifier": string("Lower row: M or L (default: as the upper row)."),
         }, required=["tolerance"]),
         "all_around": boolean("Profile tolerances: all around the outline (a circle on the leader)."),
+        "unequal": {"type": "number", "description": "Profile tolerances: how much of the zone (mm) lies outside "
+                    "the true profile, adding material (Ⓤ, unequally disposed).", "minimum": 0},
+        "common_zone": boolean("One tolerance zone for all the features the frame controls (CZ)."),
         "between": array({"type": "string"}, "Profile tolerances: the two points that limit the zone, e.g. "
                          "['J', 'K'] (J ↔ K)."),
     }, **_target_schema()), required=["characteristic", "tolerance"])

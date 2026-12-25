@@ -87,7 +87,7 @@ MODIFIERS = {"M": "maximum material condition", "L": "least material condition",
 _MODIFIER_ALIASES = {"mmc": "M", "max": "M", "maximum": "M", "maximum_material": "M", "ⓜ": "M", "Ⓜ": "M",
                      "lmc": "L", "least": "L", "least_material": "L", "ⓛ": "L", "Ⓛ": "L", "free_state": "F",
                      "Ⓕ": "F", "projected": "P", "Ⓟ": "P", "tangent": "T", "tangent_plane": "T", "Ⓣ": "T"}
-_CIRCLED = {"M": "Ⓜ", "L": "Ⓛ", "F": "Ⓕ", "P": "Ⓟ", "T": "Ⓣ"}
+_CIRCLED = {"M": "Ⓜ", "L": "Ⓛ", "F": "Ⓕ", "P": "Ⓟ", "T": "Ⓣ", "U": "Ⓤ"}
 DATUM_LETTERS = "ABCDEFGHJKLMNPRSTUVWXYZ"  # ASME Y14.5 leaves out I, O and Q
 
 SURFACE_PROCESSES = ("any", "removal_required", "removal_prohibited")
@@ -323,6 +323,23 @@ def _frame_extras(out: Dict[str, Any], spec: Dict[str, Any], feature_of_size: bo
         if CHARACTERISTICS[name][2] != "profile":
             raise ValueError("'between' limits a profile tolerance (profile_line, profile_surface), not %s" % name)
         out["between"] = letters
+    if spec.get("unequal") is not None and str(spec["unequal"]).strip() != "":
+        if CHARACTERISTICS[name][2] != "profile":
+            raise ValueError("an unequally disposed zone (Ⓤ) applies to profile tolerances, not %s" % name)
+        try:
+            u = float(spec["unequal"])
+        except (TypeError, ValueError):
+            raise ValueError("unequal is how much of the zone lies outside the true profile (adding material), in "
+                             "mm, got %r" % spec["unequal"])
+        if not 0.0 <= u <= out["tolerance"] or not math.isfinite(u):
+            raise ValueError("unequal must lie between 0 (all inside the material) and the tolerance %s (all "
+                             "outside), got %s" % (format_value(out["tolerance"]), format_value(u)))
+        if abs(u - out["tolerance"] / 2.0) < 1e-12:
+            raise ValueError("unequal %s is half the zone: that is the ordinary equally disposed zone, so leave "
+                             "unequal out" % format_value(u))
+        out["unequal"] = u
+    if spec.get("common_zone"):
+        out["common_zone"] = True
     lower = spec.get("composite")
     if lower:
         if name not in ("position", "profile_line", "profile_surface"):
@@ -416,8 +433,13 @@ def describe(spec: Dict[str, Any]) -> str:
             tol = ("Ø" if spec.get("diameter") else "") + format_value(r["tolerance"])
             if r.get("modifier"):
                 tol += " " + _CIRCLED[r["modifier"]]
-            if r.get("modifier") == "P" and spec.get("projected_height") and r is spec:
-                tol += " " + format_value(spec["projected_height"])
+            if r is spec:
+                if r.get("modifier") == "P" and spec.get("projected_height"):
+                    tol += " " + format_value(spec["projected_height"])
+                if spec.get("unequal") is not None:
+                    tol += " Ⓤ " + format_value(spec["unequal"])
+                if spec.get("common_zone"):
+                    tol += " CZ"
             out = [tol]
             for d in r.get("datums") or []:
                 out.append(d["letters"] + (" " + _CIRCLED[d["modifier"]] if d.get("modifier") else ""))
@@ -560,12 +582,16 @@ def _tokens_width(tokens: Sequence[Tuple[str, str]], h: float) -> float:
     return w
 
 
-def _row_cells(spec: Dict[str, Any], row: Dict[str, Any], h: float, projected: bool) -> List[Dict[str, Any]]:
+def _row_cells(spec: Dict[str, Any], row: Dict[str, Any], h: float, upper: bool) -> List[Dict[str, Any]]:
     tol = [("t", ("Ø" if spec.get("diameter") else "") + format_value(row["tolerance"]))]
     if row.get("modifier"):
         tol.append(("m", row["modifier"]))
-    if projected and row.get("modifier") == "P" and spec.get("projected_height"):
+    if upper and row.get("modifier") == "P" and spec.get("projected_height"):
         tol.append(("t", format_value(spec["projected_height"])))
+    if upper and spec.get("unequal") is not None:  # ASME Y14.5: Ⓤ and the amount outside the true profile
+        tol.extend([("m", "U"), ("t", format_value(spec["unequal"]))])
+    if upper and spec.get("common_zone"):  # ISO 1101: one zone for all the features
+        tol.append(("t", "CZ"))
     cells = []
     for d in [None] + list(row.get("datums") or []):
         tokens = tol if d is None else [("t", d["letters"])] + ([("m", d["modifier"])] if d.get("modifier") else [])

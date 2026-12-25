@@ -571,3 +571,27 @@ def test_datum_target_is_drawn_outside_the_view_with_an_x_on_the_surface():
         texts = [it["text"] for it in c.items if it["kind"] == "text"]
         assert texts == ([spec["label"], "Ø6"] if spec["size"] else [spec["label"]])
         assert not any(it.get("fill") for it in c.items)  # no arrowhead: the leader ends at the X
+
+
+def test_unequally_disposed_profile_and_common_zone():
+    spec = g.normalize_frame({"characteristic": "profile_surface", "tolerance": 0.3, "unequal": 0.1,
+                              "datums": "A"}, False)
+    assert spec["unequal"] == 0.1 and g.describe(spec) == "|⌓|0.3 Ⓤ 0.1|A|"
+    c = ds.Canvas(100, 100)
+    g.draw_frame(c, g.local((0, 0)), 0.0, 0.0, 0.0, spec)
+    assert [it["text"] for it in c.items if it["kind"] == "text"] == ["0.3", "U", "0.1", "A"]
+    zero = g.normalize_frame({"characteristic": "profile_line", "tolerance": 0.3, "unequal": 0}, False)
+    assert g.describe(zero) == "|⌒|0.3 Ⓤ 0|"
+    cz = g.normalize_frame({"characteristic": "flatness", "tolerance": 0.05, "common_zone": True}, False)
+    assert g.describe(cz) == "|⏥|0.05 CZ|"
+    c = ds.Canvas(100, 100)
+    w = g.draw_frame(c, g.local((0, 0)), 0.0, 0.0, 0.0, cz)
+    assert [it["text"] for it in c.items if it["kind"] == "text"] == ["0.05", "CZ"]
+    plain = g.normalize_frame({"characteristic": "flatness", "tolerance": 0.05}, False)
+    assert w > g.frame_size(plain)[0]
+    for bad, match in (({"characteristic": "flatness", "tolerance": 0.3, "unequal": 0.1}, "profile"),
+                       ({"characteristic": "profile_line", "tolerance": 0.3, "unequal": 0.4}, "between 0"),
+                       ({"characteristic": "profile_line", "tolerance": 0.3, "unequal": 0.15}, "half"),
+                       ({"characteristic": "profile_line", "tolerance": 0.3, "unequal": "x"}, "outside")):
+        with pytest.raises(ValueError, match=match):
+            g.normalize_frame(bad, False)
