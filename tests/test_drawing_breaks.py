@@ -137,3 +137,46 @@ def test_degenerate_break_line_is_skipped():
     c = ds.Canvas(100, 100)
     brk.draw_break_line(c, (5.0, 5.0), (5.0, 5.0))
     assert not c.items
+
+
+def test_break_styles():
+    assert brk.choose_style(None, True) == "s" and brk.choose_style("auto", False) == "zigzag"
+    assert brk.choose_style("zigzag", True) == "zigzag" and brk.choose_style("S", True) == "s"
+    with pytest.raises(ToolError, match="round bars"):
+        brk.choose_style("s", False)
+    with pytest.raises(ToolError, match="style"):
+        brk.choose_style("wavy", True)
+    plan = brk.plan_breaks((0, 500), [(100, 400)], gap=10)
+    plan["breaks"][0]["style"] = "s"
+    info = brk.view_info(plan, (1, 0, 0))
+    assert info["breaks"][0]["style"] == "s"
+    assert brk.gap_styles(info) == [("s", 1.0), ("s", -1.0)]
+    del info["breaks"][0]["style"]  # drawings made before S-breaks
+    assert brk.gap_styles(info) == [("zigzag", 1.0), ("zigzag", -1.0)]
+
+
+def test_s_break_bulges_into_the_gap_on_one_half_only():
+    c = ds.Canvas(100, 100)
+    brk.draw_s_break(c, (50.0, 40.0), (50.0, 60.0), (1.0, 0.0), gap=20.0)
+    paths = [it for it in c.items if it["kind"] == "path"]
+    assert len(paths) == 2 and all(p["width"] == ds.THIN for p in paths)
+
+    def pts(p):
+        return [(seg[1], seg[2]) for seg in p["segs"]]
+
+    s_curve, lobe = pts(paths[0]), pts(paths[1])
+    assert s_curve[0] == pytest.approx((50, 40)) and s_curve[-1] == pytest.approx((50, 60))  # no overrun
+    lower = [x for x, y in s_curve if y < 50 - 1e-9]
+    upper = [x for x, y in s_curve if y > 50 + 1e-9]
+    depth = brk.S_DEPTH * 20
+    assert max(lower) == pytest.approx(50 + depth) and min(lower) >= 50 - 1e-9  # towards the gap
+    assert min(upper) == pytest.approx(50 - depth) and max(upper) <= 50 + 1e-9  # back into the material
+    assert max(x for x, _y in lobe) == pytest.approx(50 + 0.35 * depth)  # closes the lobe
+    # a narrow gap limits the bulge, so the two ends never cross
+    c2 = ds.Canvas(100, 100)
+    brk.draw_s_break(c2, (50.0, 40.0), (50.0, 60.0), (-1.0, 0.0), gap=2.0)
+    xs = [seg[1] for it in c2.items for seg in it["segs"]]
+    assert min(xs) == pytest.approx(50 - brk.S_GAP * 2.0)
+    c3 = ds.Canvas(100, 100)
+    brk.draw_s_break(c3, (5.0, 5.0), (5.0, 5.0), (1.0, 0.0), gap=2.0)
+    assert not c3.items

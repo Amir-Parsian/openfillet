@@ -108,7 +108,7 @@ def test_break_shortens_the_views_and_keeps_true_lengths(run, doc, ctx, bar, tmp
 def test_break_follows_the_part_and_can_be_removed(run, doc, ctx, shaft, App, tmp_path):
     run("create_drawing", sheet="A2", views=["front", "top"], scale="1:1")
     res = run("break_view", axis="X", ranges=[[100, 250]])
-    assert res["breaks"] == [{"from": 100, "to": 250, "removed": 150}]
+    assert res["breaks"] == [{"from": 100, "to": 250, "removed": 150, "line": "S-break"}]
     front = doc.getObject(next(v["name"] for v in res["views"] if v["role"] == "front"))
     helper = front.Source[0]
     shown = helper.Shape.BoundBox.XLength
@@ -151,3 +151,31 @@ def test_break_clears_dimensions_and_refuses_sections(run, doc, shaft):
     run("add_section_view", base_view="front", normal=[1, 0, 0], point=[200, 0, 0])
     refused = run.raw("break_view")
     assert refused.is_error and "before section and detail views" in refused.text
+
+
+def test_round_bars_get_s_breaks_and_square_bars_zigzags(run, doc, ctx, shaft, App, tmp_path):
+    from openfillet.tools import drawing_pages as dp
+
+    run("create_drawing", sheet="A2", views=["front", "top"], scale="1:1")
+    res = run("break_view", axis="X", ranges=[[100, 250]])
+    assert res["breaks"][0]["line"] == "S-break"
+    geo = dp.break_geometry(dp.ViewGeom(_view(doc, res, "front")))
+    assert [ln[2] for ln in geo["lines"]] == ["s", "s"]
+    assert geo["lines"][0][3] == approx((1.0, 0.0)) and geo["lines"][1][3] == approx((-1.0, 0.0))
+    svg = run("export_drawing", path=str(tmp_path / "s.svg"))
+    assert svg["exported"].endswith(".svg")
+    zig = run("break_view", axis="X", ranges=[[100, 250]], style="zigzag")
+    assert zig["breaks"][0]["line"] == "zigzag"
+    # the style is kept when the part changes and the break is made again
+    shaft.Shape = _shaft_shape(App, 450.0)
+    doc.recompute()
+    run("export_drawing", path=str(tmp_path / "again.svg"))
+    assert run("get_drawing_info")["break"]["breaks"][0]["line"] == "zigzag"
+
+
+def test_s_break_is_refused_on_a_square_bar(run, doc, bar):
+    run("create_drawing", sheet="A2", views=["front", "top"], scale="1:1")
+    refused = run.raw("break_view", axis="X", ranges=[[100, 250]], style="s")
+    assert refused.is_error and "round bars" in refused.text
+    res = run("break_view", axis="X", ranges=[[100, 250]])
+    assert res["breaks"][0]["line"] == "zigzag"

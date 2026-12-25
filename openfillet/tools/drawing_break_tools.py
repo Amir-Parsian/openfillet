@@ -52,6 +52,8 @@ def register(reg: ToolRegistry) -> None:
             "axis": enum("Model axis the part is long along (default: its longest).", ["X", "Y", "Z"]),
             "ranges": array(array({"type": "number"}, "[from, to]", minItems=2, maxItems=2),
                             "Stretches to take out, model coordinates along the axis"),
+            "style": enum("Break line: auto (an S-break on a round bar or tube, else a zigzag), zigzag or s.",
+                          ["auto", "zigzag", "s"], default="auto"),
             "remove": boolean("Show the whole part again.", default=False),
         },
         mutates=True,
@@ -80,7 +82,7 @@ def register(reg: ToolRegistry) -> None:
             bb = shape.BoundBox
             axis = a.get("axis") or max((("X", bb.XLength), ("Y", bb.YLength), ("Z", bb.ZLength)),
                                         key=lambda t: t[1])[0]
-            plan = apply_break(ctx, page, meta, sources, axis, a.get("ranges"))
+            plan = apply_break(ctx, page, meta, sources, axis, a.get("ranges"), a.get("style"))
             cleared = _clear_annotations(page, meta)
             out.update(describe_break(page, meta) or {})
             out["true_length"] = round(plan["extent"][1] - plan["extent"][0], 3)
