@@ -778,8 +778,12 @@ def render_page(ctx: FreeCADContext, page: Any) -> sheet.Canvas:
                     pass  # centre lines are decoration: never fail an export over them
         if break_ends:
             with canvas.on("ANNOTATION"):
-                for p, q in break_ends["lines"]:
-                    brk.draw_break_line(canvas, (ox + s * p[0], oy + s * p[1]), (ox + s * q[0], oy + s * q[1]))
+                for p, q, style, toward in break_ends["lines"]:
+                    pp, qq = (ox + s * p[0], oy + s * p[1]), (ox + s * q[0], oy + s * q[1])
+                    if style == "s":
+                        brk.draw_s_break(canvas, pp, qq, toward, s * break_ends["gap"])
+                    else:
+                        brk.draw_break_line(canvas, pp, qq)
         if threads and v.Name in projectors:
             with canvas.on("ANNOTATION"):
                 try:
@@ -1220,7 +1224,8 @@ def page_summary(ctx: FreeCADContext, page: Any, meta: Dict[str, Any]) -> Dict[s
 # ----------------------------------------------------------------------
 
 GDT_ROLE = "gdt:"
-GDT_LAYERS = {"datum": gdt.LAYER_GDT, "frame": gdt.LAYER_GDT, "surface": gdt.LAYER_SURFACE}
+GDT_LAYERS = {"datum": gdt.LAYER_GDT, "frame": gdt.LAYER_GDT, "target": gdt.LAYER_GDT,
+              "surface": gdt.LAYER_SURFACE}
 
 
 def gdt_targets(page: Any, meta: Dict[str, Any], geoms: Dict[str, ViewGeom]
@@ -1576,14 +1581,16 @@ def break_geometry(g: ViewGeom) -> Optional[Dict[str, Any]]:
     w = (-a2[1], a2[0])
     lines = []
     ends = brk.gap_lines(info, a2, c)
-    for at in ends:
+    for at, (style, side) in zip(ends, brk.gap_styles(info)):
         span = brk.local_span(points, a2, at, tol)
         if span is None:
             continue
         p = (a2[0] * at + w[0] * span[0], a2[1] * at + w[1] * span[0])
         q = (a2[0] * at + w[0] * span[1], a2[1] * at + w[1] * span[1])
-        lines.append((p, q))
-    return {"a2": a2, "ends": ends, "tol": tol, "lines": lines}
+        if side < 0:  # an S-break's bulge into the gap goes on the other half at the far end
+            p, q = q, p
+        lines.append((p, q, style, (a2[0] * side, a2[1] * side)))
+    return {"a2": a2, "ends": ends, "tol": tol, "lines": lines, "gap": float(info["gap"])}
 
 
 def _on_break(e: Any, geo: Optional[Dict[str, Any]]) -> bool:
@@ -1607,7 +1614,8 @@ def _break_views(page: Any, meta: Dict[str, Any]) -> List[Any]:
 
 
 def make_break(ctx: FreeCADContext, doc: Any, sources: List[Any], axis_name: str,
-               ranges: Optional[Sequence[Sequence[float]]], helper: Any = None) -> Tuple[Any, Dict[str, Any], Any]:
+               ranges: Optional[Sequence[Sequence[float]]], helper: Any = None,
+               style: Optional[str] = None) -> Tuple[Any, Dict[str, Any], Any]:
     """Build (or rebuild) the shortened part in a hidden helper: (helper, plan, the whole part's shape).
     Checks every range before changing anything."""
     axis = brk.AXES[axis_name]
@@ -1622,6 +1630,9 @@ def make_break(ctx: FreeCADContext, doc: Any, sources: List[Any], axis_name: str
                             "constant cross-section" % (sheet.fmt_num(min(a, b)), sheet.fmt_num(max(a, b)),
                                                         axis_name, problem))
     plan = brk.plan_breaks(extent, ranges)
+    for br in plan["breaks"]:
+        br["style"] = brk.choose_style(style, brk.round_section(ctx, shape, axis, br["a"], br["b"]))
+    plan["style"] = (style or "auto").lower()
     solid = brk.shortened_solid(ctx, shape, axis, plan)
     if helper is None:
         helper = doc.addObject("Part::Feature", "BrokenPart")
@@ -1647,15 +1658,16 @@ def attach_break(page: Any, meta: Dict[str, Any], helper: Any, plan: Dict[str, A
             v.Source = [helper]
         add_string_property(v, brk.VIEW_PROP, info, "The break OpenFillet's dimensions on this view account for")
     meta["break"] = {"sources": [o.Name for o in sources], "helper": helper.Name, "axis": axis_name,
-                     "ranges": [[b["a"], b["b"]] for b in plan["breaks"]], "sig": brk_signature(shape)}
+                     "ranges": [[b["a"], b["b"]] for b in plan["breaks"]], "sig": brk_signature(shape),
+                     "style": plan.get("style", "auto"), "styles": [b.get("style", "zigzag") for b in plan["breaks"]]}
 
 
 def apply_break(ctx: FreeCADContext, page: Any, meta: Dict[str, Any], sources: List[Any], axis_name: str,
-                ranges: Optional[Sequence[Sequence[float]]]) -> Dict[str, Any]:
+                ranges: Optional[Sequence[Sequence[float]]], style: Optional[str] = None) -> Dict[str, Any]:
     """Show the part shortened: build the solid, point the views at it, record the break."""
     rec = break_record(meta)
     current = page.Document.getObject(rec["helper"]) if rec else None
-    helper, plan, shape = make_break(ctx, page.Document, sources, axis_name, ranges, current)
+    helper, plan, shape = make_break(ctx, page.Document, sources, axis_name, ranges, current, style)
     attach_break(page, meta, helper, plan, sources, axis_name, shape)
     return plan
 
@@ -1701,7 +1713,7 @@ def refresh_break(ctx: FreeCADContext, page: Any, meta: Dict[str, Any]) -> bool:
         shape = source_shape(ctx, sources)
         if brk_signature(shape) == rec.get("sig"):
             return False
-        apply_break(ctx, page, meta, sources, rec["axis"], rec["ranges"])
+        apply_break(ctx, page, meta, sources, rec["axis"], rec["ranges"], rec.get("style"))
         return True
     except Exception:
         return False  # keep the last good shortened part: the model may be mid-edit
@@ -1743,7 +1755,9 @@ def describe_break(page: Any, meta: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     rec = break_record(meta)
     if rec is None:
         return None
-    out = {"axis": rec["axis"], "breaks": [{"from": round(a, 3), "to": round(b, 3), "removed": round(b - a, 3)}
-                                           for a, b in rec["ranges"]],
+    styles = list(rec.get("styles") or []) + ["zigzag"] * len(rec["ranges"])
+    out = {"axis": rec["axis"], "breaks": [{"from": round(a, 3), "to": round(b, 3), "removed": round(b - a, 3),
+                                            "line": "S-break" if st == "s" else "zigzag"}
+                                           for (a, b), st in zip(rec["ranges"], styles)],
            "broken_views": [v.Name for v in _break_views(page, meta) if brk.read_view_info(v)]}
     return out

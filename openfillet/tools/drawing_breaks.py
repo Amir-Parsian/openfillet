@@ -3,8 +3,9 @@ dimensions keep the true lengths (ISO 128-2 / ISO 129-1, ASME Y14.2).
 
 OpenFillet removes one or more stretches of constant cross-section along an axis, moves the pieces
 together leaving a small gap, and keeps the shortened solid in a hidden helper object that the page's
-views project instead of the part. Each view that shows the axis lengthwise gets a zigzag break line
-at both sides of every gap, and every linear dimension that spans a gap shows the true length.
+views project instead of the part. Each view that shows the axis lengthwise gets a break line at both
+sides of every gap (a zigzag, or for a round bar or tube the conventional S-break of ASME Y14.2 and
+ISO 128-2), and every linear dimension that spans a gap shows the true length.
 
 The planning, the mapping from shortened to true coordinates and the break lines are pure Python.
 ``shortened_solid``, ``constant_section`` and ``auto_range`` need FreeCAD, which they import lazily.
@@ -30,6 +31,9 @@ KEEP_FRACTION = 0.2  # of a constant stretch kept on each side of an automatic b
 MIN_REMOVED = 0.2  # an automatic break removes at least this fraction of the length
 OVERRUN = 2.0  # sheet mm: break lines reach past the outline
 ZIG = 2.0  # sheet mm: half height of the zigzag
+STYLES = ("auto", "zigzag", "s")
+S_DEPTH = 0.25  # an S-break bulges this fraction of the bar's diameter along the axis
+S_GAP = 0.8  # ... but at most this fraction of the gap, so the two ends never cross
 
 
 # ----------------------------------------------------------------------
@@ -107,7 +111,8 @@ def to_true(u: float, breaks: Sequence[Dict[str, Any]], gap: float) -> float:
 def view_info(plan: Dict[str, Any], axis: Sequence[float]) -> Dict[str, Any]:
     """What a view keeps about its break (JSON in the view's CopilotBreak property)."""
     return {"axis": [float(c) for c in axis], "gap": plan["gap"], "umin": plan["short_extent"][0],
-            "breaks": [{"start": b["start"], "extra": b["extra"]} for b in plan["breaks"]]}
+            "breaks": [dict({"start": b["start"], "extra": b["extra"]},
+                            **({"style": "s"} if b.get("style") == "s" else {})) for b in plan["breaks"]]}
 
 
 def read_view_info(view: Any) -> Optional[Dict[str, Any]]:
@@ -159,6 +164,29 @@ def gap_lines(info: Dict[str, Any], a2: P2, c: float) -> List[float]:
     return out
 
 
+def gap_styles(info: Dict[str, Any]) -> List[Tuple[str, float]]:
+    """(style, side) of every break line, in the order of :func:`gap_lines`: side +1 for the end of the
+    piece before the gap (the gap lies ahead along the axis), -1 for the piece after it."""
+    out: List[Tuple[str, float]] = []
+    for br in info["breaks"]:
+        style = br.get("style") or "zigzag"
+        out.extend([(style, 1.0), (style, -1.0)])
+    return out
+
+
+def choose_style(requested: Optional[str], round_bar: bool) -> str:
+    """The break line for a stretch: 'auto' takes the S-break for a round bar or tube, else the zigzag."""
+    want = (requested or "auto").lower()
+    if want not in STYLES:
+        raise ToolError("style must be one of %s, got %r" % (", ".join(STYLES), requested))
+    if want == "s" and not round_bar:
+        raise ToolError("an S-break is for round bars and tubes; this stretch is not round, so use the zigzag "
+                        "(style 'zigzag' or 'auto')")
+    if want == "auto":
+        return "s" if round_bar else "zigzag"
+    return want
+
+
 # ----------------------------------------------------------------------
 # drawing
 # ----------------------------------------------------------------------
@@ -184,6 +212,60 @@ def draw_break_line(canvas: sheet.Canvas, p: P2, q: P2, zig: float = ZIG, overru
            b]
     for s, t in zip(pts, pts[1:]):
         canvas.line(s[0], s[1], t[0], t[1], sheet.THIN)
+
+
+def draw_s_break(canvas: sheet.Canvas, p: P2, q: P2, toward: P2, gap: float) -> None:
+    """The conventional break of a round bar (ASME Y14.2, ISO 128-2) across the outline from p to q (page
+    mm): an S whose half next to p bulges towards the gap (``toward``, a unit vector along the axis) and
+    whose other half bulges back into the material, with a second, flatter curve closing the lobe on the
+    first half. The far end of a gap is drawn from the other side of the outline, so the two bulges
+    into the gap lie in opposite halves and never cross."""
+    d = (q[0] - p[0], q[1] - p[1])
+    n = math.hypot(*d)
+    if n < 1e-9:
+        return
+    depth = min(S_DEPTH * n, S_GAP * gap)
+    m = ((p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0)
+
+    def half(a: P2, b: P2, bulge: float, steps: int = 12) -> List[P2]:
+        pts = []
+        for i in range(steps + 1):
+            t = i / float(steps)
+            k = bulge * math.sin(math.pi * t)
+            pts.append((a[0] + (b[0] - a[0]) * t + toward[0] * k, a[1] + (b[1] - a[1]) * t + toward[1] * k))
+        return pts
+
+    canvas.polyline(half(p, m, depth) + half(m, q, -depth)[1:], sheet.THIN)
+    canvas.polyline(half(p, m, 0.35 * depth), sheet.THIN)
+
+
+def round_section(ctx: Any, shape: Any, axis: Sequence[float], a: float, b: float) -> bool:
+    """Whether the part between a and b is a round bar or a tube about one line along ``axis``: every face
+    there (but the cut faces) a cylinder about that line."""
+    piece = shape.common(_slab(ctx, shape, axis, a, b))
+    if piece.isNull() or not piece.Solids:
+        return False
+    line = None
+    for f in piece.Faces:
+        kind = type(f.Surface).__name__
+        if kind == "Plane":
+            u0, u1, v0, v1 = f.ParameterRange
+            nrm = f.normalAt((u0 + u1) / 2.0, (v0 + v1) / 2.0)
+            if abs(abs(nrm.x * axis[0] + nrm.y * axis[1] + nrm.z * axis[2]) - 1) < 1e-6:
+                continue  # a cut face
+            return False
+        if kind != "Cylinder":
+            return False
+        ax, c = f.Surface.Axis, f.Surface.Center
+        if abs(abs(ax.x * axis[0] + ax.y * axis[1] + ax.z * axis[2]) - 1) > 1e-6:
+            return False
+        along = c.x * axis[0] + c.y * axis[1] + c.z * axis[2]
+        foot = (c.x - axis[0] * along, c.y - axis[1] * along, c.z - axis[2] * along)
+        if line is None:
+            line = foot
+        elif math.dist(line, foot) > 1e-6:
+            return False
+    return line is not None
 
 
 def local_span(points: Sequence[P2], a2: P2, at: float, tol: float) -> Optional[Tuple[float, float]]:

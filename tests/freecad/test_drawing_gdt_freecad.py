@@ -169,3 +169,75 @@ def test_cylinder_surfaces_and_view_edges(run, doc, plate):
     edge = next(e for e in info["view"]["edges"] if e["kind"] == "line" and not e.get("hidden"))
     res = run("add_gdt", surfaces=[{"value": 3.2, "view": "front", "element": edge["name"]}])
     assert res["added"][0]["text"].endswith("Ra 3.2")
+
+
+def test_projected_composite_all_around_and_between(run, doc, plate, tmp_path):
+    page = drawing(run)
+    res = run("add_gdt", datums=[{"letter": "A", "face": "bottom"}, {"letter": "B", "face": "left"}],
+              frames=[{"characteristic": "position", "tolerance": 0.4, "modifier": "M", "datums": ["A", "B"],
+                       "composite": {"tolerance": 0.1, "datums": ["A"]}, "dimension": "holes"},
+                      {"characteristic": "perpendicularity", "tolerance": 0.05, "datums": ["A"],
+                       "projected_height": 12, "dimension": "holes"},
+                      {"characteristic": "profile_surface", "tolerance": 0.3, "datums": ["A"], "all_around": True,
+                       "face": "top"},
+                      {"characteristic": "profile_line", "tolerance": 0.2, "between": ["J", "K"], "face": "right"}])
+    texts = {a["id"]: a["text"] for a in res["added"]}
+    assert texts["frame:1"] == "|⌖|Ø0.4 Ⓜ|A|B| over |Ø0.1 Ⓜ|A|"
+    assert texts["frame:2"] == "|⊥|Ø0.05 Ⓟ 12|A|"
+    assert texts["frame:3"] == "|⌓|0.3|A|, all around"
+    assert texts["frame:4"] == "|⌒|0.2| J ↔ K"
+    assert "layout_problems" not in res and run("get_drawing_info")["fits"]
+    bad = run.raw("add_gdt", frames=[{"characteristic": "position", "tolerance": 0.1, "datums": ["A"],
+                                      "composite": {"tolerance": 0.2}, "dimension": "holes"}])
+    assert bad.is_error and "smaller" in bad.text
+    svg = run("export_drawing", path=str(tmp_path / "plate.svg"))
+    found = [t.text or "" for t in ET.parse(svg["exported"]).getroot().iter(SVG + "text")]
+    for expected in ("Ø0.4", "Ø0.1", "12", "0.3", "J", "K"):
+        assert expected in found, expected
+    dxf = run("export_drawing", path=str(tmp_path / "plate.dxf"))
+    assert dxf["exported"].endswith(".dxf")
+
+
+def test_surface_second_requirement_allowance_and_all_around(run, doc, plate, tmp_path):
+    drawing(run)
+    res = run("add_gdt", surfaces=[{"value": "Ra 0.8", "second": "Rz 4", "allowance": 0.3, "face": "top"},
+                                   {"value": "Ra 6.3", "process": "removal_prohibited", "all_around": True,
+                                    "face": "left"}])
+    texts = sorted(a["text"] for a in res["added"])
+    assert texts == ["√ machined, Ra 0.8, Rz 4, allowance 0.3 mm", "√ no material removal, Ra 6.3, all around"]
+    assert "layout_problems" not in res
+    svg = run("export_drawing", path=str(tmp_path / "plate.svg"))
+    found = [t.text or "" for t in ET.parse(svg["exported"]).getroot().iter(SVG + "text")]
+    for expected in ("Ra 0.8", "Rz 4", "0.3", "Ra 6.3"):
+        assert expected in found, expected
+
+
+def test_datum_targets(run, doc, plate, tmp_path):
+    drawing(run)
+    res = run("add_gdt", targets=[{"label": "A1", "face": "bottom", "at": 0.2},
+                                  {"label": "A2", "face": "bottom", "at": 0.8, "kind": "area", "size": 8}],
+              frames=[{"characteristic": "flatness", "tolerance": 0.05, "face": "top"},
+                      {"characteristic": "perpendicularity", "tolerance": 0.05, "datums": ["A"], "face": "left"}])
+    texts = {a["id"]: a["text"] for a in res["added"]}
+    assert texts["target:A1"] == "datum target A1 (point)" and texts["target:A2"] == "datum target A2 (area Ø8)"
+    assert not any("referenced but not" in n for n in res.get("notes", []))  # the targets establish datum A
+    assert "layout_problems" not in res
+    moved = run("add_gdt", targets=[{"label": "A1", "face": "bottom", "at": 0.3}])
+    assert any("moved" in n for n in moved["notes"])
+    svg = run("export_drawing", path=str(tmp_path / "plate.svg"))
+    found = [t.text or "" for t in ET.parse(svg["exported"]).getroot().iter(SVG + "text")]
+    assert "A1" in found and "A2" in found and "Ø8" in found
+    gone = run("add_gdt", remove=["target:A2"])
+    assert gone["removed"] == ["target:A2"]
+
+
+def test_unequal_profile_and_common_zone(run, doc, plate, tmp_path):
+    drawing(run)
+    res = run("add_gdt", frames=[{"characteristic": "profile_surface", "tolerance": 0.4, "unequal": 0.3,
+                                  "datums": ["A"], "face": "right"},
+                                 {"characteristic": "flatness", "tolerance": 0.02, "common_zone": True,
+                                  "face": "top"}])
+    assert sorted(a["text"] for a in res["added"]) == ["|⌓|0.4 Ⓤ 0.3|A|", "|⏥|0.02 CZ|"]
+    svg = run("export_drawing", path=str(tmp_path / "plate.svg"))
+    found = [t.text or "" for t in ET.parse(svg["exported"]).getroot().iter(SVG + "text")]
+    assert "CZ" in found and "U" in found and "0.3" in found

@@ -98,8 +98,9 @@ Ask for what you need, for example:
 - **Broken views** (`break_view`): a long part (shaft, extrusion, rail) drawn shortened, e.g.
   *"show the shaft shortened"*. A stretch of constant cross-section along the part's longest axis
   (or `axis`) is taken out, by default the middle of the longest such stretch, or the `ranges` you
-  give in model coordinates. Every view that shows the axis lengthwise gets a zigzag break line at
-  both ends of each gap, and length dimensions that span a gap show the true length, in the PDF,
+  give in model coordinates. Every view that shows the axis lengthwise gets a break line at both ends
+  of each gap: the conventional S-break where the stretch is a round bar or tube, else a zigzag
+  (`style` `zigzag` or `s` forces one), and length dimensions that span a gap show the true length, in the PDF,
   SVG and DXF writer and in FreeCAD's page (where their text is set to the true value). A stretch
   that is not an extrusion (a cross hole, a groove, a taper) is refused, so no feature is hidden.
   `create_drawing` with `break: true` draws the part broken from the start, so a 400 mm shaft fits
@@ -159,10 +160,31 @@ orientation, runout, concentricity and symmetry need one, Ⓜ and Ⓛ apply to f
 Ø only to characteristics whose zone can be a cylinder. Ø is set by default when the frame controls an
 axis (a frame under a diameter or hole callout, for position, perpendicularity, parallelism …).
 
+**More frame options** (ISO 1101 / ASME Y14.5):
+
+| Option | Example input | Drawn as |
+|---|---|---|
+| projected zone | `{"characteristic": "position", "tolerance": 0.2, "projected_height": 12, ...}` | `⌖ │ Ø0.2 Ⓟ 12 │ A` |
+| composite frame | `"composite": {"tolerance": 0.1, "datums": ["A"]}` | two rows sharing the ⌖ compartment: the pattern located to A B C, the holes to each other within 0.1 |
+| all around | `{"characteristic": "profile_surface", "all_around": true, "face": "top"}` | a circle where the leader bends |
+| between | `"between": ["J", "K"]` (profile tolerances) | `J ↔ K` beside the frame |
+| unequally disposed | `"unequal": 0.1` (profile tolerances) | `0.3 Ⓤ 0.1`: 0.1 of the zone outside the true profile |
+| common zone | `"common_zone": true` | `0.05 CZ`: one zone for all the features |
+
+The lower row of a composite frame must have the smaller tolerance and repeat the upper row's datums in
+order (or the first of them); a projected zone is for location and orientation tolerances.
+
+**Datum targets** (`targets`, ISO 5459): `{"label": "A1", "face": "bottom", "at": 0.2}` puts an X on the
+surface where the view sees it edge-on, 0.2 of the way along its outline, with a leader to a circle divided
+by a line: the label below and, for `kind: area`, its size above (`size: 6` for a Ø6 area or `"10x20"`).
+Targets establish their datum, so no datum symbol is needed for the letter.
+
 **Surface texture**: `process` is `removal_required` (default, the symbol with the bar),
 `removal_prohibited` (the circle: as cast, forged …) or `any` (the basic symbol); `value` is a parameter
 and a number in µm (`Ra 3.2`, `Rz 6.3`, or just `3.2` for Ra); `lay` is one of `= ⊥ X M C R P`;
-`method` (e.g. *ground*) is written above the symbol. The general finish of the part stays in the title
+`method` (e.g. *ground*) is written above the symbol; `second` is a second requirement under the first
+(`Rz 12.5`), `allowance` the machining allowance in mm left of the symbol, and `all_around` adds the circle
+for the same texture on every surface around the outline. The general finish of the part stays in the title
 block (`update_drawing`).
 
 **Where a symbol goes.** Each symbol names what it is attached to:
@@ -242,12 +264,15 @@ button; PDF and DXF files download.
 ## Limits
 
 - GD&T symbols are attached to planar faces and the outside of cylinders seen edge-on, to view edges,
-  or under size dimensions. Composite frames, frames with more than three datums, datum targets,
-  tolerance zone modifiers other than Ⓜ Ⓛ Ⓕ Ⓟ Ⓣ (such as a projected zone height, ⓤ or "all around")
-  and "between" indications are not drawn; write them as a note. Symbols keep their place in view
+  or under size dimensions. Frames with more than three datums, ISO 1101's newer zone modifiers (UZ,
+  OZ, VA, filters, associated features) and statistical tolerances are not drawn; write them as a
+  note. A composite frame has two rows (no stacked third row). Symbols keep their place in view
   coordinates, like balloons: after a large model change, place them again.
-- A surface symbol shows one requirement (position a); a second one, the machining allowance and the
-  sampling length are not written.
+- Datum targets sit on a surface seen edge-on, drawn as an X there; area and line targets are not
+  outlined in a view that sees the surface face-on, and the targets' locations need basic dimensions
+  you add yourself. `at` places a target along the outline in the view, not at a model point.
+- A surface symbol shows up to two requirements (positions a and b), the method, the lay and the
+  machining allowance; sampling lengths and filter specifications are not written.
 - Section planes must be seen edge-on in the base view: the normal runs along the view's horizontal
   or vertical direction. An aligned section has one bend; revolved and removed sections and half
   sections are not drawn. Detail boundaries are circles.
@@ -255,7 +280,7 @@ button; PDF and DXF files download.
   page its hatching and cutting line are a symbol, which does not move with the view if you drag it
   by hand.
 - Broken views are for single parts, one axis at a time, made before section and detail views;
-  the break lines are zigzags (no S-breaks for round bars), and FreeCAD's own page shows the gap
+  an S-break needs a stretch that is round about one axis (a bar or tube), and FreeCAD's own page shows the gap
   with straight piece ends. Dimensions you give explicitly across a break show the true length
   too, unless you set their text yourself.
 - Hole callouts need a view along the hole axis. If no view looks that way, the result of
