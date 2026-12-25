@@ -41,7 +41,7 @@ jobs:
     # no FreeCAD here: the parts that differ by platform (paths, command lines, processes, the desktop
     # app's launcher and window) are covered by the unit tests. Nightly and by hand, not on pull requests.
     if: github.event_name != 'pull_request'
-    name: Unit tests (Python 3.12, ${{ matrix.os }})
+    name: Unit tests (Python 3.12, macOS and Windows)
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
