@@ -73,7 +73,7 @@ def test_pocketed_plate(run, doc, root, Part, App):
     assert next(o for n, o in by.items() if n.startswith("Pocket"))["min_z"] == pytest.approx(-6)
     assert by["Profile of the cut-outs"]["min_z"] == pytest.approx(-11.2)  # 0.2 mm into the spoilboard
     text = read(root, res)
-    a = gcode.analyze(text, top=0)
+    a = gcode.analyze(text, top=0, acceleration=300)
     assert a["time_s"] == pytest.approx(res["time_s"]) and res["time_s"] > 60
     # every cut stays over the 96 x 76 mm stock, and no deeper than the breakthrough
     assert res["stock"]["size_mm"] == [96, 76, 11]
@@ -194,8 +194,11 @@ def test_one_setup_points_at_the_bottom_features(run, doc, root, Part, App):
 def test_flip_mills_the_bottom_in_a_second_setup(run, doc, root, Part, App, axis):
     part = two_sided(doc, Part, App, run)
     res = run("generate_toolpaths", object=part.Name, material="aluminium", tool_diameter=6, margin=8, flip=axis,
-              post="linuxcnc")
+              post="linuxcnc", simulate=True)
     stem = part.Label
+    for setup in res["setups"]:  # each setup checked for gouges on its own; leftovers only for one setup
+        assert setup["simulation"]["gouges"]["area_mm2"] == 0 and "left_on_part" not in setup["simulation"]
+    assert not any(w.startswith("simulation") for w in res["warnings"])
     assert res["files"] == [stem + "-top.ngc", stem + "-bottom.ngc"]
     top, bottom = res["setups"]
     assert top["setup"] == "top" and bottom["setup"] == "bottom"
@@ -254,3 +257,125 @@ def test_flip_warns_when_the_part_has_little_to_rest_on(run, doc, root, Part, Ap
     res = run("generate_toolpaths", object="Boss", material="mdf", tool_diameter=6, flip="x", tabs=0)
     assert any("rests on its flat top, 3 %" in w for w in res["warnings"])
     assert res["setups"][-1]["operations"] == ["Profile of the outline"]
+
+
+def test_inch_coolant_probe_and_air_cut(run, doc, root, Part, App):
+    plate(doc, Part, App)
+    mm = run("generate_toolpaths", object="Plate", material="aluminium", operations=["pocket"], path="mm.nc")
+    res = run("generate_toolpaths", object="Plate", material="aluminium", operations=["pocket"], units="inch",
+              coolant="mist", probe_plate=12.7, path="in.nc")
+    text = read(root, res)
+    assert "G20 G90" in text and "M7" in text and "M9" in text and "G38.2 Z-0.9843" in text and "G92 Z0.5" in text
+    assert res["units"].startswith("inch")
+    pocket = next(iter(ops(res).values()))
+    assert pocket["min_z"] == pytest.approx(-5, abs=0.01)  # reported in mm
+    assert res["time_s"] == pytest.approx(mm["time_s"], rel=0.02)
+    assert mm["time_at_full_feed_s"] < mm["time_s"]  # speeding up, slowing down and corners take time
+    flat = run("generate_toolpaths", object="Plate", material="aluminium", operations=["pocket"], acceleration=0,
+               path="flat.nc")
+    assert flat["time_s"] == pytest.approx(mm["time_at_full_feed_s"]) and "time_at_full_feed_s" not in flat
+    dry = run("generate_toolpaths", object="Plate", material="aluminium", operations=["pocket"], air_cut=15,
+              path="dry.nc")
+    assert next(iter(ops(dry).values()))["min_z"] == pytest.approx(10)
+    assert "AIR CUT" in read(root, dry) and any("AIR CUT" in w for w in dry["warnings"])
+    marlin = run("generate_toolpaths", object="Plate", material="aluminium", operations=["pocket"], post="marlin",
+                 probe_plate=10)
+    assert any("G38_PROBE_TARGET" in w for w in marlin["warnings"])
+
+
+def test_preview_and_setup_sheet(run, doc, root, Part, App):
+    from xml.etree import ElementTree
+
+    plate(doc, Part, App)
+    res = run("generate_toolpaths", object="Plate", material="aluminium", preview=True, setup_sheet=True)
+    assert res["previews"] == ["Plate.svg"] and res["setup_sheet"] == "Plate-setup.md"
+    svg = ElementTree.parse(str(root / "Plate.svg")).getroot()
+    assert len(svg.findall("{http://www.w3.org/2000/svg}polyline")) > 3
+    sheet = (root / "Plate-setup.md").read_text(encoding="utf-8")
+    assert "# Setup sheet: Plate" in sheet and "`Plate.nc`" in sheet and "Profile of the outline" in sheet
+    again = run.raw("generate_toolpaths", object="Plate", material="aluminium", preview=True, path="other.nc")
+    assert not again.is_error  # its own names
+    blocked = run.raw("generate_toolpaths", object="Plate", material="aluminium", setup_sheet=True, path="x.nc")
+    assert not blocked.is_error and (root / "x-setup.md").is_file()
+    (root / "y.svg").write_text("keep", encoding="utf-8")
+    kept = run.raw("generate_toolpaths", object="Plate", material="aluminium", preview=True, path="y.nc")
+    assert kept.is_error and "overwrite" in kept.text and (root / "y.svg").read_text(encoding="utf-8") == "keep"
+    two = run("generate_toolpaths", object="Plate", material="aluminium", flip="y", preview=True, setup_sheet=True,
+              path="two.nc")
+    assert two["previews"] == ["two-top.svg", "two-bottom.svg"] and two["setup_sheet"] == "two-setup.md"
+    assert "Setup 2 of 2: bottom" in (root / "two-setup.md").read_text(encoding="utf-8")
+
+
+def test_thread_milling(run, doc, root, Part, App):
+    obj = plate(doc, Part, App)
+    run("hole", object="Plate", face=top_face(obj), positions=[[20, 45, 10]], size="M6", kind="tapped", depth=8,
+        thread_depth=6)
+    part = doc.Objects[-1]
+    plain = run("generate_toolpaths", object=part.Name, material="aluminium", tool_diameter=4,
+                operations=["drill"], path="plain.nc")
+    assert any("give thread_mill_diameter" in w for w in plain["warnings"])
+    res = run("generate_toolpaths", object=part.Name, material="aluminium", tool_diameter=4, operations=["drill"],
+              thread_mill_diameter=3.5, post="linuxcnc", path="thread.ngc", setup_sheet=True, simulate=True)
+    assert res["simulation"]["gouges"]["area_mm2"] == 0  # the drill's point fits the hole's; threads are left out
+    by = ops(res)
+    assert list(by) == ["Drill 1 hole, 5 mm", "Thread mill 1 hole, M6-6H"]
+    assert by["Thread mill 1 hole, M6-6H"]["min_z"] == pytest.approx(-6)  # the thread's depth, not the drill's
+    assert res["tools"][-1]["tool"] == "3.5 mm carbide thread mill" and res["tools"][-1]["number"] == 3
+    text = read(root, res)
+    assert "T3 M6" in text and "G3 X" in text and " Z" in text.split("G3 X", 1)[1].splitlines()[0]
+    big = run("generate_toolpaths", object=part.Name, material="aluminium", tool_diameter=4, operations=["drill"],
+              thread_mill_diameter=5, path="big.nc")
+    assert any("does not fit" in w for w in big["warnings"]) and "Thread mill 1 hole, M6-6H" not in ops(big)
+
+
+def test_chamfers_with_a_v_bit(run, doc, root, Part, App):
+    box = Part.makeBox(60, 40, 10)
+    top_edges = [e for e in box.Edges if abs(e.BoundBox.ZMin - 10) < 1e-6 and abs(e.BoundBox.ZMax - 10) < 1e-6]
+    shape = box.makeChamfer(1.5, top_edges)
+    hole = Part.makeCylinder(5, 10, App.Vector(30, 20, 0))
+    shape = shape.cut(hole)
+    ring = [e for e in shape.Edges if e.Curve.__class__.__name__ == "Circle" and abs(e.BoundBox.ZMax - 10) < 1e-6]
+    # FreeCAD 1.0's Profile operation crashes on this part when the hole's rim is chamfered too
+    rim = tuple(int(v) for v in App.Version()[:2]) >= (1, 1)
+    if rim:
+        shape = shape.makeChamfer(1.0, ring)
+    obj = doc.addObject("Part::Feature", "Chamfered")
+    obj.Shape = shape
+    doc.recompute()
+    res = run("generate_toolpaths", object="Chamfered", material="aluminium", chamfer_tool_diameter=6,
+              operations=["profile"], tabs=0, simulate=True)
+    sim = res["simulation"]
+    assert sim["gouges"]["area_mm2"] == 0 and "rapids_into_stock" not in sim  # the V-bit's cone lies on the chamfers
+    by = ops(res)
+    name = next(n for n in by if n.startswith("Chamfer"))
+    assert name == ("Chamfer 5 edges with the V-bit" if rim else "Chamfer 4 edges with the V-bit")
+    names = list(by)
+    assert names.index(name) < names.index(next(n for n in names if n.startswith("Profile of the outline")))
+    assert by[name]["min_z"] == pytest.approx(-1.5, abs=1e-3)  # the tip on the outer chamfers' lower edge
+    assert any(t["tool"] == "6 mm 90 degree carbide v-bit" for t in res["tools"])
+    small = run("generate_toolpaths", object="Chamfered", material="aluminium", chamfer_tool_diameter=3,
+                operations=["profile"], tabs=0, path="small.nc")
+    assert any("larger than the 3 mm V-bit" in w for w in small["warnings"])
+    if rim:
+        assert "Chamfer 1 edge with the V-bit" in ops(small)  # only the 1 mm rim fits
+
+
+def test_simulation(run, doc, root, Part, App):
+    import time
+
+    plate(doc, Part, App)
+    t0 = time.time()
+    res = run("generate_toolpaths", object="Plate", material="aluminium", tool_diameter=6, stock_top=1, margin=8,
+              simulate=True)
+    took = time.time() - t0
+    sim = res["simulation"]
+    assert sim["gouges"]["area_mm2"] == 0 and "rapids_into_stock" not in sim
+    left = sim["left_on_part"]
+    # the pocket's four inside corners keep the 3 mm radius: about 4 x 9 x (1 - pi/4) = 7.7 mm2, 5 mm high
+    # (FreeCAD 1.0's pocket leaves a little more round the corners)
+    assert 2 < left["area_mm2"] < 80 and left["highest_mm"] == pytest.approx(5, abs=0.1)
+    assert not any(w.startswith("simulation") for w in res["warnings"]) and took < 60
+    # a program that stops short of the pocket's floor leaves it all
+    shallow = run("generate_toolpaths", object="Plate", material="aluminium", tool_diameter=6, operations=["pocket"],
+                  simulate=True, path="shallow.nc", depth_per_pass=1)
+    assert shallow["simulation"]["left_on_part"]["area_mm2"] > 0

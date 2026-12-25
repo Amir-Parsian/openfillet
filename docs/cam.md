@@ -37,7 +37,25 @@ spoilboard, or on parallels in a vise.
 | `pocket` | Clears every flat floor below the top (pockets, steps, counterbores, blind holes wide enough for the tool) down to its depth, one operation per depth. `strategy`: `offset` (default) or `adaptive` (constant tool load, kinder to small machines, slower to compute). |
 | `profile` | Cuts out the inner openings that go through the part (cut-outs and round holes the hole tool didn't make; not drilled holes, nor the mouth of a pocket from below), then the outline, `breakthrough` (default 0.2 mm) below the part, with `tabs` holding tabs (default 4, `tab_height` 2 mm) so the part stays in the sheet. |
 
-The operations run in that order: facing, drilling, pockets, profiles. Give `operations` to choose some
+**Thread milling.** With `thread_mill_diameter` (a single-form thread mill, smaller than the tap
+drill: about 0.7 x it; `thread_mill_flutes`, default 3), the tapped holes the `hole` tool made are
+thread milled after drilling, one operation for all of them. For each hole the tool goes down the
+drilled hole's centre to the thread's bottom (its `thread_depth`, or the hole's depth; through holes:
+the part's bottom), moves out to the thread's major diameter and climbs one lead per turn on a helix
+(G3 for right-hand threads, G2 for left-hand: climb milling) until it is above the top. Multi-start
+threads get one pass per start. The feed is half the end mill's side-milling feed, slowed further for
+the tool's centre on the inside arc. Taper threads (NPT, BSPT) and holes the thread mill does not fit
+are reported, not milled. Without it, tapped holes are drilled to the tap drill size and the tool says
+to tap them.
+
+**Chamfers.** With `chamfer_tool_diameter` (a 90 degree V-bit), the part's 45 degree chamfers that
+face the cutter (made with the `chamfer` tool, on straight edges or round a hole or boss) are cut with
+the V-bit's side: its tip follows each chamfer's lower edge, at the chamfer's depth. Chamfers up to
+0.45 x the V-bit's diameter are cut; larger ones and other angles are reported. They are cut before the
+profiles, while the stock still holds the part (on an outer edge the V-bit's other side cuts a groove in
+the waste around it). With `flip`, the bottom's chamfers are cut in the bottom setup.
+
+The operations run in that order: facing, drilling, thread milling, pockets, chamfers, profiles. Give `operations` to choose some
 of them.
 
 Depths come from the model, and the tool sets them on every operation. FreeCAD's defaults differ between
@@ -113,19 +131,72 @@ rigid machine can go faster. Override any of them with `rpm`, `feed`, `plunge_fe
 | `mach3`, `mach4` | Mach3 / Mach4 | `.tap` | As LinuxCNC, ends with M30. |
 | `marlin` | Marlin-firmware routers (MPCNC, LowRider) | `.gcode` | `;` comments, rapids with an explicit feed, M0 for tool changes. |
 
-- Units are millimetres, absolute coordinates.
+- Units are millimetres (or inches with `units: inch`), absolute coordinates.
 - X0 Y0 is the stock's front left corner and Z0 its top. Set your work zero there.
 - The program starts with comments naming the stock size, the material and every tool.
 - The machining time counts each move at its feed and rapids at `rapid_rate` (default 3000 mm/min),
-  without acceleration, so the real time is longer.
+  with the machine speeding up and slowing down at `acceleration` (default 300 mm/s^2; set your
+  machine's, or 0 to leave it out). It plans like a controller does: corners slow the tool by Grbl's
+  junction deviation model (0.01 mm), straight joins keep full speed, a reversal or a dwell stops it.
+  `time_at_full_feed_s` is the time without acceleration, for comparison. Each axis's own limits and
+  the arcs' centripetal limit are not modelled, so the real time can still be longer.
 - After writing the program, the tool reads it back. It warns if the tool would leave the stock or
   go deeper than the stock's bottom plus `breakthrough`.
+
+### Simulation
+
+`simulate: true` runs each program over the stock before you do. The stock is a height map seen from
+above (a grid of up to about 160,000 columns, at least 0.1 mm and at most half the smallest tool's radius
+apart); every move lowers the columns under the tool to its tip, raised by the tool's shape: flat for
+end mills, a 118 degree cone for drills, 90 degrees for V-bits. The part is a height map of its highest
+surface, from its triangles. Then:
+
+- **gouges**, where the program cut into the part, become a warning with how deep, how large and where;
+- **rapid moves through material** (a G0 that would plunge into or cross uncut stock) become a warning;
+- **material left on the part** (`left_on_part`: area, volume, the highest spot) is reported, not
+  warned: inside corners always keep the tool's radius, so some is expected; a lot means an operation
+  is missing or stops short.
+
+A column counts as gouged or left only beyond the part under it and its neighbours (by 0.05 mm), so the
+grid's steps at the walls don't count, and anything narrower than a column or two can hide. Thread
+milling is left out (it cuts past the modelled hole, on purpose). With `flip` each setup is checked for
+gouges and rapids on its own, from a full block, and material left is not reported. It takes a few
+seconds; the result's `simulation` (per setup with `flip`) has the numbers.
+
+### Preview and setup sheet
+
+- `preview: true` writes an SVG next to each program (`Plate.svg`, or `-top.svg` and `-bottom.svg`
+  with `flip`): the toolpaths from above, over the stock's outline, read back from the G-code itself.
+  Cuts are shaded by depth (light near the top, dark at the bottom), rapids are dashed, and a circle
+  marks X0 Y0. It opens in a browser or the project's file list.
+- `setup_sheet: true` writes `<name>-setup.md` for whoever runs the machine: controller, material, stock
+  size, where to zero, each setup's program with its operations, times and deepest Z, the tools with
+  speeds and feeds, and the warnings to check before running.
+
+Both replace existing files only with `overwrite`, like the program.
+
+### Units, coolant, probing and air cuts
+
+- `units: inch` writes G20 and every length and feed in inches (4 decimals). The tool's results stay in
+  mm.
+- `coolant: mist` (M7) or `flood` (M8) turns coolant on once the spindle is up to speed, and off (M9)
+  before each tool change and at the end.
+- `probe_plate`: the thickness of your touch plate in mm. After each tool is loaded, the program pauses
+  (M0) for you to put the plate on the stock's top under the tool and connect the probe, then moves down
+  slowly until it touches (`G38.2 Z-25 F100`; `G31` on Mach3/4), sets that height to the plate's
+  thickness (`G92`), lifts, and pauses again for you to take the plate away. Z0 stays on the stock's top,
+  and every tool after a manual change is zeroed again. Marlin probes only when built with
+  `G38_PROBE_TARGET`. A `G92` offset stays active until your controller resets it: clear it (for example
+  `G92.1`) before running a program that does not probe.
+- `air_cut`: a dry run. The whole program runs that many mm higher, above the stock, so you can watch the
+  moves without cutting. Its header and the tool's warnings say so, and its reported depths are that much
+  higher. Make the real program without it.
 
 OpenFillet writes the G-code itself from FreeCAD's toolpaths instead of using FreeCAD's
 post-processors, which changed between 1.0 and later releases. The program is the same on every FreeCAD.
 
-**Simulate every program before you run it** (CAMotics, your controller's preview, or an air cut above
-the stock), and check the feeds for your machine.
+**Simulate every program before you run it** (`simulate`, then CAMotics, your controller's preview, or
+an air cut above the stock), and check the feeds for your machine.
 
 ## Safety
 
@@ -136,16 +207,22 @@ project folder and replaces an existing file only with `overwrite`, like other e
 ## Limits
 
 - Top and bottom only: faces that need the part clamped on its side are reported, not machined. The
-  bottom setup machines flat floors and holes. Chamfers on either side are not machined (they need a
-  chamfer tool, and FreeCAD's Deburr operation was not tested here on both 1.0 and 26.3); countersinks
-  are reported. There is no probing cycle in the programs: zero by hand or with your controller's probe
+  bottom setup machines flat floors and holes. Chamfers are machined only with `chamfer_tool_diameter`,
+  and only at 45 degrees; fillets on edges are not machined, and countersinks are reported. There is no probing cycle in the programs: zero by hand or with your controller's probe
   routine.
 - 2.5D only: flat floors and vertical walls. Slopes, fillets on floors and 3D surfaces need 3D
   operations (FreeCAD's Surface and Waterline), which this tool doesn't offer yet.
 - Holes are drilled only when the `hole` tool made them. Other round holes that go through are milled
   by the cut-out profile when they are larger than the tool, and reported when they are smaller.
 - Countersinks and counterbores: the counterbore's floor is pocketed, but a countersink needs a
-  countersink tool, so the tool warns. Threads are not milled: tap them after drilling.
-- One end mill per program, plus the drills.
+  countersink tool, so the tool warns. Threads are milled only with `thread_mill_diameter`, in one pass
+  at full depth: a large or fine thread in a hard material may need several radial passes, which the
+  tool does not make.
+- One end mill per program, plus the drills, the thread mill and the V-bit.
+- The simulation is from above, on a grid: undercuts, side walls cut by a tool's flank and features
+  smaller than about two columns are not judged, and it does not simulate the machine (no axis limits,
+  no holder or clamp collisions).
+- FreeCAD 1.0's Profile operation crashed (taking FreeCAD with it) on a test part chamfered both on its
+  outline and on a through hole's rim; either chamfer alone, and FreeCAD 1.1 and later, work.
 - Tested with FreeCAD 1.0 and 26.3 on Linux. The programs were checked by reading them back, not on
   a machine.

@@ -289,3 +289,193 @@ def test_stop_is_seen_through_the_turns_cancel_token():
     assert not _cancelled(ctx)
     token.cancel()
     assert _cancelled(ctx)
+
+
+# ----------------------------------------------------------------------
+# program options: inch, coolant, probing, air cut
+# ----------------------------------------------------------------------
+
+def with_options(dialect, **kw):
+    p = program(dialect)
+    for k, v in kw.items():
+        setattr(p, k, v)
+    return p
+
+
+def test_inch_programs():
+    text, _ = gcode.post(with_options("linuxcnc", units="inch"))
+    code = lines(text)
+    assert code[0].startswith("G20 G90") and "Units inch" in text
+    assert "G1 Z-0.1969 F11.8" in code  # 5 mm at 300 mm/min
+    assert "G83 X2.7953 Y1.2205 Z-0.4331 R0.0787 Q0.1575 F9.4" in code
+    mm = gcode.analyze(gcode.post(program("linuxcnc"))[0], rapid_rate=2500)
+    inch = gcode.analyze(text, rapid_rate=2500)  # read back in mm
+    assert inch["cut_length_mm"] == pytest.approx(mm["cut_length_mm"], rel=1e-3)
+    assert inch["time_s"] == pytest.approx(mm["time_s"], rel=1e-2)
+    assert [o["min_z"] for o in inch["operations"]] == pytest.approx([-5, -11], abs=0.01)
+    marlin = lines(gcode.post(with_options("marlin", units="inch"))[0])
+    assert marlin[0] == "G20" and "G0 Z0.1969 F98.4" in marlin
+    with pytest.raises(ValueError, match="units"):
+        gcode.post(with_options("grbl", units="cm"))
+
+
+def test_coolant():
+    code = lines(gcode.post(with_options("linuxcnc", coolant="flood"))[0])
+    assert code[1:5] == ["T1 M6", "S12000 M3", "G4 P2", "M8"]
+    i = code.index("T2 M6")
+    assert code[i - 3:i] == ["G0 Z5", "M9", "M5"] and code[i + 1:i + 4] == ["S3000 M3", "G4 P2", "M8"]
+    assert code[-4:] == ["G0 Z5", "M9", "M5", "M2"]
+    assert "M7" in lines(gcode.post(with_options("grbl", coolant="mist"))[0])
+    assert not any(l in ("M7", "M8", "M9") for l in lines(gcode.post(program("grbl"))[0]))
+    with pytest.raises(ValueError, match="coolant"):
+        gcode.post(with_options("grbl", coolant="oil"))
+
+
+def test_probing_zeroes_z_after_every_tool():
+    text, _ = gcode.post(with_options("grbl", probe=15))
+    code = lines(text)
+    assert code.count("G38.2 Z-25 F100") == 2 and code.count("G92 Z15") == 2
+    first = code.index("G38.2 Z-25 F100")
+    assert code[first - 1] == "M0" and code[first + 1:first + 4] == ["G92 Z15", "G0 Z5", "M0"]
+    assert code[first + 4] == "S12000 M3"  # the spindle starts after the plate is away
+    assert "touch plate" in text
+    assert "G31 Z-25 F100" in lines(gcode.post(with_options("mach3", probe=15))[0])
+    a = gcode.analyze(text, rapid_rate=2500)  # the probing move is skipped; G92 says where the tool is
+    assert [o["min_z"] for o in a["operations"]] == [-5, -11]
+    assert "G38.2 Z-0.9843 F3.9" in lines(gcode.post(with_options("grbl", probe=15, units="inch"))[0])
+
+
+def test_air_cut_runs_everything_higher():
+    text, _ = gcode.post(with_options("grbl", air_cut=20))
+    a = gcode.analyze(text, rapid_rate=2500)
+    assert [o["min_z"] for o in a["operations"]] == [15, 9] and a["cut_box"] is None
+    assert "AIR CUT" in text and "G0 Z25" in lines(text)
+    plate = lines(gcode.post(with_options("grbl", air_cut=20, probe=15))[0])
+    assert "G92 Z15" in plate  # Z0 stays on the stock's top
+
+
+def test_acceleration_and_corners():
+    straight = "G21 G90\nG0 X0 Y0 Z0\nG1 X100 F600\nG1 X200\n"
+    # 200 mm at 10 mm/s, plus v/a to speed up and to stop: 20 + 0.1 s; the straight join keeps full speed
+    a = gcode.analyze(straight, acceleration=100)
+    assert a["time_s"] == pytest.approx(20.1, abs=0.05) and a["time_at_full_feed_s"] == pytest.approx(20)
+    back = gcode.analyze("G0 X0 Y0 Z0\nG1 X100 F600\nG1 X0\n", acceleration=100)
+    assert back["time_s"] == pytest.approx(20.2, abs=0.05)  # it stops to turn round
+    corner = gcode.analyze("G0 X0 Y0 Z0\nG1 X100 F600\nG1 Y100\n", acceleration=100)["time_s"]
+    assert 20.1 < corner <= 20.2  # a right angle slows it nearly to a stop (Grbl junction deviation)
+    short = gcode.analyze("G0 X0 Y0 Z0\nG1 X1 F6000\n", acceleration=100)  # too short to reach 100 mm/s
+    assert short["time_s"] == pytest.approx(0.2, abs=0.05)
+    assert gcode.analyze(straight)["time_s"] == pytest.approx(20) and "time_at_full_feed_s" not in gcode.analyze(straight)
+    dwell = gcode.analyze("G0 X0 Y0 Z0\nG1 X100 F600\nG4 P1\nG1 X200\n", acceleration=100)
+    assert dwell["time_s"] == pytest.approx(21.2, abs=0.05)  # stops for the 1 s dwell
+
+
+def test_preview_svg():
+    from xml.etree import ElementTree
+
+    from openfillet.cam import preview
+
+    text = gcode.post(program("grbl"))[0]
+    svg = preview.svg(gcode.parse(text, 2500), (0, 0, 80, 60), 11, "Plate <A&B>")
+    root = ElementTree.fromstring(svg)  # well-formed, title escaped
+    ns = "{http://www.w3.org/2000/svg}"
+    assert root.find(ns + "title").text == "Plate <A&B>"
+    lines_ = root.findall(ns + "polyline")
+    colours = {l.get("stroke") for l in lines_}
+    assert preview.RAPID in colours and any(c in preview.SHADES for c in colours)
+    assert any(l.get("stroke-dasharray") for l in lines_)
+    arc = gcode.parse("G0 X10 Y0 Z0\nG1 Z-1 F100\nG3 X10 Y0 I-10 J0 F600\n")[-1]
+    pts = arc.path()
+    assert len(pts) > 20 and all(abs(math.hypot(x, y) - 10) < 1e-9 for x, y, _ in pts)  # drawn as a circle
+
+
+def test_setup_sheet():
+    from openfillet.tools.cam_tools import setup_sheet
+
+    out = {"post": "grbl", "material": "Aluminium alloys", "stock": {"size_mm": [96, 76, 11], "origin": "X0 Y0 corner"},
+           "time": "4m 2s", "file": "Plate.nc",
+           "operations": [{"operation": "Pocket | deep", "time_s": 120, "min_z": -6}],
+           "tools": [{"number": 1, "tool": "6 mm 2-flute carbide end mill", "rpm": 10610, "feed_mm_min": 849}]}
+    text = setup_sheet("Plate", out, ["check the clamps"])
+    assert text.startswith("# Setup sheet: Plate") and "96 x 76 x 11 mm" in text and "`Plate.nc`" in text
+    assert "| Pocket / deep | 2m 0s | -6 |" in text and "| T1 | 6 mm 2-flute carbide end mill | 10610 | 849 |" in text
+    assert "## Check before running" in text and "- check the clamps" in text
+
+
+def test_thread_milling_paths():
+    from openfillet.tools.cam_tools import plan_thread_milling, thread_mill_commands, thread_spec
+
+    rec = {"size": "M6", "drill_diameter": 5.0, "depth": 12, "thread_depth": 10,
+           "thread": {"designation": "M6", "pitch": 1.0}}
+    spec = thread_spec(rec)
+    assert spec["major"] == 6 and spec["lead"] == 1 and not spec["left_hand"]
+    hole = {"ref": "H1", "x": 10.0, "y": 20.0, "z_top": 0.0, "diameter": 5.0, "thread_spec": dict(spec, length=10.0)}
+    ok, warnings = plan_thread_milling([hole], 3.5)
+    assert ok == [hole] and not warnings
+    cmds = thread_mill_commands(ok, 3.5, 5.0, 300.0, 100.0)
+    arcs = [p for g, p in cmds if g == "G3"]
+    assert len(arcs) == 11 and arcs[0]["Z"] == pytest.approx(-9) and arcs[-1]["Z"] == pytest.approx(1)
+    assert arcs[0]["X"] == pytest.approx(11.25) and arcs[0]["I"] == pytest.approx(-1.25)  # (6 - 3.5) / 2 out
+    plunge = next(p for g, p in cmds if g == "G1" and "Z" in p)
+    assert plunge["Z"] == pytest.approx(-10)
+    text = gcode.post(gcode.Program("T", "linuxcnc", [gcode.Operation("Thread", gcode.Tool(4, 3.5, "thread mill", 3),
+                                                                      8000, cmds)]))[0]
+    a = gcode.analyze(text)
+    assert a["operations"][0]["min_z"] == pytest.approx(-10)
+    assert "(T4: 3.5 mm carbide thread mill)" in text
+    left = dict(hole, thread_spec=dict(spec, length=10.0, left_hand=True, starts=2, lead=2.0))
+    lcmds = thread_mill_commands([left], 3.5, 5.0, 300.0, 100.0)
+    assert not any(g == "G3" for g, _ in lcmds) and sum(1 for g, _ in lcmds if g == "G2") == 2 * 6
+    too_big, w = plan_thread_milling([hole], 4.9)
+    assert not too_big and "does not fit" in w[0]
+    taper = dict(hole, thread_spec=dict(spec, length=10.0, taper=True))
+    assert "taper" in plan_thread_milling([taper], 3)[1][0]
+    assert thread_spec({"size": "M6", "thread": None}) is None
+
+
+def test_chamfer_paths():
+    from openfillet.tools.cam_tools import chamfer_commands
+
+    found = [{"face": "Face3", "size": 1.5, "z": 8.5, "edges": [[(0, 0, 8.5), (60, 0, 8.5)]]}]
+    cmds = chamfer_commands(found, 15, 900, 300)
+    assert cmds[:4] == [("G0", {"Z": 15}), ("G0", {"X": 0, "Y": 0}), ("G0", {"Z": 11.0}), ("G1", {"Z": 8.5, "F": 300})]
+    assert cmds[4] == ("G1", {"X": 60, "Y": 0, "Z": 8.5, "F": 900}) and cmds[-1] == ("G0", {"Z": 15})
+
+
+def _square(z, x0=0.0, y0=0.0, x1=40.0, y1=40.0):
+    return [((x0, y0, z), (x1, y0, z), (x1, y1, z)), ((x0, y0, z), (x1, y1, z), (x0, y1, z))]
+
+
+def test_simulation_finds_gouges_leftovers_and_rapid_crashes():
+    from openfillet.cam import simulate
+
+    tools = {1: ("end mill", 6.0), 2: ("drill", 5.0)}
+    box = (0.0, 0.0, 40.0, 40.0)
+    part = _square(-2.0)  # the part's top is 2 mm below the stock's top: face it off
+    face = "\n".join(["(OP 1: Face, T1)", "G0 X-5 Y0 Z5", "G1 Z-2 F300"] +
+                     ["G1 X45 Y%d\nG1 X-5 Y%d" % (y, y + 2) for y in range(0, 44, 4)] + ["G0 Z5"])
+    ok = simulate.simulate(gcode.parse(face), tools, box, 10, part)
+    assert ok["gouges"]["area_mm2"] == 0 and ok["left_on_part"]["area_mm2"] == 0
+    deep = face + "\n(OP 2: Oops, T1)\nG0 X20 Y20\nG1 Z-3 F300\nG0 Z5\n"
+    bad = simulate.simulate(gcode.parse(deep), tools, box, 10, part)
+    assert bad["gouges"]["deepest_mm"] == pytest.approx(1) and math.hypot(bad["gouges"]["at"][0] - 20, bad["gouges"]["at"][1] - 20) <= 3.2  # in the circle
+    assert 20 < bad["gouges"]["area_mm2"] < 36  # a 6 mm circle: 28 mm2
+    half = simulate.simulate(gcode.parse("\n".join(face.splitlines()[:8])), tools, box, 10, part)
+    assert half["left_on_part"]["highest_mm"] == pytest.approx(2) and half["left_on_part"]["area_mm2"] > 500
+    crash = simulate.simulate(gcode.parse("(OP 1: P, T1)\nG0 X5 Y5 Z5\nG0 Z-1\nG0 X30\n"), tools, box, 10)
+    assert crash["rapids_into_stock"]["count"] == 2 and "gouges" not in crash  # down into it, then across
+    drilled = simulate.simulate(gcode.parse("(OP 1: D, T2)\nG0 X20 Y20 Z5\nG1 Z-5 F100\nG0 Z5\n"), tools, box, 10)
+    assert drilled["columns"] > 1000
+    skipped = simulate.simulate(gcode.parse("(OP 1: T, T3)\nG0 X20 Y20 Z5\nG1 Z-5 F100\n"),
+                                {3: ("thread mill", 4.0)}, box, 10, _square(0.0))
+    assert skipped["gouges"]["area_mm2"] == 0  # thread milling is left out
+
+
+def test_drill_points_are_cones():
+    from openfillet.cam import simulate
+
+    grid = simulate.Grid((0, 0, 20, 20), 0.25, 0.0)
+    simulate._cut(grid, (10, 10, -5), (10, 10, -5), 2.5, simulate.CONE["drill"])
+    centre = grid.h[grid.at(10.1, 10.1)]
+    edge = grid.h[grid.at(12.3, 10.1)]
+    assert centre == pytest.approx(-5, abs=0.15) and edge == pytest.approx(-5 + 2.2 * 0.6, abs=0.2)

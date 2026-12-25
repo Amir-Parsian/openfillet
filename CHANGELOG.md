@@ -10,6 +10,20 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- `generate_toolpaths` `simulate`: removes material on a height map from above with each tool's shape and compares
+  it with the part; gouges and rapid moves through material become warnings, material left on the part is reported.
+- `generate_toolpaths` `chamfer_tool_diameter`: cuts the part's 45 degree chamfers (straight edges and round holes)
+  with a 90 degree V-bit along their lower edges, before the profiles; chamfers too big for the V-bit are reported.
+- `generate_toolpaths` `thread_mill_diameter`: thread mills the tapped holes the hole tool made, on a helix one lead
+  per turn (right- and left-hand, multi-start), after drilling; taper threads and holes the tool does not fit are
+  reported.
+- `generate_toolpaths` `preview` (an SVG of the toolpaths from above, cuts shaded by depth) and `setup_sheet`
+  (`<name>-setup.md` for the operator: stock, zero, tools, operations with times, warnings).
+- `generate_toolpaths` times count acceleration and corners (`acceleration`, default 300 mm/s^2, Grbl's junction
+  deviation model), with `time_at_full_feed_s` for comparison.
+- `generate_toolpaths` options: `units: inch` (G20), `coolant` (mist M7 / flood M8, off at tool changes and the
+  end), `probe_plate` (zero Z on a touch plate with G38.2 / G31 and G92 after every tool is loaded) and `air_cut`
+  (a dry run that high above the stock).
 - Rate `markup_percent` (default 0): a margin on every cost of `estimate_cost`, and on the batch totals of
   `estimate_assembly_cost` (the parts stay at cost), to turn an estimate into a selling price.
 - `estimate_cost` process `metal_printing`: laser powder bed fusion of metal parts (powder with supports, melting
