@@ -710,7 +710,7 @@ def test_motion_study_follows_bevel_gears(App, doc, run, solver):
     study = run("motion_study", joint="Motor", end=90, relative=True, steps=6)
     assert "blocked" not in study, study
     assert study["couplings"] == [{"coupling": "Mesh", "type": "gears", "turns": doc.getObject(n["Wheel"]).Label,
-                                   "on": "Output", "ratio": -0.5}]
+                                   "on": "Output", "ratio": 0.5}]  # the same way, as it turns
     for i, s in enumerate(study["steps"]):
         pl = {p["part"]: p for p in s["placements"]}[n["Pinion"]]
         pinion = pl["rotation_angle_deg"] * (1 if pl["rotation_axis"][0] >= 0 else -1)  # about +X
