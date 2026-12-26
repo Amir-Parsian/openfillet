@@ -94,7 +94,8 @@ class HoleSpec:
         """Modeled internal thread: major / minor diameter and pitch of the thread that is cut."""
         prof = standards.thread_profile(self.size)
         c = self.thread_clearance
-        return {"major_diameter": r(prof["major"] + 2 * c), "minor_diameter": r(self.drill + 2 * c),
+        major = prof.get("major_internal", prof["major"])
+        return {"major_diameter": r(major + 2 * c), "minor_diameter": r(self.drill + 2 * c),
                 "pitch": r(prof["pitch"])}
 
     @property
@@ -230,11 +231,17 @@ def resolve_spec(a: Dict[str, Any]) -> HoleSpec:
     size: Optional[str] = None
     if raw_size not in (None, "") and str(raw_size).strip().lower() != "custom":
         try:
+            raw_size, lead_starts = standards.split_lead(raw_size)
             size = standards.normalize_size(raw_size)
         except ValueError as exc:
             raise ToolError("%s, or size='custom' with a diameter" % exc)
+        if lead_starts is not None:
+            if a.get("starts") not in (None, 1, lead_starts):
+                raise ToolError("%s has %d starts, not %s" % (a.get("size"), lead_starts, a.get("starts")))
+            a = dict(a, starts=lead_starts)
     pipe = size is not None and standards.is_pipe(size)
-    kind = a.get("kind") or ("plain" if size is None else "tapped" if pipe else "clearance")
+    lead_screw = size is not None and standards.is_lead_screw(size)
+    kind = a.get("kind") or ("plain" if size is None else "tapped" if pipe or lead_screw else "clearance")
     if kind not in KINDS:
         raise ToolError("unknown kind %r; use one of %s" % (kind, ", ".join(KINDS)))
     diameter = a.get("diameter")
@@ -271,6 +278,9 @@ def resolve_spec(a: Dict[str, Any]) -> HoleSpec:
         if pipe:
             raise ToolError("%s is a pipe thread; pipe threads have no clearance hole. Use kind='tapped' for a threaded "
                             "port, or kind='plain' with a diameter" % size)
+        if lead_screw:
+            raise ToolError("%s is a lead screw thread; it has no clearance hole. Use kind='tapped' for a nut thread, "
+                            "or kind='plain' with a diameter" % size)
         fit = a.get("fit") or "normal"
         if fit not in standards.FITS:
             raise ToolError("unknown fit %r; use one of %s" % (fit, ", ".join(standards.FITS)))
@@ -551,7 +561,8 @@ def register(reg: ToolRegistry) -> None:
         pocket for screw holes. Find the face and points on it with get_topology or measure. Sizes: metric
         M1.6 to M24 coarse and fine ('M8x1', 'M12x1.5'), inch #0 to 2 in, UNC, UNF, UNEF and 8-UN
         ('1/4-20 UNC', '#10-32', '1 1/4-7'), and tapped pipe threads 'G1/4' / 'Rp1/2' (parallel), 'Rc1/2'
-        and '1/4 NPT' (taper: the bore narrows 1:16). model_thread cuts the real helical thread (both
+        and '1/4 NPT' (taper: the bore narrows 1:16), and lead screw nut threads 'Tr16x4', 'Tr8x8(P2)' (ISO
+        2904 trapezoidal; bored to D1) and '1/2-10 ACME'. model_thread cuts the real helical thread (both
         workflows; thread_clearance loosens it for 3D printing). Lengths are mm unless units='in'
         (positions are always document coordinates in mm); a value may also carry its unit, e.g. depth
         '0.5 in'. The result gives the drawing callout and, for inch holes, the sizes in inches.
@@ -576,7 +587,8 @@ def register(reg: ToolRegistry) -> None:
             ),
             "size": string("Screw size: metric M1.6 to M24 (e.g. 'M5') or fine 'M8x1', inch #0 to 2 in as "
                            "'1/4-20 UNC', '#10-32 UNF', '1/2-13', '1 1/4-7' or '3/8 UNF' (UNC if no pitch or series "
-                           "is given), pipe threads 'G1/4', 'Rp1/2', 'Rc1/2', '1/4 NPT' (tapped holes), or "
+                           "is given), pipe threads 'G1/4', 'Rp1/2', 'Rc1/2', '1/4 NPT' and lead screw threads "
+                           "'Tr16x4', 'Tr8x8(P2)', '1/2-10 ACME' (tapped holes), or "
                            "'custom' with 'diameter'."),
             "kind": enum("clearance (screw passes through; default with a screw size), tapped (threaded; default "
                          "with a pipe thread) or plain (uses 'diameter'; default without a size).", KINDS),
@@ -602,7 +614,7 @@ def register(reg: ToolRegistry) -> None:
             "thread_clearance": num("Modeled threads: radial clearance added to the thread, e.g. 0.15 mm for FDM "
                                     "printing (default 0).", minimum=0),
             "left_hand": boolean("Tapped holes: left-hand thread.", default=False),
-            "starts": integer("Tapped holes: thread starts, 1 to 4 (metric and Unified).", minimum=1, maximum=4,
+            "starts": integer("Tapped holes: thread starts, 1 to 4 (metric, Unified, Tr, ACME).", minimum=1, maximum=4,
                               default=1),
             "drill_point": enum("Bottom of blind holes: flat, or angled (118 deg drill point).", DRILL_POINTS,
                                 default="flat"),
@@ -1162,7 +1174,7 @@ def _configure_pd_hole(feat, spec: HoleSpec, notes: List[str]) -> bool:
     if metric:
         types, sizes, prefix = standards.freecad_thread_candidates(spec.size)
         if not _pick_enum(feat, "ThreadType", types) or not _pick_enum(feat, "ThreadSize", sizes, prefix=prefix):
-            if not standards.is_pipe(spec.size):
+            if not standards.is_pipe(spec.size) and not standards.is_lead_screw(spec.size):
                 notes.append("this FreeCAD has no %s in its hole table, so the hole was made as a plain dia %s mm hole "
                              "(the %s intent is kept in %s)" % (spec.size, _mm(spec.drill), spec.kind, INTENT_PROPERTY))
             metric = False

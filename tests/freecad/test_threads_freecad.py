@@ -443,3 +443,89 @@ def test_thread_option_errors(run, doc):
     block, btop = _block(run, "Part")
     res = run.raw("hole", object=block, face=btop, positions=[[30, 20, 20]], size="M5", depth=5, left_hand=True)
     assert res.is_error and "kind='tapped'" in res.text
+
+
+# --------------------------------------------------------------------------------------------
+# lead screw threads, start chamfers and DIN 76 undercuts
+# --------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("workflow", ["Part", "PartDesign"])
+def test_modeled_trapezoidal_lead_screw(run, doc, App, workflow):
+    obj, face = _shaft(run, workflow, radius=4.0, height=40.0)
+    top = run("get_topology", object=obj, kind="faces", aligned="+z", at="max_z")["elements"][0]["name"]
+    out = run("thread", object=obj, face=face, size="Tr8x8(P2)", length=20, modeled=True, start_face=top)
+    assert out["designation"] == "Tr8x8(P2)-7e" and out["starts"] == 4 and out["lead"] == 8
+    assert out["minor_diameter"] == approx(8 - 2 - 0.5)  # d3 = d - P - 2 ac
+    shape = _shape(doc, out)
+    assert shape.isValid() and len(shape.Solids) == 1
+    lo, hi = _radial_extent(App, shape, out["start"], out["axis"], (3, 17), 5.0)
+    assert lo == pytest.approx(2.75, abs=0.01) and hi == pytest.approx(4.0, abs=0.01)
+
+
+def test_trapezoidal_nut_and_acme_hole(run, doc, App):
+    obj, top = _block(run, "Part", height=20)
+    out = run("hole", object=obj, face=top, positions=[[20, 20, 20]], size="Tr16x4", through_all=True,
+              model_thread=True)
+    assert out["thread"]["designation"] == "Tr16x4-7H" and out["drill_diameter"] == 12
+    shape = _shape(doc, out)
+    lo, hi = _radial_extent(App, shape, (20, 20, 20), (0, 0, -1), (4, 16), 9.0)
+    assert lo == pytest.approx(6.0, abs=0.01) and hi == pytest.approx(8.25, abs=0.01)  # D1 / 2 and D4 / 2
+    obj2, top2 = _block(run, "Part", height=20)
+    acme = run("hole", object=obj2, face=top2, positions=[[45, 20, 20]], size="1/2-10 ACME",
+               depth=15)
+    assert acme["thread"]["designation"] == "1/2-10 ACME-2G" and acme["drill_diameter"] == approx(10.16)
+    assert acme["inch"]["drill_diameter"] == 0.4
+
+
+@pytest.mark.parametrize("workflow", ["Part", "PartDesign"])
+def test_start_chamfer_and_undercut_on_a_stud(run, doc, App, workflow):
+    if workflow == "PartDesign":
+        obj, _top = _block(run, "PartDesign", length=30, width=30, height=10)
+        sk = run("create_sketch", body=obj, plane="XY", offset=10,
+                 geometry=[{"type": "circle", "center": [15, 15], "radius": 5}])
+        run("extrude", profile=sk["created"], length=25)
+    else:
+        base = run("create_primitive", kind="box", length=30, width=30, height=10, label="Base")["created"]["name"]
+        pin = run("create_primitive", kind="cylinder", radius=5, height=25, position=[15, 15, 10],
+                  label="Pin")["created"]["name"]
+        obj = run("boolean", operation="union", base=base, tools=[pin], label="Stud")["created"]["name"]
+    face = [f for f in run("get_topology", object=obj, kind="faces", type_filter="Cylinder")["elements"]
+            if f["radius"] == 5][0]["name"]
+    before = doc.getObject(obj).Shape.Volume
+    out = run("thread", object=obj, face=face, size="M10", chamfer=True, undercut=True)
+    u = out["undercut"]
+    assert u["groove_diameter"] == 7.7 and u["width"] == 5.2 and out["usable_length"] == approx(25 - 5.2)
+    assert out["chamfer"] == {"angle": 45, "diameter": approx(10 - 1.226869 * 1.5)}
+    assert u["end"] == [15, 15, 10] and u["start"] == [15, 15, approx(15.2)]
+    shape = _shape(doc, out)
+    assert shape.isValid() and len(shape.Solids) == 1
+    # the groove: radius 3.85 over its flat bottom, the full shaft again above it
+    lo, _hi = _radial_extent(App, shape, (15, 15, 35), (0, 0, -1), (21.5, 24.5), 6.0)
+    assert lo == pytest.approx(3.85, abs=0.01)
+    lo2, _ = _radial_extent(App, shape, (15, 15, 35), (0, 0, -1), (3, 15), 6.0)
+    assert lo2 == pytest.approx(5.0, abs=0.01)
+    # removed: the 45 degree chamfer ring and the groove
+    rc = (10 - 1.226869 * 1.5) / 2
+    h = 5 - rc
+    chamfer = PI * h * h * (5 - h / 3) * 1.0  # ring of triangular section h x h about the axis
+    groove_flat = PI * (25 - 3.85 ** 2) * (5.2 - 1.15 * math.tan(math.radians(30)))
+    groove_flank = PI * 1.15 * 1.15 * math.tan(math.radians(30)) * (5 - 1.15 / 3)
+    removed = before - shape.Volume
+    assert removed == pytest.approx(chamfer + groove_flat + groove_flank, rel=0.02)
+    assert out["relief_removed_volume"] == pytest.approx(removed, rel=1e-3)
+
+
+def test_countersunk_bore_mouth_and_undercut_errors(run, doc, App):
+    obj, top = _block(run, "Part", height=20)
+    bore = run("hole", object=obj, face=top, positions=[[20, 20, 20]], kind="plain", diameter=8.5, depth=16)
+    cyl = [f for f in run("get_topology", object=bore["created"]["name"], kind="faces",
+                          type_filter="Cylinder")["elements"] if f["radius"] == 4.25][0]["name"]
+    res = run.raw("thread", object=bore["created"]["name"], face=cyl, size="M10", undercut=True)
+    assert res.is_error and "external threads" in res.text
+    out = run("thread", object=bore["created"]["name"], face=cyl, size="M10", chamfer=True)
+    assert out["chamfer"] == {"angle": 90, "diameter": 10}
+    shape = _shape(doc, out)
+    # 90 degree countersink at the mouth: out to radius 5 at the face
+    assert out["relief_removed_volume"] == pytest.approx(PI / 3 * 0.75 * (25 + 5 * 4.25 + 4.25 ** 2) - PI * 4.25 ** 2 * 0.75,
+                                                            rel=0.02)
+    assert shape.isValid()

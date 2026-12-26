@@ -31,7 +31,7 @@ the ISO 2768-1 general tolerances, with their sources next to the tables.
 from __future__ import annotations
 
 import re
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from .units import MM_PER_INCH
 
@@ -467,6 +467,102 @@ def _num(value: float):
 
 METRIC_SIZE_HELP = "a metric size (M1.6 to M24, or a fine pitch such as M8x1 or M12x1.5)"
 
+# ----------------------------------------------------------------------
+# lead screw threads: metric trapezoidal (ISO 2901-2904, DIN 103) and ACME (ASME B1.5)
+# ----------------------------------------------------------------------
+#
+# Trapezoidal: 30 degree thread, flank height H1 = 0.5 P, crest clearance ac (ISO 2904: 0.15 mm for
+# P = 1.5, 0.25 mm for P = 2 to 5, 0.5 mm for P = 6 to 12, 1 mm above). External: major d, pitch
+# diameter d2 = d - 0.5 P, minor d3 = d - P - 2 ac. Internal: major D4 = d + 2 ac, minor D1 = d - P.
+# Pitches by diameter: ISO 2902 (the first one is ISO 2904's preferred pitch); Tr8x2, though not in ISO
+# 2902, is the common 3D printer lead screw (Tr8x8(P2) has four starts) and is offered too.
+TRAPEZOIDAL_STANDARD = "ISO 2904"
+TRAPEZOIDAL: Dict[int, Tuple[float, ...]] = {
+    8: (1.5, 2.0), 10: (2.0, 1.5), 12: (3.0, 2.0), 14: (3.0, 2.0), 16: (4.0, 2.0), 18: (4.0, 2.0), 20: (4.0, 2.0),
+    22: (5.0, 3.0, 8.0), 24: (5.0, 3.0, 8.0), 26: (5.0, 3.0, 8.0), 28: (5.0, 3.0, 8.0), 30: (6.0, 3.0, 10.0),
+    32: (6.0, 3.0, 10.0), 36: (6.0, 3.0, 10.0), 40: (7.0, 3.0, 10.0), 44: (7.0, 3.0, 12.0), 48: (8.0, 3.0, 12.0),
+    50: (8.0, 3.0, 12.0),
+}
+TRAPEZOIDAL_SIZES: List[str] = ["Tr%dx%s" % (d, _format_number(p)) for d, ps in TRAPEZOIDAL.items() for p in ps]
+TRAPEZOIDAL_CLASS = ("7H", "7e")  # ISO 2903 medium class: internal, external
+
+
+def trapezoidal_clearance(p: float) -> float:
+    """ISO 2904 crest clearance ac in mm."""
+    return 0.15 if p <= 1.5 else 0.25 if p <= 5 else 0.5 if p <= 12 else 1.0
+
+
+# ACME general purpose (ASME B1.5): 29 degree thread, basic height 0.5 P, class 2G. The minor diameter of
+# the screw and the major diameter of the nut have an allowance of 0.010 in (10 tpi and finer) or
+# 0.020 in (coarser). Sizes: the standard diameter-pitch combinations.
+ACME_STANDARD = "ASME B1.5"
+ACME_CLASS = "2G"
+ACME_TPI: Dict[str, Tuple[int, ...]] = {
+    "1/4": (16,), "5/16": (14,), "3/8": (12, 10), "7/16": (12, 10), "1/2": (10, 8), "5/8": (8,), "3/4": (6,),
+    "7/8": (6,), "1": (5,), "1 1/8": (5,), "1 1/4": (5,), "1 3/8": (4,), "1 1/2": (4,), "1 3/4": (4,), "2": (4,),
+}
+ACME_NOMINAL: Dict[str, float] = {"1/4": 0.25, "5/16": 0.3125, "3/8": 0.375, "7/16": 0.4375, "1/2": 0.5, "5/8": 0.625,
+                                  "3/4": 0.75, "7/8": 0.875, "1": 1.0, "1 1/8": 1.125, "1 1/4": 1.25, "1 3/8": 1.375,
+                                  "1 1/2": 1.5, "1 3/4": 1.75, "2": 2.0}
+ACME_SIZES: List[str] = ["%s-%d ACME" % (d, t) for d, ts in ACME_TPI.items() for t in ts]
+LEAD_SCREW_SIZES: List[str] = TRAPEZOIDAL_SIZES + ACME_SIZES
+LEAD_SCREW_SIZE_HELP = "lead screw threads Tr8x1.5 to Tr50x8 (ISO 2904) or 1/4-16 ACME to 2-4 ACME"
+
+
+def acme_allowance(p: float) -> float:
+    """ASME B1.5 general purpose: the screw's minor and the nut's major diameter allowance, in mm."""
+    return (0.010 if MM_PER_INCH / p >= 10 - 1e-9 else 0.020) * MM_PER_INCH
+
+
+_TR = re.compile(r"^TR\s*(\d+)\s*[xX×]\s*(\d+(?:\.\d+)?)\s*(?:\(\s*P\s*(\d+(?:\.\d+)?)\s*\))?$", re.I)
+_ACME = re.compile(r"^(#?\d+(?:[ -]\d+/\d+)?|\d+/\d+)\s*-\s*(\d+)\s*(?:TPI\s*)?ACME(?:-2G)?$", re.I)
+
+
+def split_lead(text: Any) -> Tuple[Any, Optional[int]]:
+    """A multi-start lead screw written with its lead: 'Tr8x8(P2)' -> ('Tr8x2', 4); 'Tr40x14(P7)' ->
+    ('Tr40x7', 2). Anything else comes back unchanged with None."""
+    m = _TR.match(str(text or "").strip())
+    if not m or not m.group(3):
+        return text, None
+    lead, p = float(m.group(2)), float(m.group(3))
+    starts = lead / p
+    if abs(starts - round(starts)) > 1e-6 or round(starts) < 1:
+        raise ValueError("%s: the lead (%s) must be a whole number of pitches (%s)" % (text, _format_number(lead),
+                                                                                    _format_number(p)))
+    return "Tr%sx%s" % (m.group(1), _format_number(p)), int(round(starts))
+
+
+def _normalize_lead_screw(raw: str) -> Optional[str]:
+    m = _TR.match(raw)
+    if m:
+        if m.group(3):
+            raise ValueError("%s is a multi-start thread: give the size by its pitch (%s) and starts=%s"
+                             % (raw, "Tr%sx%s" % (m.group(1), m.group(3)),
+                                _format_number(float(m.group(2)) / float(m.group(3)))))
+        d, p = int(m.group(1)), float(m.group(2))
+        if d not in TRAPEZOIDAL:
+            raise ValueError("ISO 2902 has no Tr%d; trapezoidal diameters: %s" % (d, ", ".join(
+                "Tr%d" % k for k in TRAPEZOIDAL)))
+        if not any(abs(p - q) < 1e-9 for q in TRAPEZOIDAL[d]):
+            raise ValueError("Tr%d comes with pitches %s mm (ISO 2902), not %s" % (
+                d, ", ".join(_format_number(q) for q in TRAPEZOIDAL[d]), _format_number(p)))
+        return "Tr%dx%s" % (d, _format_number(p))
+    m = _ACME.match(raw)
+    if m:
+        d = m.group(1).replace("-", " ")
+        t = int(m.group(2))
+        if d not in ACME_TPI:
+            raise ValueError("ASME B1.5 general purpose ACME sizes are %s" % ", ".join(ACME_TPI))
+        if t not in ACME_TPI[d]:
+            raise ValueError("%s ACME comes with %s threads per inch, not %d" % (
+                d, " or ".join(str(x) for x in ACME_TPI[d]), t))
+        return "%s-%d ACME" % (d, t)
+    return None
+
+
+def is_lead_screw(size: str) -> bool:
+    return thread_family(size) in ("Tr", "ACME")
+
 
 def _normalize_metric(raw: str) -> str:
     s = raw.upper().replace(" ", "").replace("×", "X")
@@ -667,10 +763,13 @@ def normalize_size(text: str) -> str:
     (coarse by default); '1-1/4-7' -> '1 1/4-7 UNC'; 'G 1/4', '1/4 BSPP' -> 'G1/4'; '1/2 BSPT' -> 'Rc1/2';
     '1/4 NPT' -> '1/4-18 NPT'. Raises ValueError for unknown sizes and non-standard pitches."""
     raw = str(text or "").strip()
-    if raw in METRIC_COARSE or raw in METRIC_FINE or raw in INCH_SIZES or raw in PIPE_SIZES:
+    if raw in METRIC_COARSE or raw in METRIC_FINE or raw in INCH_SIZES or raw in PIPE_SIZES or raw in LEAD_SCREW_SIZES:
         return raw
     if not raw:
         raise ValueError("unknown size %r; use %s, %s or %s" % (raw, METRIC_SIZE_HELP, INCH_SIZE_HELP, PIPE_SIZE_HELP))
+    lead = _normalize_lead_screw(raw)
+    if lead is not None:
+        return lead
     if raw.upper().startswith("M"):
         return _normalize_metric(raw)
     pipe = _normalize_pipe(raw)
@@ -689,6 +788,10 @@ def thread_family(size: str) -> str:
         return "metric_fine"
     if _INCH_DESIGNATION.match(s):
         return "unified"
+    if s in TRAPEZOIDAL_SIZES:
+        return "Tr"
+    if s in ACME_SIZES:
+        return "ACME"
     return _pipe_parts(s)[0]
 
 
@@ -708,7 +811,17 @@ def is_taper(size: str) -> bool:
 def is_inch(size: str) -> bool:
     """Sizes whose holes are dimensioned in inches: Unified threads and NPT (BSP pipe threads are metric
     standards, dimensioned in mm)."""
-    return thread_family(size) in ("unified", "NPT")
+    return thread_family(size) in ("unified", "NPT", "ACME")
+
+
+def _lead_parts(size: str) -> Tuple[float, float]:
+    """(major diameter, pitch) in mm of a Tr or ACME size."""
+    s = normalize_size(size)
+    if s in TRAPEZOIDAL_SIZES:
+        d, p = s[2:].split("x")
+        return float(d), float(p)
+    d, t = s[:-5].rsplit("-", 1)
+    return ACME_NOMINAL[d] * MM_PER_INCH, MM_PER_INCH / int(t)
 
 
 def _inch_parts(size: str) -> Tuple[str, float, str]:
@@ -733,7 +846,7 @@ def nominal_size(size: str) -> str:
         return _metric_base(s)
     if fam == "unified":
         return _inch_parts(s)[0]
-    return s
+    return s  # pipe and lead screw threads keep their designation
 
 
 def thread_series(size: str) -> str:
@@ -747,6 +860,10 @@ def thread_series(size: str) -> str:
         return "ISO metric fine"
     if fam == "unified":
         return _inch_parts(s)[2]
+    if fam == "Tr":
+        return "ISO metric trapezoidal"
+    if fam == "ACME":
+        return "ACME general purpose"
     return fam
 
 
@@ -754,10 +871,12 @@ def threads_per_inch(size: str):
     """Threads per inch of inch and pipe threads (an int, or 4.5 / 11.5); None for metric threads."""
     s = normalize_size(size)
     fam = thread_family(s)
-    if fam in ("metric", "metric_fine"):
+    if fam in ("metric", "metric_fine", "Tr"):
         return None
     if fam == "unified":
         return _inch_parts(s)[1]
+    if fam == "ACME":
+        return int(s[:-5].rsplit("-", 1)[1])
     key = _pipe_parts(s)[1]
     return _num(NPT[key][0] if fam == "NPT" else BSP[key][0])
 
@@ -776,6 +895,8 @@ def nominal_diameter(size: str) -> float:
         return (METRIC_COARSE.get(s) or METRIC_FINE[s])[0]
     if fam == "unified":
         return INCH_NOMINAL[_inch_parts(s)[0]] * MM_PER_INCH
+    if fam in ("Tr", "ACME"):
+        return _lead_parts(s)[0]
     key = _pipe_parts(s)[1]
     if fam == "NPT":
         n = NPT[key][0]
@@ -791,6 +912,8 @@ def pitch(size: str) -> float:
         return METRIC_COARSE[s][1]
     if fam == "metric_fine":
         return METRIC_FINE[s][1]
+    if fam == "Tr":
+        return _lead_parts(s)[1]
     return MM_PER_INCH / threads_per_inch(s)
 
 
@@ -808,6 +931,9 @@ def tap_drill(size: str) -> float:
         return FINE_TAP_DRILL[s]
     if fam == "unified":
         return INCH_TAP_DRILL[s][1] * MM_PER_INCH
+    if fam in ("Tr", "ACME"):  # bored to the nut's minor diameter D1 = d - P before the thread is cut
+        d, p = _lead_parts(s)
+        return round(d - p, 3)
     key = _pipe_parts(s)[1]
     if fam in ("G", "Rp"):
         return BSP_TAP_DRILL[key]
@@ -833,7 +959,8 @@ def tap_drill_standard(size: str) -> str:
     fam = thread_family(size)
     return {"metric": "ISO 2306 tap drill", "metric_fine": "ISO 2306 tap drill", "unified": "75% thread tap drill",
             "G": "ISO 228-1 tap drill", "Rp": "ISO 228-1 tap drill", "Rc": "ISO 7-1 taper tap drill",
-            "NPT": "NPT tap drill"}.get(fam, "")
+            "NPT": "NPT tap drill", "Tr": "ISO 2904 minor diameter D1",
+            "ACME": "ASME B1.5 minor diameter"}.get(fam, "")
 
 
 def _check_fit(fit: str) -> str:
@@ -850,6 +977,9 @@ def clearance(size: str, fit: str = "normal") -> float:
     fam = thread_family(s)
     if fam in ("metric", "metric_fine"):
         return CLEARANCE[_metric_base(s)][FITS.index(f)]
+    if fam in ("Tr", "ACME"):
+        raise ValueError("%s is a lead screw thread; it has no clearance hole (use kind='tapped' for a nut thread, "
+                         "or kind='plain' with a diameter)" % s)
     if fam != "unified":
         raise ValueError("%s is a pipe thread; pipe threads have no clearance hole (use kind='tapped', or "
                          "kind='plain' with a diameter)" % s)
@@ -922,6 +1052,10 @@ def thread_class(size: str, external: bool = False) -> str:
         return EXTERNAL_THREAD_CLASS if external else INTERNAL_THREAD_CLASS
     if fam == "unified":
         return INCH_EXTERNAL_THREAD_CLASS if external else INCH_THREAD_CLASS
+    if fam == "Tr":
+        return TRAPEZOIDAL_CLASS[1 if external else 0]
+    if fam == "ACME":
+        return ACME_CLASS
     return "A" if fam == "G" and external else ""
 
 
@@ -930,12 +1064,12 @@ MAX_STARTS = 4
 
 def check_thread_options(size: str, left_hand: bool = False, starts: int = 1) -> None:
     """ValueError unless a thread of ``size`` can be left-hand / have ``starts`` starts: multi-start threads
-    (1 to 4 starts) are metric and Unified only; any thread can be left-hand."""
+    (1 to 4 starts) are metric, Unified, trapezoidal and ACME only; any thread can be left-hand."""
     s = normalize_size(size)
     if isinstance(starts, bool) or int(starts) != starts or not 1 <= starts <= MAX_STARTS:
         raise ValueError("starts must be a whole number from 1 to %d (got %r)" % (MAX_STARTS, starts))
-    if starts > 1 and thread_family(s) not in ("metric", "metric_fine", "unified"):
-        raise ValueError("%s is a pipe thread; multi-start threads are metric or Unified only" % s)
+    if starts > 1 and thread_family(s) not in ("metric", "metric_fine", "unified", "Tr", "ACME"):
+        raise ValueError("%s is a pipe thread; multi-start threads are metric or Unified only (or Tr and ACME lead screws)" % s)
 
 
 def thread_lead(size: str, starts: int = 1) -> float:
@@ -947,13 +1081,15 @@ def _multi_start(s: str, starts: int) -> str:
     """The size with its lead and pitch: 'M16xPh3P1.5' (ISO 965-1), '.2500-.0500P-.1000L (2 STARTS) UNC'
     (ASME B1.1)."""
     P = pitch(s)
-    if thread_family(s) == "unified":
+    if thread_family(s) == "Tr":  # ISO 2903: Tr40x14(P7)
+        return "Tr%sx%s(P%s)" % (_num(nominal_diameter(s)), _format_number(P * starts), _format_number(P))
+    if thread_family(s) in ("unified", "ACME"):
         def dec(mm: float) -> str:
             text = ("%.4f" % (mm / MM_PER_INCH)).rstrip("0")
             text = text if len(text.split(".")[1]) >= 3 else "%.3f" % (mm / MM_PER_INCH)
             return text[1:] if text.startswith("0.") else text
-        return "%s-%sP-%sL (%d STARTS) %s" % (dec(nominal_diameter(s)), dec(P), dec(P * starts), starts,
-                                              thread_series(s))
+        series = "ACME" if thread_family(s) == "ACME" else thread_series(s)
+        return "%s-%sP-%sL (%d STARTS) %s" % (dec(nominal_diameter(s)), dec(P), dec(P * starts), starts, series)
     return "M%sxPh%sP%s" % (_num(nominal_diameter(s)), _num(P * starts), _num(P))
 
 
@@ -967,6 +1103,8 @@ def thread_designation(size: str, external: bool = False, left_hand: bool = Fals
     check_thread_options(s, left_hand, starts)
     cls = thread_class(s, external)
     base = _multi_start(s, starts) if starts > 1 else s
+    if thread_family(s) == "Tr":  # ISO 2903: Tr40x7LH-7H
+        return "%s%s-%s" % (base, "LH" if left_hand else "", cls)
     if not cls:
         text = base
     elif thread_family(s) == "G":
@@ -983,9 +1121,11 @@ def thread_label(size: str, left_hand: bool = False, starts: int = 1) -> str:
     check_thread_options(s, left_hand, starts)
     if starts > 1:
         text = _multi_start(s, starts)
-        text = text.replace("x", "×", 1) if text.startswith("M") else text
+        text = text.replace("x", "×", 1) if text.startswith(("M", "Tr")) else text
     else:
-        text = s.replace("x", "×") if s in METRIC_FINE else s
+        text = s.replace("x", "×") if s in METRIC_FINE or s in TRAPEZOIDAL_SIZES else s
+    if thread_family(s) == "Tr":
+        return text + "LH" if left_hand else text
     return text + "-LH" if left_hand else text
 
 
@@ -1001,6 +1141,8 @@ def minor_diameter(size: str) -> Tuple[float, Optional[float]]:
         return round(d1, 3), round(d1 + METRIC_TD1_6[P], 3)
     if fam == "unified":
         return round(nominal_diameter(s) - 1.082532 * P, 3), None
+    if fam in ("Tr", "ACME"):
+        return tap_drill(s), None
     key = _pipe_parts(s)[1]
     if fam == "NPT":
         return round((_npt_e1(key) - 0.8 / NPT[key][0]) * MM_PER_INCH, 3), None
@@ -1059,7 +1201,9 @@ def thread_profile(size: str) -> Dict[str, float]:
     taper (0, or 1/16 on the diameter). Taper threads give the profile at the gauge plane.
 
     ISO 68-1 / ASME B1.1: D2 = D - 0.649519 P, D1 = D - 1.082532 P, d3 = D - 1.226869 P (ISO 965-1 root).
-    Whitworth (ISO 228-1, ISO 7-1): D2 = D - 0.640327 P, D1 = d3 = D - 1.280654 P (the tabulated minor)."""
+    Whitworth (ISO 228-1, ISO 7-1): D2 = D - 0.640327 P, D1 = d3 = D - 1.280654 P (the tabulated minor).
+    Trapezoidal (ISO 2904, 30 deg) and ACME (ASME B1.5, 29 deg): D2 = D - 0.5 P, D1 = D - P, d3 = D - P - 2 ac,
+    and the nut's major diameter ``major_internal`` = D + 2 ac (ac: crest clearance or half the allowance)."""
     s = normalize_size(size)
     fam = thread_family(s)
     P = pitch(s)
@@ -1067,6 +1211,11 @@ def thread_profile(size: str) -> Dict[str, float]:
     if fam in ("metric", "metric_fine", "unified"):
         return {"major": D, "pitch": P, "pitch_diameter": D - 0.649519 * P, "minor_internal": D - 1.082532 * P,
                 "minor_external": D - 1.226869 * P, "angle": 60.0, "taper": 0.0}
+    if fam in ("Tr", "ACME"):
+        c = trapezoidal_clearance(P) if fam == "Tr" else acme_allowance(P) / 2.0
+        return {"major": D, "major_internal": D + 2 * c, "pitch": P, "pitch_diameter": D - 0.5 * P,
+                "minor_internal": D - P, "minor_external": D - P - 2 * c, "angle": 30.0 if fam == "Tr" else 29.0,
+                "taper": 0.0}
     if fam == "NPT":
         n = NPT[_pipe_parts(s)[1]][0]
         e1 = _npt_e1(_pipe_parts(s)[1]) * MM_PER_INCH
