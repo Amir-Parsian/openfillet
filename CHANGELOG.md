@@ -14,6 +14,15 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- `analyze_stress` supports: `supports` (held in some directions, free to slide in the others), `symmetry_faces`
+  (half or quarter models) and `displacements` (faces moved by a given amount, with the force each support takes in
+  `support_reactions_n`).
+- `analyze_stress` loads: `torque` (N·m about an axis, spread as a shaft carries it), bearing loads (`bearing: true`,
+  a pin or shaft pressing a hole), `rotation` (centrifugal load from rpm) and `temperature_change` (thermal stress).
+- `analyze_stress` `analysis: buckling`: linear buckling factors with a verdict against a margin of 3 and the mode
+  shape plot.
+- `analyze_stress` `refine_faces` (finer mesh on chosen faces) and `report_faces` (highest stress and safety factor
+  per face).
 - `add_gdt` frame options: `projected_height` (Ⓟ 12), `composite` (a two-row frame whose lower row refines the
   upper one), `all_around` and `between` (J ↔ K) for profile tolerances, `unequal` (Ⓤ, unequally disposed profile
   zones) and `common_zone` (CZ).
