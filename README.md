@@ -248,7 +248,7 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
   exploded-view objects ([assemblies](docs/assemblies.md#limits)).
 - Design variants: features switched on or off per variant; variants change parameter values only
   ([variants](docs/variants.md#limits)).
-- Standard parts: threads on screws and nuts (plain shanks and bores), inch hex and button head screws,
+- Standard parts: threads on screws and nuts (plain shanks and bores), inch set screws and lock nuts,
   helical and bevel gears; bearings and T-slot profiles are simplified inside ([standard parts](docs/standard-parts.md#limits)).
 - Stress analysis: one solid at a time, fixed supports only, no contact, plasticity, buckling or fatigue;
   modal analysis without damping or amplitudes ([stress analysis](docs/fem.md#limits)).
