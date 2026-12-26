@@ -95,6 +95,12 @@ FEATURES: Tuple[Feature, ...] = (
        "thread threaded external male bolt stud rod shaft pin pipe nipple tap tapped bore helix helical modeled "
        "printed print clearance m8 m10 1/4-20 g1/2 npt", "thread",
        "Thread the end of the selected shaft M8, 15 mm long."),
+    _f("bolt-joint", "Bolt torque, preload and thread engagement", "Modify",
+       "How hard to tighten a metric bolt (VDI 2230 preload and torque for 8.8, 10.9, 12.9, A2, A4) and how deep "
+       "it must engage a tapped hole in aluminium, steel, cast iron or plastic.",
+       "bolt torque tightening torque preload clamp force vdi 2230 8.8 10.9 12.9 a2-70 a4-80 friction torque "
+       "wrench thread engagement stripping strip tapped hole depth aluminium cast iron how deep", "bolt_joint",
+       "What torque for an M8 10.9 screw, and how deep must it go into 6061 aluminium?"),
     _f("text", "Engrave or emboss text", "Modify",
        "Cut text into a face or raise it: part numbers, labels, version marks, also around a knob or a pipe.",
        "text engrave engraving emboss embossed raised lettering letters label part number serial font marking "

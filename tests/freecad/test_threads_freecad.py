@@ -529,3 +529,41 @@ def test_countersunk_bore_mouth_and_undercut_errors(run, doc, App):
     assert out["relief_removed_volume"] == pytest.approx(PI / 3 * 0.75 * (25 + 5 * 4.25 + 4.25 ** 2) - PI * 4.25 ** 2 * 0.75,
                                                             rel=0.02)
     assert shape.isValid()
+
+
+# --------------------------------------------------------------------------------------------
+# spotfaces, hole patterns, toleranced holes, fasten in a spotface
+# --------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("workflow", ["Part", "PartDesign"])
+def test_spotfaced_bolt_circle(run, doc, workflow):
+    obj, top = _block(run, workflow, length=100, width=100, height=15)
+    before = doc.getObject(obj).Shape.Volume
+    out = run("hole", object=obj, face=top, size="M8", head="spotface", through_all=True,
+              pattern={"type": "bolt_circle", "center": [50, 50, 15], "diameter": 70, "count": 6})
+    assert out["head"]["type"] == "spotface" and out["callout"] == "Ø9 THRU ⌴SF Ø17 ↧0.5"
+    assert len(out["positions"]) == 6 and out["positions"][0] == [85, 50, 15]
+    assert out["positions"][1] == [approx(67.5), approx(50 + 35 * math.sin(math.pi / 3)), 15]
+    shape = _shape(doc, out)
+    hole = PI * 4.5 ** 2 * 15 + PI * (8.5 ** 2 - 4.5 ** 2) * 0.5
+    assert before - shape.Volume == pytest.approx(6 * hole, rel=1e-3)
+    rec = _intent(doc, out["created"]["name"])
+    assert rec["head"]["type"] == "spotface"
+    # fasten seats a hex bolt with a washer on the spotface floor
+    fastened = run("fasten", object=out["created"]["name"] if workflow == "Part" else obj, screw="hex_head_bolt",
+                   washer=True, nut=True)
+    row = fastened["holes"][0]
+    assert row["seat_depth"] == approx(0.5) and "ISO 7089 M8" in [p["designation"] for p in fastened["parts"]]
+    assert fastened["interference_check"]["ok"], fastened["interference_check"]
+
+
+def test_grid_of_reamed_dowel_holes(run, doc):
+    obj, top = _block(run, "Part", length=60, width=40, height=20)
+    out = run("hole", object=obj, face=top, kind="plain", diameter=6, tolerance="H7", depth=12,
+              pattern={"type": "grid", "origin": [10, 10, 20], "count": [3, 2], "spacing": [20, 20]})
+    assert out["callout"] == "Ø6 H7 ↧12" and out["tolerance"]["max_diameter"] == 6.012
+    assert sorted(map(tuple, out["positions"])) == sorted((x, y, 20) for x in (10, 30, 50) for y in (10, 30))
+    res = run.raw("hole", object=out["created"]["name"], face=top, size="M5", through_all=True,
+                  positions=[[5, 5, 20]], pattern={"type": "grid", "origin": [0, 0, 20], "count": [1, 1],
+                                                   "spacing": 1})
+    assert res.is_error and "not both" in res.text

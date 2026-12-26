@@ -149,6 +149,23 @@ COUNTERBORE: Dict[str, Tuple[float, float]] = {
     "M24": (40.0, 24.8),
 }
 
+# Spotfaces (a shallow counterbore that gives a screw head or washer a flat, square seat on a cast, forged or
+# sawn surface): the ISO 7089 washer's outside diameter plus 1 mm, so a washer under a hex head fits; depth
+# just enough to clean the surface up.
+SPOTFACE_STANDARD = "washer seat (ISO 7089 + 1 mm)"
+SPOTFACE: Dict[str, float] = {"M3": 8.0, "M4": 10.0, "M5": 11.0, "M6": 13.0, "M8": 17.0, "M10": 21.0, "M12": 25.0,
+                              "M14": 29.0, "M16": 31.0, "M20": 38.0, "M24": 45.0}
+SPOTFACE_DEPTH = 0.5  # mm
+
+
+def spotface(size: str) -> Optional[float]:
+    """The spotface diameter in mm for a metric screw size, or None (inch sizes, M1.6 to M2.5)."""
+    s = normalize_size(size)
+    if thread_family(s) not in ("metric", "metric_fine"):
+        return None
+    return SPOTFACE.get(_metric_base(s))
+
+
 COUNTERSINK_STANDARD = "ISO 10642"
 COUNTERSINK_ANGLE = 90.0
 

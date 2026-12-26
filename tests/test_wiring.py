@@ -22,6 +22,7 @@ READ_ONLY = {
     "check_printability", "check_manufacturability", "mass_properties", "capture_view", "get_drawing_info",
     "check_interference", "inspect_api", "stress_results",
     "recognize_features",
+    "bolt_joint",
 }
 # Tools without an undo transaction that still write files or change the document or view.
 NOT_UNDONE_WRITERS = {

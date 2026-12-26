@@ -887,11 +887,11 @@ def seat_depth(hole: Dict[str, Any], screw: Dict[str, Any]) -> float:
         return (dc - sh["diameter"]) / 2.0 / math.tan(math.radians(angle / 2.0))
     if htype == "countersink":
         raise ValueError("a countersunk hole needs a countersunk screw (screw='countersunk_screw')")
-    if htype == "counterbore":
+    if htype in ("counterbore", "spotface"):
         dc = float(head["diameter"])
         if sh["diameter"] > dc - 1e-6:
-            raise ValueError("the %s head (dia %s mm) does not fit the dia %s mm counterbore; use a socket head cap "
-                             "screw" % (screw["standard"], _fmt(sh["diameter"]), _fmt(dc)))
+            raise ValueError("the %s head (dia %s mm) does not fit the dia %s mm %s; use a socket head cap "
+                             "screw" % (screw["standard"], _fmt(sh["diameter"]), _fmt(dc), htype))
         return float(head["depth"])
     return 0.0
 
@@ -931,7 +931,7 @@ def fastener_stack(hole: Dict[str, Any], part_type: str, size: str, exit_depth: 
         raise ValueError("the hole is tapped %s; it takes %s screws, not %s" % (hole.get("size"), hole.get("size"), size))
     wash = washer_spec(size) if washer else None
     wh = wash["thickness"] if wash else 0.0
-    head_washer = wash is not None and not countersunk and (htype == "none" or kind == "tapped")
+    head_washer = wash is not None and not countersunk and (htype in ("none", "spotface") or kind == "tapped")
     if wash is not None and not head_washer:
         notes.append("no washer under the head: %s" % (
             "a countersunk head sits in its countersink" if countersunk else "a plain washer does not fit the "
