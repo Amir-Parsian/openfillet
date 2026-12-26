@@ -235,9 +235,12 @@ def test_design_checks():
     assert [i["feature"] for i in by["cutout_bend_distance"]] == ["C1"]  # round holes: the geometric check
     assert by["cutout_bend_distance"][0]["value"] == pytest.approx(4) and by["cutout_bend_distance"][0]["limit"] == 7
     assert {c["check"]: c["status"] for c in checks} == {"flange_length": "warn", "bend_relief": "warn",
-                                                         "cutout_bend_distance": "warn"}
+                                                         "cutout_bend_distance": "warn", "cutout_spacing": "warn",
+                                                         "cutout_edge_distance": "pass", "cutout_width": "pass",
+                                                         "grain_direction": "skipped"}
+    assert by["cutout_spacing"][0]["value"] == 0  # the slot runs into the hole
     issues, checks = sm.design_checks(make(flanges=[{"edge": "front", "height": 20}]))
-    assert issues == [] and {c["status"] for c in checks} == {"pass"}
+    assert issues == [] and {c["status"] for c in checks} == {"pass", "skipped"}
 
 
 # ----------------------------------------------------------------------------------------------

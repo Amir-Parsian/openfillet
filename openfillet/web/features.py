@@ -309,11 +309,14 @@ FEATURES: Tuple[Feature, ...] = (
        "Make a U bracket 50 wide and 30 high from 2 mm aluminium, 40 deep, with an M5 hole in each side."),
     _f("sheet-metal-edit", "Change a sheet metal part", "Modify",
        "Change the thickness, bend radius, a flange's height or angle, and add flanges or holes.",
-       "sheet metal thickness gauge bend radius flange height angle k-factor regenerate", "sheet_metal",
+       "sheet metal thickness gauge bend radius flange height angle k-factor regenerate grain rolling direction "
+       "springback press brake tonnage force v die bend order sequence stock sheet blank nesting mass",
+       "sheet_metal",
        "Make the sheet metal part from 1.5 mm steel and the flanges 25 mm high."),
     _f("flat-pattern", "Flat pattern DXF with bend lines", "Files",
        "Unfold a sheet metal part into a DXF blank for laser cutting, with bend lines and bend notes.",
-       "flat pattern unfold blank dxf laser bend lines bend allowance developed length sheet metal",
+       "flat pattern unfold blank dxf laser bend lines bend allowance developed length sheet metal setup sheet csv "
+       "press brake bend up down layers",
        "export_flat_pattern",
        "Export the flat pattern of the bracket as a DXF for the laser."),
     _f("unfold-sheet-metal", "Unfold an imported sheet metal part", "Modify",

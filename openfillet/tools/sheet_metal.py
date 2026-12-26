@@ -266,9 +266,16 @@ def lookup_k_factor(desc: Dict[str, Any], t: float, radius: float, cls: str,
                 return float(row["k_factor"]), "bend table"
             k = k_from_bend_deduction(row["bend_deduction"], radius, t)
             return k, "bend table (90 deg bend deduction %s)" % _fmt(row["bend_deduction"])
+    if desc.get("bend_table"):
+        from .sheet_metal_shop import interpolate_k
+
+        found = interpolate_k(desc["bend_table"], t, radius, lambda row: float(row["k_factor"]) if "k_factor" in row
+                              else k_from_bend_deduction(row["bend_deduction"], row["radius"], row["thickness"]))
+        if found is not None:
+            return found
     if desc.get("bend_table") and notes is not None:
-        note = ("the bend table has no row for thickness %s and radius %s; the K-factor comes from the generic "
-                "chart" % (_fmt(t), _fmt(radius)))
+        note = ("the bend table has no row for thickness %s and radius %s and the bend is outside its range; the "
+                "K-factor comes from the generic chart" % (_fmt(t), _fmt(radius)))
         if note not in notes:
             notes.append(note)
     return chart_k_factor(cls, radius, t), "chart (%s material, R/t %s)" % (cls, _fmt(radius / t))
@@ -312,8 +319,29 @@ def normalize(desc: Dict[str, Any]) -> Dict[str, Any]:
     """A validated copy of a description. Values the user did not give stay unset, so that defaults
     that depend on others (the bend radius on the thickness, for example) follow later edits."""
     out: Dict[str, Any] = {"version": VERSION}
-    t = _number(desc.get("thickness"), "thickness", positive=True)
+    if desc.get("gauge") is not None:
+        from .sheet_metal_shop import gauge_system, gauge_thickness
+
+        system = desc.get("gauge_system") or gauge_system(desc.get("material"), desc.get("material_class"))
+        t = gauge_thickness(desc["gauge"], system)
+        out["gauge"] = int(float(desc["gauge"]))
+        if desc.get("gauge_system"):
+            out["gauge_system"] = system
+    else:
+        t = _number(desc.get("thickness"), "thickness", positive=True)
     out["thickness"] = t
+    if desc.get("grain") is not None:
+        if desc["grain"] not in ("x", "y"):
+            raise ToolError("grain must be x or y: the rolling direction of the sheet in the flat pattern")
+        out["grain"] = desc["grain"]
+    if desc.get("stock_sheet") is not None:
+        sheet = desc["stock_sheet"]
+        if not isinstance(sheet, (list, tuple)) or len(sheet) != 2:
+            raise ToolError("stock_sheet must be [length, width] in mm, e.g. [2500, 1250]")
+        out["stock_sheet"] = [_number(sheet[0], "stock_sheet[0]", positive=True),
+                              _number(sheet[1], "stock_sheet[1]", positive=True)]
+    if desc.get("tensile_strength_mpa") is not None:
+        out["tensile_strength_mpa"] = _number(desc["tensile_strength_mpa"], "tensile_strength_mpa", positive=True)
     if desc.get("bend_radius") is not None:
         out["bend_radius"] = _number(desc["bend_radius"], "bend_radius", positive=True)
     out.update(normalize_bending(desc))
@@ -1240,12 +1268,16 @@ def apply_edit(desc: Dict[str, Any], a: Dict[str, Any]) -> Tuple[Dict[str, Any],
     """A new description from ``desc`` and the sheet_metal tool's arguments for a change, and what changed."""
     new = dict(desc)
     changed: List[str] = []
-    for key in ("thickness", "bend_radius", "k_factor", "material", "corner_gap", "corners"):
+    for key in ("thickness", "gauge", "gauge_system", "bend_radius", "k_factor", "material", "corner_gap", "corners",
+                "grain", "stock_sheet", "tensile_strength_mpa"):
         if a.get(key) is not None:
             new[key] = a[key]
             changed.append(key)
             if key == "material":
                 new.pop("material_class", None)
+            if key == "thickness":
+                new.pop("gauge", None)
+                new.pop("gauge_system", None)
     if a.get("material_class"):
         new["material_class"] = a["material_class"]
     if a.get("bend_table") is not None:
@@ -1392,4 +1424,126 @@ def design_checks(p: Plan) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
                         cid, _fmt(lim))))
     checks.append(dfm.check_status("cutout_bend_distance", "Cutouts (not round holes) at least 2.5 × t + R from bends",
                                    issues, "%d cutout(s)" % count))
+    near_bend = set(i.get("feature") for i in issues if i["check"] == "cutout_bend_distance")
+    _cutout_checks(p, issues, checks, near_bend)
+    _grain_checks(p, issues, checks)
     return issues, checks
+
+
+MIN_CUTOUT_GAP_RATIO = 2.0  # between cutouts, and from a cutout to the sheet's edge, at least 2 x thickness
+MIN_CUTOUT_WIDTH_RATIO = 1.0  # a punched slot or opening at least as wide as the sheet is thick
+
+
+def _prim_gap(a: Sequence[Prim], b: Sequence[Prim]) -> float:
+    """Distance between two cutouts (unions of primitives), from sampled outlines: 0 when they touch."""
+    def to(q: Vec2, prims: Sequence[Prim]) -> float:
+        best = float("inf")
+        for p in prims:
+            if p[0] == "circle":
+                best = min(best, max(0.0, _len2(_sub2(q, p[1])) - p[2]))
+            else:
+                best = min(best, distance_to_polygon(q, p[1]))
+        return best
+
+    best = float("inf")
+    for x, y in ((a, b), (b, a)):
+        for p in x:
+            for q in _prim_samples(p):
+                best = min(best, to(q, y))
+    return best
+
+
+def _edge_gap(prims: Sequence[Prim], outline: Sequence[Vec2]) -> float:
+    n = len(outline)
+    return min(min(_seg_dist(q, outline[i], outline[(i + 1) % n]) for i in range(n))
+               for p in prims for q in _prim_samples(p))
+
+
+def _narrowest(c: Dict[str, Any]) -> Optional[float]:
+    if c["shape"] == "rect":
+        return min(c["width"], c["height"])
+    if c["shape"] == "slot":
+        return c["width"]
+    return None
+
+
+def _cutout_checks(p: Plan, issues: List[Dict[str, Any]], checks: List[Dict[str, Any]], near_bend: set) -> None:
+    """Cutout spacing, distance to the sheet's edge and narrow openings, from the description (round
+    holes alone are left to the geometric checks, which measure them on the solid)."""
+    from . import dfm
+
+    t = p.t
+    gap = MIN_CUTOUT_GAP_RATIO * t
+    by_id = {c["id"]: c for c in p.desc.get("cutouts") or []}
+    pairs = 0
+    for sid in p.order:
+        seg = p.segments[sid]
+        cuts = seg.cutouts
+        for i in range(len(cuts)):
+            for j in range(i + 1, len(cuts)):
+                (ia, pa), (ib, pb) = cuts[i], cuts[j]
+                if all(len(x) == 1 and x[0][0] == "circle" for x in (pa, pb)):
+                    continue
+                pairs += 1
+                d = _prim_gap(pa, pb)
+                if d < gap - 1e-6:
+                    issues.append(dfm.issue("cutout_spacing", "warning", "Cutouts %s and %s on %s are %s mm apart" % (
+                        ia, ib, sid, _fmt(round(d, 3))), value=d, limit=gap, rank=d, feature=ia,
+                        fix="Keep cutouts at least %s mm (2 × t) apart, or the web between them tears or bulges "
+                            "when punched." % _fmt(gap)))
+    checks.append(dfm.check_status("cutout_spacing", "Cutouts at least 2 × t apart", issues, "%d pair(s)" % pairs))
+    count = 0
+    for sid in p.order:
+        seg = p.segments[sid]
+        for cid, prims in seg.cutouts:
+            if (len(prims) == 1 and prims[0][0] == "circle") or cid in near_bend or len(seg.outline) < 3:
+                continue
+            count += 1
+            d = _edge_gap(prims, seg.outline)
+            if d < gap - 1e-6:
+                issues.append(dfm.issue("cutout_edge_distance", "warning", "Cutout %s is %s mm from the edge of %s" % (
+                    cid, _fmt(round(d, 3)), sid), value=d, limit=gap, rank=d, feature=cid,
+                    fix="Move %s at least %s mm (2 × t) from the edge, or open it to the edge as a notch." % (
+                        cid, _fmt(gap))))
+    checks.append(dfm.check_status("cutout_edge_distance", "Cutouts at least 2 × t from the sheet's edges", issues,
+                                   "%d cutout(s)" % count))
+    narrow = 0
+    for cid, c in by_id.items():
+        w = _narrowest(c)
+        if w is None:
+            continue
+        narrow += 1
+        lim = MIN_CUTOUT_WIDTH_RATIO * t
+        if w < lim - 1e-9:
+            issues.append(dfm.issue("cutout_width", "warning", "Cutout %s is %s mm wide, narrower than the %s mm sheet" % (
+                cid, _fmt(w), _fmt(t)), value=w, limit=lim, rank=w, feature=cid,
+                fix="Make %s at least %s mm wide, or laser-cut it: a punch that narrow breaks." % (cid, _fmt(lim))))
+    checks.append(dfm.check_status("cutout_width", "Slots and openings at least as wide as the sheet is thick", issues,
+                                   "%d cutout(s)" % narrow))
+
+
+def _grain_checks(p: Plan, issues: List[Dict[str, Any]], checks: List[Dict[str, Any]]) -> None:
+    """Bends along the rolling direction crack sooner on the outside, most of all in hard material
+    and at tight radii."""
+    from . import dfm
+    from .sheet_metal_shop import ALONG_GRAIN_DEG, GRAIN_RISK_RATIO, angle_to_grain, grain_relation
+
+    grain = p.desc.get("grain")
+    if not grain:
+        checks.append(dfm.check_status("grain_direction", "Bends across the grain", issues,
+                                       skipped="no grain direction given (grain x or y)"))
+        return
+    for b in p.bends:
+        ang = angle_to_grain(b.flat_line, grain)
+        if grain_relation(ang) != "along the grain":
+            continue
+        tight = b.radius < GRAIN_RISK_RATIO * p.t - 1e-9 or b.kind == "hem"
+        severity = "warning" if tight or p.material_class == "hard" else "info"
+        issues.append(dfm.issue("grain_direction", severity, "Bend %s runs along the grain (%s° to the rolling "
+                                "direction)%s" % (b.id, _fmt(round(ang)), ", at a tight radius" if tight else ""),
+                                value=ang, limit=ALONG_GRAIN_DEG, unit="deg", feature=b.id,
+                                fix="Turn the blank so %s crosses the grain, or use an inside radius of at least %s mm "
+                                    "(%s × t); the outside of the bend may crack." % (
+                                        b.id, _fmt(GRAIN_RISK_RATIO * p.t), _fmt(GRAIN_RISK_RATIO))))
+    checks.append(dfm.check_status("grain_direction", "Bends across the grain (rolling direction %s)" % grain, issues,
+                                   "%d bend(s)" % len(p.bends)))
