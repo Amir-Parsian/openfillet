@@ -187,3 +187,15 @@ def test_a_flange_on_a_flanges_side_edge_made_elsewhere_unfolds(App, doc, run, t
     assert len(res["bends"]) == 2 and res["thickness"] == pytest.approx(t)
     # K = 0.5: the flat pattern's area times the thickness is the volume
     assert res["flat_pattern"]["area"] * t == pytest.approx(solid.Volume, rel=1e-6)
+
+
+def test_unfolded_part_setup_sheet(App, doc, run, tmp_path):
+    import csv
+
+    obj, made = imported(App, doc, run, tmp_path, "box", **PARTS["box"])
+    run("unfold_sheet_metal", object=obj.Name, k_factor=0.42)
+    out = run("export_flat_pattern", object=obj.Name, path=str(tmp_path / "setup.csv"))
+    assert out["bends"] == 4 and [o["step"] for o in out["bend_order"]] == [1, 2, 3, 4]
+    with open(str(tmp_path / "setup.csv"), encoding="utf-8") as fh:
+        rows = list(csv.reader(fh))[1:]
+    assert len(rows) == 4 and all(float(r[4]) > 90 and float(r[11]) > 0 for r in rows)
