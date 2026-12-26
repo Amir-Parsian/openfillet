@@ -8,6 +8,10 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-26
+
+0.2.0 was prepared but never published; its changes are part of this release.
+
 ### Added
 
 - `analyze_stress` supports: `supports` (held in some directions, free to slide in the others), `symmetry_faces`
@@ -95,16 +99,6 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 - `motion_study` follows crossed helical gears: a `gears` joint between gears whose axes cross at any angle
   without meeting, with the radii in the ratio of the teeth and `hand` the hand of their teeth, turns the
   other gear by that ratio. Helical gears on parallel axes already turned like spur gears.
-
-### Changed
-
-- Placements are reported the short way round: a rotation angle of at most 180 degrees, with the axis
-  flipped if need be (90 about -Z rather than 270 about +Z), whichever way FreeCAD stored the turn.
-
-## [0.2.0] - 2026-12-20
-
-### Added
-
 - `estimate_assembly_cost`: a rough cost of a whole assembly per unit and per batch of assemblies, from its bill
   of materials: made parts estimated like `estimate_cost` (process per part settable), standard parts (screws,
   nuts, washers, pins, inserts, magnets, bearings, gears, racks, T-slot profiles) bought at a unit price from
@@ -273,6 +267,8 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Changed
 
+- Placements are reported the short way round: a rotation angle of at most 180 degrees, with the axis
+  flipped if need be (90 about -Z rather than 270 about +Z), whichever way FreeCAD stored the turn.
 - `fasten` reads objects that carry several hole records (`{"holes": [...]}`), numbering their holes in
   order across the records.
 - Modeled threads in a Body are a `PartDesign::SubtractiveHelix` after the hole (drilled at the tap drill)
@@ -454,8 +450,8 @@ For anyone who used the project from GitHub before this release:
 - `openfillet serve` needs a session token too, and a profile's saved API key is dropped when its address
   moves to another server.
 
-[Unreleased]: https://github.com/Amir-Parsian/openfillet/compare/v0.2.0...HEAD
-[0.2.0]: https://github.com/Amir-Parsian/openfillet/compare/v0.1.1...v0.2.0
+[Unreleased]: https://github.com/Amir-Parsian/openfillet/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/Amir-Parsian/openfillet/compare/v0.1.1...v0.3.0
 [0.1.1]: https://github.com/Amir-Parsian/openfillet/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/Amir-Parsian/openfillet/releases/tag/v0.1.0
 [#1]: https://github.com/Amir-Parsian/openfillet/pull/1
