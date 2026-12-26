@@ -545,7 +545,7 @@ def test_face_numbers_and_loads_are_checked():
                                    {"faces": ["Face3"], "pressure": 0.2}, {"faces": ["Face4"], "force": 5}], 6, [1])
     assert [(ld.faces, ld.force, ld.direction, ld.pressure) for ld in loads] == [
         ([2], 100.0, (0.0, 0.0, -1.0), None), ([3], None, None, 0.2), ([4], 5.0, None, None)]
-    for bad, msg in (({"faces": ["Face1"], "force": 1}, "also fixed"),
+    for bad, msg in (({"faces": ["Face1"], "force": 1}, "also a support"),
                      ({"faces": ["Face2"]}, "either force"),
                      ({"faces": ["Face2"], "force": 1, "pressure": 1}, "either force"),
                      ({"faces": ["Face2"], "pressure": 1, "direction": [1, 0, 0]}, "normal to the face"),
@@ -606,10 +606,13 @@ def test_registry_entries():
     tool = reg.get("analyze_stress")
     assert tool.mutates and not tool.risky and not tool.requires_gui
     props = tool.parameters["properties"]
-    assert tool.parameters["required"] == ["object", "fixed_faces"]
-    assert set(props["loads"]["items"]["properties"]) == {"faces", "force", "direction", "pressure"}
+    assert tool.parameters["required"] == ["object"]
+    assert set(props["loads"]["items"]["properties"]) == {"faces", "force", "direction", "pressure", "torque",
+                                                          "axis", "point", "bearing"}
     assert props["mesh"]["default"] == "medium" and props["plot"]["default"] == "stress"
-    assert props["analysis"]["enum"] == ["static", "modal"] and props["modes"]["default"] == 6
+    assert props["analysis"]["enum"] == ["static", "modal", "buckling"] and "default" not in props["modes"]
+    assert {"supports", "symmetry_faces", "displacements", "rotation", "temperature_change", "refine_faces",
+            "report_faces"} <= set(props)
     assert not reg.get("stress_results").mutates
 
     from openfillet.agent.toolsets import group_of
@@ -862,7 +865,7 @@ def test_no_solver_fails_with_install_instructions(box, monkeypatch):
 
 
 def test_stress_results_without_an_analysis():
-    with pytest.raises(ToolError, match="no stress or modal analysis yet; run analyze_stress"):
+    with pytest.raises(ToolError, match="no stress, modal or buckling analysis yet; run analyze_stress"):
         fem_tools.stored_result(None, FakeObj())
 
 
@@ -918,3 +921,187 @@ def test_cantilever_natural_frequencies_match_beam_theory(box):
     with pytest.raises(ToolError, match="modal analysis needs a density"):
         fem_tools.analyze(ctx, {"object": "Beam", "fixed_faces": ["Face1"], "youngs_modulus_gpa": 2,
                                 "poisson_ratio": 0.3, "analysis": "modal"})
+
+
+# ----------------------------------------------------------------------
+# supports, torque, bearing and centrifugal loads, temperature, buckling, refinement, face report
+# ----------------------------------------------------------------------
+
+def _moment(mesh, forces, origin, axis):
+    m = 0.0
+    for n, f in forces.items():
+        r = [mesh.nodes[n][k] - origin[k] for k in range(3)]
+        c = (r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0])
+        m += sum(c[k] * axis[k] for k in range(3))
+    return m
+
+
+def test_torque_is_exact_and_has_no_net_force():
+    mesh = fem.read_msh(tet_msh())
+    load = fem.Load([1, 2], torque=5000.0, direction=(0, 0, 2))
+    forces, total = fem.nodal_loads(mesh, [load])
+    assert total == pytest.approx([0, 0, 0], abs=1e-9)
+    stats = fem.face_stats(mesh)
+    (a1, c1), (a2, c2) = stats[1], stats[2]
+    centre = tuple((a1 * c1[k] + a2 * c2[k]) / (a1 + a2) for k in range(3))
+    assert _moment(mesh, forces, centre, (0, 0, 1)) == pytest.approx(5000.0)
+    assert all(abs(f[2]) < 1e-12 for f in forces.values())  # tangential about z
+    assert load.describe() == "5 N*m torque about [0, 0, 2] on Face1, Face2"
+    about = fem.Load([1], torque=10.0, direction=(0, 0, 1), point=(0.0, 0.0, 0.0))
+    assert _moment(mesh, fem.nodal_loads(mesh, [about])[0], (0, 0, 0), (0, 0, 1)) == pytest.approx(10.0)
+    # one triangle about its own centre: nothing around the axis to carry it
+    with pytest.raises(ToolError, match="on its axis"):
+        fem.nodal_loads(mesh, [fem.Load([1], torque=10.0, direction=(0, 0, 1))])
+
+
+def test_bearing_load_presses_only_the_side_facing_against_it():
+    mesh = fem.read_msh(tet_msh())
+    # Face1 (z = 0, normal -z): a force along +z presses it with the full cosine; Face2 (y = 0) not at all
+    load = fem.Load([1, 2], force=100.0, direction=(0, 0, 1), bearing=True)
+    forces, total = fem.nodal_loads(mesh, [load])
+    assert total[2] == pytest.approx(100.0)
+    face2_only = set(mesh.face_nodes([2])) - set(mesh.face_nodes([1]))
+    assert all(n not in forces or max(abs(c) for c in forces[n]) < 1e-12 for n in face2_only)
+    assert load.describe() == "100 N bearing load along [0, 0, 1] on Face1, Face2"
+    with pytest.raises(ToolError, match="faces against"):
+        fem.nodal_loads(mesh, [fem.Load([1], force=1.0, direction=(0, 0, -1), bearing=True)])
+
+
+def test_centrifugal_load_points_away_from_the_axis():
+    mesh = fem.read_msh(tet_msh())
+    forces, total = fem.centrifugal_loads(mesh, 7850.0, 6000.0, (0, 0, 1), (0, 0, 0))
+    omega2 = (6000 * 2 * math.pi / 60) ** 2
+    mass = 1000.0 / 6.0 * 7850e-12
+    centroid = (2.5, 2.5, 2.5)
+    assert total == pytest.approx([mass * omega2 * 2.5, mass * omega2 * 2.5, 0.0])
+    assert sum(f[0] for f in forces.values()) == pytest.approx(total[0])
+    assert centroid[2] == 2.5 and all(abs(f[2]) < 1e-12 for f in forces.values())
+    # about an axis through the centroid the part is balanced
+    _f, balanced_total = fem.centrifugal_loads(mesh, 7850.0, 6000.0, (0, 0, 1), centroid)
+    assert balanced_total == pytest.approx([0, 0, 0], abs=1e-12)
+
+
+def test_load_scale_and_balance_with_loads_that_cancel():
+    forces = {1: [10.0, 0, 0], 2: [-10.0, 0, 0]}
+    assert fem.load_scale(forces, [0, 0, 0]) == pytest.approx(10.0)
+    assert fem.balanced([0.05, 0, 0], [0, 0, 0], scale=10.0)
+    assert not fem.balanced([1.0, 0, 0], [0, 0, 0], scale=10.0)
+
+
+def test_supports_symmetry_and_precedence():
+    mesh = fem.read_msh(tet_msh())
+    assert fem.symmetry_dof(mesh, [1]) == 3 and fem.symmetry_dof(mesh, [2]) == 2 and fem.symmetry_dof(mesh, [4]) == 1
+    with pytest.raises(ToolError, match="face along x, y or z"):
+        fem.symmetry_dof(mesh, [3])
+    fixed = fem.Support([1], {1: 0.0, 2: 0.0, 3: 0.0})
+    moved = fem.Support([2], {3: -0.5}, "displacement")
+    sets = fem.support_sets(mesh, [moved, fixed])  # given in any order: fixed wins on shared nodes
+    shared = set(mesh.face_nodes([1])) & set(mesh.face_nodes([2]))
+    z_moved = next(ns for name, dof, value, ns in sets if dof == 3 and value == -0.5)
+    assert shared and not shared & set(z_moved)
+    assert fixed.describe() == "Face1 (fixed)" and moved.describe() == "Face2 (moved z -0.5 mm)"
+    assert fem.Support([4], {1: 0.0}, "sliding").describe() == "Face4 (held along x, free to slide otherwise)"
+    assert fem.Support([4], {1: 0.0}, "symmetry").describe() == "Face4 (symmetry plane, x held)"
+
+
+def test_general_deck_with_supports_temperature_and_reactions():
+    mesh = fem.read_msh(tet_msh())
+    alu = fem.ElasticMaterial("Al", 68900.0, 0.33, 2700.0, 240.0, 23.6e-6)
+    sups = [fem.Support([1], {3: 0.0}, "sliding"), fem.Support([4], {1: 0.25}, "displacement")]
+    lines = fem.ccx_input(mesh, alu, [], {}, supports=sups, temperature=(20.0, 120.0)).splitlines()
+    assert lines[lines.index("*EXPANSION, ZERO=20") + 1] == "2.36e-05"
+    assert lines[lines.index("*INITIAL CONDITIONS, TYPE=TEMPERATURE") + 1] == "Nall,20"
+    assert lines[lines.index("*TEMPERATURE") + 1] == "Nall,120"
+    assert "NS1_3,3,3,0." in lines and "NS2_1,1,1,0.25" in lines
+    assert lines.index("*BOUNDARY") > lines.index("*STEP")
+    prints = [ln for ln in lines if ln.startswith("*NODE PRINT")]
+    assert prints == ["*NODE PRINT, NSET=NR1, TOTALS=ONLY", "*NODE PRINT, NSET=NR2, TOTALS=ONLY",
+                      "*NODE PRINT, NSET=Nfixed, TOTALS=ONLY"]
+    with pytest.raises(ToolError, match="thermal expansion"):
+        fem.ccx_input(mesh, fem.ElasticMaterial("x", 1000.0, 0.3), [], {}, supports=sups, temperature=(20, 30))
+    # the plain deck stays as it was when only fixed faces are given
+    steel = fem.ElasticMaterial("S235", 210000.0, 0.3, 7850.0, 235.0)
+    assert "Nfixed,1,3,0." in fem.ccx_input(mesh, steel, mesh.face_nodes([1]), {}).splitlines()
+
+
+def test_buckling_deck_and_factors():
+    mesh = fem.read_msh(tet_msh())
+    forces, _ = fem.nodal_loads(mesh, [fem.Load([3], force=10.0, direction=(-1, 0, 0))])
+    steel = fem.ElasticMaterial("S235", 210000.0, 0.3, 7850.0, 235.0)
+    lines = fem.ccx_input(mesh, steel, mesh.face_nodes([1]), forces, buckling=4).splitlines()
+    assert lines[lines.index("*BUCKLE") + 1] == "4" and "*STATIC" not in lines
+    assert "*CLOAD" in lines and "*EL FILE" not in lines and lines[-1] == "*END STEP"
+    dat = """
+
+     B U C K L I N G   F A C T O R   O U T P U T
+
+ MODE NO       BUCKLING
+                FACTOR
+
+      1   0.1079500E+02
+      2   0.1081200E+02
+      3  -0.4000000E+01
+
+ displacements (vx,vy,vz) for set NALL and time  0.1079500E+02
+"""
+    assert fem.read_buckling(dat) == pytest.approx([10.795, 10.812, -4.0])
+    assert fem.read_buckling("no buckling here") == []
+    out = fem.buckling_summary([10.795, 10.812, -4.0])
+    assert out["lowest_buckling_factor"] == pytest.approx(10.795, rel=1e-3) and "safe against buckling" in out["verdict"]
+    assert any("negative" in w for w in out["warnings"])
+    assert "buckles" in fem.buckling_summary([0.5])["verdict"]
+    assert "less than the recommended margin" in fem.buckling_summary([2.0])["verdict"]
+    assert fem.buckling_summary([-2.0])["lowest_buckling_factor"] is None
+    with pytest.raises(ToolError, match="compressive"):
+        fem.buckling_summary([])
+
+
+def test_read_reaction_list():
+    dat = "\n total force (fx,fy,fz) for set NR1 and time 1\n\n  1.0 2.0 3.0\n" \
+          "\n total force (fx,fy,fz) for set NFIXED and time 1\n\n  4.0 5.0 6.0\n"
+    assert fem.read_reaction_list(dat) == [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]
+    assert fem.read_reaction_totals(dat) == [4.0, 5.0, 6.0]
+
+
+def test_gmsh_refinement_field():
+    text = fem.gmsh_script("part.brep", 6, 3.0, refine=([2, 5], 1.0))
+    assert "Field[1].SurfacesList = {2, 5};" in text and "Background Field = 2;" in text
+    assert "Field[2].SizeMin = 1;" in text and "Field[2].SizeMax = 3;" in text
+    assert "Field" not in fem.gmsh_script("part.brep", 6, 3.0)
+    assert "Field[2].SizeMin = 0.15;" in fem.gmsh_script("part.brep", 6, 3.0, refine=([1], 0.01))  # >= size_min
+
+
+def test_face_report():
+    sol = bar_solution(fixed_peak=False)
+    steel = fem.ElasticMaterial("S235", 210000.0, 0.3, 7850.0, 235.0)
+    out = fem.summarize(sol, steel, [1], [0.0, 0.0, -100.0], 1.0, 17.3, 10.0, report_faces=[1, 3])
+    rows = {r["face"]: r for r in out["faces"]}
+    assert set(rows) == {"Face1", "Face3"}
+    for r in rows.values():
+        assert r["safety_factor"] == pytest.approx(235 / r["max_von_mises_mpa"], rel=1e-2)
+        assert "location_mm" in r and "max_displacement_mm" in r
+
+
+def test_supports_rotation_and_new_loads_are_parsed():
+    sups = fem_tools.parse_supports({"fixed_faces": ["Face1"], "supports": [{"faces": ["Face2"], "fix": ["z", "x"]}],
+                                     "symmetry_faces": ["Face3"], "displacements": [{"faces": ["Face4"], "y": 1}]}, 6)
+    assert [s.kind for s in sups] == ["fixed", "sliding", "symmetry", "displacement"]
+    assert sups[1].values == {1: 0.0, 3: 0.0} and sups[3].values == {2: 1.0}
+    assert fem_tools.parse_supports({"supports": [{"faces": ["Face2"], "fix": ["x", "y", "z"]}]}, 6)[0].kind == "fixed"
+    for bad, msg in (({}, "no supports"), ({"supports": [{"faces": ["Face1"], "fix": ["w"]}]}, "x, y and/or z"),
+                     ({"supports": [{"faces": ["Face1"], "fix": []}]}, "which directions"),
+                     ({"displacements": [{"faces": ["Face1"]}]}, "how far"),
+                     ({"fixed_faces": ["Face1"], "symmetry_faces": ["Face1"]}, "two supports")):
+        with pytest.raises(ToolError, match=msg):
+            fem_tools.parse_supports(bad, 6)
+    assert fem_tools.parse_rotation({"rpm": 3000}) == (3000.0, (0.0, 0.0, 1.0), (0.0, 0.0, 0.0))
+    with pytest.raises(ToolError, match="rpm"):
+        fem_tools.parse_rotation({})
+    loads = fem_tools.parse_loads([{"faces": ["Face2"], "torque": 12, "axis": [0, 0, 1]},
+                                   {"faces": ["Face3"], "force": 50, "direction": [1, 0, 0], "bearing": True}], 6, [1])
+    assert loads[0].torque == 12000.0 and loads[1].bearing
+    for bad, msg in (([{"faces": ["Face2"], "torque": 1}], "needs its axis"),
+                     ([{"faces": ["Face2"], "torque": 1, "force": 2, "axis": [0, 0, 1]}], "on its own"),
+                     ([{"faces": ["Face2"], "force": 1, "bearing": True}], "bearing load needs")):
+        with pytest.raises(ToolError, match=msg):
+            fem_tools.parse_loads(bad, 6, [1])
