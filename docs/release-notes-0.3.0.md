@@ -57,9 +57,13 @@ printing.
 
 ## Checking the design
 
-- **Stress and vibration.** `analyze_stress` runs a static or modal analysis with Gmsh and CalculiX, the programs
-  FreeCAD's FEM workbench uses. It reports the peak stress, deflection, safety factor and natural frequencies. The
-  web app colours the part by the result.
+- **Stress, vibration and buckling.** `analyze_stress` runs a static, modal or buckling analysis with Gmsh and
+  CalculiX, the programs FreeCAD's FEM workbench uses. It reports the peak stress, deflection, safety factor,
+  natural frequencies and buckling factors, and the highest stress per face if you ask. Parts can be fixed, held
+  in some directions and free to slide in others, cut in half or quarters at symmetry faces, or moved by a given
+  amount (with the force each support takes). Loads include forces, pressure, torque on a shaft, a pin pressing a
+  hole, spinning (rpm) and a temperature change. The mesh can be refined on chosen faces. The web app colours the
+  part by the result.
 - **Imported parts.** `recognize_features` finds the holes (matched to standard sizes), fillets, chamfers, pockets
   and thin walls of a part without history, such as a STEP import. `record_recognized_holes` lets `fasten` and the
   drawings use those holes.
