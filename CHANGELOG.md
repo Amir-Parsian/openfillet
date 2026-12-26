@@ -8,6 +8,19 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ## [Unreleased]
 
+### Added
+
+- `add_standard_part` types: `set_screw` (ISO 4026) and `cup_point_set_screw` (ISO 4029), `threaded_rod` (DIN 976-1,
+  any length), `lock_nut` (nylon insert, ISO 10511), `thin_nut` (ISO 4035), `flange_nut` (DIN 6923) and
+  `spring_washer` (DIN 127 B).
+- Fine metric threads (`M8x1`, `M12x1.5`, from M8) for hex head screws and bolts (ISO 8676, ISO 8765), socket head
+  cap screws (DIN 912), nuts (ISO 8673, 10512, 8675) and threaded rod; washers take fine sizes too.
+- Inch hex cap screws (`hex_head_screw`, `hex_head_bolt`, ASME B18.2.1, 1/4 to 1/2 in) and button head socket cap
+  screws (ASME B18.3, #4 to 1/2 in).
+- `fasten` `nut_type`: `lock_nut`, `thin_nut` or `flange_nut` instead of the ISO 4032 nut.
+- An NdFeB magnet material: magnets get a material and a mass by default, and a price per kg for costing; bought
+  prices for the new fasteners.
+
 ## [0.3.0] - 2026-12-26
 
 0.2.0 was prepared but never published; its changes are part of this release.
