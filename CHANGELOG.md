@@ -8,6 +8,12 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ## [Unreleased]
 
+### Added
+
+- Hypoid gears: `add_joint` and `edit_joint` take `hypoid` for a gears joint between hypoid gears (offset bevel
+  gears, the radii in the ratio of the teeth), and `motion_study` turns them the way bevel gears turn, from the
+  side of the crossing each gear is on. Without it, gears on crossed axes are taken as crossed helical gears.
+
 ## [0.3.0] - 2026-12-26
 
 0.2.0 was prepared but never published; its changes are part of this release.

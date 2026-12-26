@@ -535,6 +535,10 @@ def register(reg: ToolRegistry) -> None:
                      "in the ratio of the teeth; a worm drive, in the ratio starts : teeth, the worm's the "
                      "smaller): the hand of the teeth (of the gear with the larger helix angle, the worm, if the "
                      "two differ). Default right.", ["right", "left"]),
+        "hypoid": boolean("gears whose axes cross without meeting: true for hypoid gears (offset bevel gears, "
+                          "with radius and radius_b in the ratio of the teeth), which turn the way bevel gears "
+                          "do, from the side of the crossing each gear is on; hand is then not used. Default "
+                          "false: crossed helical gears or a worm drive."),
     }
 
     @reg.tool(
@@ -597,6 +601,8 @@ def register(reg: ToolRegistry) -> None:
             api.set_values(joint, **values)
             if a.get("hand"):
                 api.set_worm_hand(joint, a["hand"])
+            if a.get("hypoid"):
+                api.set_hypoid(joint, True)
         _set_limits(joint, limits)
         api.connect(joint, api.make_ref(asm, part_a, el_a), api.make_ref(asm, part_b, el_b))
         side_a = api.side_of(asm, joint, part_a)
@@ -686,6 +692,9 @@ def register(reg: ToolRegistry) -> None:
         if a.get("hand"):
             api.set_worm_hand(joint, a["hand"])
             changed.append("hand")
+        if a.get("hypoid") is not None and (a["hypoid"] or api.is_hypoid(joint)):
+            api.set_hypoid(joint, a["hypoid"])
+            changed.append("hypoid")
         if a.get("clear_limits"):
             for name in api.LIMIT_PROPS:
                 if hasattr(joint, api.LIMIT_PROPS[name][0]):
@@ -942,6 +951,8 @@ def _check_hand(jtype: str, a: Dict[str, Any]) -> None:
     if a.get("hand") and jtype != "gears":
         raise ToolError("'hand' is the hand of the teeth, for a gears joint between crossed helical gears or a "
                         "worm drive; this is a %s joint" % jtype)
+    if a.get("hypoid") and jtype != "gears":
+        raise ToolError("'hypoid' marks a gears joint between hypoid gears; this is a %s joint" % jtype)
 
 
 def _has_value_args(jtype: str, a: Dict[str, Any]) -> bool:
