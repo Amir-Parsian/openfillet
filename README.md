@@ -118,7 +118,9 @@ installing anything else.
   - sheet metal: bent parts from a base with flanges, hems and jogs, bend reliefs, boxes whose corners
     close, holes on any face, and the flat pattern from the K-factor (or your bend table) as a DXF with
     bend lines and bend notes; changing the thickness or a flange rebuilds both
-    ([guide](docs/sheet-metal.md)); bent parts from STEP files unfold into flat patterns too
+    ([guide](docs/sheet-metal.md)); bent parts from STEP files unfold into flat patterns too; thickness
+    by gauge, springback and the angle to bend to, press brake force and V die, a bend order, grain
+    direction, the blank's mass and count per stock sheet, and a CSV press brake setup sheet
   - parametric: parameter spreadsheets and expressions; design variants run a table of sizes or a
     sweep of one parameter, check, measure and export each, and keep the table in the document
     ([docs/variants.md](docs/variants.md))
