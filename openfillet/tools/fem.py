@@ -1283,7 +1283,7 @@ def buckling_summary(factors: Sequence[float]) -> Dict[str, Any]:
             verdict = "holds in theory, but with less than the recommended margin of %g against buckling" \
                 % BUCKLING_MARGIN
         else:
-            verdict = "safe against buckling with a margin of %s" % sig(low, 3)
+            verdict = "is safe against buckling with a margin of %s" % sig(low, 3)
         out["verdict"] = verdict
         if any(f < 0 for f in factors):
             warnings.append("Some factors are negative: those modes need the loads reversed.")

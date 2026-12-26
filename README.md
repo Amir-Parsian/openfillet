@@ -162,11 +162,12 @@ installing anything else.
     made parts, bought standard parts with price breaks, sheet metal nested on stock sheets and fitting
     labour, with the largest costs; quote sheets (.md, .csv) to share, and costs in the bill of
     materials; an estimate, not a quote. See [docs/part-cost.md](docs/part-cost.md).
-  - stress analysis (FEA): will the part hold? Fixed faces, forces, pressures and its own weight;
+  - stress analysis (FEA): will the part hold? Fixed, sliding, symmetry and moved faces; forces,
+    pressures, torques, bearing loads, its own weight, spinning and heating;
     peak von Mises stress and deflection with where they are, the safety factor against yield and a
     colour stress plot (also on the part in the web app's 3D view), solved with Gmsh and CalculiX like
     FreeCAD's FEM workbench; natural frequencies and mode shapes with a resonance check against a motor's
-    speed. See [docs/fem.md](docs/fem.md).
+    speed; linear buckling factors. See [docs/fem.md](docs/fem.md).
   - view: screenshots for vision models (rendered on the server when FreeCAD runs without its GUI)
   - escape hatch: `run_python` (asks for your approval) and `inspect_api` for FreeCAD API lookup
 - **Works with both FreeCAD workflows.** Tools detect Part (CSG) versus PartDesign (Body and feature

@@ -254,7 +254,9 @@ FEATURES: Tuple[Feature, ...] = (
        "Check whether a part holds under a load: stress, deflection and safety factor, coloured on the part; "
        "or its natural frequencies, to avoid resonance.",
        "fea fem finite element stress strain strength load force pressure deflection displacement safety factor "
-       "yield break hold calculix simulation modal natural frequency vibration resonance eigenfrequency hz rpm",
+       "yield break hold calculix simulation modal natural frequency vibration resonance eigenfrequency hz rpm "
+       "buckling buckle column torque torsion bearing pin lug centrifugal spinning thermal expansion temperature "
+       "symmetry sliding support snap fit deflection refine mesh",
        "analyze_stress stress_results",
        "Fix the bottom face, put 500 N down on the top face and check the safety factor."),
     # -- meshes (STL, OBJ, 3MF) -----------------------------------------------------------------------

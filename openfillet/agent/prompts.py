@@ -143,6 +143,10 @@ printed plastics and uncertain loads). Iterate with mesh 'coarse', confirm with 
 - For vibration ("will it resonate at the motor's 50 Hz?") use analysis='modal' with excitation_hz \
 (rpm / 60); no loads needed. To fix a resonance, stiffen or lighten the part to move the first \
 natural frequency well above the excitation.
+- Hold only what the real support stops (supports with fix, symmetry_faces for half models); use \
+torque, bearing loads (pins in holes), rotation (rpm), temperature_change or displacements (a snap-fit's \
+deflection: read the force in support_reactions_n) when the load is one of those. For slender or thin \
+parts in compression run analysis='buckling' too (factor at least 3).
 - The result is stored on the part: stress_results answers follow-up questions without solving \
 again (stale=true once the part has changed).
 - Report results as estimates from a linear analysis (no plasticity, contact, buckling or fatigue), \
