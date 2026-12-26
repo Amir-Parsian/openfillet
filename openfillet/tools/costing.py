@@ -48,10 +48,12 @@ PRICE_PER_KG: Dict[str, float] = {
     "pla": 22.0, "petg": 24.0, "abs": 22.0, "asa": 30.0, "pa12": 60.0, "pc": 35.0,
     "pom-c": 12.0, "peek": 160.0,
     "oak-white": 4.0, "pine-scots": 1.2, "mdf": 0.8,
+    "ndfeb": 60.0,
 }
 # by material category, when the material is not in the table above
 PRICE_BY_CATEGORY: Dict[str, float] = {"aluminium": 7.0, "steel": 1.8, "stainless steel": 7.0, "copper alloy": 10.0,
-                                       "titanium": 45.0, "cast iron": 2.5, "plastic": 25.0, "wood": 2.0}
+                                       "titanium": 45.0, "cast iron": 2.5, "plastic": 25.0, "wood": 2.0,
+                                       "magnet": 60.0}
 RESIN_PRICE_PER_KG = 60.0  # standard SLA resin, 1 kg bottles
 RESIN_DENSITY = 1150.0  # kg/m^3
 
@@ -578,7 +580,8 @@ def rank(results: Dict[str, Dict[str, Any]], qs: Sequence[int]) -> List[Dict[str
 # --------------------------------------------------------------------------------------------
 
 FASTENERS = ("socket_head_cap_screw", "hex_head_screw", "hex_head_bolt", "countersunk_screw", "button_head_screw",
-             "hex_nut", "washer", "chamfered_washer", "uss_washer", "dowel_pin", "heat_set_insert")
+             "hex_nut", "washer", "chamfered_washer", "uss_washer", "dowel_pin", "heat_set_insert", "lock_nut",
+             "thin_nut", "flange_nut", "spring_washer", "set_screw", "cup_point_set_screw", "threaded_rod")
 STAINLESS_FACTOR = 2.5  # A2/A4 stainless fasteners against zinc-plated steel
 TSLOT_PER_M = {"20x20": 8.0, "30x30": 14.0, "40x40": 20.0}  # EUR per metre, cut to length
 TSLOT_CUT = 1.5  # EUR per cut
@@ -587,8 +590,13 @@ STEEL_G_MM3 = 7.85e-3
 # the unit price rules (EUR, small packs from European distributors, late 2025), also the docs' table
 BOUGHT_RULES = [
     ("screws (d, L in mm)", "0.04 + 0.0012 x d x L"),
-    ("hex nuts", "0.02 + 0.0015 x d^2"),
+    ("hex nuts and thin nuts", "0.02 + 0.0015 x d^2"),
+    ("nylon lock nuts", "0.03 + 0.0025 x d^2"),
+    ("flange nuts", "0.03 + 0.002 x d^2"),
+    ("set screws (d, L in mm)", "0.04 + 0.0012 x d x L"),
+    ("threaded rod (d, L in mm)", "0.3 + 0.00002 x d^2 x L"),
     ("washers (inner diameter d)", "0.01 + 0.0006 x d^2"),
+    ("spring lock washers (inner diameter d)", "0.01 + 0.0008 x d^2"),
     ("dowel pins", "0.05 + 0.0015 x d x L"),
     ("heat-set inserts (outer diameter D)", "0.05 + 0.02 x D"),
     ("disc magnets (NdFeB, d x h)", "0.05 + 0.0008 x d^2 x h"),
@@ -610,10 +618,18 @@ def bought_price(spec: Dict[str, Any], material: str = "") -> Optional[float]:
         except (TypeError, ValueError):
             return 0.0
 
-    if t in FASTENERS[:5]:
+    if t in FASTENERS[:5] or t in ("set_screw", "cup_point_set_screw"):
         p = 0.04 + 0.0012 * g("diameter") * g("length")
-    elif t == "hex_nut":
+    elif t in ("hex_nut", "thin_nut"):
         p = 0.02 + 0.0015 * g("diameter") ** 2
+    elif t == "lock_nut":
+        p = 0.03 + 0.0025 * g("diameter") ** 2
+    elif t == "flange_nut":
+        p = 0.03 + 0.002 * g("diameter") ** 2
+    elif t == "spring_washer":
+        p = 0.01 + 0.0008 * g("inner_diameter") ** 2
+    elif t == "threaded_rod":
+        p = 0.3 + 0.00002 * g("diameter") ** 2 * g("length")
     elif t in ("washer", "chamfered_washer", "uss_washer"):
         p = 0.01 + 0.0006 * g("inner_diameter") ** 2
     elif t == "dowel_pin":

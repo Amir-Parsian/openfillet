@@ -111,6 +111,64 @@ def nut_shape(App, Part, spec: Dict[str, Any]):
     return _solid(Part, prism.common(crown).cut(bore).removeSplitter())
 
 
+def lock_nut_shape(App, Part, spec: Dict[str, Any]):
+    """A nylon-insert lock nut: the hexagon for about 3/4 of its height, then the round collar holding the insert."""
+    s, e, h, d = spec["across_flats"], spec["across_corners"], spec["height"], spec["diameter"]
+    hb = 0.75 * h
+    r_face = 0.95 * s / 2.0
+    rc = 0.45 * s  # collar radius, inside the flats
+    c = min(0.1 * h, 0.5 * (rc - d / 2.0))
+    drop = (e / 2.0 + 0.1 - r_face) * math.tan(math.radians(30))
+    prism = _prism(App, Part, _hexagon(s), 0, h)
+    crown = _revolve(App, Part, [(0, 0), (r_face, 0), (e / 2.0 + 0.1, drop), (e / 2.0 + 0.1, hb), (rc, hb),
+                                 (rc, h - c), (rc - c, h), (0, h)])
+    bore = Part.makeCylinder(d / 2.0, h + 2, App.Vector(0, 0, -1), App.Vector(0, 0, 1))
+    return _solid(Part, prism.common(crown).cut(bore).removeSplitter())
+
+
+def flange_nut_shape(App, Part, spec: Dict[str, Any]):
+    """A flange nut: a round flange (the bearing face) under a hexagon chamfered on top."""
+    s, e, m, d = spec["across_flats"], spec["across_corners"], spec["height"], spec["diameter"]
+    dc, c = spec["flange_diameter"], spec["flange_thickness"]
+    r_face = 0.95 * s / 2.0
+    drop = (e / 2.0 + 0.1 - r_face) * math.tan(math.radians(30))
+    prism = _prism(App, Part, _hexagon(s), c - 0.01, m - c + 0.01)
+    crown = _revolve(App, Part, [(0, c - 0.01), (e / 2.0 + 0.1, c - 0.01), (e / 2.0 + 0.1, m - drop), (r_face, m),
+                                 (0, m)])
+    flange = _revolve(App, Part, [(0, 0), (dc / 2.0, 0), (dc / 2.0, c), (0, c)])
+    bore = Part.makeCylinder(d / 2.0, m + 2, App.Vector(0, 0, -1), App.Vector(0, 0, 1))
+    return _solid(Part, prism.common(crown).fuse(flange).cut(bore).removeSplitter())
+
+
+def spring_washer_shape(App, Part, spec: Dict[str, Any]):
+    """A spring lock washer, flat at its section thickness, split across one side."""
+    r1, r2, t = spec["inner_diameter"] / 2.0, spec["outer_diameter"] / 2.0, spec["thickness"]
+    ring = _revolve(App, Part, [(r1, 0), (r2, 0), (r2, t), (r1, t)])
+    gap = Part.makeBox(r2 + 1, t, t + 2, App.Vector(0, -t / 2.0, -1))
+    return _solid(Part, ring.cut(gap).removeSplitter())
+
+
+def set_screw_shape(App, Part, spec: Dict[str, Any]):
+    """A socket set screw from its socket end (z = 0) to its point (z = length): flat or cup point."""
+    d, L, P, dp = spec["diameter"], spec["length"], spec["pitch"], spec["point_diameter"]
+    top = min(0.5 * P, d / 8.0)
+    ch = max(0.0, (d - dp) / 2.0)  # 45 degree chamfer down to the point diameter
+    shape = _revolve(App, Part, [(0, 0), (d / 2.0 - top, 0), (d / 2.0, top), (d / 2.0, L - ch), (dp / 2.0, L), (0, L)])
+    if spec["point"] == "cup":
+        rc = 0.4 * dp
+        cup = _revolve(App, Part, [(0, L + 0.01), (rc, L + 0.01), (0, L - rc * 0.6)])
+        shape = shape.cut(cup)
+    socket = _prism(App, Part, _hexagon(spec["socket"]), -0.01, spec["socket_depth"] + 0.01)
+    return _solid(Part, shape.cut(socket).removeSplitter())
+
+
+def threaded_rod_shape(App, Part, spec: Dict[str, Any]):
+    d, L, P = spec["diameter"], spec["length"], spec["pitch"]
+    tip = min(0.6 * P, d / 4.0, L / 4.0)
+    return _solid(Part, _revolve(App, Part, [(0, 0), (d / 2.0 - tip, 0), (d / 2.0, tip), (d / 2.0, L - tip),
+                                             (d / 2.0 - tip, L), (0, L)]))
+
+
 def washer_shape(App, Part, spec: Dict[str, Any]):
     r1, r2, h = spec["inner_diameter"] / 2.0, spec["outer_diameter"] / 2.0, spec["thickness"]
     if spec["type"] == "chamfered_washer":
@@ -227,7 +285,9 @@ def _solid(Part, shape):
 
 
 BUILDERS = {"hex_nut": nut_shape, "washer": washer_shape, "chamfered_washer": washer_shape, "uss_washer": washer_shape, "dowel_pin": dowel_shape,
-            "heat_set_insert": insert_shape, "magnet": magnet_shape,
+            "heat_set_insert": insert_shape, "magnet": magnet_shape, "lock_nut": lock_nut_shape,
+            "thin_nut": nut_shape, "flange_nut": flange_nut_shape, "spring_washer": spring_washer_shape,
+            "set_screw": set_screw_shape, "cup_point_set_screw": set_screw_shape, "threaded_rod": threaded_rod_shape,
             "ball_bearing": bearing_shape, "spur_gear": gear_shape, "rack": rack_shape, "tslot_profile": tslot_shape}
 
 
@@ -250,9 +310,18 @@ def part_spec(a: Dict[str, Any]) -> Dict[str, Any]:
         if kind in pt.SCREWS:
             _need(a, "size", kind, "e.g. 'M5'")
             return pt.screw_spec(kind, a["size"], a.get("length"))
-        if kind == "hex_nut":
+        if kind in pt.NUTS:
+            _need(a, "size", kind, "e.g. 'M5' or 'M8x1'")
+            return pt.any_nut_spec(kind, a["size"])
+        if kind == "spring_washer":
+            _need(a, "size", kind, "the screw size, e.g. 'M5'")
+            return pt.spring_washer_spec(a["size"])
+        if kind in pt.SET_SCREWS:
             _need(a, "size", kind, "e.g. 'M5'")
-            return pt.nut_spec(a["size"])
+            return pt.set_screw_spec(kind, a["size"], a.get("length"))
+        if kind == "threaded_rod":
+            _need(a, "size", kind, "e.g. 'M8' or 'M10x1.25'")
+            return pt.threaded_rod_spec(a["size"], a.get("length"))
         if kind in ("washer", "chamfered_washer", "uss_washer"):
             _need(a, "size", kind, "the screw size, e.g. 'M5' or '1/4'")
             return pt.washer_spec(a["size"], kind == "chamfered_washer", kind == "uss_washer")
@@ -291,7 +360,8 @@ def summary(spec: Dict[str, Any]) -> Dict[str, Any]:
             "across_flats", "height", "inner_diameter", "outer_diameter", "thickness", "bore", "width", "module",
             "teeth", "pressure_angle", "pitch_diameter", "tip_diameter", "root_diameter", "face_width", "backlash",
             "hub_diameter", "hub_length", "outer_size", "slot_width", "core_bore", "note", "undercut_warning",
-            "tolerance", "length_in", "outer_diameter", "hole_diameter", "series")
+            "tolerance", "length_in", "outer_diameter", "hole_diameter", "series", "flange_diameter",
+            "flange_thickness", "free_height", "point", "point_diameter", "socket", "socket_depth")
     out: Dict[str, Any] = {}
     for k in keep:
         if k in spec:
@@ -624,21 +694,25 @@ def register(reg: ToolRegistry) -> None:
         "add_standard_part",
         """
         Add a catalogue part sized from ISO tables, labelled with its designation (e.g. 'ISO 4762
-        M5x20'), steel (profiles aluminium): screws M2-M24 (socket_head_cap_screw ISO 4762,
-        hex_head_screw 4017, hex_head_bolt 4014, countersunk_screw 10642, button_head_screw 7380;
-        preferred lengths), hex_nut 4032, washer 7089, chamfered_washer 7090, dowel_pin 8734,
-        ball_bearing, involute spur_gear, rack, tslot_profile, heat_set_insert, magnet. Inch #4 to
-        1/2 ('1/4-20', '#10-32'): socket_head_cap_screw and countersunk_screw (ASME B18.3), hex_nut,
-        washer (SAE), uss_washer. The part extends from position along axis; a screw's shank starts
-        at its head's bearing face (countersunk: the head's top). For screws in holes made by hole,
-        use fasten.
+        M5x20'), steel (profiles aluminium, magnets NdFeB): screws M2-M24 (socket_head_cap_screw ISO
+        4762, hex_head_screw 4017, hex_head_bolt 4014, countersunk_screw 10642, button_head_screw
+        7380; preferred lengths), set_screw 4026 (flat point), cup_point_set_screw 4029,
+        threaded_rod DIN 976 (any length), hex_nut 4032, lock_nut 10511 (nylon insert), thin_nut
+        4035, flange_nut DIN 6923, washer 7089, chamfered_washer 7090, spring_washer DIN 127,
+        dowel_pin 8734, ball_bearing, involute spur_gear, rack, tslot_profile, heat_set_insert,
+        magnet. Fine threads ('M8x1', 'M12x1.5') for hex and socket head screws, nuts and threaded
+        rod. Inch #4 to 1/2 ('1/4-20', '#10-32'): socket_head_cap_screw, countersunk_screw and
+        button_head_screw (ASME B18.3), hex_head_screw and hex_head_bolt (B18.2.1 hex cap screws,
+        1/4 and up), hex_nut, washer (SAE), uss_washer. The part extends from position along axis;
+        a screw's shank starts at its head's bearing face (countersunk: the head's top), a set screw
+        at its socket end. For screws in holes made by hole, use fasten.
         """,
         {
             "type": enum("Part type.", pt.PART_TYPES),
-            "size": string("'M5' or '1/4-20' (screws, nuts, washers, inserts); pin diameter '6'; bearing '608', "
+            "size": string("'M5', 'M8x1' or '1/4-20' (screws, nuts, washers, inserts); pin diameter '6'; bearing '608', "
                            "'6204-2RS'; profile '20x20', '30x30', '40x40'; magnet '6x3' (d x h mm)."),
             "length": num("mm: screw length (under the head; countersunk overall; inch screws also inches, 0.75), "
-                          "pin, profile or short insert length.", minimum=0),
+                          "set screw, threaded rod, pin, profile or short insert length.", minimum=0),
             "module": num("Gear/rack module (mm).", minimum=0),
             "teeth": integer("Gear teeth; rack teeth (length = teeth x pi x module).", minimum=1),
             "pressure_angle": num("Gear/rack pressure angle (deg).", default=20.0),
@@ -671,7 +745,8 @@ def register(reg: ToolRegistry) -> None:
         if a.get("mesh_with"):
             pl = _mesh_placement(ctx, spec, a, out)
         else:
-            default_axis = (0, 0, -1) if spec["type"] in pt.SCREWS or spec["type"] == "dowel_pin" else (0, 0, 1)
+            down = pt.SCREWS + pt.SET_SCREWS + ["dowel_pin"]
+            default_axis = (0, 0, -1) if spec["type"] in down else (0, 0, 1)
             axis = ctx.vec(a.get("axis"), default_axis)
             pl = App.Placement(ctx.vec(a.get("position")), _rotation(App, axis, a.get("angle") or 0.0))
         if asm is not None:
@@ -745,7 +820,9 @@ def register(reg: ToolRegistry) -> None:
             "size": string("Only holes of this size ('M4'); also the size for plain holes."),
             "screw": enum("Screw type (auto: from the hole's head).", ["auto"] + pt.SCREWS, default="auto"),
             "washer": boolean("ISO 7089 washers under the head (plain face) and the nut.", default=False),
-            "nut": boolean("ISO 4032 nut under through holes.", default=False),
+            "nut": boolean("A nut under through holes (ISO 4032 unless nut_type).", default=False),
+            "nut_type": enum("With nut: hex_nut (ISO 4032), lock_nut (nylon insert, ISO 10511), thin_nut (ISO 4035) "
+                             "or flange_nut (DIN 6923, no washer).", pt.NUTS, default="hex_nut"),
             "grip": num("Clearance holes: clamped thickness from the seat (default: to the hole's exit). Tapped "
                         "holes: thickness of the parts clamped on the face (default 0).", minimum=0),
             "engagement": num("Thread engagement (mm, default 1.5 x d) in a tapped hole or the part below.", minimum=0),
@@ -837,7 +914,7 @@ def register(reg: ToolRegistry) -> None:
             try:
                 exit_depth = probe_hole(App, shape, center, w, rec, seat)
                 plan = pt.fastener_stack(rec, kind, size, exit_depth, a.get("grip"), a.get("engagement"),
-                                         a["washer"], a["nut"], a.get("length"))
+                                         a["washer"], a["nut"], a.get("length"), a.get("nut_type") or "hex_nut")
             except (ToolError, ValueError) as exc:
                 problems.append("%s: %s" % (h["ref"], exc))
                 continue
@@ -957,7 +1034,7 @@ def _hole_pieces(App, h, kind: str, size: str, center, w, plan: Dict[str, Any]):
     if "nut_washer" in plan:
         pieces.append((pt.washer_spec(size), App.Placement(center + w * plan["nut_washer"], rot), ref, 0.0))
     if "nut" in plan:
-        nut = pt.nut_spec(size)
+        nut = pt.any_nut_spec(plan.get("nut_type", "hex_nut"), size)
         pieces.append((nut, App.Placement(center + w * plan["nut"], rot), ref, 0.0))
         row["nut"] = nut["designation"]
         row["protrusion"] = r(plan["tip"] - plan["nut"] - nut["height"])

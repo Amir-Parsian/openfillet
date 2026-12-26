@@ -405,12 +405,14 @@ FEATURES: Tuple[Feature, ...] = (
        "dowel pins, ball bearings, involute spur gears and racks, T-slot aluminium profiles.",
        "standard part parts library catalogue catalog fastener screw bolt nut washer dowel pin bearing 608 6204 "
        "gear spur involute rack pinion module teeth extrusion profile t-slot tslot 2020 4040 iso 4762 4017 4032 "
-       "7089 8734 din 912 933 m3 m4 m5 m6 m8 mcmaster inch shcs 1/4-20 #10-32 sae uss asme", "add_standard_part",
+       "7089 8734 din 912 933 m3 m4 m5 m6 m8 mcmaster inch shcs 1/4-20 #10-32 sae uss asme set screw grub screw "
+       "threaded rod studding stud lock nut nyloc nylon insert jam nut thin nut flange nut spring washer split "
+       "lock washer fine thread m8x1 hex cap screw button head 10511 985 127 4026 4029 976 6923", "add_standard_part",
        "Add a 6204 ball bearing and a 20-tooth module 2 spur gear meshing with a 31-tooth one."),
     _f("fasten", "Put screws in the holes", "Standard parts",
        "Fill drilled holes with matching screws (and washers and nuts): size, seat and length from the holes.",
        "fasten fastener fasteners screws bolts bolt up mounting holes counterbore countersink nut washer length "
-       "grip insert populate", "fasten",
+       "grip insert populate lock nut nyloc flange nut thin nut", "fasten",
        "Put M4 screws in all the mounting holes of the plate, with nuts underneath."),
     _f("print-hardware", "Heat-set inserts, nut traps and magnet pockets", "Standard parts",
        "Pockets for 3D printed parts: holes for brass heat-set inserts, captive nut traps (with a slot to slide "

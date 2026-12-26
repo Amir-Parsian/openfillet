@@ -16,6 +16,8 @@ first-pass analysis, not certified minimums. Sources:
 [WOOD]  USDA FPL Wood Handbook (FPL-GTR-190), 12 % moisture content (Poisson's ratio nu_LR from
         its table 5-2); The Wood Database (wood-database.com) average dried weight
 [MDF]   EN 622-5 / typical manufacturer data
+[MAG]   Sintered NdFeB magnet data sheets (Arnold Magnetic Technologies, Eclipse Magnetics): density
+        7500 kg/m^3, E about 160 GPa, Poisson's ratio 0.24; brittle, no yield point
 
 FreeCAD 1.0+ ships a material library (``import Materials``). Where it holds the same material with
 the same density, that library material is the one stored on objects (``ShapeMaterial``), so FreeCAD's
@@ -150,6 +152,10 @@ MATERIALS: Tuple[Material, ...] = (
              ("EN-GJL-250", "GJL-250", "GG25", "GG-25", "FC250", "ASTM A48 class 35"),
              ("cast", "iron", "grey", "class"), "71f32e31-656e-4f94-a5f0-5b656b9367c6",
              note="brittle, no yield point; tensile strength 250 MPa"),
+    Material("ndfeb", "Neodymium magnet NdFeB (sintered)", "magnet", 7500, 160, 0.24, None, None,  # [MAG]
+             ("NdFeB", "neodymium", "neodymium magnet", "Nd2Fe14B", "N35", "N42", "N45", "N52", "rare earth magnet"),
+             ("magnet", "sintered", "grade"), note="brittle, no yield point; thermal expansion differs along and "
+                                                   "across the magnetisation"),
     # --- plastics (solid material) -----------------------------------------------------------------
     Material("abs", "ABS", "plastic", 1040, 2.3, 0.35, 40, 90,  # [POLY]
              ("ABS", "acrylonitrile butadiene styrene"), _PLASTIC,
