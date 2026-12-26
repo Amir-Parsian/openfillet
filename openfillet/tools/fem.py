@@ -157,7 +157,7 @@ def element_size(fineness: Fineness, diagonal: float, volume: float, area: float
 
 
 def gmsh_script(brep_path: str, faces: int, size: float, size_min: Optional[float] = None,
-                threads: int = 1) -> str:
+                threads: int = 1, refine: Optional[Tuple[Sequence[int], float]] = None) -> str:
     """A Gmsh ``.geo`` script that meshes the BREP in second-order tetrahedra.
 
     Every face is its own physical surface numbered like FreeCAD's ``FaceN``; the healing options are
@@ -190,7 +190,26 @@ def gmsh_script(brep_path: str, faces: int, size: float, size_min: Optional[floa
     ]
     for i in range(1, faces + 1):
         lines.append("Physical Surface(%d) = {%d};" % (i, i))
+    if refine and refine[0]:
+        # smaller elements on the chosen faces, growing back to the general size over a few elements
+        fine = min(size, max(float(refine[1]), size_min))
+        lines += [
+            "Field[1] = Distance;",
+            "Field[1].SurfacesList = {%s};" % ", ".join(str(int(f)) for f in refine[0]),
+            "Field[1].Sampling = 20;",
+            "Field[2] = Threshold;",
+            "Field[2].InField = 1;",
+            "Field[2].SizeMin = %.6g;" % fine,
+            "Field[2].SizeMax = %.6g;" % size,
+            "Field[2].DistMin = %.6g;" % fine,
+            "Field[2].DistMax = %.6g;" % (fine + REFINE_GROWTH * (size - fine) + size),
+            "Background Field = 2;",
+        ]
     return "\n".join(lines) + "\n"
+
+
+REFINE_GROWTH = 3.0  # refined elements grow back to the general size over this many elements
+REFINE_FACTOR = 3.0  # default: elements this many times smaller on refined faces
 
 
 @dataclass
@@ -399,9 +418,18 @@ class Load:
     force: Optional[float] = None
     direction: Optional[Vec] = None
     pressure: Optional[float] = None
+    torque: Optional[float] = None  # N*mm about ``direction`` through ``point`` (default: the faces' centroid)
+    point: Optional[Vec] = None
+    bearing: bool = False  # force spread like a pin in a hole: cosine pressure on the half facing the load
 
     def describe(self) -> str:
         names = ", ".join("Face%d" % f for f in self.faces)
+        if self.torque is not None:
+            return "%g N*m torque about [%s] on %s" % (self.torque / 1000.0, ", ".join(
+                "%g" % c for c in self.direction or (0.0, 0.0, 1.0)), names)
+        if self.bearing:
+            return "%g N bearing load along [%s] on %s" % (self.force or 0.0, ", ".join(
+                "%g" % c for c in self.direction or (0.0, 0.0, 0.0)), names)
         if self.pressure is not None:
             return "%g MPa pressure on %s" % (self.pressure, names)
         if self.direction is None:
@@ -427,6 +455,18 @@ def nodal_loads(mesh: Mesh, loads: Sequence[Load]) -> Tuple[Dict[int, List[float
         tris = [t for t, f in zip(mesh.tris, mesh.tri_face) if f in wanted]
         if not tris:
             raise ToolError("the mesh has no elements on %s" % ", ".join("Face%d" % f for f in load.faces))
+        if load.torque is not None or load.bearing:
+            per_tri = _torque_tractions(mesh, tris, load) if load.torque is not None else \
+                _bearing_tractions(mesh, tris, load)
+            for t, tv in zip(tris, per_tri):
+                a, _n = tri_area_normal(mesh, t)
+                for node in t[3:]:
+                    f = forces.setdefault(node, [0.0, 0.0, 0.0])
+                    for k in range(3):
+                        f[k] += tv[k] * a / 3.0
+                for k in range(3):
+                    total[k] += tv[k] * a
+            continue
         if load.pressure is not None:
             pressure: Optional[float] = load.pressure
             traction: Optional[Vec] = None
@@ -459,6 +499,64 @@ def nodal_loads(mesh: Mesh, loads: Sequence[Load]) -> Tuple[Dict[int, List[float
     return forces, total
 
 
+def _unit(v: Sequence[float], what: str) -> Vec:
+    n = norm(v)
+    if n <= 0:
+        raise ToolError("%s must not be [0, 0, 0]" % what)
+    return (v[0] / n, v[1] / n, v[2] / n)
+
+
+def _centroid(mesh: Mesh, tri: Sequence[int]) -> Vec:
+    p = mesh.nodes
+    return tuple((p[tri[0]][k] + p[tri[1]][k] + p[tri[2]][k]) / 3.0 for k in range(3))  # type: ignore[return-value]
+
+
+def _torque_tractions(mesh: Mesh, tris: Sequence[Sequence[int]], load: Load) -> List[Vec]:
+    """A torque as tangential tractions growing with the distance from the axis (t = T r / J, as in a
+    shaft), so the faces turn as a whole: the moment is exact and the net force is zero."""
+    axis = _unit(load.direction or (0.0, 0.0, 1.0), "a torque axis")
+    cents = [_centroid(mesh, t) for t in tris]
+    areas = [tri_area_normal(mesh, t)[0] for t in tris]
+    total = sum(areas)
+    if total <= 0:
+        raise ToolError("the faces carrying the torque have no area")
+    if load.point is not None:
+        origin = load.point
+    else:
+        origin = tuple(sum(a * c[k] for a, c in zip(areas, cents)) / total for k in range(3))  # type: ignore
+    radials = []
+    for c in cents:
+        r = _sub(c, origin)
+        along = _dot(r, axis)
+        radials.append((r[0] - axis[0] * along, r[1] - axis[1] * along, r[2] - axis[2] * along))
+    polar = sum(a * _dot(r, r) for a, r in zip(areas, radials))
+    if polar <= 1e-12 * total * total:
+        raise ToolError("the torque's faces lie on its axis, so they cannot carry a torque: give faces around "
+                        "the axis (a shaft end, a hub's bore, a bolt circle's faces) or check the axis")
+    s = (load.torque or 0.0) / polar
+    return [tuple(s * c for c in _cross(axis, r)) for r in radials]  # type: ignore[misc]
+
+
+def _bearing_tractions(mesh: Mesh, tris: Sequence[Sequence[int]], load: Load) -> List[Vec]:
+    """A bearing (pin) load: pressure p0 cos(theta) on the half of the faces the force pushes against,
+    p0 set so that the resultant is the force along its direction (the usual model of a pin, bolt or
+    shaft bearing on a hole or journal)."""
+    d = _unit(load.direction or (0.0, 0.0, 0.0), "a bearing load's direction")
+    weights = []
+    along = 0.0
+    for t in tris:
+        a, n = tri_area_normal(mesh, t)
+        c = max(0.0, -_dot(n, d))  # loaded where the surface faces against the force
+        weights.append((c, n))
+        along += a * c * c  # the resultant along d of a pressure c on a triangle: a * c * (-n . d)
+    if along <= 0:
+        raise ToolError("no part of the bearing load's faces faces against its direction: for a pin in a hole, "
+                        "give the direction the pin pushes the part; the faces should be the hole's (or the "
+                        "shaft's) cylinder")
+    p0 = (load.force or 0.0) / along
+    return [(-n[0] * p0 * c, -n[1] * p0 * c, -n[2] * p0 * c) for c, n in weights]
+
+
 def tet_volume(mesh: Mesh, tet: Sequence[int]) -> float:
     p = mesh.nodes
     a = p[tet[0]]
@@ -485,6 +583,114 @@ def body_loads(mesh: Mesh, density_kg_m3: float, acceleration: Sequence[float],
     return forces, total
 
 
+def centrifugal_loads(mesh: Mesh, density_kg_m3: float, rpm: float, axis: Sequence[float], point: Sequence[float],
+                      forces: Optional[Dict[int, List[float]]] = None) -> Tuple[Dict[int, List[float]], List[float]]:
+    """Consistent nodal forces of the centrifugal load of a part spinning at ``rpm`` about the axis through
+    ``point``: density x omega^2 x the distance from the axis, outwards, taken at each element's centroid.
+    Returns (forces, resultant in N), which is zero for a part balanced about the axis."""
+    forces = {} if forces is None else forces
+    ax = _unit(axis, "the rotation axis")
+    omega2 = (rpm * 2.0 * math.pi / 60.0) ** 2
+    rho = density_kg_m3 * KG_M3_TO_T_MM3
+    total = [0.0, 0.0, 0.0]
+    p = mesh.nodes
+    for t in mesh.tets:
+        c = [sum(p[n][k] for n in t[:4]) / 4.0 - point[k] for k in range(3)]
+        along = _dot(c, ax)
+        r = [c[k] - ax[k] * along for k in range(3)]
+        m = rho * tet_volume(mesh, t)
+        w = [m * omega2 * r[k] for k in range(3)]  # N
+        for k, node in enumerate(t):
+            share = -0.05 if k < 4 else 0.2
+            f = forces.setdefault(node, [0.0, 0.0, 0.0])
+            for i in range(3):
+                f[i] += w[i] * share
+        for i in range(3):
+            total[i] += w[i]
+    return forces, total
+
+
+def load_scale(forces: Dict[int, List[float]], applied: Sequence[float]) -> float:
+    """How big the loads are, for the equilibrium check: the resultant, or half the sum of the nodal forces'
+    sizes when they cancel out (a torque, a spinning part)."""
+    return max(norm(applied), 0.5 * sum(norm(f) for f in forces.values()))
+
+
+# ----------------------------------------------------------------------
+# supports
+# ----------------------------------------------------------------------
+
+DOFS = {"x": 1, "y": 2, "z": 3}
+SUPPORT_ORDER = ("fixed", "symmetry", "sliding", "displacement")  # who wins on a node two supports share
+
+
+@dataclass
+class Support:
+    """A support on faces: ``values`` maps the held directions (1 = x, 2 = y, 3 = z) to their prescribed
+    displacement in mm (0: held in place)."""
+
+    faces: List[int]
+    values: Dict[int, float]
+    kind: str = "fixed"
+
+    def describe(self) -> str:
+        names = ", ".join("Face%d" % f for f in self.faces)
+        axes = "xyz"
+        if self.kind == "fixed":
+            return "%s (fixed)" % names
+        if self.kind == "symmetry":
+            return "%s (symmetry plane, %s held)" % (names, "".join(axes[d - 1] for d in sorted(self.values)))
+        if self.kind == "sliding":
+            return "%s (held along %s, free to slide otherwise)" % (
+                names, ", ".join(axes[d - 1] for d in sorted(self.values)))
+        return "%s (moved %s)" % (names, ", ".join("%s %g mm" % (axes[d - 1], v)
+                                                    for d, v in sorted(self.values.items())))
+
+
+def symmetry_dof(mesh: Mesh, faces: Sequence[int]) -> int:
+    """The direction a symmetry plane holds: its normal, which must be a global axis (x, y or z)."""
+    wanted = set(faces)
+    n_sum = [0.0, 0.0, 0.0]
+    normals = []
+    for t, f in zip(mesh.tris, mesh.tri_face):
+        if f in wanted:
+            a, n = tri_area_normal(mesh, t)
+            normals.append(n)
+            for k in range(3):
+                n_sum[k] += a * n[k]
+    if not normals:
+        raise ToolError("the mesh has no elements on %s" % ", ".join("Face%d" % f for f in faces))
+    n = _unit(n_sum, "a symmetry plane's normal")
+    k = max(range(3), key=lambda i: abs(n[i]))
+    if abs(abs(n[k]) - 1.0) > 1e-3 or any(abs(abs(m[k]) - 1.0) > 1e-3 for m in normals):
+        raise ToolError("a symmetry face must be flat and face along x, y or z (%s does not); cut the part on a "
+                        "plane through the origin's axes, or hold it with supports instead"
+                        % ", ".join("Face%d" % f for f in faces))
+    return k + 1
+
+
+def support_sets(mesh: Mesh, supports: Sequence[Support]) -> List[Tuple[str, int, float, List[int]]]:
+    """The supports as CalculiX boundary sets: (name, direction, value, nodes). A node two supports share
+    keeps the condition of the first in SUPPORT_ORDER (fixed, symmetry, sliding, displacement), so the
+    conditions never contradict each other."""
+    taken: Dict[int, set] = {}
+    out: List[Tuple[str, int, float, List[int]]] = []
+    ordered = sorted(enumerate(supports), key=lambda kv: (SUPPORT_ORDER.index(kv[1].kind), kv[0]))
+    for i, sup in ordered:
+        nodes = mesh.face_nodes(sup.faces)
+        for dof, value in sorted(sup.values.items()):
+            free = [n for n in nodes if dof not in taken.get(n, ())]
+            for n in free:
+                taken.setdefault(n, set()).add(dof)
+            if free:
+                out.append(("NS%d_%d" % (i + 1, dof), dof, float(value), free))
+    return out
+
+
+def support_nodes(mesh: Mesh, supports: Sequence[Support]) -> List[int]:
+    return mesh.face_nodes([f for s in supports for f in s.faces])
+
+
 # ----------------------------------------------------------------------
 # solver input
 # ----------------------------------------------------------------------
@@ -496,6 +702,13 @@ class ElasticMaterial:
     poisson_ratio: float
     density_kg_m3: Optional[float] = None
     yield_strength_mpa: Optional[float] = None
+    expansion_per_k: Optional[float] = None  # linear thermal expansion, 1/K
+
+
+def _nset(out: List[str], name: str, nodes: Sequence[int]) -> None:
+    out.append("*NSET, NSET=%s" % name)
+    for k in range(0, len(nodes), 12):
+        out.append(",".join(str(n) for n in nodes[k:k + 12]) + ",")
 
 
 def _fmt(x: float) -> str:
@@ -503,9 +716,20 @@ def _fmt(x: float) -> str:
 
 
 def ccx_input(mesh: Mesh, material: ElasticMaterial, fixed_nodes: Sequence[int],
-              forces: Dict[int, List[float]], modes: int = 0) -> str:
+              forces: Dict[int, List[float]], modes: int = 0, supports: Optional[Sequence[Support]] = None,
+              temperature: Optional[Tuple[float, float]] = None, buckling: int = 0) -> str:
     """A CalculiX input deck (C3D10 elements): a linear static step with the loads as nodal forces, or
-    with ``modes`` > 0 a frequency step for the lowest natural frequencies and their mode shapes."""
+    with ``modes`` > 0 a frequency step for the lowest natural frequencies and their mode shapes, or with
+    ``buckling`` > 0 a linear buckling step for the lowest buckling factors of the loads.
+
+    ``supports`` replaces ``fixed_nodes`` (all held in place) with fixed, sliding, symmetry and moved faces;
+    ``temperature`` (from, to) in degrees C heats or cools the whole part (needs the expansion)."""
+    if supports:
+        return _ccx_general(mesh, material, forces, modes, supports, temperature, buckling)
+    if temperature is not None or buckling:
+        fixed_faces = sorted({f for t, f in zip(mesh.tris, mesh.tri_face) if set(t) <= set(fixed_nodes)})
+        return _ccx_general(mesh, material, forces, modes, [Support(fixed_faces, {1: 0.0, 2: 0.0, 3: 0.0})],
+                            temperature, buckling, fixed_nodes=list(fixed_nodes))
     out: List[str] = ["** written by OpenFillet (analyze_stress); units mm, N, MPa, t/mm^3", "*NODE, NSET=Nall"]
     nodes = mesh.nodes
     for nid in mesh.used_nodes():
@@ -536,6 +760,64 @@ def ccx_input(mesh: Mesh, material: ElasticMaterial, fixed_nodes: Sequence[int],
                 if f[k] != 0:
                     out.append("%d,%d,%s" % (n, k + 1, _fmt(f[k])))
     out += ["*NODE FILE", "U", "*EL FILE", "S", "*NODE PRINT, NSET=Nfixed, TOTALS=ONLY", "RF", "*END STEP"]
+    return "\n".join(out) + "\n"
+
+
+def _ccx_general(mesh: Mesh, material: ElasticMaterial, forces: Dict[int, List[float]], modes: int,
+                 supports: Sequence[Support], temperature: Optional[Tuple[float, float]], buckling: int,
+                 fixed_nodes: Optional[List[int]] = None) -> str:
+    out: List[str] = ["** written by OpenFillet (analyze_stress); units mm, N, MPa, t/mm^3", "*NODE, NSET=Nall"]
+    nodes = mesh.nodes
+    for nid in mesh.used_nodes():
+        p = nodes[nid]
+        out.append("%d,%s,%s,%s" % (nid, _fmt(p[0]), _fmt(p[1]), _fmt(p[2])))
+    out.append("*ELEMENT, TYPE=C3D10, ELSET=Eall")
+    for i, t in enumerate(mesh.tets, 1):
+        out.append("%d,%s" % (i, ",".join(str(n) for n in t)))
+    sets = support_sets(mesh, supports)
+    if fixed_nodes is not None:  # the caller's own node list, all held
+        sets = [("NS1_%d" % d, d, 0.0, list(fixed_nodes)) for d in (1, 2, 3)]
+    for name, _dof, _value, ns in sets:
+        _nset(out, name, ns)
+    _nset(out, "Nfixed", sorted({n for _nm, _d, _v, ns in sets for n in ns}))
+    for i, sup in enumerate(supports):  # each support's own reaction
+        _nset(out, "NR%d" % (i + 1), mesh.face_nodes(sup.faces) if fixed_nodes is None else list(fixed_nodes))
+    out += ["*MATERIAL, NAME=MAT", "*ELASTIC", "%s,%s" % (_fmt(material.youngs_modulus_mpa),
+                                                          _fmt(material.poisson_ratio))]
+    if temperature is not None:
+        if not material.expansion_per_k:
+            raise ToolError("a temperature change needs the material's thermal expansion")
+        out += ["*EXPANSION, ZERO=%s" % _fmt(temperature[0]), _fmt(material.expansion_per_k)]
+    if modes > 0:
+        if not material.density_kg_m3:
+            raise ToolError("a modal analysis needs the material's density")
+        out += ["*DENSITY", _fmt(material.density_kg_m3 * KG_M3_TO_T_MM3)]
+    out.append("*SOLID SECTION, ELSET=Eall, MATERIAL=MAT")
+    if temperature is not None:
+        out += ["*INITIAL CONDITIONS, TYPE=TEMPERATURE", "Nall,%s" % _fmt(temperature[0])]
+    boundary = ["*BOUNDARY"]
+    for name, dof, value, _ns in sets:
+        boundary.append("%s,%d,%d,%s" % (name, dof, dof, "0." if modes > 0 or value == 0 else _fmt(value)))
+    if modes > 0:
+        out += boundary + ["*STEP", "*FREQUENCY", "%d" % modes, "*NODE FILE", "U", "*END STEP"]
+        return "\n".join(out) + "\n"
+    out += ["*STEP"] + (["*BUCKLE", "%d" % buckling] if buckling else ["*STATIC"]) + boundary
+    loaded = [(n, f) for n, f in sorted(forces.items()) if any(abs(c) > 0 for c in f)]
+    if loaded:
+        out.append("*CLOAD")
+        for n, f in loaded:
+            for k in range(3):
+                if f[k] != 0:
+                    out.append("%d,%d,%s" % (n, k + 1, _fmt(f[k])))
+    if temperature is not None:
+        out += ["*TEMPERATURE", "Nall,%s" % _fmt(temperature[1])]
+    if buckling:
+        out += ["*NODE FILE", "U", "*END STEP"]
+        return "\n".join(out) + "\n"
+    out += ["*NODE FILE", "U", "*EL FILE", "S"]
+    for i in range(len(supports)):
+        out += ["*NODE PRINT, NSET=NR%d, TOTALS=ONLY" % (i + 1), "RF"]
+    out += ["*NODE PRINT, NSET=Nfixed, TOTALS=ONLY", "RF", "*END STEP"]
     return "\n".join(out) + "\n"
 
 
@@ -664,9 +946,49 @@ def read_frd(text: str) -> Dict[str, Dict[int, List[float]]]:
 
 
 def read_reaction_totals(text: str) -> Optional[List[float]]:
-    """The total reaction force [Fx, Fy, Fz] (N) of the support node set from a ``.dat`` file."""
+    """The total reaction force [Fx, Fy, Fz] (N) of the support node set from a ``.dat`` file (the last
+    total printed: all supports together)."""
+    found = read_reaction_list(text)
+    return found[-1] if found else None
+
+
+def read_reaction_list(text: str) -> List[List[float]]:
+    """Every total reaction force in a ``.dat`` file, in the order printed."""
     lines = text.splitlines()
-    found = None
+    out: List[List[float]] = []
+    for k, line in enumerate(lines):
+        if "total force" in line.lower():
+            for nxt in lines[k + 1:k + 4]:
+                vals = nxt.split()
+                if len(vals) >= 3:
+                    try:
+                        out.append([float(v) for v in vals[:3]])
+                        break
+                    except ValueError:
+                        continue
+    return out
+
+
+def read_buckling(text: str) -> List[float]:
+    """The buckling factors (load multipliers) from a ``.dat`` file, lowest mode first."""
+    lines = text.splitlines()
+    out: List[float] = []
+    for k, line in enumerate(lines):
+        if "BUCKLINGFACTOROUTPUT" in line.upper().replace(" ", ""):
+            for nxt in lines[k + 1:]:
+                vals = nxt.split()
+                if len(vals) == 2:
+                    try:
+                        mode, factor = int(vals[0]), float(vals[1])
+                    except ValueError:
+                        continue
+                    if mode == len(out) + 1:
+                        out.append(factor)
+                        continue
+                if out and (not vals or vals[0].isalpha()):
+                    break
+            break
+    return out
     for k, line in enumerate(lines):
         if "total force" in line.lower():
             for nxt in lines[k + 1:k + 4]:
@@ -812,9 +1134,11 @@ def support_reaction(rf_total: Optional[List[float]], forces: Dict[int, List[flo
     return out
 
 
-def balanced(reaction: Optional[List[float]], applied: Sequence[float], tolerance: float = 0.01) -> bool:
-    """True when the support reaction balances the applied loads (or there is nothing to compare)."""
-    total = norm(applied)
+def balanced(reaction: Optional[List[float]], applied: Sequence[float], tolerance: float = 0.01,
+             scale: Optional[float] = None) -> bool:
+    """True when the support reaction balances the applied loads (or there is nothing to compare).
+    ``scale`` is the size of the loads when they cancel out (see :func:`load_scale`)."""
+    total = max(norm(applied), scale or 0.0)
     if reaction is None or total <= 0:
         return True
     return norm([reaction[k] + applied[k] for k in range(3)]) <= tolerance * total
@@ -830,7 +1154,8 @@ def solution(mesh: Mesh, frd: Dict[str, Dict[int, List[float]]], reaction: Optio
 
 
 def summarize(sol: Solution, material: ElasticMaterial, fixed_faces: Sequence[int], applied: Sequence[float],
-              size: float, diagonal: float, min_dimension: float) -> Dict[str, Any]:
+              size: float, diagonal: float, min_dimension: float, scale: Optional[float] = None,
+              report_faces: Sequence[int] = ()) -> Dict[str, Any]:
     """What the model needs: peaks with locations, safety factor, equilibrium and warnings."""
     mesh = sol.mesh
     faces_of = node_faces(mesh)
@@ -888,8 +1213,11 @@ def summarize(sol: Solution, material: ElasticMaterial, fixed_faces: Sequence[in
         sf["note"] = "the material has no yield strength (brittle or unknown), so no safety factor"
     out["safety"] = sf
 
+    if report_faces:
+        out["faces"] = face_report(sol, material, report_faces, faces_of, grid)
+
     if sol.reaction is not None:
-        total_applied = norm(applied)
+        total_applied = max(norm(applied), scale or 0.0)
         residual = [sol.reaction[k] + applied[k] for k in range(3)]
         out["reaction_force_n"] = [sig(c) for c in sol.reaction]
         out["applied_force_n"] = [sig(c) for c in applied]
@@ -904,6 +1232,64 @@ def summarize(sol: Solution, material: ElasticMaterial, fixed_faces: Sequence[in
                         "approximate here (thin walls stiffen or buckle as they bend)." % dmag[dpeak])
     if warnings:
         out["warnings"] = warnings
+    return out
+
+
+def face_report(sol: Solution, material: ElasticMaterial, faces: Sequence[int], faces_of: Dict[int, List[int]],
+                grid: Optional[NodeGrid]) -> List[Dict[str, Any]]:
+    """The highest von Mises stress on each of the given faces, with its place and safety factor."""
+    mesh = sol.mesh
+    rows = []
+    for f in faces:
+        nodes = [n for n in mesh.face_nodes([f]) if n in sol.von_mises]
+        if not nodes:
+            rows.append({"face": "Face%d" % f, "note": "no mesh nodes on this face"})
+            continue
+        peak = max(nodes, key=lambda n: sol.von_mises[n])
+        vm = sol.von_mises[peak]
+        row: Dict[str, Any] = {"face": "Face%d" % f, "max_von_mises_mpa": sig(vm),
+                               "location_mm": [sig(c) for c in mesh.nodes[peak][:3]]}
+        if material.yield_strength_mpa and vm > 0:
+            row["safety_factor"] = sig(material.yield_strength_mpa / vm, 3)
+        disp = max(norm(sol.displacement.get(n, [0.0, 0.0, 0.0])[:3]) for n in nodes)
+        row["max_displacement_mm"] = sig(disp)
+        rows.append(row)
+    return rows
+
+
+DEFAULT_BUCKLING_MODES = 4
+REFERENCE_TEMPERATURE = 20.0  # degrees C: the part is stress-free here before a temperature change
+BUCKLING_MARGIN = 3.0  # recommended buckling factor: real parts buckle below the ideal linear value
+
+
+def buckling_summary(factors: Sequence[float]) -> Dict[str, Any]:
+    """What the model needs from a linear buckling analysis: the factors, the lowest one and a verdict."""
+    if not factors:
+        raise ToolError("CalculiX wrote no buckling factors: the loads may not compress any part of the "
+                        "solid. A buckling analysis needs compressive loads (or check the supports)")
+    positive = [f for f in factors if f > 0]
+    out: Dict[str, Any] = {"buckling_factors": [sig(f) for f in factors]}
+    warnings: List[str] = []
+    if not positive:
+        out["lowest_buckling_factor"] = None
+        warnings.append("Every buckling factor is negative: the part would only buckle with the loads "
+                        "reversed (the lowest reversed factor is %s)." % sig(-max(factors)))
+    else:
+        low = min(positive)
+        out["lowest_buckling_factor"] = sig(low)
+        if low < 1.0:
+            verdict = "buckles under these loads: it carries only %.0f %% of them" % (low * 100.0)
+        elif low < BUCKLING_MARGIN:
+            verdict = "holds in theory, but with less than the recommended margin of %g against buckling" \
+                % BUCKLING_MARGIN
+        else:
+            verdict = "safe against buckling with a margin of %s" % sig(low, 3)
+        out["verdict"] = verdict
+        if any(f < 0 for f in factors):
+            warnings.append("Some factors are negative: those modes need the loads reversed.")
+    warnings.append("A linear buckling factor is an upper bound: imperfections, eccentric loads and yielding "
+                    "make real parts buckle earlier, so aim for at least %g." % BUCKLING_MARGIN)
+    out["warnings"] = warnings
     return out
 
 
