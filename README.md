@@ -250,8 +250,9 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
   ([variants](docs/variants.md#limits)).
 - Standard parts: threads on screws and nuts (plain shanks and bores), inch hex and button head screws,
   helical and bevel gears; bearings and T-slot profiles are simplified inside ([standard parts](docs/standard-parts.md#limits)).
-- Stress analysis: one solid at a time, fixed supports only, no contact, plasticity, buckling or fatigue;
-  modal analysis without damping or amplitudes ([stress analysis](docs/fem.md#limits)).
+- Stress analysis: one solid at a time, linear elastic: no contact, plasticity or fatigue; buckling is
+  linear (buckling factors, no post-buckling); modal analysis without damping or amplitudes
+  ([stress analysis](docs/fem.md#limits)).
 - CNC: setups on the part's sides (only top and bottom), countersinks and chamfers other than 45 degrees, 3D
   surfaces (only flat floors and vertical walls), more than one end mill per program
   ([CAM](docs/cam.md#limits)).
