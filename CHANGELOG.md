@@ -8,6 +8,16 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ## [Unreleased]
 
+### Fixed
+
+- `motion_study`: a coupling it can't follow (a belt between axes at an angle, bevel gears referenced where their
+  axes meet, gears with no pitch radius) no longer stops a study that doesn't turn it; it is listed under
+  `couplings_not_followed`.
+- `motion_study`: driving a joint on a gear carrier as well (a cover hinged to it) no longer makes the study take
+  that joint for the carrier's own, which stopped it with an "axis at an angle" error.
+- `motion_study`: the `ratio` reported for bevel gears had the wrong sign when a gear sat on the far side of where
+  the axes meet; it now matches how the gears turn.
+
 ## [0.3.0] - 2026-12-26
 
 0.2.0 was prepared but never published; its changes are part of this release.
