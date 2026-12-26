@@ -931,7 +931,9 @@ def _follow(asm, members: List[Any], driven: List[Tuple[Any, List[float], float]
             if name in gear_axis and not _parallel(_z_axis(asm, j, 1), gear_axis[name]):
                 continue  # not the joint the gear turns on
             other = b if B(a) == name else a
-            rank = 0 if j.Name in drv_names else (1 if B(other) in fixed else 2)
+            # a joint to the ground first, then one to a part of the train, a driven joint first within
+            # each: a part turns on the joint that holds it, not on a driven hinge of something it carries
+            rank = (0 if B(other) in fixed else 1 if B(other) in parts else 2, 0 if j.Name in drv_names else 1)
             if best is None or rank < best[0]:
                 best = (rank, j, other)
         if best is not None:
@@ -1018,17 +1020,12 @@ def _follow(asm, members: List[Any], driven: List[Tuple[Any, List[float], float]
         rows.append((how(side(b), side(a), _z_axis(asm, j, 1), j.Label), rhs))
     centre: Dict[str, Optional[str]] = {}
     ratios: Dict[str, float] = {}
-    live = []
-    for c in members:
-        pa, pb = sides[c.Name]
-        if pa is None or pb is None or B(pa) == B(pb) or (B(pa) not in idx and B(pb) not in idx):
-            continue
+
+    def coupling_row(c, pa, pb) -> Tuple[List[float], float, Optional[str]]:
+        """One coupling's equation: (coefficients, B's turn per A's, the body holding their axes)."""
         if api.joint_type(c) == "RackPinion":
             coef, ratio, hold = _rack(asm, c, side(pa), side(pb), frame, mounting, parts, axis, rel, shift)
-            rows.append((coef, [0.0] * nd))
-            centre[c.Name], ratios[c.Name] = hold, ratio
-            live.append(c)
-            continue
+            return coef, ratio, hold
         da, db = api._number(c.Distance), api._number(c.Distance2)
         if abs(da) < _EPS or abs(db) < _EPS:
             raise ToolError("%s has no pitch radius on one side; set radius and radius_b with edit_joint" % c.Label)
@@ -1071,10 +1068,7 @@ def _follow(asm, members: List[Any], driven: List[Tuple[Any, List[float], float]
             qa, qb, gap = _closest(pa_at, za, pb_at, zb)
             if gap > 1e-3:
                 ratio, coef = _crossed(c, za, zb, qa, qb, ta, tb, da, db, gap)
-                rows.append((coef, [0.0] * nd))
-                centre[c.Name], ratios[c.Name] = hold, ratio
-                live.append(c)
-                continue
+                return coef, ratio, hold
             # bevel gears: about axes pointing away from where the axes meet, B turns -rA/rB times A
             apex = (qa + qb) * 0.5
             oa, ob = pa_at.sub(apex).dot(za), pb_at.sub(apex).dot(zb)
@@ -1082,9 +1076,22 @@ def _follow(asm, members: List[Any], driven: List[Tuple[Any, List[float], float]
                 raise ToolError("%s's references sit where the gears' axes meet, so the study can't tell which "
                                 "side the gears are on; reference a face or edge of each gear (edit_joint)"
                                 % c.Label)
-            ratio = -da / db
             sa, sb = (1.0 if oa > 0 else -1.0), (1.0 if ob > 0 else -1.0)
-            coef = [sb * y - ratio * sa * x for x, y in zip(ta, tb)]
+            ratio = -da / db * sa * sb  # B's turn about its coupling axis per A's about its own
+            coef = [y - ratio * x for x, y in zip(ta, tb)]
+        return coef, ratio, hold
+
+    live = []
+    refused: List[Tuple[Any, ToolError]] = []  # couplings the study can't follow: an error only if it turns them
+    for c in members:
+        pa, pb = sides[c.Name]
+        if pa is None or pb is None or B(pa) == B(pb) or (B(pa) not in idx and B(pb) not in idx):
+            continue
+        try:
+            coef, ratio, hold = coupling_row(c, pa, pb)
+        except ToolError as e:
+            refused.append((c, e))
+            continue
         rows.append((coef, [0.0] * nd))
         centre[c.Name], ratios[c.Name] = hold, ratio
         live.append(c)
@@ -1104,6 +1111,9 @@ def _follow(asm, members: List[Any], driven: List[Tuple[Any, List[float], float]
             group[root(n)] = root(nz[0])
     driven_groups = {root(n) for coef, rhs in rows if any(abs(x) > _EPS for x in rhs)
                      for n in range(nv) if abs(coef[n]) > _EPS}
+    for c, err in refused:  # a coupling the study can't follow stops it only when it turns one of the parts
+        if any(B(p) in idx and root(idx[B(p)]) in driven_groups for p in sides[c.Name]):
+            raise err
 
     # solve (Gauss-Jordan): each part's turn as a combination of the driven joints' moves
     mat = [(list(coef), list(rhs)) for coef, rhs in rows]
