@@ -57,7 +57,7 @@ Set these environment variables before the command (for `curl ... | sh`, put the
 
 | Variable | Meaning |
 |---|---|
-| `OPENFILLET_SPEC` | what to install: a PyPI requirement (default `openfillet`, or for example `openfillet==0.2.0`), a wheel file, a source folder or a URL |
+| `OPENFILLET_SPEC` | what to install: a PyPI requirement (default `openfillet`, or for example `openfillet==0.3.0`), a wheel file, a source folder or a URL |
 | `OPENFILLET_METHOD` | `pipx`, `uv`, `venv` or `files`; several, separated by spaces, are tried in order |
 | `OPENFILLET_PYTHON` | the Python to use |
 | `OPENFILLET_HOME` | folder for the private environment (default `~/.local/share/openfillet/app`) |
