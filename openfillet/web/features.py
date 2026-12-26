@@ -87,13 +87,15 @@ FEATURES: Tuple[Feature, ...] = (
        "shafts and tubes.",
        "hole drill drilled thread threaded tap tapped metric bolt screw counterbore counterbored countersink "
        "countersunk cbore csk m3 m4 m5 m6 m8 iso inch imperial unc unf unef 1/4-20 #10-32 asme fine m8x1 pipe "
-       "bsp bspp bspt npt port cross radial shaft", "hole",
+       "bsp bspp bspt npt port cross radial shaft spotface spot face bolt circle pcd pitch circle grid pattern "
+       "array h7 reamed dowel tolerance iso 286 trapezoidal tr8 lead screw nut acme", "hole",
        "Add four M5 through holes, 8 mm from each corner of the top face."),
     _f("thread", "Thread a shaft or bore", "Modify",
        "Put a metric, inch or pipe thread on a shaft end or into an existing bore: cosmetic for drawings, or "
        "modeled for 3D printing.",
        "thread threaded external male bolt stud rod shaft pin pipe nipple tap tapped bore helix helical modeled "
-       "printed print clearance m8 m10 1/4-20 g1/2 npt", "thread",
+       "printed print clearance m8 m10 1/4-20 g1/2 npt trapezoidal tr8x8 tr16x4 acme lead screw leadscrew "
+       "chamfer undercut relief groove din 76 runout", "thread",
        "Thread the end of the selected shaft M8, 15 mm long."),
     _f("bolt-joint", "Bolt torque, preload and thread engagement", "Modify",
        "How hard to tighten a metric bolt (VDI 2230 preload and torque for 8.8, 10.9, 12.9, A2, A4) and how deep "

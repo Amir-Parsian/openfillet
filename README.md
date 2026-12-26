@@ -102,8 +102,10 @@ installing anything else.
   - holes: clearance, tapped, counterbored and countersunk holes for metric screws (M1.6 to M24, coarse
     and fine), with sizes from ISO tables, inch screws (#0 to 2", UNC/UNF/UNEF/8-UN) from ASME tables, and
     pipe ports (BSP G/Rp/Rc, NPT; taper ports get a 1:16 tapered bore); radial holes into shafts;
-    threads on shafts, pipe ends and bores; modeled (helical) threads with a clearance for 3D printing.
-    See [docs/holes.md](docs/holes.md).
+    threads on shafts, pipe ends and bores; modeled (helical) threads with a clearance for 3D printing;
+    trapezoidal (Tr8x8(P2)) and ACME lead screws and nuts, start chamfers and DIN 76 undercuts; spotfaces,
+    bolt circle and grid patterns, ISO 286 toleranced holes (H7); `bolt_joint` for the VDI 2230 preload,
+    tightening torque and thread engagement. See [docs/holes.md](docs/holes.md).
   - standard parts: ISO screws, nuts, washers and dowel pins, ball bearings, involute spur gears and
     racks, T-slot profiles, labelled with their designation; `fasten` puts matching screws (and washers
     and nuts) into drilled holes, seated and with the right length; inch socket head and flat head
