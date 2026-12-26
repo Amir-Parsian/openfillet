@@ -92,7 +92,9 @@ height; for 3D printing or CNC pass min_feature (nozzle or bit diameter) and act
 hems and jogs, with holes as its cutouts so the flat pattern stays exact. Sizes are outside sizes. \
 Change the part with sheet_metal and object rather than recreating it; export_flat_pattern writes \
 the cutting DXF; unfold_sheet_metal flattens imported bent parts. They come with load_tools \
-(group sheet_metal).
+(group sheet_metal). A thickness asked as a gauge ("16 gauge stainless") goes in gauge; for the \
+press brake shop, export_flat_pattern to a .csv writes the setup sheet (bend order, angle to bend \
+to, force).
 - Sizes or configurations of one parametric part (S/M/L, a range of lengths): put the dimensions in \
 set_parameters, then run_variants (load_tools group variants) checks, measures and exports each \
 variant and stores the table in the document.

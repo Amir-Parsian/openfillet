@@ -8,6 +8,26 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ## [Unreleased]
 
+### Added
+
+- `sheet_metal` `gauge` (and `gauge_system`): the thickness from the steel, galvanized, stainless or Brown & Sharpe
+  (aluminium, copper, brass) gauge table, following the material.
+- `sheet_metal` press brake numbers per bend: springback and the angle to bend to, the V die, the air bending force,
+  the smallest flange; `tensile_strength_mpa` overrides the typical value.
+- `sheet_metal` `bend_order`: a suggested bend sequence (lips and hems on flanges first, short bends before long).
+- `sheet_metal` `blank`: the blank's size and mass, and how many fit on a stock sheet (`stock_sheet`, default 2500 x
+  1250 mm) with the material used.
+- `sheet_metal` `grain`: the rolling direction; each bend says how it lies to the grain, the blank keeps it on the
+  sheet, and `check_manufacturability` flags bends along it.
+- `export_flat_pattern` to a `.csv` path writes a press brake setup sheet; `bend_layers: by_direction` puts bend lines
+  on `BEND_UP` and `BEND_DOWN`.
+- `check_manufacturability` (sheet metal): cutout spacing, cutout distance to the sheet's edge and narrow slots.
+
+### Changed
+
+- Sheet metal bend tables are interpolated between rows (by radius at the same thickness, else by R/t) instead of
+  falling back to the generic chart.
+
 ## [0.3.0] - 2026-12-26
 
 0.2.0 was prepared but never published; its changes are part of this release.
