@@ -138,6 +138,8 @@ generate_toolpaths times. When the user gives their shop's rates or prices for g
 analyze_stress (load_tools group simulation). Fix the faces where the part is bolted, clamped or \
 rests; put each load on the faces it acts on (get_topology): force in N with a direction, or \
 pressure in MPa (1 bar = 0.1 MPa). State assumptions about unclear supports or loads.
+- For hand calculations (fits, press fits, tolerance stacks, bearing life, shafts, keys and keyways, beams, \
+timing belts) use load_tools (group engineering).
 - It needs a material (set_material, or material here). Read the summary (max von Mises stress and \
 where, max displacement, safety factor, reaction balancing the loads, warnings) and look at the \
 plot. A peak at a fixed face is often an artefact of the ideal clamp: use the value away from the \
