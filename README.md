@@ -109,8 +109,9 @@ installing anything else.
     trapezoidal (Tr8x8(P2)) and ACME lead screws and nuts, start chamfers and DIN 76 undercuts; spotfaces,
     bolt circle and grid patterns, ISO 286 toleranced holes (H7); `bolt_joint` for the VDI 2230 preload,
     tightening torque and thread engagement. See [docs/holes.md](docs/holes.md).
-  - standard parts: ISO screws, nuts, washers and dowel pins, ball bearings, involute spur gears and
-    racks, T-slot profiles, labelled with their designation; `fasten` puts matching screws (and washers
+  - standard parts: ISO screws, nuts, washers and dowel pins, ball bearings, involute spur, helical and
+    internal gears, racks, timing belt pulleys, roller chain sprockets, shaft collars, retaining rings,
+    spline shafts, T-slot profiles, labelled with their designation; `fasten` puts matching screws (and washers
     and nuts) into drilled holes, seated and with the right length; inch socket head and flat head
     screws, nuts and SAE/USS washers (#4 to 1/2 in); set screws, threaded rod, nylon lock nuts, thin and
     flange nuts, spring washers, fine metric threads, inch hex cap and button head screws, and NdFeB
@@ -259,7 +260,7 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
 - Design variants: features switched on or off per variant; variants change parameter values only
   ([variants](docs/variants.md#limits)).
 - Standard parts: threads on screws and nuts (plain shanks and bores), inch set screws and lock nuts,
-  helical and bevel gears; bearings and T-slot profiles are simplified inside ([standard parts](docs/standard-parts.md#limits)).
+  bevel and worm gears; bearings and T-slot profiles are simplified inside ([standard parts](docs/standard-parts.md#limits)).
 - Stress analysis: one solid at a time, linear elastic: no contact, plasticity or fatigue; buckling is
   linear (buckling factors, no post-buckling); modal analysis without damping or amplitudes
   ([stress analysis](docs/fem.md#limits)).

@@ -23,6 +23,13 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   HTD, T, MXL, XL and L timing belts: belt length and exact centre distance).
 - `key_check`: DIN 6885 parallel key for a shaft with its hub pressure and shear, and it cuts the keyway into a
   shaft (form A or B) or a hub bore, in Part and PartDesign.
+- `add_standard_part` power transmission parts: `helical_gear` (helix angle and hand; `mesh_with` pairs it with
+  an opposite-handed gear), `internal_gear` (ring gears; a spur gear with `mesh_with` goes inside, or a ring
+  around a pinion), `timing_pulley` (GT2, GT3, HTD 3M/5M/8M, MXL, XL, T5, T10, with flanges), `sprocket`
+  (ISO 606 tooth form, chains 04B to 16B and ANSI 25 to 80), `shaft_collar` (DIN 705 A),
+  `external_retaining_ring` (DIN 471) and `internal_retaining_ring` (DIN 472) with their groove sizes, and
+  `spline_shaft` (ISO 14 light and medium series), all with bought prices for costing.
+- `set_screw` on spur and helical gears, pulleys and sprockets: a tapped-size radial hole through the hub.
 - `add_standard_part` types: `set_screw` (ISO 4026) and `cup_point_set_screw` (ISO 4029), `threaded_rod` (DIN 976-1,
   any length), `lock_nut` (nylon insert, ISO 10511), `thin_nut` (ISO 4035), `flange_nut` (DIN 6923) and
   `spring_washer` (DIN 127 B).

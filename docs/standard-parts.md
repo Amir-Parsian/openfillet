@@ -130,6 +130,44 @@ its pitch line tangent to the pinion's pitch circle. Both gears need the same mo
 With the default zero backlash the flanks touch; `check_interference` reports such a pair without
 interference. Give `backlash` (mm along the pitch line, shared by the pair) for running clearance.
 
+`helical_gear` takes `helix_angle` (up to 45°) and `hand` (right or left); `module` and `pressure_angle` are
+the normal module and pressure angle, so the pitch diameter is z × m / cos β and the tip diameter adds 2 m.
+The teeth twist by face width × tan β over the pitch radius. A helical pair on parallel shafts has the same
+helix angle and opposite hands: `mesh_with` refuses anything else. The result gives the lead and the axial
+force as a share of the tangential force (tan β), for the bearings.
+
+`internal_gear` is a ring gear: its teeth point inwards, its tips are at d − 2 m and its roots at d + 2.5 m,
+and `outer_diameter` sets the rim (default root diameter + 5 m, at least 6 mm more). Tooth 0's space is on
+the local X axis. Where the tips would reach inside the base circle (fewer than about 34 teeth at 20°) they
+are trimmed to it, so the whole flank is involute. A spur gear with `mesh_with` naming the ring goes inside
+it, at the centre distance m × (z2 − z1) / 2; a ring with `mesh_with` naming a pinion goes around it. The
+ring needs at least 10 teeth more than the pinion, or the tips collide.
+
+### Pulleys, sprockets and hubs
+
+`timing_pulley` takes `profile` (GT2, GT3, HTD3M, HTD5M, HTD8M, MXL, XL, T5, T10) and `teeth`. The pitch
+diameter is z × pitch / π and the outside diameter is that less twice the belt's pitch line differential
+(12.22 mm for a 20-tooth GT2 pulley). The toothed band is the belt width plus 1 mm (`face_width`), with
+flanges either side unless `flanges` is false.
+
+`sprocket` takes the chain as `size` (ISO 606 `04B` to `16B`, or the ANSI numbers `25` to `80`) and `teeth`
+(9 to 150). The tooth form follows ISO 606: the roller seating radius 0.505 d1 + 0.069 ∛d1, the flank
+radius 0.008 d1 (z² + 180), the seating angle 140° − 90°/z, a tip diameter halfway between the standard's
+smallest and largest, and a tooth width of 0.93 (0.95 above 1/2 in pitch) times the chain's inner width.
+
+Spur and helical gears, pulleys and sprockets take `bore`, a hub (`hub_diameter` and `hub_length`, on the
+side away from `position`) and `set_screw` (`'M4'`): a tap drill hole along the local X axis through the
+middle of the hub, for a grub screw.
+
+### Collars, retaining rings and spline shafts
+
+- `shaft_collar`, `size` the bore (3 to 50 mm): a DIN 705 A set collar with its set screw hole.
+- `external_retaining_ring` (DIN 471, shafts 8 to 50 mm) and `internal_retaining_ring` (DIN 472, bores 12
+  to 62 mm), `size` the shaft or bore diameter: the ring at its free diameter and thickness. The result
+  gives the groove diameter, width and depth to cut into the shaft or bore.
+- `spline_shaft`, `size` an ISO 14 straight-sided spline `n x d x D` (light series `6x23x26` to `8x62x68`,
+  medium series `6x11x14` to `8x62x72`) and `length` (default 3 × D).
+
 ## Fastening holes
 
 `fasten` works on holes made by `hole`, whose `CopilotHoles` record says what each hole is (size, kind,
@@ -240,7 +278,15 @@ The tables are in `openfillet/tools/part_tables.py`, with their sources:
   is simplified (solid corners, plain webs), so they weigh 10 to 15 % more than a real profile.
 - Gears are spur gears with straight radial lines below the base circle and no root fillet. Below about
   17 teeth (at 20°) a real, generated gear is undercut; this one is not, so check a small pinion's mesh
-  with `check_interference`. No helical, bevel or internal gears.
+  with `check_interference`. Helical gears are lofted through twisted sections, close to (not exactly) a
+  helicoid. No bevel or worm gears, no profile shift, and an internal gear meshes only with a spur gear.
+- Timing pulley grooves are approximations of each belt's tooth (a round groove for GT and HTD, a trapezoid
+  for MXL, XL and T), with 0.1 mm of clearance: good for printing and for the pitch and outside diameters,
+  not the makers' exact curves. Sprockets have no tooth side chamfer.
+- Retaining rings have no lugs or holes (a plain open ring with the right thickness and free diameter);
+  the ring's band width is approximate. Collar and retaining ring sizes are the common catalogue values;
+  check them against the maker's data for tight designs. Spline shafts have sharp corners (no chamfers)
+  and no involute splines (DIN 5480).
 - Parts are not parametric: they are solids with their data recorded. Changing a size means adding a new
   part.
 - `fasten` needs holes made by the `hole` tool or pockets made by `hardware_pocket` (it reads their
