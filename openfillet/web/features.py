@@ -357,7 +357,8 @@ FEATURES: Tuple[Feature, ...] = (
     _f("sheet-metal", "Sheet metal part (bent bracket, enclosure)", "Create",
        "A bent sheet metal part from a base and flanges, hems and jogs, with holes on any face.",
        "sheet metal bend bent bracket enclosure cover chassis box flange hem jog brake k-factor u channel "
-       "l bracket", "sheet_metal",
+       "l bracket emboss rib bead louvre louver vent extruded hole self-clinching clinch nut stud standoff "
+       "pem insert", "sheet_metal",
        "Make a U bracket 50 wide and 30 high from 2 mm aluminium, 40 deep, with an M5 hole in each side."),
     _f("sheet-metal-edit", "Change a sheet metal part", "Modify",
        "Change the thickness, bend radius, a flange's height or angle, and add flanges or holes.",

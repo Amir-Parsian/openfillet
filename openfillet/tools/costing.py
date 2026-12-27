@@ -142,6 +142,9 @@ RATES: Dict[str, Tuple[float, str]] = {
     "laser_setup": (20.0, "laser: loading the program and the sheet, per batch"),
     "bend_cost": (0.5, "press brake: one bend on one part"),
     "bend_setup": (30.0, "press brake: tooling and the first bend of each angle, per batch"),
+    "form_cost": (0.3, "forming: one form (emboss, rib, louvre, extruded hole) on one part"),
+    "form_setup": (25.0, "forming: setting up the form tool for each kind of form, per batch"),
+    "hardware_cost": (0.25, "hardware: buying and pressing in one self-clinching fastener"),
     "nesting_scrap_percent": (20.0, "sheet: material lost around the parts when nesting, %"),
     "sheet_width": (1250.0, "sheet: stock sheet width, mm (assemblies nest their sheet metal parts on it)"),
     "sheet_length": (2500.0, "sheet: stock sheet length, mm"),
@@ -517,6 +520,28 @@ def sheet_metal(cut_length: float, contours: int, bends: int, bend_angles: int, 
     return _result("sheet_metal", currency, part, batch, qs, details,
                    _pick(r, ("laser_rate", "pierce_seconds", "laser_setup", "bend_cost", "bend_setup",
                              "nesting_scrap_percent")), notes)
+
+
+def sheet_extras(out: Dict[str, Any], forms: int, form_kinds: int, hardware: int, r: Dict[str, float],
+                 qs: Sequence[int]) -> None:
+    """Add forming (forms x form_cost, a tool setup per kind of form) and self-clinching hardware
+    (fasteners x hardware_cost) to a sheet metal estimate."""
+    if not forms and not hardware:
+        return
+    part = dict(out["per_part_costs"])
+    batch = dict(out["per_batch_costs"])
+    if forms:
+        part["forming"] = forms * r["form_cost"]
+        batch["form_setup"] = form_kinds * r["form_setup"]
+        out["details"]["forms"] = forms
+        out["rates"].update(_pick(r, ("form_cost", "form_setup")))
+    if hardware:
+        part["hardware"] = hardware * r["hardware_cost"]
+        out["details"]["hardware"] = hardware
+        out["rates"].update(_pick(r, ("hardware_cost",)))
+    out["per_part_costs"] = {k: _money(v) for k, v in part.items()}
+    out["per_batch_costs"] = {k: _money(v) for k, v in batch.items()}
+    out["batches"] = batches(sum(batch.values()), sum(part.values()), qs)
 
 
 def _pick(r: Dict[str, float], keys: Sequence[str]) -> Dict[str, float]:

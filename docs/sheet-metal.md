@@ -20,6 +20,8 @@ match.
 - *"A cover in 16 gauge stainless, grain along X."*
 - *"Write the press brake setup sheet for the bracket."*
 - *"Unfold this STEP of a bent bracket."* (see [Unfolding parts made elsewhere](#unfolding-parts-made-elsewhere))
+- *"Add two stiffening ribs across the cover and a row of louvres on the back flange."*
+- *"Press M4 self-clinching nuts into the bracket at the four corners."* (see [Forms and hardware](#forms-and-hardware))
 
 ## How the part is described
 
@@ -123,6 +125,7 @@ software reads:
 | `OUTLINE` | the cutting contours: the blank's outline and every hole and cutout |
 | `BEND` | the bend lines, dashed, in the middle of each bend zone |
 | `BEND_NOTES` | a note beside each bend line, for example `F1 UP 90° R2` |
+| `FORM` | the footprint of each form (and a small centre cross), for the form tool; not cut |
 
 With `bend_layers: by_direction` the bend lines go on `BEND_UP` and `BEND_DOWN` instead, as seen in the
 file, for machines and CAM programs that read the direction from the layer.
@@ -130,6 +133,49 @@ file, for machines and CAM programs that read the direction from the layer.
 By default the blank's corner is moved to (0, 0); the result says where the base's origin went. With
 `move_to_origin` false the base keeps its x and y. An `.svg` path writes the same contours and bend lines
 without the notes.
+
+## Forms and hardware
+
+`forms` adds shapes pressed into a face, and `hardware` adds self-clinching fasteners. Each sits on the
+flat part of one face (`face`: `base`, the default, or a flange id), at a point in that face's flat
+coordinates, like a cutout, and must stay off the bend zones and inside the face. Forms get ids `M1`,
+`M2`… and fasteners `P1`, `P2`…; change or remove them by id like flanges and cutouts. Removing a
+flange removes what is on it.
+
+| form | given by | what it is |
+|---|---|---|
+| `emboss` | `center`, `diameter` (circle) or `width` × `length` (rect, `angle`), `height` | a raised boss with sloped walls and a flat top, hollow underneath |
+| `rib` | `start`, `end`, `width`, `height` | a stiffening bead with round ends along a line |
+| `louvre` | `center`, `length`, `width`, `height`, `angle`, `open` | a raised hood open on one long side (`left` of its length direction, or `right`), for air |
+| `extruded_hole` | `center`, `diameter` or `thread`, `height`, `wall` | a hole with a collar drawn out of the sheet, to tap a thread in thin sheet |
+
+Forms rise toward the top face side (`side: up`, as for bends) or from the bottom face (`side: down`).
+`height` is the depth; the side walls are `wall_angle` from the face's normal (default 30°), and
+the sheet keeps its thickness through the form. A form whose inside would close up (too narrow for its
+height and the thickness) is refused.
+
+An extruded hole's `thread` (for example `M4`) sets the bore to the tap drill. The collar's wall is
+`wall` (default 0.4 × thickness) and its `height` is measured from the far face. The blank gets a pilot
+hole whose metal makes the collar: the disc between the pilot and the bore holds as much as the
+collar beyond the sheet. Without `height` the collar is as high as a pilot of half the bore allows,
+at most 2 × thickness. The result gives the pilot hole's diameter.
+
+| fastener | sizes | mounting hole |
+|---|---|---|
+| `nut` | M2.5 to M8 | pressed in from `side`; its body stands on that side, the other side is flush |
+| `stud` | M2.5 to M8 | its thread stands `length` (default 10 mm) out of `side`, the head flush on the other |
+| `standoff` | M2.5 to M5 | its barrel stands `length` (default 8 mm) out of `side` |
+
+The mounting hole is cut in the blank and is in the DXF. The fasteners are one object next to the part,
+`<part>_Hardware`, rebuilt with it, so the part's volume and mass stay the sheet's. The result lists
+each fastener's mounting hole, the thinnest sheet it holds in and the least distance from its centre
+to the sheet's edge. The sizes are typical values for steel self-clinching fasteners; take the
+mounting hole and edge distance from the catalogue of the fastener you buy.
+
+Forms are made from the flat blank, so the flat pattern is unchanged apart from pilot and mounting
+holes; the `FORM` layer of the DXF shows where each form goes. `estimate_cost` adds a forming cost
+per form and a tool setup for each kind of form per batch, and a cost per fastener
+([part-cost.md](part-cost.md)).
 
 ## For the press brake
 
@@ -213,6 +259,12 @@ takes the thickness from it and adds three checks to the geometric ones ([dfm.md
 | Cutouts near edges | Non-round cutouts at least 2 × thickness from the sheet's edge. | warning |
 | Narrow cutouts | Slots and rectangular openings at least as wide as the sheet is thick, or the punch breaks. | warning |
 | Grain direction | With `grain`: bends along the rolling direction. A warning in hard material, at radii under 2 × thickness and for hems; otherwise information. | warning / info |
+| Forms near bends | Forms at least 3 × thickness + bend radius from a bend. | warning |
+| Forms near edges | Forms at least 3 × thickness from the sheet's edge. | warning |
+| Form depth | Embosses and ribs at most 3 × thickness deep, louvres 5 × thickness. | warning |
+| Form spacing | Forms and fasteners on one face at least 3 × thickness apart. | warning |
+| Fastener edge distance | A fastener's centre at least its catalogue edge distance from the sheet's edges and bends. | warning |
+| Fastener sheet | The sheet at least as thick as the fastener needs, and not stainless steel or titanium (self-clinching fasteners need a sheet softer than themselves). | warning |
 
 ## Limits
 
@@ -232,4 +284,12 @@ takes the thickness from it and adds three checks to the geometric ones ([dfm.md
   or mix parts.
 - Holes made with the `hole` tool or by booleans on the folded solid are not in the part's own flat
   pattern. Use cutouts, or unfold the changed part with `unfold_sheet_metal`.
-- Forms (louvres, embosses, ribs) and curved (rolled) flanges are not supported.
+- Curved (rolled) flanges are not supported.
+- Forms are modelled with the sheet's full thickness and straight sloped walls; the metal thins and the
+  corners round in a real form tool. Embosses are round or rectangular, ribs straight. Lances, dimples,
+  card guides and bridges are not modelled. Forms cannot cross a bend.
+- The forms' depth and spacing rules are rules of thumb for steel and aluminium; your form tools set the
+  real limits.
+- Self-clinching fasteners are metric, M2.5 to M8, in three kinds; inch sizes, floating nuts, blind
+  fasteners and rivet nuts are not in the table. The bodies are simple cylinders, not the real knurled
+  shapes.

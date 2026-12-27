@@ -23,6 +23,7 @@ from ..drawing2d import geometry as g2
 from ..drawing2d.dxf import dxf_counts, write_dxf
 from ..drawing2d.svg import write_svg
 from . import sheet_metal as sm
+from . import sheet_metal_forms as smf
 from . import sheet_metal_shop as shop
 from .fc import FreeCADContext, r
 from .registry import ToolError, ToolRegistry, array, boolean, enum, integer, num, string, vec2
@@ -169,7 +170,7 @@ def build(ctx: FreeCADContext, p: sm.Plan) -> Built:
         solid.fix(1e-7, 1e-7, 1e-7)
         if not solid.isValid():
             raise ToolError("the folded part is not a valid solid")
-    out.solid = solid
+    out.solid = smf.apply_forms(App, p, solid, out.warnings)
 
     faces = [f for _n, f in flat_faces]
     flat = faces[0].fuse(faces[1:]) if len(faces) > 1 else faces[0]
@@ -328,7 +329,37 @@ def _make(ctx: FreeCADContext, desc: Dict[str, Any], part=None, label: Optional[
         flat.Shape = built.flat
         flat.Placement = pl
     flat.Label = part.Label + " flat pattern"
+    _hardware_object(ctx, doc, part, p)
     return _result(ctx, p, built, part, flat, notes, resolved)
+
+
+HARDWARE_PROPERTY = "CopilotHardwareOf"
+
+
+def hardware_object(ctx: FreeCADContext, part):
+    doc = part.Document
+    for obj in doc.Objects:
+        if getattr(obj, HARDWARE_PROPERTY, None) == part.Name:
+            return obj
+    return None
+
+
+def _hardware_object(ctx: FreeCADContext, doc, part, p: sm.Plan) -> None:
+    """The self-clinching fasteners as one object next to the part (removed when it has none)."""
+    shape = smf.hardware_shape(ctx.App, p)
+    obj = hardware_object(ctx, part)
+    if shape is None:
+        if obj is not None:
+            doc.removeObject(obj.Name)
+        return
+    if obj is None:
+        obj = doc.addObject("Part::Feature", part.Name + "_Hardware")
+        obj.addProperty("App::PropertyString", HARDWARE_PROPERTY, "Copilot", "The sheet metal part these fasteners "
+                        "are pressed into (regenerated with it)")
+        setattr(obj, HARDWARE_PROPERTY, part.Name)
+    obj.Shape = shape
+    obj.Placement = part.Placement
+    obj.Label = part.Label + " hardware"
 
 
 def shop_data(p: sm.Plan, resolved=None, flat_size=None, flat_area: Optional[float] = None) -> Dict[str, Any]:
@@ -357,6 +388,11 @@ def _result(ctx: FreeCADContext, p: sm.Plan, built: Built, part, flat, notes: Li
         "size": [r(bb.XLength), r(bb.YLength)], "bbox_min": [r(bb.XMin), r(bb.YMin)], "area": r(built.flat.Area, 3),
         "flat_volume": r(built.flat.Area * p.t, 3)}}
     out.update(sm.describe_plan(p))
+    out.update(smf.describe(p))
+    if p.desc.get("hardware"):
+        hw = hardware_object(ctx, part)
+        if hw is not None:
+            out["hardware_object"] = hw.Name
     if p.desc.get("gauge") is not None:
         out["gauge"] = "%d gauge %s: %s mm" % (p.desc["gauge"], p.desc.get("gauge_system") or shop.gauge_system(
             p.desc.get("material"), p.desc.get("material_class")), _mm(p.t))
@@ -410,6 +446,7 @@ def export_flat(ctx: FreeCADContext, part, path: str, a: Dict[str, Any], unfolde
         data = shop_data(p, _table_material(p.desc.get("material")))
         order = data["bend_order"]
         summary = data["press_brake"]
+        marks = smf.flat_marks(p)
     else:
         from .sheet_metal_unfold import stored
 
@@ -419,9 +456,10 @@ def export_flat(ctx: FreeCADContext, part, path: str, a: Dict[str, Any], unfolde
         t = float(stored_data.get("thickness") or 0.0)
         rows = [dict(b) for b in stored_data.get("bends") or []]
         data, order, summary = _unfolded_shop(part, rows, t)
+        marks = []
     for row in rows:
         row.update({k: v for k, v in data["bend_extra"].get(row["id"], {}).items() if k != "id"})
-    return _write_flat(ctx, part, t, flat, rows, path, a, order, summary)
+    return _write_flat(ctx, part, t, flat, rows, path, a, order, summary, marks)
 
 
 def _table_material(name: Optional[str]):
@@ -477,7 +515,7 @@ def _write_setup_sheet(part, t: float, rows: List[Dict[str, Any]], path: str, or
 
 def _write_flat(ctx: FreeCADContext, part, t: float, flat, rows: List[Dict[str, Any]], path: str,
                 a: Dict[str, Any], order: Optional[List[Dict[str, Any]]] = None,
-                summary: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+                summary: Optional[Dict[str, Any]] = None, marks: Optional[List[Any]] = None) -> Dict[str, Any]:
     from .io2d import Frame, edge_entities
 
     if os.path.splitext(path)[1].lower() == ".csv":
@@ -496,6 +534,8 @@ def _write_flat(ctx: FreeCADContext, part, t: float, flat, rows: List[Dict[str, 
         shift = (-box[0], -box[1])
         m = g2.Affine.translate(shift[0], shift[1])
         outline, bends = g2.transform_all(outline, m), g2.transform_all(bends, m)
+        marks = g2.transform_all(marks or [], m)
+    bends = bends + list(marks or [])
     ext = os.path.splitext(path)[1].lower()
     folder = os.path.dirname(path)
     if folder and not os.path.isdir(folder):
@@ -520,8 +560,10 @@ def _write_flat(ctx: FreeCADContext, part, t: float, flat, rows: List[Dict[str, 
         bend_rows.append(row)
     if ext == ".dxf":
         layers = {OUTLINE_LAYER: {"color": 7}}
-        for name in sorted(set(line.layer for line in bends)) or [BEND_LAYER]:
+        for name in sorted(set(line.layer for line in bends if line.layer != smf.FORM_LAYER)) or [BEND_LAYER]:
             layers[name] = {"color": 5 if name == BEND_DOWN_LAYER else 1, "linetype": "DASHED"}
+        if marks:
+            layers[smf.FORM_LAYER] = {"color": 6}
         if notes_on and texts:
             layers[NOTE_LAYER] = {"color": 3}
         text = write_dxf(outline + bends, layers, tol, comment)
@@ -537,7 +579,7 @@ def _write_flat(ctx: FreeCADContext, part, t: float, flat, rows: List[Dict[str, 
     else:
         svg_layers = {OUTLINE_LAYER: {"color": "#000000"}, BEND_LAYER: {"color": "#d00000", "dashed": True},
                       BEND_UP_LAYER: {"color": "#d00000", "dashed": True},
-                      BEND_DOWN_LAYER: {"color": "#0000d0", "dashed": True}}
+                      BEND_DOWN_LAYER: {"color": "#0000d0", "dashed": True}, smf.FORM_LAYER: {"color": "#a000a0"}}
         text = write_svg(outline + bends, svg_layers, tol, comment)
         written = g2.counts(outline + bends)
         fmt = "SVG, millimetres (1 user unit = 1 mm); bend notes are only written to DXF"
@@ -561,6 +603,9 @@ def _write_flat(ctx: FreeCADContext, part, t: float, flat, rows: List[Dict[str, 
     }
     if order:
         result["bend_order"] = order
+    if marks:
+        result["layers"][smf.FORM_LAYER] = "form footprints (embosses, ribs, louvres, extruded hole collars) for the " \
+                                           "form tools"
     if ext == ".dxf" and notes_on and texts:
         result["layers"][NOTE_LAYER] = "bend notes: id, UP/DOWN as seen in the file, angle, inside radius"
     circles = g2.circle_summary(outline)
@@ -609,6 +654,37 @@ _CUTOUT = {"type": "object", "properties": {
     "points": _POINTS,
 }}
 
+_FORM = {"type": "object", "properties": {
+    "id": string("Default M1, M2..."),
+    "type": enum("Default emboss.", smf.FORM_TYPES),
+    "face": string("base (default) or a flange id."),
+    "center": vec2("x, y on the base; u, v on a flange"),
+    "start": vec2("rib: one end of its centre line"),
+    "end": vec2("rib: the other end"),
+    "shape": enum("emboss: circle (default) or rect.", smf.EMBOSS_SHAPES),
+    "diameter": num("emboss circle; extruded_hole bore.", minimum=0),
+    "width": num("rect emboss along x/u; rib; louvre opening depth.", minimum=0),
+    "length": num("rect emboss along y/v; louvre along its angle.", minimum=0),
+    "height": num("Depth; extruded_hole: collar height from the far face (default: for a pilot of half the bore, at "
+                   "most 2 t).", minimum=0),
+    "angle": num("rect emboss, louvre: rotation, deg."),
+    "side": enum("up (default): raised toward the top face side.", smf.FORM_SIDES),
+    "open": enum("louvre: open long side (default left of its length).", smf.OPEN_SIDES),
+    "wall_angle": num("Walls from the normal, deg (default 30).", minimum=0),
+    "thread": string("extruded_hole: tap size, e.g. M4 (bore = tap drill)."),
+    "wall": num("extruded_hole: collar wall (default 0.4 t).", minimum=0),
+}}
+
+_HARDWARE = {"type": "object", "properties": {
+    "id": string("Default P1, P2..."),
+    "type": enum("Self-clinching nut (default), stud or standoff.", smf.HARDWARE_TYPES),
+    "thread": string("M2.5-M8."),
+    "face": string("base (default) or a flange id."),
+    "center": vec2("x, y on the base; u, v on a flange"),
+    "side": enum("up (default): the side it sticks out of.", smf.FORM_SIDES),
+    "length": num("stud, standoff: length past the sheet.", minimum=0),
+}}
+
 
 def register(reg: ToolRegistry) -> None:
     props = {
@@ -634,7 +710,9 @@ def register(reg: ToolRegistry) -> None:
                                     minimum=0),
         "flanges": array(_FLANGE, "Flanges, hems and jogs."),
         "cutouts": array(_CUTOUT, "Holes and cutouts, off the bends."),
-        "remove": array({"type": "string"}, "With object: flange or cutout ids to remove."),
+        "forms": array(_FORM, "Embosses, ribs, louvres, extruded (tapped) holes, off the bends."),
+        "hardware": array(_HARDWARE, "Self-clinching nuts, studs, standoffs; their holes are cut in the blank."),
+        "remove": array({"type": "string"}, "With object: flange, cutout, form or hardware ids to remove."),
         "label": string("Label."),
     }
 
@@ -648,7 +726,8 @@ def register(reg: ToolRegistry) -> None:
         flanges close a box. The result gives the bends (K-factor, allowance, deduction), each face's
         (u, v) axes in 3D, size, volume and the hidden flat pattern; for the press brake each bend's
         springback and the angle to bend to, the V die and force, a suggested bend order; the blank's
-        size and mass and how many fit on a stock sheet. export_flat_pattern writes the DXF.
+        size and mass and how many fit on a stock sheet. forms adds embosses, ribs, louvres and extruded
+        holes; hardware self-clinching nuts, studs and standoffs. export_flat_pattern writes the DXF.
         """,
         props,
         mutates=True,
@@ -665,7 +744,8 @@ def register(reg: ToolRegistry) -> None:
         part = sheet_metal_part(ctx, a["object"])
         new, changed = sm.apply_edit(stored_description(part), a)
         if not changed and not a.get("label"):
-            raise ToolError("nothing to change: give the fields to change, flanges or cutouts by id, or remove")
+            raise ToolError("nothing to change: give the fields to change, flanges, cutouts, forms or hardware by id, or "
+                            "remove")
         out = _make(ctx, new, part, a.get("label"))
         return dict([("changed", changed)] + list(out.items()))
 
@@ -673,7 +753,7 @@ def register(reg: ToolRegistry) -> None:
         "export_flat_pattern",
         """
         Write a sheet metal part's flat pattern as a 1:1 DXF (R12, mm): cut contours on layer OUTLINE,
-        bend lines on BEND (or BEND_UP and BEND_DOWN), bend notes on BEND_NOTES. .svg works too, without
+        bend lines on BEND (or BEND_UP and BEND_DOWN), bend notes on BEND_NOTES, forms on FORM. .svg works too, without
         notes. A .csv path writes the press brake setup sheet instead: one row per bend in bend order,
         with the angle to bend to, springback, radius, allowance, length and force.
         """,
@@ -838,7 +918,7 @@ def unfold_object(ctx: FreeCADContext, obj, a: Dict[str, Any]) -> Dict[str, Any]
 def _description(a: Dict[str, Any]) -> Dict[str, Any]:
     desc: Dict[str, Any] = {}
     for key in ("thickness", "gauge", "gauge_system", "bend_radius", "k_factor", "material", "bend_table", "corners",
-                "grain", "stock_sheet", "tensile_strength_mpa", "flanges", "cutouts"):
+                "grain", "stock_sheet", "tensile_strength_mpa", "flanges", "cutouts", "forms", "hardware"):
         if a.get(key) is not None:
             desc[key] = a[key]
     if a.get("outline"):

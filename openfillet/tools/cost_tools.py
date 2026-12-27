@@ -110,6 +110,12 @@ def _flat(ctx: FreeCADContext, obj) -> Optional[Tuple[Any, Any, float, List[Dict
     return part, unfolded.Shape, float(data.get("thickness") or 0.0), list(data.get("bends") or [])
 
 
+def _sheet_description(part) -> Optional[Dict[str, Any]]:
+    from .sheet_metal_tools import stored_description
+
+    return stored_description(part)
+
+
 PLATE_MAX_T = 25.0  # mm: thicker plates are sawn, waterjet cut or milled, not laser cut
 PLATE_RATIO = 0.25  # thickness at most this share of the plate's shorter side: else it is a block
 
@@ -605,6 +611,11 @@ def estimate(ctx: FreeCADContext, a: Dict[str, Any], obj=None) -> Dict[str, Any]
         out = costing.sheet_metal(cut, wires, len(bends), len(angles), box, t, density, float(price), mclass, used, qs,
                                   currency)
         out["details"]["flat_size_mm"] = [r(box[0]), r(box[1])]
+        desc = _sheet_description(part)
+        if desc:
+            from .sheet_metal_forms import counts
+
+            costing.sheet_extras(out, *counts(desc), r=used, qs=qs)
         if plate is not None:
             out["details"]["cut_from"] = "plate"
             out["notes"].append("a flat plate %s mm thick, laser cut from plate (no flat pattern needed); holes are "
