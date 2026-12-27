@@ -608,11 +608,11 @@ def test_registry_entries():
     props = tool.parameters["properties"]
     assert tool.parameters["required"] == ["object"]
     assert set(props["loads"]["items"]["properties"]) == {"faces", "force", "direction", "pressure", "torque",
-                                                          "axis", "point", "bearing"}
+                                                          "axis", "point", "bearing", "moment"}
     assert props["mesh"]["default"] == "medium" and props["plot"]["default"] == "stress"
     assert props["analysis"]["enum"] == ["static", "modal", "buckling"] and "default" not in props["modes"]
     assert {"supports", "symmetry_faces", "displacements", "rotation", "temperature_change", "refine_faces",
-            "report_faces"} <= set(props)
+            "report_faces", "springs", "temperatures", "refine_edges", "refine_points"} <= set(props)
     assert not reg.get("stress_results").mutates
 
     from openfillet.agent.toolsets import group_of
@@ -991,8 +991,9 @@ def test_load_scale_and_balance_with_loads_that_cancel():
 def test_supports_symmetry_and_precedence():
     mesh = fem.read_msh(tet_msh())
     assert fem.symmetry_dof(mesh, [1]) == 3 and fem.symmetry_dof(mesh, [2]) == 2 and fem.symmetry_dof(mesh, [4]) == 1
-    with pytest.raises(ToolError, match="face along x, y or z"):
-        fem.symmetry_dof(mesh, [3])
+    assert fem.symmetry_dof(mesh, [3]) == 0  # flat but slanted: held by equations along its normal
+    n = fem.symmetry_normal(mesh, [3])
+    assert sum(c * c for c in n) == pytest.approx(1.0) and all(abs(c) < 0.99 for c in n)
     fixed = fem.Support([1], {1: 0.0, 2: 0.0, 3: 0.0})
     moved = fem.Support([2], {3: -0.5}, "displacement")
     sets = fem.support_sets(mesh, [moved, fixed])  # given in any order: fixed wins on shared nodes

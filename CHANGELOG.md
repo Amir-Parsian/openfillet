@@ -69,6 +69,11 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   distance, sheet thickness and hardness.
 - `estimate_cost` (sheet metal): forming per form with a tool setup per kind of form, and a cost per fastener
   (`form_cost`, `form_setup`, `hardware_cost`).
+- `analyze_stress`: `moment` loads (N·m) and remote loads (a force at a `point`, through a rigid bracket on the
+  faces); `springs` (elastic supports by total stiffness or foundation modulus, along the normal or x/y/z, with
+  their reactions in the equilibrium check and `support_reactions_n`); symmetry planes at any angle;
+  `refine_edges` and `refine_points`; `temperatures` (faces held at temperatures: steady conduction and the
+  thermal stress in one step), with the temperature range in the result and `plot: "temperature"`.
 
 ### Changed
 

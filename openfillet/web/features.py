@@ -308,7 +308,8 @@ FEATURES: Tuple[Feature, ...] = (
        "fea fem finite element stress strain strength load force pressure deflection displacement safety factor "
        "yield break hold calculix simulation modal natural frequency vibration resonance eigenfrequency hz rpm "
        "buckling buckle column torque torsion bearing pin lug centrifugal spinning thermal expansion temperature "
-       "symmetry sliding support snap fit deflection refine mesh",
+       "symmetry sliding support snap fit deflection refine mesh moment remote bracket spring elastic foundation "
+       "rubber mount inclined hot cold heat conduction gradient edge point",
        "analyze_stress stress_results",
        "Fix the bottom face, put 500 N down on the top face and check the safety factor."),
     # -- meshes (STL, OBJ, 3MF) -----------------------------------------------------------------------
