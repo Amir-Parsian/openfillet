@@ -10,33 +10,31 @@ on Part solids Part features.
 |---|---|
 | `taper` | Taper (draft) angle of the sides in degrees: positive narrows the solid away from the sketch, negative widens it (-60 to 60) |
 | `length2` | Also extrude this far to the other side of the sketch (not with `symmetric`) |
-| `up_to_face`, `up_to_object` | Instead of `length`: extrude up to a planar face, e.g. `Face6` of `Plate` |
+| `up_to_face` | Instead of `length`: extrude up to a planar face, `Face6` (of the Body's tip) or `Plate.Face6` |
 
 A 10 mm square extruded 5 mm with `taper: 10` ends in a square 10 - 2 · 5 · tan 10° = 8.24 mm wide. With
-`length2` the taper applies to both sides. In a Body, `up_to_object` defaults to the Body's tip, and the Pad
+`length2` the taper applies to both sides. In a Body, a bare `Face6` is a face of the Body's tip, and the Pad
 is a FreeCAD "up to face" Pad that follows the face when the model changes. Outside a Body the face must be
 parallel to the sketch: the extrusion gets the distance to it (reversed if the face is behind the sketch),
 noted in the result.
 
-`pocket` takes `up_to_face` and `up_to_object` too, for a cut down to a floor or through to a face.
+`pocket` takes `up_to_face` too, for a cut down to a floor or through to a face; outside a Body a bare face
+name is a face of the `target`.
 
 ```json
-{"tool": "extrude", "args": {"profile": "Sketch001", "up_to_face": "Face5", "up_to_object": "Pad"}}
+{"tool": "extrude", "args": {"profile": "Sketch001", "up_to_face": "Pad.Face5"}}
 ```
 
 ## Chamfers and fillets: unequal chamfers and picking edges
 
 `chamfer` takes `size2` (the distance on the other face) or `angle` (the chamfer's angle to the first face;
 45° is an equal chamfer, 60° makes `size2` = size · tan 60°). Which face is "first" depends on the edge's
-orientation; `flip` swaps them.
+orientation; swap `size` and `size2` to turn an unequal chamfer the other way.
 
-Both `fillet` and `chamfer` can pick their edges without naming each one:
-
-- `faces`: every edge of these faces, for example `["Face6"]` for the rim of the top face;
-- `edge_direction`: `x`, `y` or `z`, keeping only the straight edges parallel to that axis, from `edges`,
-  `faces`, or all edges when neither is given: `edge_direction: "z"` rounds the vertical edges of a box.
-
-The result's `edges` gives how many edges were used.
+`fillet` and `chamfer` take `faces` as well as (or instead of) `edges`: every edge of these faces, for example
+`["Face6"]` for the whole rim of the top face, curved edges included. For edges along an axis (the vertical
+edges of a box), `get_topology` with `kind: "edges"` and `aligned: "z"` lists them. The result's `edges` gives
+how many edges were used.
 
 ## Patterns: grids and mirroring across a face
 
@@ -120,7 +118,6 @@ at 0 and L0. The design is recorded on the object (`CopilotSpring`).
 
 - Tapered extrusions and `length2` take a length, not `up_to_face`. Outside a Body, `up_to_face` needs a
   planar face parallel to the sketch and does not follow later changes to it (the length is fixed).
-- `edge_direction` picks straight edges only; curved edges are picked by name or with `faces`.
 - Grid patterns run along the principal axes. In FreeCAD 1.0 pattern copies that don't touch the Body's solid
   are dropped (FreeCAD's rule); newer FreeCAD keeps them.
 - `draft` drafts planar, cylindrical and conical faces that meet the neutral face; FreeCAD's draft fails on

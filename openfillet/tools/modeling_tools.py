@@ -352,21 +352,18 @@ def register(reg: ToolRegistry) -> None:
         "object": string("Object (or Body) name or label."),
         "edges": array({"type": "string"}, "Edge names like Edge1, Edge5 (see get_topology)."),
         "all_edges": boolean("Use every edge of the shape.", default=False),
-        "faces": array({"type": "string"}, "Also take every edge of these faces, e.g. ['Face6'] for the rim of the top."),
-        "edge_direction": enum("Keep only the straight edges parallel to this axis (from edges, faces, or all edges "
-                               "when neither is given), e.g. 'z' for the vertical edges of a box.", ["x", "y", "z"]),
+        "faces": array({"type": "string"}, "Also all edges of these faces."),
         "label": string("Label for the new feature."),
     }
 
     def _edges_for(ctx: FreeCADContext, shape_obj, a: Dict[str, Any]) -> List[str]:
-        from .modeling_extra import edges_of_faces, edges_along
+        from .modeling_extra import edges_of_faces
 
-        direction = a.get("edge_direction")
-        if a["all_edges"] or (direction and not a.get("edges") and not a.get("faces")):
+        if a["all_edges"]:
             names = ["Edge%d" % i for i in range(1, len(shape_obj.Shape.Edges) + 1)]
         else:
             if not a.get("edges") and not a.get("faces"):
-                raise ToolError("give 'edges' (e.g. ['Edge1','Edge3']), 'faces', 'edge_direction' or set all_edges=true")
+                raise ToolError("give 'edges' (e.g. ['Edge1','Edge3']), 'faces' or set all_edges=true")
             names = parse_subelements(a.get("edges") or [], "Edge")
             n = len(shape_obj.Shape.Edges)
             bad = [e for e in names if element_index(e) > n]
@@ -375,10 +372,6 @@ def register(reg: ToolRegistry) -> None:
             if a.get("faces"):
                 names += [e for e in edges_of_faces(shape_obj.Shape, parse_subelements(a["faces"], "Face"))
                           if e not in names]
-        if direction:
-            names = edges_along(document_shape(shape_obj), names, direction)
-            if not names:
-                raise ToolError("none of those edges is a straight edge along %s" % direction)
         return names
 
     def _chamfer_second(a: Dict[str, Any], size: float) -> Optional[float]:
@@ -408,7 +401,6 @@ def register(reg: ToolRegistry) -> None:
                     else:
                         feat.ChamferType = "Two distances"
                         feat.Size2 = second
-                    _set_if(feat, "FlipDirection", bool(a.get("flip")))
         else:
             ctx.check_not_replaced(obj)
             edges = _edges_for(ctx, obj, a)
@@ -416,7 +408,7 @@ def register(reg: ToolRegistry) -> None:
             feat = ctx.active_doc().addObject("Part::" + kind, kind)
             feat.Base = _input_in(ctx, obj, frame)
             second = _chamfer_second(a, size) if kind == "Chamfer" else None
-            s1, s2 = (size, size) if second is None else ((second, size) if a.get("flip") else (size, second))
+            s1, s2 = (size, size) if second is None else (size, second)
             feat.Edges = [(element_index(e), s1, s2) for e in edges]
             add_to_frame(feat, frame)
             ctx.hide(obj)
@@ -436,10 +428,9 @@ def register(reg: ToolRegistry) -> None:
 
     chamfer_props = dict(
         edge_props,
-        size=num("Chamfer size (mm): the distance from the edge on the first face."),
-        size2=num("Unequal chamfer: the distance on the other face (mm)."),
-        angle=num("Instead of size2: the chamfer's angle to the first face, in degrees (45 = equal)."),
-        flip=boolean("Swap which face gets size and which size2 or the angle.", default=False),
+        size=num("Chamfer size (mm)."),
+        size2=num("Size on the other face (mm)."),
+        angle=num("Or: angle to the first face (deg)."),
     )
 
     @reg.tool(
@@ -516,9 +507,8 @@ def register(reg: ToolRegistry) -> None:
     @reg.tool(
         "extrude",
         """
-        Extrude a closed sketch (or face) into a solid. Inside a PartDesign Body this creates a Pad;
-        otherwise a Part Extrusion. By default the extrusion follows the sketch normal; use
-        'reversed', 'symmetric' or a custom 'direction'.
+        Extrude a closed sketch (or face) into a solid along its normal: a Pad in a Body, otherwise a
+        Part Extrusion.
         """,
         {
             "profile": string("Sketch (or face object) name or label."),
@@ -526,12 +516,9 @@ def register(reg: ToolRegistry) -> None:
             "symmetric": boolean("Extrude half the length to each side.", default=False),
             "reversed": boolean("Extrude opposite to the sketch normal.", default=False),
             "direction": vec3("Custom direction vector"),
-            "taper": num("Taper (draft) angle of the sides in degrees: positive narrows the solid away from the "
-                         "sketch, negative widens it."),
-            "length2": num("Also extrude this far to the other side of the sketch (mm)."),
-            "up_to_face": string("Extrude up to this planar face instead of a length, e.g. 'Face6'."),
-            "up_to_object": string("The object the up_to_face belongs to (default: the Body's tip, or required "
-                                   "outside a Body)."),
+            "taper": num("Taper (deg), + narrows."),
+            "length2": num("Length to the other side (mm)."),
+            "up_to_face": string("Or: face to reach, 'Face6' (Body tip) or 'Plate.Face6'."),
             "label": string("Label for the new feature."),
         },
         required=["profile"],
@@ -539,7 +526,7 @@ def register(reg: ToolRegistry) -> None:
         category="create",
     )
     def extrude(ctx: FreeCADContext, a: Dict[str, Any]):
-        from .modeling_extra import check_extent, distance_to_face, set_two_sides, tapered_side
+        from .modeling_extra import check_extent, distance_to_face, set_two_sides, split_face_ref, tapered_side
 
         doc = ctx.active_doc()
         profile = ctx.get(a["profile"])
@@ -556,10 +543,11 @@ def register(reg: ToolRegistry) -> None:
             feat.Profile = profile
             if a.get("up_to_face"):
                 feat.Type = "UpToFace"
-                target = ctx.get_shape_obj(a["up_to_object"]) if a.get("up_to_object") else tip
+                owner, face = split_face_ref(a["up_to_face"])
+                target = ctx.get_shape_obj(owner) if owner else tip
                 if target is None:
-                    raise ToolError("the Body has no solid yet to extrude up to; give up_to_object")
-                feat.UpToFace = (target, parse_subelements([a["up_to_face"]], "Face"))
+                    raise ToolError("the Body has no solid yet to extrude up to; write up_to_face as 'Object.FaceN'")
+                feat.UpToFace = (target, [face])
             else:
                 feat.Length = length
             _set_midplane(feat, a["symmetric"])
@@ -610,8 +598,7 @@ def register(reg: ToolRegistry) -> None:
             "through_all": boolean("Cut through the whole part.", default=False),
             "reversed": boolean("Cut in the other direction.", default=False),
             "symmetric": boolean("Cut to both sides of the sketch plane.", default=False),
-            "up_to_face": string("Cut up to this planar face instead of a depth, e.g. 'Face3'."),
-            "up_to_object": string("The object the up_to_face belongs to (default: the Body's tip, or the target)."),
+            "up_to_face": string("Or: face to reach, 'Face6' (tip, target) or 'Plate.Face6'."),
             "target": string("Part workflow only: object to cut from."),
             "label": string("Label for the new feature."),
         },
@@ -620,6 +607,8 @@ def register(reg: ToolRegistry) -> None:
         category="modify",
     )
     def pocket(ctx: FreeCADContext, a: Dict[str, Any]):
+        from .modeling_extra import split_face_ref
+
         doc = ctx.active_doc()
         profile = ctx.get(a["profile"])
         if not a["through_all"] and not a.get("depth") and not a.get("up_to_face"):
@@ -631,10 +620,11 @@ def register(reg: ToolRegistry) -> None:
             feat.Profile = profile
             if a.get("up_to_face"):
                 feat.Type = "UpToFace"
-                target = ctx.get_shape_obj(a["up_to_object"]) if a.get("up_to_object") else tip
+                owner, face = split_face_ref(a["up_to_face"])
+                target = ctx.get_shape_obj(owner) if owner else tip
                 if target is None:
-                    raise ToolError("give up_to_object: the object the face belongs to")
-                feat.UpToFace = (target, parse_subelements([a["up_to_face"]], "Face"))
+                    raise ToolError("write up_to_face as 'Object.FaceN': the object the face belongs to")
+                feat.UpToFace = (target, [face])
             elif a["through_all"]:
                 feat.Type = "ThroughAll"
             else:
@@ -651,7 +641,7 @@ def register(reg: ToolRegistry) -> None:
         if a.get("up_to_face"):
             from .modeling_extra import distance_to_face
 
-            depth, flip = distance_to_face(ctx, profile, dict(a, up_to_object=a.get("up_to_object") or a["target"]))
+            depth, flip = distance_to_face(ctx, profile, a, default_owner=a["target"])
             # the pocket cuts against the sketch normal: a face on the normal's side needs reversed
             a = dict(a, depth=depth, through_all=False, symmetric=False, reversed=not flip)
         frame = feature_frame(target)  # cut where the target is, in its container
@@ -748,10 +738,9 @@ def register(reg: ToolRegistry) -> None:
     @reg.tool(
         "pattern",
         """
-        Repeat an object or PartDesign feature: linear (count copies spaced along a direction), polar
-        (count copies around an axis) or mirror (across a plane through 'center'). PartDesign features
-        get LinearPattern / PolarPattern / Mirrored inside their Body (axes and planes through the
-        Body origin); other objects get Draft arrays or a Part mirror.
+        Repeat an object or PartDesign feature: linear (a row, or a grid with count2), polar (around an
+        axis) or mirror (across a plane through 'center'). In a Body: Linear/PolarPattern, Mirrored
+        (axes and planes through the Body origin); otherwise Draft arrays or a Part mirror.
         """,
         {
             "object": string("Object or PartDesign feature name or label."),
@@ -763,11 +752,10 @@ def register(reg: ToolRegistry) -> None:
             "angle": num("Polar: total angle in degrees (default 360).", default=360.0),
             "center": vec3("Polar axis point / mirror plane point (default origin)"),
             "plane": enum("Mirror: plane to mirror across.", ["XY", "XZ", "YZ"]),
-            "count2": integer("Linear: a grid instead of a row, with this many rows along direction2.", minimum=2),
-            "spacing2": num("Linear grid: distance between rows (mm)."),
-            "direction2": enum("Linear grid: direction of the rows.", ["x", "y", "z"]),
-            "mirror_face": string("Mirror: instead of plane, a planar face of the object (or of a PartDesign feature's "
-                                  "Body) to mirror across, e.g. 'Face4'."),
+            "count2": integer("Grid rows.", minimum=2),
+            "spacing2": num("Row spacing (mm)."),
+            "direction2": enum("Row direction.", ["x", "y", "z"]),
+            "mirror_face": string("Or: planar face to mirror across."),
             "label": string("Label for the result."),
         },
         required=["object", "kind"],

@@ -11,7 +11,7 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 ### Added
 
 - `extrude` `taper`, `length2` (a second length to the other side) and `up_to_face`; `pocket` `up_to_face`.
-- `chamfer` `size2` or `angle` for unequal chamfers; `fillet` and `chamfer` pick edges by `faces` and `edge_direction`.
+- `chamfer` `size2` or `angle` for unequal chamfers; `fillet` and `chamfer` take every edge of given `faces`.
 - `pattern` grids (`count2`, `spacing2`, `direction2`) and `mirror_face` to mirror across a face.
 - New tools: `draft` (draft angles on faces), `split` (a solid in two with a plane), `offset_solid` (grow or shrink a
   solid) and `spring` (helical compression springs: rate, stresses, buckling, natural frequency, and the model).

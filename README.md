@@ -96,7 +96,7 @@ installing anything else.
   - create: primitives, sketches with constraints, extrude/pad (tapered, two-sided, up to a face),
     pocket, revolve/groove, loft, sweep, PartDesign bodies, helical compression springs with their rate
     and stresses
-  - modify: booleans, fillet, chamfer (also unequal or by angle, edges picked by face or direction),
+  - modify: booleans, fillet, chamfer (also unequal or by angle, all edges of a face),
     shell, draft, split with a plane, offset a solid, linear/polar/mirror patterns and grids,
     move/rotate, copy, delete ([more modelling](docs/modeling.md))
   - edit in place: set any property from text with units or an expression, suppress features, reorder

@@ -15,9 +15,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from .fc import FreeCADContext, add_to_frame, document_shape, feature_frame, frame_placement, parse_subelements, r
 from .registry import ToolError, ToolRegistry, array, boolean, enum, num, string, vec3
 
-AXES = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z": (0.0, 0.0, 1.0)}
 PLANES = {"XY": (0.0, 0.0, 1.0), "XZ": (0.0, 1.0, 0.0), "YZ": (1.0, 0.0, 0.0)}
-PARALLEL_TOL = 1e-6  # |sin| of the angle between an edge and an axis that still counts as parallel
 
 
 # --------------------------------------------------------------------------------------------
@@ -111,14 +109,23 @@ def face_plane(shape, face_name: str) -> Tuple[Any, Any]:
     return face.CenterOfMass, face.normalAt((u0 + u1) / 2, (v0 + v1) / 2)
 
 
-def distance_to_face(ctx: FreeCADContext, profile, a: Dict[str, Any],
-                     notes: Optional[List[str]] = None) -> Tuple[float, bool]:
+def split_face_ref(ref: str) -> Tuple[Optional[str], str]:
+    """'Plate.Face6' -> ('Plate', 'Face6'); 'Face6' -> (None, 'Face6')."""
+    owner, _, face = ref.strip().rpartition(".")
+    return (owner or None), parse_subelements([face], "Face")[0]
+
+
+def distance_to_face(ctx: FreeCADContext, profile, a: Dict[str, Any], notes: Optional[List[str]] = None,
+                     default_owner: Optional[str] = None) -> Tuple[float, bool]:
     """How far the profile's plane is from up_to_face along the profile's normal, and whether the face lies
     against the normal (then the extrusion must be reversed)."""
-    if not a.get("up_to_object"):
-        raise ToolError("outside a Body, give up_to_object: the object up_to_face belongs to")
-    target = ctx.get_shape_obj(a["up_to_object"])
-    center, normal = face_plane(document_shape(target), a["up_to_face"])
+    owner, face = split_face_ref(a["up_to_face"])
+    owner = owner or default_owner
+    if not owner:
+        raise ToolError("outside a Body, write up_to_face as 'Object.FaceN': the object the face belongs to")
+    target = ctx.get_shape_obj(owner)
+    a = dict(a, up_to_face=face)
+    center, normal = face_plane(document_shape(target), face)
     origin, n = _profile_frame(ctx, profile)
     n = n.normalize() if n.Length else n
     if abs(abs(normal.normalize().dot(n)) - 1.0) > 1e-6:
@@ -146,23 +153,6 @@ def edges_of_faces(shape, face_names: Sequence[str]) -> List[str]:
                         out.append("Edge%d" % i)
                     break
     return out
-
-
-def edges_along(shape, names: Sequence[str], axis: str) -> List[str]:
-    """Of the named edges, the straight ones parallel to the axis (x, y or z), in document coordinates."""
-    ax = AXES[axis]
-    keep = []
-    for name in names:
-        e = shape.Edges[int(name[4:]) - 1]
-        if e.Curve.__class__.__name__ not in ("Line", "LineSegment"):
-            continue
-        d = e.Vertexes[-1].Point - e.Vertexes[0].Point
-        if d.Length < 1e-9:
-            continue
-        cross = d.normalize().cross(type(d)(*ax))
-        if cross.Length < PARALLEL_TOL:
-            keep.append(name)
-    return keep
 
 
 def pd_grid(ctx: FreeCADContext, body, obj, a: Dict[str, Any]):

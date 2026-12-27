@@ -70,19 +70,25 @@ def test_tapered_and_two_sided_extrusions(run, doc, workflow):
 def test_extrude_and_pocket_up_to_a_face_in_part(run, doc):
     above = _box(run, 10, 10, 20, position=(50, 0, 0), label="Above")
     below = _box(run, 10, 10, 20, position=(50, 50, -30), label="Below")
-    up = run("extrude", profile=_sketch(run), up_to_face=_face(doc, above, (0, 0, 1)), up_to_object=above)
+    up = run("extrude", profile=_sketch(run), up_to_face=above + "." + _face(doc, above, (0, 0, 1)))
     bb = _bb(doc, up)
     assert _vol(doc, up) == pytest.approx(2000) and bb.ZMax == pytest.approx(20) and "up to" in up["notes"][0]
-    down = run("extrude", profile=_sketch(run), up_to_face=_face(doc, below, (0, 0, 1)), up_to_object=below)
+    down = run("extrude", profile=_sketch(run), up_to_face="%s.%s" % (below, _face(doc, below, (0, 0, 1))))
     assert _vol(doc, down) == pytest.approx(1000) and _bb(doc, down).ZMin == pytest.approx(-10)
     block = _box(run, 40, 40, 20, label="Target")
     floor = _box(run, 5, 5, 8, position=(100, 0, 0), label="Floor")
     circle = [{"type": "circle", "center": [20, 20], "radius": 5}]
     cut = run("pocket", profile=_sketch(run, geometry=circle, offset=20), target=block,
-              up_to_face=_face(doc, floor, (0, 0, 1)), up_to_object=floor)
+              up_to_face="%s.%s" % (floor, _face(doc, floor, (0, 0, 1))))
     assert 32000 - _vol(doc, cut) == pytest.approx(PI * 25 * 12, rel=1e-6)
-    res = run.raw("extrude", profile=_sketch(run), up_to_face=_face(doc, above, (1, 0, 0)), up_to_object=above)
+    res = run.raw("extrude", profile=_sketch(run), up_to_face="%s.%s" % (above, _face(doc, above, (1, 0, 0))))
     assert res.is_error and "not parallel" in res.text
+    res = run.raw("extrude", profile=_sketch(run), up_to_face="Face6")
+    assert res.is_error and "Object.FaceN" in res.text
+    # a pocket outside a Body reaches a face of its own target by default
+    inner = run("pocket", profile=_sketch(run, geometry=circle, offset=20), target=cut["created"]["name"],
+                up_to_face=_face(doc, cut["created"]["name"], (0, 0, -1)))
+    assert 32000 - _vol(doc, inner) == pytest.approx(PI * 25 * 20, rel=1e-6)
 
 
 def test_pad_and_pocket_up_to_a_face_in_a_body(run, doc):
@@ -111,9 +117,15 @@ def test_unequal_chamfers_and_edge_selection(run, doc, workflow):
                                                     "height": 20}]), length=20)
         return body
 
-    two = run("chamfer", object=block(), edge_direction="z", size=2, size2=4)
+    def vertical(obj):
+        ref = obj if workflow == "Part" else doc.getObject(obj).Tip.Name
+        return [e["name"] for e in run("get_topology", object=ref, kind="edges", aligned="z")["elements"]]
+
+    obj = block()
+    two = run("chamfer", object=obj, edges=vertical(obj), size=2, size2=4)
     assert two["edges"] == 4 and 8000 - _vol(doc, two) == pytest.approx(4 * 0.5 * 2 * 4 * 20, rel=1e-6)
-    angled = run("chamfer", object=block(), edge_direction="z", size=2, angle=60)
+    obj = block()
+    angled = run("chamfer", object=obj, edges=vertical(obj), size=2, angle=60)
     assert 8000 - _vol(doc, angled) == pytest.approx(4 * 0.5 * 2 * 2 * math.tan(math.radians(60)) * 20, rel=1e-6)
     obj = block()
     top = _face(doc, obj if workflow == "Part" else doc.getObject(obj).Tip.Name, (0, 0, 1))

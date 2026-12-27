@@ -89,10 +89,12 @@ def test_chamfer_second_distance_and_extents():
 def test_schemas():
     reg = build_registry()
     ext = reg.get("extrude").parameters
-    assert {"taper", "length2", "up_to_face", "up_to_object"} <= set(ext["properties"]) and ext["required"] == ["profile"]
-    assert {"up_to_face", "up_to_object"} <= set(reg.get("pocket").parameters["properties"])
-    assert {"size2", "angle", "flip", "faces", "edge_direction"} <= set(reg.get("chamfer").parameters["properties"])
-    assert {"faces", "edge_direction"} <= set(reg.get("fillet").parameters["properties"])
+    assert {"taper", "length2", "up_to_face"} <= set(ext["properties"]) and ext["required"] == ["profile"]
+    assert "up_to_face" in reg.get("pocket").parameters["properties"]
+    assert {"size2", "angle", "faces"} <= set(reg.get("chamfer").parameters["properties"])
+    assert "faces" in reg.get("fillet").parameters["properties"]
+    assert mx.split_face_ref("Plate.Face6") == ("Plate", "Face6") and mx.split_face_ref("face3") == (None, "Face3")
+    assert mx.split_face_ref("Part.v2.Face1") == ("Part.v2", "Face1")
     assert {"count2", "spacing2", "direction2", "mirror_face"} <= set(reg.get("pattern").parameters["properties"])
     for name in ("draft", "split", "offset_solid", "spring"):
         assert reg.get(name).mutates

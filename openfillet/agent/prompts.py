@@ -82,10 +82,6 @@ thread_clearance; thread: modeled and clearance) only for 3D printing. Lead scre
 or '1/2-10 ACME'. hole takes a pattern (a bolt circle or a grid) instead of positions, head spotface, and \
 tolerance 'H7' on plain holes. For tightening torque, preload or how deep a screw must engage a tapped \
 hole, call bolt_joint (group threads).
-- extrude takes taper, length2 and up_to_face; chamfer takes size2 or angle; fillet and chamfer pick \
-edges with faces or edge_direction; pattern makes grids (count2) and mirrors across a face \
-(mirror_face). Draft angles, splitting a solid with a plane, offsetting a solid and compression springs \
-are draft, split, offset_solid and spring (load_tools group shaping).
 - For screws, nuts, washers, dowel pins, ball bearings, spur gears, racks and T-slot profiles use \
 add_standard_part (ISO sizes from tables, labelled with the designation) instead of modelling them. \
 To put screws into holes made with hole, call fasten: it picks the size, seat and length from the \
