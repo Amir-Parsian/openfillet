@@ -697,21 +697,13 @@ def register(reg: ToolRegistry) -> None:
         "hole",
         """
         Drill holes into a planar face, or radially into the outside of a cylinder (cross holes in shafts and
-        tubes): clearance holes for screws (close/normal/loose fit per ISO 273 or, for inch screws, ASME
-        B18.2.8), tapped holes (standard tap drill, cosmetic thread unless model_thread) or plain holes of
-        any diameter, each optionally counterbored (socket head cap screw defaults: ISO 4762 / ASME B18.3)
-        or countersunk (ISO 10642 90 deg / ASME B18.3 flat head 82 deg). Holes go along the face's inward
-        normal (towards the axis on a cylinder); depth is measured from the face to the end of the
-        cylindrical part (an angled drill point adds a 118 deg cone below). Inside a PartDesign Body this
-        creates a PartDesign::Hole; for Part solids it cuts an equivalent solid. Use it instead of sketch +
-        pocket for screw holes. Find the face and points on it with get_topology or measure. Sizes: metric
-        M1.6 to M24 coarse and fine ('M8x1', 'M12x1.5'), inch #0 to 2 in, UNC, UNF, UNEF and 8-UN
-        ('1/4-20 UNC', '#10-32', '1 1/4-7'), and tapped pipe threads 'G1/4' / 'Rp1/2' (parallel), 'Rc1/2'
-        and '1/4 NPT' (taper: the bore narrows 1:16), and lead screw nut threads 'Tr16x4', 'Tr8x8(P2)' (ISO
-        2904 trapezoidal; bored to D1) and '1/2-10 ACME'. model_thread cuts the real helical thread (both
-        workflows; thread_clearance loosens it for 3D printing). Lengths are mm unless units='in'
-        (positions are always document coordinates in mm); a value may also carry its unit, e.g. depth
-        '0.5 in'. The result gives the drawing callout and, for inch holes, the sizes in inches.
+        tubes): clearance holes for screws (ISO 273 / ASME B18.2.8 fits), tapped holes (standard tap drill,
+        cosmetic thread unless model_thread) or plain holes, optionally counterbored (ISO 4762 / ASME B18.3),
+        countersunk (ISO 10642 90 deg / inch 82 deg) or spotfaced. Holes go along the face's inward normal
+        (towards the axis on a cylinder); depth runs from the face to the end of the cylindrical part. In a Body
+        this is a PartDesign::Hole; Part solids get an equivalent cut. Use it instead of sketch + pocket for
+        screw holes; find the face and points with get_topology or measure. The result gives the drawing
+        callout (and inch sizes for inch holes).
         """,
         {
             "object": string("Body, PartDesign feature or Part solid to drill into."),
@@ -725,10 +717,8 @@ def register(reg: ToolRegistry) -> None:
             ),
             "radial_positions": array(
                 array({"type": "number"}, "[axial, angle]", minItems=2, maxItems=2),
-                "Cylindrical faces only, instead of positions: [axial distance from the face's lower end along "
-                "its axis (mm, or in with units='in'), angle in degrees around the axis], e.g. [[10, 0], "
-                "[10, 90]]. Angle 0 points along +X (axis Z), +Y (axis X) or +Z (axis Y); 90 is a right-handed "
-                "quarter turn about the axis.",
+                "Cylinders, instead of positions: [[axial distance from the face's lower end, angle in degrees]], "
+                "e.g. [[10, 0]]. Angle 0 is +X (axis Z), +Y (axis X) or +Z (axis Y), turning right-handed.",
                 minItems=1,
             ),
             "pattern": dict(object_schema(
@@ -767,9 +757,8 @@ def register(reg: ToolRegistry) -> None:
             "units": enum("Units of diameter, depth, thread_depth, head_diameter, head_depth, thread_clearance and "
                           "the axial radial_positions: mm (default) or in.", UNITS, default="mm"),
             "through_all": boolean("Drill through the whole part.", default=False),
-            "head": enum("Counterbore or countersink for the screw head, or spotface (a shallow seat, default 0.5 "
-                         "mm deep, for a washer under a hex head on a rough surface); dimensions default from the "
-                         "size.", HEADS, default="none"),
+            "head": enum("Counterbore, countersink or spotface (a 0.5 mm washer seat); sizes follow the screw.",
+                         HEADS, default="none"),
             "head_diameter": num("Override: counterbore / countersink diameter at the face (mm, or in).", minimum=0),
             "head_depth": num("Override: counterbore depth (mm, or in).", minimum=0),
             "countersink_angle": num("Override: countersink included angle in degrees (default 90; 82 for inch "

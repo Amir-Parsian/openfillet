@@ -85,7 +85,7 @@ installing anything else.
 - **Streaming chat.** Replies stream in. Each tool call shows as a line you can click to expand, and
   Stop cancels mid-reply. The copilot's screenshots show under their step (click to enlarge), every
   message and code block has a copy button, and **Retry** and **Edit** run a request again.
-- **93 CAD tools**:
+- **100 CAD tools**:
   - inspect: document overview, object details, topology with geometric filters (for example "top
     edges"), selection, measure, geometry check, mass properties (mass, centre of mass, inertia)
   - feature recognition: the holes of a STEP import with their screw sizes ("M6 clearance", "M8 tap
@@ -109,8 +109,9 @@ installing anything else.
     trapezoidal (Tr8x8(P2)) and ACME lead screws and nuts, start chamfers and DIN 76 undercuts; spotfaces,
     bolt circle and grid patterns, ISO 286 toleranced holes (H7); `bolt_joint` for the VDI 2230 preload,
     tightening torque and thread engagement. See [docs/holes.md](docs/holes.md).
-  - standard parts: ISO screws, nuts, washers and dowel pins, ball bearings, involute spur gears and
-    racks, T-slot profiles, labelled with their designation; `fasten` puts matching screws (and washers
+  - standard parts: ISO screws, nuts, washers and dowel pins, ball bearings, involute spur, helical and
+    internal gears, racks, timing belt pulleys, roller chain sprockets, shaft collars, retaining rings,
+    spline shafts, T-slot profiles, labelled with their designation; `fasten` puts matching screws (and washers
     and nuts) into drilled holes, seated and with the right length; inch socket head and flat head
     screws, nuts and SAE/USS washers (#4 to 1/2 in); set screws, threaded rod, nylon lock nuts, thin and
     flange nuts, spring washers, fine metric threads, inch hex cap and button head screws, and NdFeB
@@ -178,6 +179,9 @@ installing anything else.
     colour stress plot (also on the part in the web app's 3D view), solved with Gmsh and CalculiX like
     FreeCAD's FEM workbench; natural frequencies and mode shapes with a resonance check against a motor's
     speed; linear buckling factors. See [docs/fem.md](docs/fem.md).
+  - hand calculations: ISO 286 fits and press fits (holding torque, shrink temperature), tolerance
+    stack-ups (worst case and RSS), bearing life (ISO 281), shaft strength, DIN 6885 keys with the keyway
+    cut into the shaft or hub, beams and timing belt drives. See [docs/engineering.md](docs/engineering.md).
   - view: screenshots for vision models (rendered on the server when FreeCAD runs without its GUI)
   - escape hatch: `run_python` (asks for your approval) and `inspect_api` for FreeCAD API lookup
 - **Works with both FreeCAD workflows.** Tools detect Part (CSG) versus PartDesign (Body and feature
@@ -257,10 +261,12 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
 - Design variants: features switched on or off per variant; variants change parameter values only
   ([variants](docs/variants.md#limits)).
 - Standard parts: threads on screws and nuts (plain shanks and bores), inch set screws and lock nuts,
-  helical and bevel gears; bearings and T-slot profiles are simplified inside ([standard parts](docs/standard-parts.md#limits)).
+  bevel and worm gears; bearings and T-slot profiles are simplified inside ([standard parts](docs/standard-parts.md#limits)).
 - Stress analysis: one solid at a time, linear elastic: no contact, plasticity or fatigue; buckling is
   linear (buckling factors, no post-buckling); modal analysis without damping or amplitudes
   ([stress analysis](docs/fem.md#limits)).
+- Hand calculations: fatigue, shaft deflection between bearings, angular contact and tapered bearings,
+  V-belts and chains ([engineering calculations](docs/engineering.md#limits)).
 - CNC: setups on the part's sides (only top and bottom), countersinks and chamfers other than 45 degrees, 3D
   surfaces (only flat floors and vertical walls), more than one end mill per program
   ([CAM](docs/cam.md#limits)).

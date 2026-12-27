@@ -292,6 +292,10 @@ SET_SCREWS = ["set_screw", "cup_point_set_screw"]
 PART_TYPES = SCREWS + ["hex_nut", "washer", "chamfered_washer", "uss_washer", "dowel_pin", "ball_bearing",
                        "spur_gear", "rack", "tslot_profile", "heat_set_insert", "magnet", "lock_nut", "thin_nut",
                        "flange_nut", "spring_washer"] + SET_SCREWS + ["threaded_rod"]
+# power transmission parts, built by drive_parts
+DRIVE_TYPES = ["helical_gear", "internal_gear", "timing_pulley", "sprocket", "shaft_collar",
+               "external_retaining_ring", "internal_retaining_ring", "spline_shaft"]
+PART_TYPES += DRIVE_TYPES
 INCH_TYPES = ["socket_head_cap_screw", "countersunk_screw", "hex_head_screw", "hex_head_bolt", "button_head_screw",
               "hex_nut", "washer", "uss_washer"]
 # fine metric threads (M8x1): screws and nuts whose standard has a fine-pitch version, threaded rod

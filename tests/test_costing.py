@@ -209,7 +209,7 @@ def test_bought_price():
     from openfillet.tools import part_tables
 
     assert set(part_tables.PART_TYPES) <= set(costing.FASTENERS) | {"magnet", "ball_bearing", "spur_gear", "rack",
-                                                                     "tslot_profile"}
+                                                                     "tslot_profile"} | set(part_tables.DRIVE_TYPES)
 
 
 def test_assembly_batches():
