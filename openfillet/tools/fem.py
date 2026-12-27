@@ -157,7 +157,8 @@ def element_size(fineness: Fineness, diagonal: float, volume: float, area: float
 
 
 def gmsh_script(brep_path: str, faces: int, size: float, size_min: Optional[float] = None,
-                threads: int = 1, refine: Optional[Tuple[Sequence[int], float]] = None) -> str:
+                threads: int = 1, refine: Optional[Tuple[Sequence[int], float]] = None,
+                refine_edges: Sequence[int] = (), refine_points: Sequence[Sequence[float]] = ()) -> str:
     """A Gmsh ``.geo`` script that meshes the BREP in second-order tetrahedra.
 
     Every face is its own physical surface numbered like FreeCAD's ``FaceN``; the healing options are
@@ -190,26 +191,49 @@ def gmsh_script(brep_path: str, faces: int, size: float, size_min: Optional[floa
     ]
     for i in range(1, faces + 1):
         lines.append("Physical Surface(%d) = {%d};" % (i, i))
-    if refine and refine[0]:
-        # smaller elements on the chosen faces, growing back to the general size over a few elements
+    if refine and (refine[0] or refine_edges or refine_points):
+        # smaller elements on the chosen faces, edges and points, growing back to the general size over a
+        # few elements: a Distance and a Threshold field for each kind, and the smallest of them
         fine = min(size, max(float(refine[1]), size_min))
-        lines += [
-            "Field[1] = Distance;",
-            "Field[1].SurfacesList = {%s};" % ", ".join(str(int(f)) for f in refine[0]),
-            "Field[1].Sampling = 20;",
-            "Field[2] = Threshold;",
-            "Field[2].InField = 1;",
-            "Field[2].SizeMin = %.6g;" % fine,
-            "Field[2].SizeMax = %.6g;" % size,
-            "Field[2].DistMin = %.6g;" % fine,
-            "Field[2].DistMax = %.6g;" % (fine + REFINE_GROWTH * (size - fine) + size),
-            "Background Field = 2;",
-        ]
+        groups = []
+        if refine[0]:
+            groups.append("Field[%d].SurfacesList = {%s};" % (1, ", ".join(str(int(f)) for f in refine[0])))
+        if refine_edges:
+            groups.append("Field[%d].CurvesList = {%s};" % (1, ", ".join(str(int(e)) for e in refine_edges)))
+        if refine_points:
+            tags = []
+            for k, pt in enumerate(refine_points):
+                tag = REFINE_POINT_TAG + k
+                lines.append("Point(%d) = {%.9g, %.9g, %.9g};" % (tag, pt[0], pt[1], pt[2]))
+                tags.append(str(tag))
+            groups.append("Field[%d].PointsList = {%s};" % (1, ", ".join(tags)))
+        thresholds = []
+        for k, group in enumerate(groups):
+            d, th = 2 * k + 1, 2 * k + 2
+            lines += [
+                "Field[%d] = Distance;" % d,
+                group.replace("Field[1]", "Field[%d]" % d),
+                "Field[%d].Sampling = 20;" % d,
+                "Field[%d] = Threshold;" % th,
+                "Field[%d].InField = %d;" % (th, d),
+                "Field[%d].SizeMin = %.6g;" % (th, fine),
+                "Field[%d].SizeMax = %.6g;" % (th, size),
+                "Field[%d].DistMin = %.6g;" % (th, fine),
+                "Field[%d].DistMax = %.6g;" % (th, fine + REFINE_GROWTH * (size - fine) + size),
+            ]
+            thresholds.append(th)
+        if len(thresholds) == 1:
+            lines.append("Background Field = %d;" % thresholds[0])
+        else:
+            top = 2 * len(groups) + 1
+            lines += ["Field[%d] = Min;" % top, "Field[%d].FieldsList = {%s};" % (top, ", ".join(
+                str(t) for t in thresholds)), "Background Field = %d;" % top]
     return "\n".join(lines) + "\n"
 
 
 REFINE_GROWTH = 3.0  # refined elements grow back to the general size over this many elements
 REFINE_FACTOR = 3.0  # default: elements this many times smaller on refined faces
+REFINE_POINT_TAG = 900001  # Gmsh tags of the free points that refine_points measures from
 
 
 @dataclass
@@ -421,9 +445,17 @@ class Load:
     torque: Optional[float] = None  # N*mm about ``direction`` through ``point`` (default: the faces' centroid)
     point: Optional[Vec] = None
     bearing: bool = False  # force spread like a pin in a hole: cosine pressure on the half facing the load
+    moment: Optional[Vec] = None  # N*mm, carried by the faces as by a rigid bracket
+    remote: bool = False  # the force acts at ``point`` through a rigid bracket on the faces
 
     def describe(self) -> str:
         names = ", ".join("Face%d" % f for f in self.faces)
+        if self.moment is not None:
+            return "%s N*m moment on %s" % (str([round(c / 1000.0, 6) for c in self.moment]), names)
+        if self.remote:
+            return "%g N along [%s] at [%s], through a rigid bracket on %s" % (
+                self.force or 0.0, ", ".join("%g" % c for c in self.direction or (0.0, 0.0, 0.0)),
+                ", ".join("%g" % c for c in self.point or (0.0, 0.0, 0.0)), names)
         if self.torque is not None:
             return "%g N*m torque about [%s] on %s" % (self.torque / 1000.0, ", ".join(
                 "%g" % c for c in self.direction or (0.0, 0.0, 1.0)), names)
@@ -455,9 +487,12 @@ def nodal_loads(mesh: Mesh, loads: Sequence[Load]) -> Tuple[Dict[int, List[float
         tris = [t for t, f in zip(mesh.tris, mesh.tri_face) if f in wanted]
         if not tris:
             raise ToolError("the mesh has no elements on %s" % ", ".join("Face%d" % f for f in load.faces))
-        if load.torque is not None or load.bearing:
-            per_tri = _torque_tractions(mesh, tris, load) if load.torque is not None else \
-                _bearing_tractions(mesh, tris, load)
+        if load.torque is not None or load.bearing or load.moment is not None or load.remote:
+            if load.moment is not None or load.remote:
+                per_tri = _rigid_tractions(mesh, tris, load)
+            else:
+                per_tri = _torque_tractions(mesh, tris, load) if load.torque is not None else \
+                    _bearing_tractions(mesh, tris, load)
             for t, tv in zip(tris, per_tri):
                 a, _n = tri_area_normal(mesh, t)
                 for node in t[3:]:
@@ -535,6 +570,19 @@ def _torque_tractions(mesh: Mesh, tris: Sequence[Sequence[int]], load: Load) -> 
                         "the axis (a shaft end, a hub's bore, a bolt circle's faces) or check the axis")
     s = (load.torque or 0.0) / polar
     return [tuple(s * c for c in _cross(axis, r)) for r in radials]  # type: ignore[misc]
+
+
+def _rigid_tractions(mesh: Mesh, tris: Sequence[Sequence[int]], load: Load) -> List[Vec]:
+    """A moment, or a force at a remote point, carried by the faces as by a rigid bracket (see fem_more)."""
+    from .fem_more import rigid_tractions
+
+    force = (0.0, 0.0, 0.0)
+    if load.remote:
+        d = _unit(load.direction or (0.0, 0.0, 0.0), "a remote load's direction")
+        force = (d[0] * (load.force or 0.0), d[1] * (load.force or 0.0), d[2] * (load.force or 0.0))
+    out, _c = rigid_tractions([_centroid(mesh, t) for t in tris], [tri_area_normal(mesh, t)[0] for t in tris],
+                              force, load.moment or (0.0, 0.0, 0.0), load.point if load.remote else None)
+    return out
 
 
 def _bearing_tractions(mesh: Mesh, tris: Sequence[Sequence[int]], load: Load) -> List[Vec]:
@@ -632,12 +680,16 @@ class Support:
     faces: List[int]
     values: Dict[int, float]
     kind: str = "fixed"
+    normal: Optional[Vec] = None  # a symmetry plane that does not face x, y or z: held along this normal
 
     def describe(self) -> str:
         names = ", ".join("Face%d" % f for f in self.faces)
         axes = "xyz"
         if self.kind == "fixed":
             return "%s (fixed)" % names
+        if self.kind == "symmetry" and self.normal is not None:
+            return "%s (symmetry plane, held along its normal [%s])" % (
+                names, ", ".join("%.4g" % c for c in self.normal))
         if self.kind == "symmetry":
             return "%s (symmetry plane, %s held)" % (names, "".join(axes[d - 1] for d in sorted(self.values)))
         if self.kind == "sliding":
@@ -648,7 +700,8 @@ class Support:
 
 
 def symmetry_dof(mesh: Mesh, faces: Sequence[int]) -> int:
-    """The direction a symmetry plane holds: its normal, which must be a global axis (x, y or z)."""
+    """The direction a symmetry plane holds: its normal, if that is a global axis (x, y or z); 0 for a
+    flat face at another angle (see :func:`symmetry_normal`)."""
     wanted = set(faces)
     n_sum = [0.0, 0.0, 0.0]
     normals = []
@@ -661,19 +714,34 @@ def symmetry_dof(mesh: Mesh, faces: Sequence[int]) -> int:
     if not normals:
         raise ToolError("the mesh has no elements on %s" % ", ".join("Face%d" % f for f in faces))
     n = _unit(n_sum, "a symmetry plane's normal")
+    if any(_dot(m, n) < 1.0 - 1e-3 for m in normals):
+        raise ToolError("a symmetry face must be flat (%s is not); cut the part on a plane, or hold it with "
+                        "supports instead" % ", ".join("Face%d" % f for f in faces))
     k = max(range(3), key=lambda i: abs(n[i]))
-    if abs(abs(n[k]) - 1.0) > 1e-3 or any(abs(abs(m[k]) - 1.0) > 1e-3 for m in normals):
-        raise ToolError("a symmetry face must be flat and face along x, y or z (%s does not); cut the part on a "
-                        "plane through the origin's axes, or hold it with supports instead"
-                        % ", ".join("Face%d" % f for f in faces))
+    if abs(abs(n[k]) - 1.0) > 1e-3:
+        return 0
     return k + 1
 
 
-def support_sets(mesh: Mesh, supports: Sequence[Support]) -> List[Tuple[str, int, float, List[int]]]:
+def symmetry_normal(mesh: Mesh, faces: Sequence[int]) -> Vec:
+    """The unit normal of a flat symmetry face."""
+    wanted = set(faces)
+    n_sum = [0.0, 0.0, 0.0]
+    for t, f in zip(mesh.tris, mesh.tri_face):
+        if f in wanted:
+            a, n = tri_area_normal(mesh, t)
+            for k in range(3):
+                n_sum[k] += a * n[k]
+    return _unit(n_sum, "a symmetry plane's normal")
+
+
+def support_sets(mesh: Mesh, supports: Sequence[Support],
+                 taken: Optional[Dict[int, set]] = None) -> List[Tuple[str, int, float, List[int]]]:
     """The supports as CalculiX boundary sets: (name, direction, value, nodes). A node two supports share
     keeps the condition of the first in SUPPORT_ORDER (fixed, symmetry, sliding, displacement), so the
-    conditions never contradict each other."""
-    taken: Dict[int, set] = {}
+    conditions never contradict each other. ``taken`` (node -> held directions) is filled in."""
+    if taken is None:
+        taken = {}
     out: List[Tuple[str, int, float, List[int]]] = []
     ordered = sorted(enumerate(supports), key=lambda kv: (SUPPORT_ORDER.index(kv[1].kind), kv[0]))
     for i, sup in ordered:
@@ -717,15 +785,19 @@ def _fmt(x: float) -> str:
 
 def ccx_input(mesh: Mesh, material: ElasticMaterial, fixed_nodes: Sequence[int],
               forces: Dict[int, List[float]], modes: int = 0, supports: Optional[Sequence[Support]] = None,
-              temperature: Optional[Tuple[float, float]] = None, buckling: int = 0) -> str:
+              temperature: Optional[Tuple[float, float]] = None, buckling: int = 0,
+              springs: Any = None, face_temperatures: Sequence[Any] = ()) -> str:
     """A CalculiX input deck (C3D10 elements): a linear static step with the loads as nodal forces, or
     with ``modes`` > 0 a frequency step for the lowest natural frequencies and their mode shapes, or with
     ``buckling`` > 0 a linear buckling step for the lowest buckling factors of the loads.
 
     ``supports`` replaces ``fixed_nodes`` (all held in place) with fixed, sliding, symmetry and moved faces;
-    ``temperature`` (from, to) in degrees C heats or cools the whole part (needs the expansion)."""
-    if supports:
-        return _ccx_general(mesh, material, forces, modes, supports, temperature, buckling)
+    ``temperature`` (from, to) in degrees C heats or cools the whole part (needs the expansion).
+    ``springs`` (a :class:`fem_more.SpringDeck`) adds elastic supports; ``face_temperatures`` holds faces at
+    temperatures, solved with the stress in one coupled step (see :mod:`fem_more`)."""
+    if supports or springs is not None or face_temperatures:
+        return _ccx_general(mesh, material, forces, modes, list(supports or []), temperature, buckling,
+                            springs=springs, face_temperatures=face_temperatures)
     if temperature is not None or buckling:
         fixed_faces = sorted({f for t, f in zip(mesh.tris, mesh.tri_face) if set(t) <= set(fixed_nodes)})
         return _ccx_general(mesh, material, forces, modes, [Support(fixed_faces, {1: 0.0, 2: 0.0, 3: 0.0})],
@@ -765,25 +837,56 @@ def ccx_input(mesh: Mesh, material: ElasticMaterial, fixed_nodes: Sequence[int],
 
 def _ccx_general(mesh: Mesh, material: ElasticMaterial, forces: Dict[int, List[float]], modes: int,
                  supports: Sequence[Support], temperature: Optional[Tuple[float, float]], buckling: int,
-                 fixed_nodes: Optional[List[int]] = None) -> str:
+                 fixed_nodes: Optional[List[int]] = None, springs: Any = None,
+                 face_temperatures: Sequence[Any] = ()) -> str:
+    from . import fem_more
+
     out: List[str] = ["** written by OpenFillet (analyze_stress); units mm, N, MPa, t/mm^3", "*NODE, NSET=Nall"]
     nodes = mesh.nodes
     for nid in mesh.used_nodes():
         p = nodes[nid]
         out.append("%d,%s,%s,%s" % (nid, _fmt(p[0]), _fmt(p[1]), _fmt(p[2])))
+    ground = springs.ground if springs is not None else {}
+    if ground:
+        out.append("*NODE, NSET=Nground")
+        for nid, p in sorted(ground.items()):
+            out.append("%d,%s,%s,%s" % (nid, _fmt(p[0]), _fmt(p[1]), _fmt(p[2])))
     out.append("*ELEMENT, TYPE=C3D10, ELSET=Eall")
     for i, t in enumerate(mesh.tets, 1):
         out.append("%d,%s" % (i, ",".join(str(n) for n in t)))
-    sets = support_sets(mesh, supports)
+    if springs is not None:
+        for eid, node, gnode, k in springs.elements:  # one set each: every spring has its own stiffness
+            out += ["*ELEMENT, TYPE=SPRINGA, ELSET=ES%d" % eid, "%d,%d,%d" % (eid, node, gnode),
+                    "*SPRING, ELSET=ES%d" % eid, "", _fmt(k)]
+    taken: Dict[int, set] = {}
+    plain = [sup for sup in supports if sup.normal is None]
+    sets = support_sets(mesh, plain, taken)
     if fixed_nodes is not None:  # the caller's own node list, all held
         sets = [("NS1_%d" % d, d, 0.0, list(fixed_nodes)) for d in (1, 2, 3)]
     for name, _dof, _value, ns in sets:
         _nset(out, name, ns)
-    _nset(out, "Nfixed", sorted({n for _nm, _d, _v, ns in sets for n in ns}))
+    held = sorted({n for _nm, _d, _v, ns in sets for n in ns} | set(ground))
+    _nset(out, "Nfixed", held)
     for i, sup in enumerate(supports):  # each support's own reaction
         _nset(out, "NR%d" % (i + 1), mesh.face_nodes(sup.faces) if fixed_nodes is None else list(fixed_nodes))
+    if springs is not None:
+        for i, ns in enumerate(springs.per_spring):
+            _nset(out, "NR%d" % (len(supports) + i + 1), ns)
+    equations = []
+    for sup in supports:
+        if sup.normal is not None:
+            equations += fem_more.plane_equations(mesh.face_nodes(sup.faces), sup.normal, taken)
+    out += fem_more.equation_lines(equations)
     out += ["*MATERIAL, NAME=MAT", "*ELASTIC", "%s,%s" % (_fmt(material.youngs_modulus_mpa),
                                                           _fmt(material.poisson_ratio))]
+    tsets = fem_more.temperature_sets(mesh.face_nodes, face_temperatures) if face_temperatures else []
+    if tsets:
+        if not material.expansion_per_k:
+            raise ToolError("face temperatures need the material's thermal expansion")
+        out += ["*EXPANSION, ZERO=%s" % _fmt(REFERENCE_TEMPERATURE), _fmt(material.expansion_per_k),
+                "*CONDUCTIVITY", _fmt(fem_more.CONDUCTIVITY)]
+        for name, _t, ns in tsets:
+            _nset(out, name, ns)
     if temperature is not None:
         if not material.expansion_per_k:
             raise ToolError("a temperature change needs the material's thermal expansion")
@@ -795,13 +898,23 @@ def _ccx_general(mesh: Mesh, material: ElasticMaterial, forces: Dict[int, List[f
     out.append("*SOLID SECTION, ELSET=Eall, MATERIAL=MAT")
     if temperature is not None:
         out += ["*INITIAL CONDITIONS, TYPE=TEMPERATURE", "Nall,%s" % _fmt(temperature[0])]
+    elif tsets:
+        out += ["*INITIAL CONDITIONS, TYPE=TEMPERATURE", "Nall,%s" % _fmt(REFERENCE_TEMPERATURE)]
     boundary = ["*BOUNDARY"]
     for name, dof, value, _ns in sets:
         boundary.append("%s,%d,%d,%s" % (name, dof, dof, "0." if modes > 0 or value == 0 else _fmt(value)))
+    if ground:
+        boundary.append("Nground,1,3,0.")
+    for name, t, _ns in tsets:
+        boundary.append("%s,11,11,%s" % (name, _fmt(t)))
     if modes > 0:
         out += boundary + ["*STEP", "*FREQUENCY", "%d" % modes, "*NODE FILE", "U", "*END STEP"]
         return "\n".join(out) + "\n"
-    out += ["*STEP"] + (["*BUCKLE", "%d" % buckling] if buckling else ["*STATIC"]) + boundary
+    if tsets:
+        step = ["*COUPLED TEMPERATURE-DISPLACEMENT, STEADY STATE", "1.,1."]
+    else:
+        step = ["*BUCKLE", "%d" % buckling] if buckling else ["*STATIC"]
+    out += ["*STEP"] + step + boundary
     loaded = [(n, f) for n, f in sorted(forces.items()) if any(abs(c) > 0 for c in f)]
     if loaded:
         out.append("*CLOAD")
@@ -814,8 +927,8 @@ def _ccx_general(mesh: Mesh, material: ElasticMaterial, forces: Dict[int, List[f
     if buckling:
         out += ["*NODE FILE", "U", "*END STEP"]
         return "\n".join(out) + "\n"
-    out += ["*NODE FILE", "U", "*EL FILE", "S"]
-    for i in range(len(supports)):
+    out += ["*NODE FILE", "U" + (",NT" if tsets else ""), "*EL FILE", "S"]
+    for i in range(len(supports) + (len(springs.per_spring) if springs is not None else 0)):
         out += ["*NODE PRINT, NSET=NR%d, TOTALS=ONLY" % (i + 1), "RF"]
     out += ["*NODE PRINT, NSET=Nfixed, TOTALS=ONLY", "RF", "*END STEP"]
     return "\n".join(out) + "\n"
@@ -1117,6 +1230,7 @@ class Solution:
     stress: Dict[int, List[float]]
     von_mises: Dict[int, float]
     reaction: Optional[List[float]]
+    temperature: Dict[int, float] = field(default_factory=dict)
 
 
 def support_reaction(rf_total: Optional[List[float]], forces: Dict[int, List[float]],
