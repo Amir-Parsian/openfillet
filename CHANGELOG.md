@@ -10,6 +10,15 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- Engineering calculations, on request in the `engineering` tool group: `fit_calc` (ISO 286 fit limits and
+  clearances; with a hub, the Lamé press fit: pressure, holding torque, stresses, press force and shrink
+  temperature), `tolerance_stack` (worst case and RSS with each dimension's share and the expected out-of-spec
+  rate), `bearing_life` (ISO 281 L10 with X/Y factors and reliability), `shaft_check` (von Mises, safety factor,
+  twist, smallest diameter), `beam_calc` (cantilever, simply supported and fixed beams) and `belt_drive` (GT2,
+  HTD, T, MXL, XL and L timing belts: belt length and exact centre distance).
+- `key_check`: DIN 6885 parallel key for a shaft with its hub pressure and shear, and it cuts the keyway into a
+  shaft (form A or B) or a hub bore, in Part and PartDesign.
+
 - `add_standard_part` types: `set_screw` (ISO 4026) and `cup_point_set_screw` (ISO 4029), `threaded_rod` (DIN 976-1,
   any length), `lock_nut` (nylon insert, ISO 10511), `thin_nut` (ISO 4035), `flange_nut` (DIN 6923) and
   `spring_washer` (DIN 127 B).
@@ -43,6 +52,7 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Changed
 
+- Shorter `hole` description, to leave room in the prompt for small context windows.
 - Sheet metal bend tables are interpolated between rows (by radius at the same thickness, else by R/t) instead of
   falling back to the generic chart.
 
