@@ -644,6 +644,21 @@ def bought_price(spec: Dict[str, Any], material: str = "") -> Optional[float]:
         p = 4.0 + 0.04 * math.pi * (g("pitch_diameter") / 2.0) ** 2 * g("face_width") * STEEL_G_MM3
     elif t == "rack":
         p = 5.0 + 0.03 * g("length") * g("face_width") * g("height") * STEEL_G_MM3
+    elif t == "helical_gear":  # spur gear price, half again for the helical hobbing
+        p = 1.5 * (4.0 + 0.04 * math.pi * (g("pitch_diameter") / 2.0) ** 2 * g("face_width") * STEEL_G_MM3)
+    elif t == "internal_gear":
+        ring = math.pi / 4.0 * (g("outer_diameter") ** 2 - g("pitch_diameter") ** 2) * g("face_width")
+        p = 10.0 + 0.06 * ring * STEEL_G_MM3
+    elif t == "timing_pulley":
+        p = 3.0 + 0.08 * g("pitch_diameter")
+    elif t == "sprocket":
+        p = 3.0 + 0.02 * math.pi * (g("pitch_diameter") / 2.0) ** 2 * g("face_width") * STEEL_G_MM3
+    elif t == "shaft_collar":
+        p = 0.8 + 0.002 * g("outer_diameter") ** 2
+    elif t in ("external_retaining_ring", "internal_retaining_ring"):
+        p = 0.03 + 0.0004 * g("outer_diameter") ** 2
+    elif t == "spline_shaft":
+        p = 8.0 + 0.03 * math.pi / 4.0 * g("outer_diameter") ** 2 * g("length") * STEEL_G_MM3
     elif t == "tslot_profile":
         per_m = TSLOT_PER_M.get(str(spec.get("size")))
         if per_m is None:

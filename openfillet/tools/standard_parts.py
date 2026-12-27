@@ -17,6 +17,7 @@ import math
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import assembly_api as api
+from . import drive_parts as dp
 from . import materials as mat
 from . import part_tables as pt
 from . import standards
@@ -246,14 +247,7 @@ def gear_shape(App, Part, spec: Dict[str, Any]):
             edges.append(Part.LineSegment(up[-1], up_root).toShape())
     face = Part.Face(Part.Wire(edges))
     solid = face.extrude(V(0, 0, spec["face_width"]))
-    if spec.get("hub_diameter"):
-        hub = Part.makeCylinder(spec["hub_diameter"] / 2.0, spec["hub_length"] + 1e-3, V(0, 0, spec["face_width"] - 1e-3),
-                                V(0, 0, 1))
-        solid = solid.fuse(hub).removeSplitter()
-    if spec.get("bore"):
-        total = spec["face_width"] + spec.get("hub_length", 0.0)
-        solid = solid.cut(Part.makeCylinder(spec["bore"] / 2.0, total + 2, V(0, 0, -1), V(0, 0, 1)))
-    return _solid(Part, solid)
+    return _solid(Part, dp.finish_hub(App, Part, solid, spec, spec["face_width"]))
 
 
 def _spline(Part, points):
@@ -289,6 +283,7 @@ BUILDERS = {"hex_nut": nut_shape, "washer": washer_shape, "chamfered_washer": wa
             "thin_nut": nut_shape, "flange_nut": flange_nut_shape, "spring_washer": spring_washer_shape,
             "set_screw": set_screw_shape, "cup_point_set_screw": set_screw_shape, "threaded_rod": threaded_rod_shape,
             "ball_bearing": bearing_shape, "spur_gear": gear_shape, "rack": rack_shape, "tslot_profile": tslot_shape}
+BUILDERS.update(dp.BUILDERS)
 
 
 def build_shape(App, Part, spec: Dict[str, Any]):
@@ -341,8 +336,13 @@ def part_spec(a: Dict[str, Any]) -> Dict[str, Any]:
             _need(a, "size", kind, "'20x20', '30x30' or '40x40'")
             return pt.tslot_spec(a["size"], a.get("length"))
         if kind == "spur_gear":
-            return pt.gear_spec(a.get("module"), a.get("teeth"), a.get("pressure_angle"), a.get("face_width"),
+            spec = pt.gear_spec(a.get("module"), a.get("teeth"), a.get("pressure_angle"), a.get("face_width"),
                                 a.get("bore"), a.get("hub_diameter"), a.get("hub_length"), a.get("backlash"))
+            if a.get("set_screw"):
+                dp.add_set_screw(spec, a["set_screw"], spec.get("hub_diameter"), spec.get("hub_length"))
+            return spec
+        if kind in pt.DRIVE_TYPES:
+            return dp.drive_spec(kind, a)
         return pt.rack_spec(a.get("module"), a.get("teeth"), a.get("pressure_angle"), a.get("face_width"),
                             a.get("height"), a.get("backlash"))
     except ValueError as exc:
@@ -361,7 +361,7 @@ def summary(spec: Dict[str, Any]) -> Dict[str, Any]:
             "teeth", "pressure_angle", "pitch_diameter", "tip_diameter", "root_diameter", "face_width", "backlash",
             "hub_diameter", "hub_length", "outer_size", "slot_width", "core_bore", "note", "undercut_warning",
             "tolerance", "length_in", "outer_diameter", "hole_diameter", "series", "flange_diameter",
-            "flange_thickness", "free_height", "point", "point_diameter", "socket", "socket_depth")
+            "flange_thickness", "free_height", "point", "point_diameter", "socket", "socket_depth") + dp.SUMMARY_KEYS
     out: Dict[str, Any] = {}
     for k in keep:
         if k in spec:
@@ -699,8 +699,10 @@ def register(reg: ToolRegistry) -> None:
         7380; preferred lengths), set_screw 4026 (flat point), cup_point_set_screw 4029,
         threaded_rod DIN 976 (any length), hex_nut 4032, lock_nut 10511 (nylon insert), thin_nut
         4035, flange_nut DIN 6923, washer 7089, chamfered_washer 7090, spring_washer DIN 127,
-        dowel_pin 8734, ball_bearing, involute spur_gear, rack, tslot_profile, heat_set_insert,
-        magnet. Fine threads ('M8x1', 'M12x1.5') for hex and socket head screws, nuts and threaded
+        dowel_pin 8734, ball_bearing, involute spur_gear, helical_gear, internal_gear (ring gear), rack,
+        timing_pulley (GT2, GT3, HTD, MXL, XL, T5, T10), sprocket (ISO 606 roller chain), shaft_collar
+        DIN 705, external_retaining_ring DIN 471, internal_retaining_ring DIN 472, spline_shaft ISO 14,
+        tslot_profile, heat_set_insert, magnet. Fine threads ('M8x1', 'M12x1.5') for hex and socket head screws, nuts and threaded
         rod. Inch #4 to 1/2 ('1/4-20', '#10-32'): socket_head_cap_screw, countersunk_screw and
         button_head_screw (ASME B18.3), hex_head_screw and hex_head_bolt (B18.2.1 hex cap screws,
         1/4 and up), hex_nut, washer (SAE), uss_washer. The part extends from position along axis;
@@ -710,7 +712,8 @@ def register(reg: ToolRegistry) -> None:
         {
             "type": enum("Part type.", pt.PART_TYPES),
             "size": string("'M5', 'M8x1' or '1/4-20' (screws, nuts, washers, inserts); pin diameter '6'; bearing '608', "
-                           "'6204-2RS'; profile '20x20', '30x30', '40x40'; magnet '6x3' (d x h mm)."),
+                           "'6204-2RS'; profile '20x20', '30x30', '40x40'; magnet '6x3' (d x h mm); chain '08B' or "
+                           "'40' (sprocket); shaft or bore diameter '20' (collar, retaining ring); spline '6x23x26'."),
             "length": num("mm: screw length (under the head; countersunk overall; inch screws also inches, 0.75), "
                           "set screw, threaded rod, pin, profile or short insert length.", minimum=0),
             "module": num("Gear/rack module (mm).", minimum=0),
@@ -722,8 +725,14 @@ def register(reg: ToolRegistry) -> None:
             "hub_length": num("Gear hub length beyond the face (mm).", minimum=0),
             "backlash": num("Gear/rack backlash on the pitch line (mm, default 0).", minimum=0),
             "height": num("Rack: pitch line to back face (mm, default 3.25 x module).", minimum=0),
-            "mesh_with": string("Existing spur gear to mesh with: sets position, axis and tooth phase (centre "
-                                "distance m(z1+z2)/2)."),
+            "helix_angle": num("Helical gear helix angle (deg, up to 45); module is the normal module.", minimum=0),
+            "hand": enum("Helical gear hand; a meshing pair has opposite hands.", ["right", "left"], default="right"),
+            "outer_diameter": num("Internal gear outside diameter (mm).", minimum=0),
+            "profile": enum("Timing pulley belt profile.", list(dp.PULLEYS)),
+            "flanges": boolean("Timing pulley flanges either side.", default=True),
+            "set_screw": string("Radial set screw hole through the hub, e.g. 'M4' (gears, pulleys, sprockets)."),
+            "mesh_with": string("Existing gear to mesh with: sets position, axis and tooth phase (centre "
+                                "distance m(z1+z2)/2; inside an internal gear m(z2-z1)/2)."),
             "mesh_angle": num("With mesh_with: direction from that gear's centre, deg from its local X.", default=0.0),
             "position": vec3("Origin (mm)"),
             "axis": vec3("Direction the part extends (default: screws and pins [0,0,-1], others [0,0,1])"),
@@ -773,12 +782,15 @@ def register(reg: ToolRegistry) -> None:
         return out
 
     def _mesh_placement(ctx: FreeCADContext, spec: Dict[str, Any], a: Dict[str, Any], out: Dict[str, Any]):
-        if spec["type"] not in ("spur_gear", "rack"):
-            raise ToolError("mesh_with is for spur gears and racks")
+        gears = ("spur_gear", "helical_gear", "internal_gear")
+        if spec["type"] not in gears + ("rack",):
+            raise ToolError("mesh_with is for gears and racks")
         other = ctx.get(a["mesh_with"])
         ospec = stored_spec(other)
-        if not ospec or ospec.get("type") != "spur_gear":
-            raise ToolError("%s is not a spur gear made by add_standard_part" % other.Name)
+        if not ospec or ospec.get("type") not in gears:
+            raise ToolError("%s is not a gear made by add_standard_part" % other.Name)
+        if spec["type"] == "rack" and ospec["type"] != "spur_gear":
+            raise ToolError("a rack meshes with a spur gear")
         App = ctx.App
         P1 = global_placement(other)
         x1 = P1.Rotation.multVec(App.Vector(1, 0, 0))
@@ -787,8 +799,11 @@ def register(reg: ToolRegistry) -> None:
         phi = math.radians(float(a.get("mesh_angle") or 0.0))
         n = x1 * math.cos(phi) + y1 * math.sin(phi)
         try:
-            if spec["type"] == "spur_gear":
-                dist, theta = pt.mesh_placement(ospec, spec, math.degrees(phi))
+            if spec["type"] != "rack":
+                if "spur_gear" == spec["type"] == ospec["type"]:
+                    dist, theta = pt.mesh_placement(ospec, spec, math.degrees(phi))
+                else:
+                    dist, theta = dp.mesh_gears(ospec, spec, math.degrees(phi))
                 rot = P1.Rotation.multiply(App.Rotation(App.Vector(0, 0, 1), theta))
                 pl = App.Placement(P1.Base + n * dist, rot)
                 out["mesh"] = {"with": other.Name, "center_distance": r(dist), "rotation_deg": r(theta, 3)}
