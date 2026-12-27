@@ -173,8 +173,9 @@ installing anything else.
     made parts, bought standard parts with price breaks, sheet metal nested on stock sheets and fitting
     labour, with the largest costs; quote sheets (.md, .csv) to share, and costs in the bill of
     materials; an estimate, not a quote. See [docs/part-cost.md](docs/part-cost.md).
-  - stress analysis (FEA): will the part hold? Fixed, sliding, symmetry and moved faces; forces,
-    pressures, torques, bearing loads, its own weight, spinning and heating;
+  - stress analysis (FEA): will the part hold? Fixed, sliding, symmetry (at any angle), moved and
+    elastic (spring) faces; forces, pressures, torques, moments, remote and bearing loads, its own
+    weight, spinning, heating and faces held hot or cold; mesh refinement at faces, edges and points;
     peak von Mises stress and deflection with where they are, the safety factor against yield and a
     colour stress plot (also on the part in the web app's 3D view), solved with Gmsh and CalculiX like
     FreeCAD's FEM workbench; natural frequencies and mode shapes with a resonance check against a motor's
