@@ -306,9 +306,11 @@ singularity, see below).
 ## Limits
 
 - **Linear elastic, small deformation.** Stress is proportional to load and the geometry does not change
-  under it. Plastic yielding, large deflections, buckling, creep and fatigue are not modelled. A safety
-  factor against yield says nothing about buckling of thin walls or slender columns, or about fatigue
-  under repeated loads.
+  under it. Plastic yielding, large deflections, creep and fatigue are not modelled. A static analysis's
+  safety factor against yield says nothing about buckling of thin walls or slender columns, or about
+  fatigue under repeated loads; `analysis: "buckling"` gives linear buckling factors, but not
+  post-buckling behaviour or how sensitive the part is to imperfections, which can buckle it at a
+  fraction of the linear load.
 - **Isotropic material.** 3D-printed parts are weaker between layers, and wood is much weaker and softer
   across the grain; the analysis uses the solid material's values (along the grain for wood). Keep a
   larger safety factor for them.
