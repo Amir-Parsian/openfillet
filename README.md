@@ -125,7 +125,8 @@ installing anything else.
     bend lines and bend notes; changing the thickness or a flange rebuilds both
     ([guide](docs/sheet-metal.md)); bent parts from STEP files unfold into flat patterns too; thickness
     by gauge, springback and the angle to bend to, press brake force and V die, a bend order, grain
-    direction, the blank's mass and count per stock sheet, and a CSV press brake setup sheet
+    direction, the blank's mass and count per stock sheet, and a CSV press brake setup sheet; embosses,
+    ribs, louvres, extruded holes for tapping and self-clinching nuts, studs and standoffs
   - parametric: parameter spreadsheets and expressions; design variants run a table of sizes or a
     sweep of one parameter, check, measure and export each, and keep the table in the document
     ([docs/variants.md](docs/variants.md))
@@ -249,8 +250,8 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
   ([text](docs/text.md#limits)).
 - Feature recognition: threads (modelled or cosmetic) on imported parts, holes in curved walls other than
   cylinders, freeform pockets ([feature recognition](docs/feature-recognition.md#limits)).
-- Sheet metal: flanges on a flange's side edges, forms such as louvres, unfolding parts with rounded
-  edges ([sheet metal](docs/sheet-metal.md#limits)).
+- Sheet metal: flanges on a flange's side edges, forms other than embosses, ribs, louvres and extruded
+  holes, unfolding parts with rounded edges ([sheet metal](docs/sheet-metal.md#limits)).
 - Assemblies: time- or force-based simulation (motion studies step the joints) and FreeCAD's own
   exploded-view objects ([assemblies](docs/assemblies.md#limits)).
 - Design variants: features switched on or off per variant; variants change parameter values only

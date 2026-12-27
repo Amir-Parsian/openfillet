@@ -45,6 +45,15 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 - `export_flat_pattern` to a `.csv` path writes a press brake setup sheet; `bend_layers: by_direction` puts bend lines
   on `BEND_UP` and `BEND_DOWN`.
 - `check_manufacturability` (sheet metal): cutout spacing, cutout distance to the sheet's edge and narrow slots.
+- `sheet_metal` `forms`: embosses (round or rectangular), stiffening ribs, louvres and extruded holes for tapping
+  (the bore from `thread`, the pilot hole in the blank from the collar's volume), on any face, up or down.
+- `sheet_metal` `hardware`: self-clinching nuts, studs and standoffs (M2.5 to M8); the mounting holes are cut in the
+  blank and the fasteners are a separate object rebuilt with the part.
+- `export_flat_pattern`: a `FORM` layer with each form's footprint.
+- `check_manufacturability` (sheet metal): forms near bends and edges, form depth and spacing, fasteners' edge
+  distance, sheet thickness and hardness.
+- `estimate_cost` (sheet metal): forming per form with a tool setup per kind of form, and a cost per fastener
+  (`form_cost`, `form_setup`, `hardware_cost`).
 
 ### Changed
 

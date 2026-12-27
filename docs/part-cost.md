@@ -83,7 +83,9 @@ diameter, the length along the axis, the axis, the turned share and the features
 outline and cutouts) / the cutting speed for the thickness and material, plus `pierce_seconds` per
 contour, at `laser_rate`; bending = bends x `bend_cost`; sheet = the flat pattern's bounding rectangle
 plus `nesting_scrap_percent`, x thickness x density x price. Per batch: `laser_setup`, plus
-`bend_setup` for each different bend angle.
+`bend_setup` for each different bend angle. A `sheet_metal` part with forms adds forms x `form_cost`
+per part and `form_setup` per kind of form per batch; self-clinching hardware adds fasteners x
+`hardware_cost` per part.
 
 A flat plate needs no flat pattern: a part of constant thickness whose faces are all either flat
 across the thickness or run straight through it (the outline and holes cut square, no chamfers or
@@ -227,6 +229,9 @@ with what is wrong.
 | `laser_setup` | 20 | laser: loading the program and the sheet, per batch |
 | `bend_cost` | 0.5 | press brake: one bend on one part |
 | `bend_setup` | 30 | press brake: tooling and the first bend of each angle, per batch |
+| `form_cost` | 0.3 | forming: one form (emboss, rib, louvre, extruded hole) on one part |
+| `form_setup` | 25 | forming: setting up the form tool for each kind of form, per batch |
+| `hardware_cost` | 0.25 | hardware: buying and pressing in one self-clinching fastener |
 | `nesting_scrap_percent` | 20 | sheet: material lost around the parts when nesting, % |
 | `sheet_width` | 1250 | sheet: stock sheet width, mm (assemblies nest their sheet metal parts on it) |
 | `sheet_length` | 2500 | sheet: stock sheet length, mm |
