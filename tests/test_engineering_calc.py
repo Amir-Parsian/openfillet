@@ -176,3 +176,11 @@ def test_registry():
     out = reg.get("key_check").func(None, {"diameter": 25, "torque_nm": 60, "hub": "steel", "form": "A",
                                            "angle": 0})
     assert out["width"] == 8 and "keyway" not in out
+
+
+def test_engineering_group_waits_for_load_tools():
+    from openfillet.agent.toolsets import GROUPS, ON_REQUEST, group_of
+
+    assert "engineering" in ON_REQUEST and group_of("key_check") == "engineering"
+    assert set(GROUPS["engineering"][1]) == {"fit_calc", "tolerance_stack", "bearing_life", "shaft_check",
+                                             "key_check", "beam_calc", "belt_drive"}

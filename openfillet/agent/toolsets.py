@@ -73,7 +73,7 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
 
 # Groups that wait for ``load_tools`` with every tool set (see the module's docstring).
 ON_REQUEST: Tuple[str, ...] = ("drawings", "assemblies", "standard_parts", "sheet_metal", "printing", "simulation",
-                               "threads", "variants", "cam", "costing", "recognition")
+                               "threads", "variants", "cam", "costing", "recognition", "engineering")
 
 
 def group_of(tool: str) -> str:
