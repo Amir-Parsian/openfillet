@@ -77,6 +77,9 @@ def test_project_material_categories_all_map():
     from openfillet.tools.materials import MATERIALS
 
     for m in MATERIALS:
+        if m.category == "magnet":  # sintered NdFeB is ground or EDM-cut, not milled: CAM asks for the stock
+            assert feeds.find(m.name) is None
+            continue
         assert feeds.find(feeds.CATEGORY.get(m.category, m.category)) or feeds.find(m.name), m.name
 
 

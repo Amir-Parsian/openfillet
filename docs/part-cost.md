@@ -321,8 +321,13 @@ per part (`null`: never).
 | Part | Unit price, EUR |
 |---|---|
 | screws (d, L in mm) | 0.04 + 0.0012 x d x L |
-| hex nuts | 0.02 + 0.0015 x d^2 |
+| hex nuts and thin nuts | 0.02 + 0.0015 x d^2 |
+| nylon lock nuts | 0.03 + 0.0025 x d^2 |
+| flange nuts | 0.03 + 0.002 x d^2 |
+| set screws (d, L in mm) | 0.04 + 0.0012 x d x L |
+| threaded rod (d, L in mm) | 0.3 + 0.00002 x d^2 x L |
 | washers (inner diameter d) | 0.01 + 0.0006 x d^2 |
+| spring lock washers (inner diameter d) | 0.01 + 0.0008 x d^2 |
 | dowel pins | 0.05 + 0.0015 x d x L |
 | heat-set inserts (outer diameter D) | 0.05 + 0.02 x D |
 | disc magnets (NdFeB, d x h) | 0.05 + 0.0008 x d^2 x h |

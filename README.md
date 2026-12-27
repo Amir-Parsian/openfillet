@@ -109,7 +109,9 @@ installing anything else.
   - standard parts: ISO screws, nuts, washers and dowel pins, ball bearings, involute spur gears and
     racks, T-slot profiles, labelled with their designation; `fasten` puts matching screws (and washers
     and nuts) into drilled holes, seated and with the right length; inch socket head and flat head
-    screws, nuts and SAE/USS washers (#4 to 1/2 in). See [docs/standard-parts.md](docs/standard-parts.md).
+    screws, nuts and SAE/USS washers (#4 to 1/2 in); set screws, threaded rod, nylon lock nuts, thin and
+    flange nuts, spring washers, fine metric threads, inch hex cap and button head screws, and NdFeB
+    magnets with a mass. See [docs/standard-parts.md](docs/standard-parts.md).
   - 3D printing hardware: pockets for brass heat-set inserts, nut traps (with a slot to slide the nut in)
     and magnets, with print clearance; `fasten` fills them. See [docs/print-hardware.md](docs/print-hardware.md).
   - text and logos: engrave or emboss part numbers and labels on flat faces or around cylinders, in
@@ -248,7 +250,7 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
   exploded-view objects ([assemblies](docs/assemblies.md#limits)).
 - Design variants: features switched on or off per variant; variants change parameter values only
   ([variants](docs/variants.md#limits)).
-- Standard parts: threads on screws and nuts (plain shanks and bores), inch hex and button head screws,
+- Standard parts: threads on screws and nuts (plain shanks and bores), inch set screws and lock nuts,
   helical and bevel gears; bearings and T-slot profiles are simplified inside ([standard parts](docs/standard-parts.md#limits)).
 - Stress analysis: one solid at a time, linear elastic: no contact, plasticity or fatigue; buckling is
   linear (buckling factors, no post-buckling); modal analysis without damping or amplitudes

@@ -87,6 +87,6 @@ axis, the direction across the hexagon's flats (`x_axis`) and the positions in d
   No threads are modelled.
 - Pockets need a flat face, like holes. A buried nut trap's slot runs straight to the part's boundary
   along `slot_direction`; it does not look for the nearest side.
-- Magnets get no material (the library has no NdFeB), and their pole direction is not recorded.
+- Magnets are NdFeB (so they have a mass); their pole direction is not recorded.
 - Magnets, inserts and nut traps are recorded on the feature that cut them; if the part is moved
   afterwards, `fasten` checks the pocket is still where it was recorded.

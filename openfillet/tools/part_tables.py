@@ -37,6 +37,19 @@ Sources (maximum head sizes, as for the counterbores and countersinks in :mod:`s
   diameter, minimum wall. Hole depth at least L + 1 mm. These are vendor values, not a standard.
 * Magnets: neodymium disc magnets d x h (any size), pocket clearance by default 0.1 mm on the
   diameter per side and 0.2 mm on the depth (print tolerances, adjustable).
+* ISO 10511 prevailing torque type hexagon thin nuts with non-metallic insert ("nylon lock nuts", the
+  same nut as DIN 985): s and overall height h max; ISO 4035 hexagon thin nuts (jam nuts): s and m max;
+  DIN 6923 hexagon nuts with flange: s, m, flange diameter dc max and flange thickness c min.
+* DIN 127 B spring lock washers: d1 min, d2 max, section thickness s (free height about 2 s).
+* ISO 4026 (flat point) and ISO 4029 (cup point) hexagon socket set screws: socket s, point
+  diameter dp, socket depth (rounded from t min) and length ranges.
+* DIN 976-1 threaded rod (studs): thread to both ends, any length.
+* Fine metric threads (ISO 261 pitches, :mod:`standards`): screws and nuts keep the coarse thread's
+  head and nut dimensions; ISO 8676 / ISO 8765 hexagon head screws and bolts, ISO 8673 nuts, ISO 10512
+  and ISO 8675 for the lock and thin nuts.
+* ASME B18.2.1 hex cap screws (1/4 to 1/2 in): width across flats F and head height H (basic);
+  thread length 2D + 1/4 in up to 6 in. ASME B18.3 button head socket cap screws (#4 to 1/2 in):
+  head diameter A max, height H max, socket J, socket depth T min.
 * T-slot profiles: the outline of the common B-type aluminium extrusions (20 x 20 slot 6, 30 x 30
   slot 8, 40 x 40 slot 8): outer size, slot opening, lip thickness and core bore as published by
   the makers. The inside (cavities, webs) is simplified.
@@ -150,6 +163,40 @@ DOWEL_PIN: Dict[float, Tuple[float, float]] = {
 DOWEL_LENGTHS: List[float] = [3, 4, 5, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 35, 40, 45, 50, 55, 60,
                               65, 70, 75, 80, 85, 90, 95, 100]
 
+# size: (s, h) - ISO 10511 nylon-insert lock nuts (thin type, as DIN 985)
+LOCK_NUT: Dict[str, Tuple[float, float]] = {
+    "M3": (5.5, 4.0), "M4": (7.0, 5.0), "M5": (8.0, 5.0), "M6": (10.0, 6.0), "M8": (13.0, 8.0), "M10": (16.0, 10.0),
+    "M12": (18.0, 12.0), "M14": (21.0, 14.0), "M16": (24.0, 16.0), "M20": (30.0, 20.0), "M24": (36.0, 24.0),
+}
+
+# size: (s, m) - ISO 4035 thin nuts
+THIN_NUT: Dict[str, Tuple[float, float]] = {
+    "M3": (5.5, 1.8), "M4": (7.0, 2.2), "M5": (8.0, 2.7), "M6": (10.0, 3.2), "M8": (13.0, 4.0), "M10": (16.0, 5.0),
+    "M12": (18.0, 6.0), "M14": (21.0, 7.0), "M16": (24.0, 8.0), "M20": (30.0, 10.0), "M24": (36.0, 12.0),
+}
+
+# size: (s, m, dc, c) - DIN 6923 flange nuts
+FLANGE_NUT: Dict[str, Tuple[float, float, float, float]] = {
+    "M5": (8.0, 5.0, 11.8, 1.0), "M6": (10.0, 6.0, 14.2, 1.1), "M8": (13.0, 8.0, 17.9, 1.2),
+    "M10": (15.0, 10.0, 21.8, 1.5), "M12": (18.0, 12.0, 26.0, 1.8), "M14": (21.0, 14.0, 29.9, 2.1),
+    "M16": (24.0, 16.0, 34.5, 2.4), "M20": (30.0, 20.0, 42.8, 3.0),
+}
+
+# size: (d1, d2, s) - DIN 127 B spring lock washers
+SPRING_WASHER: Dict[str, Tuple[float, float, float]] = {
+    "M3": (3.1, 6.2, 0.8), "M4": (4.1, 7.6, 0.9), "M5": (5.1, 9.2, 1.2), "M6": (6.1, 11.8, 1.6), "M8": (8.1, 14.8, 2.0),
+    "M10": (10.2, 18.1, 2.2), "M12": (12.2, 21.1, 2.5), "M14": (14.2, 24.1, 3.0), "M16": (16.2, 27.4, 3.5),
+    "M20": (20.2, 33.6, 4.0), "M24": (24.5, 40.0, 5.0),
+}
+
+# size: (s, t, dp flat point, dp cup point, lmin, lmax) - ISO 4026 / ISO 4029 set screws
+SET_SCREW: Dict[str, Tuple[float, float, float, float, float, float]] = {
+    "M3": (1.5, 1.2, 2.0, 1.4, 3, 16), "M4": (2.0, 1.5, 2.5, 2.0, 4, 20), "M5": (2.5, 2.0, 3.5, 2.5, 5, 25),
+    "M6": (3.0, 2.0, 4.0, 3.0, 6, 30), "M8": (4.0, 3.0, 5.5, 5.0, 8, 40), "M10": (5.0, 4.0, 7.0, 6.0, 10, 50),
+    "M12": (6.0, 4.8, 8.5, 8.0, 12, 60), "M16": (8.0, 6.4, 12.0, 10.0, 16, 60), "M20": (10.0, 8.0, 15.0, 14.0, 20, 60),
+}
+THREADED_ROD_LENGTH = (3.0, 3000.0)  # mm; sold in 1 m and 2 m lengths, cut to size
+
 # --------------------------------------------------------------------------------------------
 # inch fasteners (inches; converted to mm where used)
 # --------------------------------------------------------------------------------------------
@@ -172,6 +219,20 @@ INCH_FLAT: Dict[str, Tuple[float, float]] = {
     "#10": (1 / 8.0, 0.076), "1/4": (5 / 32.0, 0.098), "5/16": (3 / 16.0, 0.124), "3/8": (7 / 32.0, 0.149),
     "7/16": (1 / 4.0, 0.148), "1/2": (5 / 16.0, 0.172),
 }
+
+# size: (F across flats, H head height) - ASME B18.2.1 hex cap screws
+INCH_HEX_CAP: Dict[str, Tuple[float, float]] = {
+    "1/4": (7 / 16.0, 5 / 32.0), "5/16": (0.5, 13 / 64.0), "3/8": (9 / 16.0, 15 / 64.0), "7/16": (5 / 8.0, 9 / 32.0),
+    "1/2": (0.75, 5 / 16.0),
+}
+
+# size: (A head diameter, H head height, J socket, T socket depth) - ASME B18.3 button head socket cap screws
+INCH_BUTTON: Dict[str, Tuple[float, float, float, float]] = {
+    "#4": (0.213, 0.074, 1 / 16.0, 0.039), "#6": (0.270, 0.092, 5 / 64.0, 0.044), "#8": (0.322, 0.105, 3 / 32.0, 0.050),
+    "#10": (0.373, 0.120, 1 / 8.0, 0.064), "1/4": (0.492, 0.152, 5 / 32.0, 0.077), "5/16": (0.615, 0.191, 3 / 16.0, 0.090),
+    "3/8": (0.740, 0.229, 7 / 32.0, 0.112), "1/2": (0.987, 0.305, 5 / 16.0, 0.154),
+}
+INCH_BUTTON_MAX_LENGTH = {"#4": 1.0, "#6": 1.0, "#8": 1.0, "#10": 1.5}  # in; 1/4 and up: 2 in
 
 # commonly stocked lengths (in) and each size's range
 INCH_LENGTHS: List[float] = [0.25, 0.3125, 0.375, 0.5, 0.625, 0.75, 0.875, 1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5,
@@ -226,9 +287,19 @@ MAGNET_DEPTH_CLEARANCE = 0.2  # mm on the depth (room for glue)
 # --------------------------------------------------------------------------------------------
 
 SCREWS = ["socket_head_cap_screw", "hex_head_screw", "hex_head_bolt", "countersunk_screw", "button_head_screw"]
+NUTS = ["hex_nut", "lock_nut", "thin_nut", "flange_nut"]
+SET_SCREWS = ["set_screw", "cup_point_set_screw"]
 PART_TYPES = SCREWS + ["hex_nut", "washer", "chamfered_washer", "uss_washer", "dowel_pin", "ball_bearing",
-                       "spur_gear", "rack", "tslot_profile", "heat_set_insert", "magnet"]
-INCH_TYPES = ["socket_head_cap_screw", "countersunk_screw", "hex_nut", "washer", "uss_washer"]
+                       "spur_gear", "rack", "tslot_profile", "heat_set_insert", "magnet", "lock_nut", "thin_nut",
+                       "flange_nut", "spring_washer"] + SET_SCREWS + ["threaded_rod"]
+INCH_TYPES = ["socket_head_cap_screw", "countersunk_screw", "hex_head_screw", "hex_head_bolt", "button_head_screw",
+              "hex_nut", "washer", "uss_washer"]
+# fine metric threads (M8x1): screws and nuts whose standard has a fine-pitch version, threaded rod
+FINE_TYPES = ["socket_head_cap_screw", "hex_head_screw", "hex_head_bolt", "hex_nut", "lock_nut", "thin_nut",
+              "flange_nut", "threaded_rod", "washer", "chamfered_washer", "spring_washer"]
+FINE_MIN_DIAMETER = 8.0  # ISO 8676, 8765, 8673 and DIN 976 fine threads start at M8x1
+STANDARD_FINE = {"socket_head_cap_screw": "DIN 912", "hex_head_screw": "ISO 8676", "hex_head_bolt": "ISO 8765",
+                 "hex_nut": "ISO 8673", "lock_nut": "ISO 10512", "thin_nut": "ISO 8675", "flange_nut": "DIN 6923"}
 
 STANDARD = {
     "socket_head_cap_screw": "ISO 4762",
@@ -244,6 +315,13 @@ STANDARD = {
     "uss_washer": "ASME B18.22.1",
     "heat_set_insert": "heat-set insert",
     "magnet": "disc magnet",
+    "lock_nut": "ISO 10511",
+    "thin_nut": "ISO 4035",
+    "flange_nut": "DIN 6923",
+    "spring_washer": "DIN 127 B",
+    "set_screw": "ISO 4026",
+    "cup_point_set_screw": "ISO 4029",
+    "threaded_rod": "DIN 976-1",
 }
 
 DESCRIPTION = {
@@ -263,10 +341,16 @@ DESCRIPTION = {
     "uss_washer": "plain washer, wide (USS)",
     "heat_set_insert": "brass heat-set threaded insert",
     "magnet": "neodymium disc magnet",
+    "lock_nut": "hexagon lock nut, nylon insert",
+    "thin_nut": "hexagon thin nut (jam nut)",
+    "flange_nut": "hexagon flange nut",
+    "spring_washer": "spring lock washer",
+    "set_screw": "hexagon socket set screw, flat point",
+    "cup_point_set_screw": "hexagon socket set screw, cup point",
+    "threaded_rod": "threaded rod",
 }
 
-DEFAULT_MATERIAL = {"tslot_profile": "aluminium", "heat_set_insert": "brass", "magnet": ""}  # others: steel
-# (magnets: no NdFeB in the material library, so none is assigned unless asked)
+DEFAULT_MATERIAL = {"tslot_profile": "aluminium", "heat_set_insert": "brass", "magnet": "NdFeB"}  # others: steel
 
 
 def default_material(part_type: str) -> str:
@@ -305,14 +389,27 @@ def thread_dp(size: str) -> Tuple[float, float]:
     return standards.nominal_diameter(size), standards.pitch(size)
 
 
+def is_fine(size: str) -> bool:
+    return size in standards.METRIC_FINE
+
+
+def base_size(size: str) -> str:
+    """The table row of a size: 'M8x1' -> 'M8' (heads and nuts do not depend on the pitch)."""
+    return standards.nominal_size(size) if is_fine(size) else size
+
+
 def standard_name(part_type: str, size: str) -> str:
     """The standard a part of this type and size is made to."""
     if not is_inch(size):
+        if is_fine(size):
+            return STANDARD_FINE.get(part_type, STANDARD[part_type])
         return STANDARD[part_type]
     if part_type == "hex_nut":
         return INCH_HEX_NUT[standards.nominal_size(size)][2]
     if part_type in ("washer", "uss_washer"):
         return "ASME B18.22.1"
+    if part_type in ("hex_head_screw", "hex_head_bolt"):
+        return "ASME B18.2.1"
     return "ASME B18.3"
 
 
@@ -336,7 +433,8 @@ def screw_table(part_type: str) -> Dict[str, Any]:
 def inch_sizes_for(part_type: str) -> List[str]:
     """Inch sizes (#4 ... 1/2) of a part type."""
     table = {"socket_head_cap_screw": INCH_SHCS, "countersunk_screw": INCH_FLAT, "hex_nut": INCH_HEX_NUT,
-             "washer": SAE_WASHER, "uss_washer": USS_WASHER}.get(part_type)
+             "washer": SAE_WASHER, "uss_washer": USS_WASHER, "hex_head_screw": INCH_HEX_CAP,
+             "hex_head_bolt": INCH_HEX_CAP, "button_head_screw": INCH_BUTTON}.get(part_type)
     if table is None:
         raise ValueError("%s comes in metric sizes only; inch sizes (#4 to 1/2) are made for %s" % (
             DESCRIPTION.get(part_type, part_type), ", ".join(INCH_TYPES)))
@@ -359,6 +457,12 @@ def sizes_for(part_type: str) -> List[str]:
         return list(WASHER)
     if part_type == "chamfered_washer":
         return [s for s in WASHER if standards.METRIC_COARSE[s][0] >= CHAMFERED_WASHER_FROM]
+    table = {"lock_nut": LOCK_NUT, "thin_nut": THIN_NUT, "flange_nut": FLANGE_NUT, "spring_washer": SPRING_WASHER,
+             "set_screw": SET_SCREW, "cup_point_set_screw": SET_SCREW}.get(part_type)
+    if table is not None:
+        return list(table)
+    if part_type == "threaded_rod":
+        return [s for s in standards.METRIC_COARSE if standards.METRIC_COARSE[s][0] >= 3.0]
     raise ValueError("%s has no metric screw sizes" % part_type)
 
 
@@ -372,6 +476,17 @@ def check_size(part_type: str, size: Any) -> str:
             raise ValueError("there is no %s %s; inch sizes: %s" % (nominal, DESCRIPTION[part_type], ", ".join(have)))
         return s
     have = sizes_for(part_type)
+    if is_fine(s):
+        if part_type not in FINE_TYPES:
+            raise ValueError("%s comes in coarse threads only; %s is a fine thread (use %s)" % (
+                DESCRIPTION[part_type], s, base_size(s)))
+        if base_size(s) not in have:
+            raise ValueError("%s has no %s %s; sizes: %s" % (standard_name(part_type, s), base_size(s),
+                                                              DESCRIPTION[part_type], ", ".join(have)))
+        if "washer" not in part_type and standards.nominal_diameter(s) < FINE_MIN_DIAMETER - 1e-9:
+            raise ValueError("fine-thread %ss start at M%s (%s); use the coarse %s" % (
+                DESCRIPTION[part_type], _fmt(FINE_MIN_DIAMETER), standard_name(part_type, s), base_size(s)))
+        return s
     if s not in have:
         raise ValueError("%s has no %s %s; sizes: %s" % (STANDARD[part_type], s, DESCRIPTION[part_type], ", ".join(have)))
     return s
@@ -380,9 +495,14 @@ def check_size(part_type: str, size: Any) -> str:
 def length_range(part_type: str, size: str) -> Tuple[float, float]:
     """Shortest and longest length (mm)."""
     if is_inch(size):
-        lo, hi = INCH_LENGTH_RANGE[standards.nominal_size(size)]
+        n = standards.nominal_size(size)
+        lo, hi = INCH_LENGTH_RANGE[n]
+        if part_type == "button_head_screw":
+            hi = min(hi, INCH_BUTTON_MAX_LENGTH.get(n, 2.0))
         return lo * MM_PER_INCH, hi * MM_PER_INCH
-    row = screw_table(part_type)[size]
+    if part_type in SET_SCREWS:
+        return SET_SCREW[size][4], SET_SCREW[size][5]
+    row = screw_table(part_type)[base_size(size)]
     if part_type == "socket_head_cap_screw":
         return row[5], row[6]
     if part_type == "hex_head_screw":
@@ -446,8 +566,13 @@ def thread_length(part_type: str, size: str, length: float) -> float:
     if is_inch(size):
         if part_type == "countersunk_screw":
             return length - screw_head(part_type, size)["height"]
+        if part_type in ("button_head_screw", "hex_head_screw"):
+            return length  # threaded to the head
+        if part_type == "hex_head_bolt":  # ASME B18.2.1: 2D + 1/4 in up to 6 in
+            return min(length, 2 * standards.nominal_diameter(size) + 0.25 * MM_PER_INCH)
         return min(length, INCH_SHCS[standards.nominal_size(size)][2] * MM_PER_INCH)
-    d = standards.METRIC_COARSE[size][0]
+    d = standards.nominal_diameter(size)
+    size = base_size(size)
     if part_type == "socket_head_cap_screw":
         b = SOCKET_HEAD_CAP[size][4]
         return min(length, b)
@@ -464,6 +589,7 @@ def screw_head(part_type: str, size: str) -> Dict[str, Any]:
     socket size and depth, and the bearing diameter (what sits on the part)."""
     if is_inch(size):
         return _inch_head(part_type, size)
+    size = base_size(size)
     d = standards.METRIC_COARSE[size][0]
     if part_type == "socket_head_cap_screw":
         dk, k, s, t = SOCKET_HEAD_CAP[size][:4]
@@ -491,6 +617,15 @@ def _inch_head(part_type: str, size: str) -> Dict[str, Any]:
         k = (dk - d) / 2.0 / math.tan(math.radians(angle / 2.0))
         return {"kind": "countersunk", "diameter": dk, "height": k, "socket": J * MM_PER_INCH,
                 "socket_depth": T * MM_PER_INCH, "angle": angle, "bearing_diameter": dk, "shank": d}
+    if part_type in ("hex_head_screw", "hex_head_bolt"):
+        F, H = INCH_HEX_CAP[n]
+        s = F * MM_PER_INCH
+        return {"kind": "hex", "across_flats": s, "diameter": s / math.cos(math.radians(30)), "height": H * MM_PER_INCH,
+                "bearing_diameter": s}
+    if part_type == "button_head_screw":
+        A, H, J, T = INCH_BUTTON[n]
+        return {"kind": "button", "diameter": A * MM_PER_INCH, "height": H * MM_PER_INCH, "socket": J * MM_PER_INCH,
+                "socket_depth": T * MM_PER_INCH, "bearing_diameter": A * MM_PER_INCH}
     A, H = standards.INCH_SOCKET_HEAD[n]
     J, T, _lt = INCH_SHCS[n]
     return {"kind": "cylinder", "diameter": A * MM_PER_INCH, "height": H * MM_PER_INCH, "socket": J * MM_PER_INCH,
@@ -506,13 +641,15 @@ def screw_spec(part_type: str, size: Any, length: Any) -> Dict[str, Any]:
     L = check_screw_length(part_type, s, float(length))
     if is_inch(s):
         d, p = thread_dp(s)
-        kind = "flat head" if part_type == "countersunk_screw" else "SHCS"
-        return {"type": part_type, "standard": "ASME B18.3", "size": s, "length": L, "length_in": frac(L / MM_PER_INCH),
+        kind = {"countersunk_screw": "flat head", "button_head_screw": "button head", "hex_head_screw": "hex cap screw",
+                "hex_head_bolt": "hex cap screw"}.get(part_type, "SHCS")
+        std = standard_name(part_type, s)
+        return {"type": part_type, "standard": std, "size": s, "length": L, "length_in": frac(L / MM_PER_INCH),
                 "diameter": d, "pitch": p, "thread": "%s-2A" % s, "thread_length": thread_length(part_type, s, L),
                 "head": screw_head(part_type, s), "description": DESCRIPTION[part_type],
-                "designation": "ASME B18.3 %s %s x %s" % (kind, s, frac(L / MM_PER_INCH))}
-    d, p = standards.METRIC_COARSE[s]
-    std = STANDARD[part_type]
+                "designation": "%s %s %s x %s" % (std, kind, s, frac(L / MM_PER_INCH))}
+    d, p = thread_dp(s)
+    std = standard_name(part_type, s)
     return {"type": part_type, "standard": std, "size": s, "length": L, "diameter": d, "pitch": p,
             "thread": "%s-6g" % s, "thread_length": thread_length(part_type, s, L),
             "head": screw_head(part_type, s), "designation": "%s %sx%s" % (std, s, _fmt(L)),
@@ -528,11 +665,82 @@ def nut_spec(size: Any) -> Dict[str, Any]:
         return {"type": "hex_nut", "standard": std, "size": s, "diameter": d, "pitch": p, "thread": "%s-2B" % s,
                 "across_flats": af, "across_corners": af / math.cos(math.radians(30)), "height": H * MM_PER_INCH,
                 "designation": "%s hex nut %s" % (std, s), "description": DESCRIPTION["hex_nut"]}
-    af, m = HEX_NUT[s]
-    d, p = standards.METRIC_COARSE[s]
-    return {"type": "hex_nut", "standard": "ISO 4032", "size": s, "diameter": d, "pitch": p, "thread": "%s-6H" % s,
+    af, m = HEX_NUT[base_size(s)]
+    d, p = thread_dp(s)
+    std = standard_name("hex_nut", s)
+    return {"type": "hex_nut", "standard": std, "size": s, "diameter": d, "pitch": p, "thread": "%s-6H" % s,
             "across_flats": af, "across_corners": af / math.cos(math.radians(30)), "height": m,
-            "designation": "ISO 4032 %s" % s, "description": DESCRIPTION["hex_nut"]}
+            "designation": "%s %s" % (std, s), "description": DESCRIPTION["hex_nut"]}
+
+
+def any_nut_spec(part_type: str, size: Any) -> Dict[str, Any]:
+    """A nut of any of the NUTS types: hex (ISO 4032), lock (ISO 10511), thin (ISO 4035), flange (DIN 6923)."""
+    if part_type == "hex_nut":
+        return nut_spec(size)
+    if part_type not in NUTS:
+        raise ValueError("unknown nut type %r; use one of %s" % (part_type, ", ".join(NUTS)))
+    s = check_size(part_type, size)
+    b = base_size(s)
+    d, p = thread_dp(s)
+    std = standard_name(part_type, s)
+    out: Dict[str, Any] = {"type": part_type, "standard": std, "size": s, "diameter": d, "pitch": p,
+                           "thread": "%s-6H" % s, "designation": "%s %s" % (std, s),
+                           "description": DESCRIPTION[part_type]}
+    if part_type == "lock_nut":
+        af, h = LOCK_NUT[b]
+        out.update({"across_flats": af, "height": h, "note": "the nylon insert needs at least 2 pitches of thread past "
+                    "the nut; lock nuts are meant to be used once"})
+    elif part_type == "thin_nut":
+        af, h = THIN_NUT[b]
+        out.update({"across_flats": af, "height": h, "note": "a thin (jam) nut carries less load than a full nut; "
+                    "use it to lock a full nut or where space is short"})
+    else:
+        af, h, dc, c = FLANGE_NUT[b]
+        out.update({"across_flats": af, "height": h, "flange_diameter": dc, "flange_thickness": c})
+    out["across_corners"] = out["across_flats"] / math.cos(math.radians(30))
+    return out
+
+
+def spring_washer_spec(size: Any) -> Dict[str, Any]:
+    s = check_size("spring_washer", size)
+    d1, d2, t = SPRING_WASHER[base_size(s)]
+    return {"type": "spring_washer", "standard": "DIN 127 B", "size": s, "inner_diameter": d1, "outer_diameter": d2,
+            "thickness": t, "free_height": 2 * t, "designation": "DIN 127 B %s" % base_size(s),
+            "description": DESCRIPTION["spring_washer"],
+            "note": "modelled flat at its section thickness; free, it stands about twice as high (%s mm)" % _fmt(2 * t)}
+
+
+def set_screw_spec(part_type: str, size: Any, length: Any) -> Dict[str, Any]:
+    """ISO 4026 (flat point) or ISO 4029 (cup point) hexagon socket set screw."""
+    s = check_size(part_type, size)
+    if length is None:
+        raise ValueError("give the set screw's length (%s %s: %s)" % (STANDARD[part_type], s, _lengths_list(
+            s, screw_lengths(part_type, s))))
+    L = check_screw_length(part_type, s, float(length))
+    sock, t, dp_flat, dp_cup = SET_SCREW[s][:4]
+    d, p = thread_dp(s)
+    std = STANDARD[part_type]
+    return {"type": part_type, "standard": std, "size": s, "length": L, "diameter": d, "pitch": p,
+            "thread": "%s-45H" % s, "thread_length": L, "socket": sock, "socket_depth": min(t, 0.6 * L),
+            "point": "cup" if part_type == "cup_point_set_screw" else "flat",
+            "point_diameter": dp_cup if part_type == "cup_point_set_screw" else dp_flat,
+            "designation": "%s %sx%s-45H" % (std, s, _fmt(L)), "description": DESCRIPTION[part_type]}
+
+
+def threaded_rod_spec(size: Any, length: Any) -> Dict[str, Any]:
+    """DIN 976-1 threaded rod, metric coarse or fine, any length."""
+    s = check_size("threaded_rod", size)
+    if length is None:
+        raise ValueError("give the threaded rod's length in mm (%s to %s)" % tuple(_fmt(x) for x in THREADED_ROD_LENGTH))
+    L = float(length)
+    if not THREADED_ROD_LENGTH[0] <= L <= THREADED_ROD_LENGTH[1]:
+        raise ValueError("a threaded rod's length must be between %s and %s mm" % tuple(
+            _fmt(x) for x in THREADED_ROD_LENGTH))
+    d, p = thread_dp(s)
+    std = STANDARD["threaded_rod"]
+    return {"type": "threaded_rod", "standard": std, "size": s, "length": L, "diameter": d, "pitch": p,
+            "thread": "%s-6g" % s, "thread_length": L, "designation": "%s %sx%s" % (std, s, _fmt(L)),
+            "description": DESCRIPTION["threaded_rod"]}
 
 
 def washer_spec(size: Any, chamfered: bool = False, wide: bool = False) -> Dict[str, Any]:
@@ -549,6 +757,7 @@ def washer_spec(size: Any, chamfered: bool = False, wide: bool = False) -> Dict[
                 "outer_diameter": d2 * MM_PER_INCH, "thickness": h * MM_PER_INCH, "series": series,
                 "designation": "ASME B18.22.1 %s %s" % (series, n),
                 "description": DESCRIPTION[kind]}
+    s = base_size(s)  # a washer for M8x1 is the M8 washer
     d1, d2, h = WASHER[s]
     std = STANDARD[kind]
     return {"type": kind, "standard": std, "size": s, "inner_diameter": d1, "outer_diameter": d2, "thickness": h,
@@ -898,7 +1107,7 @@ def seat_depth(hole: Dict[str, Any], screw: Dict[str, Any]) -> float:
 
 def fastener_stack(hole: Dict[str, Any], part_type: str, size: str, exit_depth: Optional[float],
                    grip: Optional[float] = None, engagement: Optional[float] = None, washer: bool = False,
-                   nut: bool = False, length: Optional[float] = None) -> Dict[str, Any]:
+                   nut: bool = False, length: Optional[float] = None, nut_type: str = "hex_nut") -> Dict[str, Any]:
     """Choose the screw, washers and nut for one recorded hole and say where each goes.
 
     ``hole`` is a CopilotHoles record (kind, head, depth, thread_depth, drill_diameter). Positions are
@@ -971,10 +1180,16 @@ def fastener_stack(hole: Dict[str, Any], part_type: str, size: str, exit_depth: 
             out["head_washer"] = bearing
         out["grip"] = round(clamp_end - seat, 6)
         if nut:
-            n = nut_spec(size)
-            if wash is not None:
+            n = any_nut_spec(nut_type, size)
+            out["nut_type"] = nut_type
+            if wash is not None and nut_type == "flange_nut":
+                notes.append("no washer under the flange nut: its flange is the washer face")
+                wash_nut = False
+            else:
+                wash_nut = wash is not None
+            if wash_nut:
                 out["nut_washer"] = clamp_end
-            out["nut"] = clamp_end + wh
+            out["nut"] = clamp_end + (wh if wash_nut else 0.0)
             needed = out["nut"] + n["height"] + NUT_PROTRUSION * p - bearing
         else:
             eng = float(engagement) if engagement is not None else DEFAULT_ENGAGEMENT * d

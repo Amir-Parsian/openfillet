@@ -192,7 +192,7 @@ def test_inch_standard_parts(run, doc):
     assert nut["part"]["across_flats"] == approx(5 / 16 * INCH)
     uss = run("add_standard_part", type="uss_washer", size="3/8")
     assert uss["part"]["designation"] == "ASME B18.22.1 USS 3/8" and uss["part"]["outer_diameter"] == approx(INCH)
-    bad = run.raw("add_standard_part", type="button_head_screw", size="1/4-20", length=0.5)
+    bad = run.raw("add_standard_part", type="lock_nut", size="1/4-20")
     assert bad.is_error and "metric sizes only" in bad.text
 
 

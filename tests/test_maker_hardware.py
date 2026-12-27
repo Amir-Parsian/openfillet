@@ -72,7 +72,7 @@ def test_inch_lengths_and_errors():
         pt.screw_spec("socket_head_cap_screw", "1/4-20", 0.7)
     assert "3/8, 1/2, 5/8, 3/4" in str(e.value) and " in" in str(e.value)
     with pytest.raises(ValueError) as e:
-        pt.screw_spec("button_head_screw", "1/4-20", 0.5)
+        pt.screw_spec("dowel_pin", "1/4-20", 0.5)
     assert "metric sizes only" in str(e.value)
     with pytest.raises(ValueError) as e:
         pt.screw_spec("socket_head_cap_screw", "5/8-11", 1)

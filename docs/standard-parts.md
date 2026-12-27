@@ -33,26 +33,60 @@ Every part is labelled with its designation, for example `ISO 4762 M5x20`, `ISO 
 | `hex_head_bolt` (partly threaded) | ISO 4014 | M3 to M24 |
 | `countersunk_screw` (socket, 90°) | ISO 10642 | M3 to M20 |
 | `button_head_screw` | ISO 7380-1 | M3 to M12, M16 |
+| `set_screw` (socket, flat point) | ISO 4026 | M3 to M12, M16, M20 |
+| `cup_point_set_screw` (socket, cup point) | ISO 4029 | M3 to M12, M16, M20 |
+| `threaded_rod` (studding, threaded to both ends) | DIN 976-1 | M3 to M24, any length 3 to 3000 mm |
 | `hex_nut` | ISO 4032 | M2 to M24 |
+| `lock_nut` (nylon insert, thin type) | ISO 10511 | M3 to M16, M20, M24 |
+| `thin_nut` (jam nut) | ISO 4035 | M3 to M16, M20, M24 |
+| `flange_nut` | DIN 6923 | M5 to M16, M20 |
 | `washer`, `chamfered_washer` | ISO 7089, ISO 7090 | M2 (ISO 7090: M5) to M24 |
+| `spring_washer` (split lock washer) | DIN 127 B | M3 to M16, M20, M24 |
 | `dowel_pin` (hardened, m6) | ISO 8734 | 1 to 20 mm |
 | `ball_bearing` (deep groove) | ISO 15 | 623 to 629, 608, 688, 698, 6000 to 6010, 6200 to 6210, 6300 to 6310, 6800 to 6806 |
 | `spur_gear` | ISO 53 basic rack, involute | any module and 6 or more teeth |
 | `rack` | ISO 53 basic rack | any module and number of teeth |
 | `tslot_profile` | B-type aluminium profile | 20x20 slot 6, 30x30 slot 8, 40x40 slot 8 |
 | `heat_set_insert` | brass insert, ruthex / CNC Kitchen sizes | M2 to M8 (see [3D printing hardware](print-hardware.md)) |
-| `magnet` | neodymium disc magnet | any `d x h`, e.g. `6x3` |
+| `magnet` | neodymium disc magnet (NdFeB, so it has a mass) | any `d x h`, e.g. `6x3` |
+
+A few notes on the newer parts:
+
+- A **lock nut** is the hexagon for about three quarters of its height and a round collar above, which
+  holds the nylon ring. The ring needs at least two pitches of thread past it; lock nuts are meant to be
+  used once.
+- A **thin nut** carries less load than a full nut: use it to lock a full nut, or where space is short.
+- A **flange nut** has its own washer face, so `fasten` puts no washer under it.
+- A **spring washer** is modelled flat at its section thickness, split across one side. Free, it stands
+  about twice as high (`free_height`); under the nut it is pressed flat.
+- A **set screw** extends from its socket end, at `position`, along `axis` (default down, like a
+  screw): the point goes into the part. The socket depth is about the standard's minimum for a long
+  screw, at most 0.6 × the length.
+- **Threaded rod** takes any length from 3 to 3000 mm, and is chamfered at both ends.
+
+### Fine threads
+
+Hexagon head screws and bolts, socket head cap screws, the nuts and threaded rod also come with the ISO 261
+fine pitches from M8 up: `M8x1`, `M10x1.25`, `M12x1.5` and so on (the `hole` tool writes them the same
+way). The heads and nuts are those of the coarse thread; the standards are ISO 8676 (hex head screws),
+ISO 8765 (hex head bolts), ISO 8673 (nuts), ISO 10512 (lock nuts), ISO 8675 (thin nuts) and DIN 976-1
+(threaded rod). ISO 4762 has no fine threads, so a fine socket head cap screw is DIN 912's. Washers take
+a fine size too and give the washer for its diameter (`M8x1`: ISO 7089 M8).
 
 ### Inch fasteners
 
-`socket_head_cap_screw`, `countersunk_screw`, `hex_nut`, `washer` and `uss_washer` also come in inch
-sizes, #4 to 1/2 in, written as the `hole` tool writes them: `1/4-20`, `#10-32 UNF`, `3/8` (UNC when no
-pitch or series is given).
+`socket_head_cap_screw`, `countersunk_screw`, `button_head_screw`, `hex_head_screw`, `hex_head_bolt`,
+`hex_nut`, `washer` and `uss_washer` also come in inch sizes, #4 to 1/2 in (hex cap screws from 1/4 in),
+written as the `hole` tool writes them: `1/4-20`, `#10-32 UNF`, `3/8` (UNC when no pitch or series is
+given).
 
 | Type | Standard | Designation, e.g. |
 |---|---|---|
 | `socket_head_cap_screw` | ASME B18.3 | `ASME B18.3 SHCS 1/4-20 UNC x 3/4` |
 | `countersunk_screw` (flat head, 82°) | ASME B18.3 | `ASME B18.3 flat head #10-32 UNF x 1/2` |
+| `button_head_screw` | ASME B18.3, up to 1 in long (#10: 1-1/2, 1/4 and up: 2 in) | `ASME B18.3 button head #10-32 UNF x 1/2` |
+| `hex_head_bolt` (hex cap screw, thread 2D + 1/4 in) | ASME B18.2.1, 1/4 to 1/2 | `ASME B18.2.1 hex cap screw 3/8-16 UNC x 1-1/2` |
+| `hex_head_screw` (hex cap screw, threaded to the head) | ASME B18.2.1, 1/4 to 1/2 | `ASME B18.2.1 hex cap screw 1/4-20 UNC x 1` |
 | `hex_nut` | ASME B18.2.2 (1/4 in and up), ASME B18.6.3 machine screw nuts (#4 to #10) | `ASME B18.2.2 hex nut 1/4-20 UNC` |
 | `washer` | ASME B18.22.1 type A, narrow ("SAE"), #4 and #6 to 1/2 | `ASME B18.22.1 SAE 1/4` |
 | `uss_washer` | ASME B18.22.1 type A, wide ("USS"), 1/4 to 1/2 | `ASME B18.22.1 USS 1/4` |
@@ -117,7 +151,8 @@ For each hole it:
 4. measures the grip: the material along the hole from the seat to where it leaves the part;
 5. picks the shortest preferred length that holds:
    - `nut`: an ISO 4032 nut (on a washer with `washer`) under a through hole, with at least two
-     threads past the nut;
+     threads past the nut. `nut_type` picks another nut: `lock_nut` (nylon insert), `thin_nut` or
+     `flange_nut` (which needs no washer);
    - a through hole without a nut: the screw reaches `engagement` (default 1.5 × d, typical for steel
      screws in aluminium) into the part below;
    - a tapped hole: `grip` is the thickness of the parts clamped on its face (default 0), and the screw
@@ -187,11 +222,18 @@ The tables are in `openfillet/tools/part_tables.py`, with their sources:
 
 - Threads are not modelled: screws are plain shanks at the nominal diameter and nuts have a plain bore at
   the nominal diameter. The thread is in the part's data (`M5-6g`, thread length).
-- Inch sizes cover socket head cap screws, flat head socket screws, hex nuts and plain washers, #4 to
-  1/2 in. Inch hex head, button head screws, fine metric threads, nylon-insert nuts (ISO 10511), spring
-  washers, set screws and studs are not in the tables yet. Inch lengths are the commonly stocked ones,
-  not a standard's list, and the flat head's height is computed from its 82° cone.
-- No NdFeB material is in the library, so magnets get none (their mass is not computed).
+- Inch sizes cover socket head, flat head and button head socket screws, hex cap screws (1/4 in and up),
+  hex nuts and plain washers, #4 to 1/2 in. Inch set screws, lock nuts, spring washers and threaded rod,
+  set screws in fine threads, nylon-insert nuts of the regular height (ISO 7040), wing nuts and studs
+  with a plain middle are not in the tables yet. Inch lengths are the commonly stocked ones, not a
+  standard's list, and the flat head's height is computed from its 82° cone. The inch button head's
+  socket depths are suppliers' values; check them against a drawing for tight designs.
+- Fine threads start at M8 (as ISO 8676 and its siblings do); M3x0.35 to M6x0.75 are taken only by
+  washers.
+- Lock nuts, flange nuts and spring washers are simplified: the nylon ring is part of the solid, the
+  flange nut's serrations are not modelled, and a spring washer is flat (not twisted to its free height).
+- Magnets are sintered NdFeB (7500 kg/m^3) whatever their grade; coated or bonded magnets weigh a little
+  less.
 - Bearings are a single solid with the right bore, outside diameter, width and chamfers, and recessed
   shields between the rings; there are no balls or cage.
 - T-slot profiles have the right outer size, slot opening, lip thickness and core bore, but their inside

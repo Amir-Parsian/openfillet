@@ -10,6 +10,16 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- `add_standard_part` types: `set_screw` (ISO 4026) and `cup_point_set_screw` (ISO 4029), `threaded_rod` (DIN 976-1,
+  any length), `lock_nut` (nylon insert, ISO 10511), `thin_nut` (ISO 4035), `flange_nut` (DIN 6923) and
+  `spring_washer` (DIN 127 B).
+- Fine metric threads (`M8x1`, `M12x1.5`, from M8) for hex head screws and bolts (ISO 8676, ISO 8765), socket head
+  cap screws (DIN 912), nuts (ISO 8673, 10512, 8675) and threaded rod; washers take fine sizes too.
+- Inch hex cap screws (`hex_head_screw`, `hex_head_bolt`, ASME B18.2.1, 1/4 to 1/2 in) and button head socket cap
+  screws (ASME B18.3, #4 to 1/2 in).
+- `fasten` `nut_type`: `lock_nut`, `thin_nut` or `flange_nut` instead of the ISO 4032 nut.
+- An NdFeB magnet material: magnets get a material and a mass by default, and a price per kg for costing; bought
+  prices for the new fasteners.
 - Lead screw threads for `thread` and `hole`: metric trapezoidal `Tr8x1.5` to `Tr50x8` (ISO 2904, multi-start as
   `Tr8x8(P2)`) and ACME `1/4-16` to `2-4` (ASME B1.5), cosmetic or modeled.
 - `thread` `chamfer` (45 degree start chamfer to the root diameter, or a 90 degree countersink at a bore's mouth) and
@@ -18,9 +28,6 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   instead of positions) and `tolerance` (an ISO 286 class such as H7 on plain holes, with its limits and callout).
 - `bolt_joint`: preload and tightening torque of metric screws (VDI 2230, property classes 4.6 to 12.9, A2 and A4)
   and the thread engagement a tapped hole needs.
-
-### Added
-
 - `sheet_metal` `gauge` (and `gauge_system`): the thickness from the steel, galvanized, stainless or Brown & Sharpe
   (aluminium, copper, brass) gauge table, following the material.
 - `sheet_metal` press brake numbers per bend: springback and the angle to bend to, the V die, the air bending force,
