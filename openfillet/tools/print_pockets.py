@@ -22,7 +22,8 @@ from .registry import ToolError, ToolRegistry, array, enum, num, string, vec3
 
 PROPERTY = "CopilotPockets"
 PLANE_TOLERANCE = 0.05  # mm: positions this far from the face's plane are refused (as hole does)
-FEATURE_NAMES = {"heat_set_insert": "InsertPockets", "nut_trap": "NutTraps", "magnet": "MagnetPockets"}
+FEATURE_NAMES = {"heat_set_insert": "InsertPockets", "nut_trap": "NutTraps", "magnet": "MagnetPockets",
+                 "keyway": "Keyway"}
 
 
 def _mm(x: float) -> str:

@@ -64,6 +64,10 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
                 "turning, sheet metal and plate, injection moulding, finishes), with the breakdown; compare "
                 "processes; cost a whole assembly with its bought parts; the shop's own rates and prices",
                 ("estimate_cost", "estimate_assembly_cost", "shop_rates")),
+    "engineering": ("hand calculations: ISO fits and press fits, tolerance stacks, bearing life, shafts, keys and "
+                    "keyways, beams, timing belts",
+                    ("fit_calc", "tolerance_stack", "bearing_life", "shaft_check", "key_check", "beam_calc",
+                     "belt_drive")),
 }
 
 
