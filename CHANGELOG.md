@@ -10,6 +10,11 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- `extrude` `taper`, `length2` (a second length to the other side) and `up_to_face`; `pocket` `up_to_face`.
+- `chamfer` `size2` or `angle` for unequal chamfers; `fillet` and `chamfer` take every edge of given `faces`.
+- `pattern` grids (`count2`, `spacing2`, `direction2`) and `mirror_face` to mirror across a face.
+- New tools: `draft` (draft angles on faces), `split` (a solid in two with a plane), `offset_solid` (grow or shrink a
+  solid) and `spring` (helical compression springs: rate, stresses, buckling, natural frequency, and the model).
 - `add_standard_part` power transmission parts: `helical_gear` (helix angle and hand; `mesh_with` pairs it with
   an opposite-handed gear), `internal_gear` (ring gears; a spur gear with `mesh_with` goes inside, or a ring
   around a pinion), `timing_pulley` (GT2, GT3, HTD 3M/5M/8M, MXL, XL, T5, T10, with flanges), `sprocket`
