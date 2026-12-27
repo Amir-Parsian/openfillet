@@ -85,7 +85,7 @@ installing anything else.
 - **Streaming chat.** Replies stream in. Each tool call shows as a line you can click to expand, and
   Stop cancels mid-reply. The copilot's screenshots show under their step (click to enlarge), every
   message and code block has a copy button, and **Retry** and **Edit** run a request again.
-- **87 CAD tools**:
+- **93 CAD tools**:
   - inspect: document overview, object details, topology with geometric filters (for example "top
     edges"), selection, measure, geometry check, mass properties (mass, centre of mass, inertia)
   - feature recognition: the holes of a STEP import with their screw sizes ("M6 clearance", "M8 tap
@@ -93,9 +93,12 @@ installing anything else.
     `fasten` and drawing callouts ([guide](docs/feature-recognition.md))
   - materials: a built-in table of common metals, plastics and woods, plus FreeCAD's own material
     library on FreeCAD 1.0+, saved in the document
-  - create: primitives, sketches with constraints, extrude/pad, pocket, revolve/groove, loft, sweep,
-    PartDesign bodies
-  - modify: booleans, fillet, chamfer, shell, linear/polar/mirror patterns, move/rotate, copy, delete
+  - create: primitives, sketches with constraints, extrude/pad (tapered, two-sided, up to a face),
+    pocket, revolve/groove, loft, sweep, PartDesign bodies, helical compression springs with their rate
+    and stresses
+  - modify: booleans, fillet, chamfer (also unequal or by angle, all edges of a face),
+    shell, draft, split with a plane, offset a solid, linear/polar/mirror patterns and grids,
+    move/rotate, copy, delete ([more modelling](docs/modeling.md))
   - edit in place: set any property from text with units or an expression, suppress features, reorder
     a Body's features and set its tip, re-attach sketches, trim and offset sketch geometry
     (see [docs/editing.md](docs/editing.md))
@@ -238,6 +241,8 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
 
 **Not supported yet:**
 
+- Modelling: variable-radius fillets, extension and torsion springs, splitting with a curved surface
+  ([more modelling](docs/modeling.md#limits)).
 - Holes: holes on curved faces other than the outside of a cylinder, angled holes, taper threads modeled
   as helices, ISO 6410 thread lines in section views ([holes](docs/holes.md#limits)).
 - Text: several lines in one call, text inside bores or on cones and spheres, logos on curved faces

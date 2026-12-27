@@ -10,6 +10,11 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- `extrude` `taper`, `length2` (a second length to the other side) and `up_to_face`; `pocket` `up_to_face`.
+- `chamfer` `size2` or `angle` for unequal chamfers; `fillet` and `chamfer` take every edge of given `faces`.
+- `pattern` grids (`count2`, `spacing2`, `direction2`) and `mirror_face` to mirror across a face.
+- New tools: `draft` (draft angles on faces), `split` (a solid in two with a plane), `offset_solid` (grow or shrink a
+  solid) and `spring` (helical compression springs: rate, stresses, buckling, natural frequency, and the model).
 - `add_standard_part` types: `set_screw` (ISO 4026) and `cup_point_set_screw` (ISO 4029), `threaded_rod` (DIN 976-1,
   any length), `lock_nut` (nylon insert, ISO 10511), `thin_nut` (ISO 4035), `flange_nut` (DIN 6923) and
   `spring_washer` (DIN 127 B).
