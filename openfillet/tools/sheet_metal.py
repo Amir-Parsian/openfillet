@@ -376,6 +376,9 @@ def normalize(desc: Dict[str, Any]) -> Dict[str, Any]:
     for i, c in enumerate(desc.get("cutouts") or []):
         cutouts.append(_normalize_cutout(c, i, cut_ids))
     out["cutouts"] = cutouts
+    from . import sheet_metal_forms
+
+    out.update(sheet_metal_forms.normalize(desc, t))
     return out
 
 
@@ -1019,6 +1022,9 @@ def plan(desc: Dict[str, Any]) -> Plan:
     _check_spans_overlap(p)
     _finish_segments(p)
     _place_cutouts(p)
+    from . import sheet_metal_forms
+
+    sheet_metal_forms.place(p)
     return p
 
 
@@ -1297,11 +1303,13 @@ def apply_edit(desc: Dict[str, Any], a: Dict[str, Any]) -> Tuple[Dict[str, Any],
     flanges = [dict(f) for f in new.get("flanges") or []]
     cutouts = [dict(c) for c in new.get("cutouts") or []]
     remove = set(a.get("remove") or [])
-    unknown = remove - {f["id"] for f in flanges} - {c["id"] for c in cutouts}
+    from . import sheet_metal_forms
+
+    unknown = remove - {f["id"] for f in flanges} - {c["id"] for c in cutouts} - set(sheet_metal_forms.ids(new))
     if unknown:
-        raise ToolError("nothing to remove with id %s. Flanges: %s; cutouts: %s" % (
+        raise ToolError("nothing to remove with id %s. Flanges: %s; cutouts: %s; forms and hardware: %s" % (
             ", ".join(sorted(unknown)), ", ".join(f["id"] for f in flanges) or "none",
-            ", ".join(c["id"] for c in cutouts) or "none"))
+            ", ".join(c["id"] for c in cutouts) or "none", ", ".join(sheet_metal_forms.ids(new)) or "none"))
     # removing a flange removes what is on it
     grew = True
     while grew:
@@ -1324,6 +1332,7 @@ def apply_edit(desc: Dict[str, Any], a: Dict[str, Any]) -> Tuple[Dict[str, Any],
     changed += ch
     new["flanges"] = flanges
     new["cutouts"] = cutouts
+    changed += sheet_metal_forms.apply_edit(new, a, remove)
     return new, changed
 
 
@@ -1427,6 +1436,9 @@ def design_checks(p: Plan) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     near_bend = set(i.get("feature") for i in issues if i["check"] == "cutout_bend_distance")
     _cutout_checks(p, issues, checks, near_bend)
     _grain_checks(p, issues, checks)
+    from . import sheet_metal_forms
+
+    sheet_metal_forms.design_checks(p, issues, checks)
     return issues, checks
 
 
