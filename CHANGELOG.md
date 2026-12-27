@@ -15,6 +15,14 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 - `pattern` grids (`count2`, `spacing2`, `direction2`) and `mirror_face` to mirror across a face.
 - New tools: `draft` (draft angles on faces), `split` (a solid in two with a plane), `offset_solid` (grow or shrink a
   solid) and `spring` (helical compression springs: rate, stresses, buckling, natural frequency, and the model).
+- Engineering calculations, on request in the `engineering` tool group: `fit_calc` (ISO 286 fit limits and
+  clearances; with a hub, the Lamé press fit: pressure, holding torque, stresses, press force and shrink
+  temperature), `tolerance_stack` (worst case and RSS with each dimension's share and the expected out-of-spec
+  rate), `bearing_life` (ISO 281 L10 with X/Y factors and reliability), `shaft_check` (von Mises, safety factor,
+  twist, smallest diameter), `beam_calc` (cantilever, simply supported and fixed beams) and `belt_drive` (GT2,
+  HTD, T, MXL, XL and L timing belts: belt length and exact centre distance).
+- `key_check`: DIN 6885 parallel key for a shaft with its hub pressure and shear, and it cuts the keyway into a
+  shaft (form A or B) or a hub bore, in Part and PartDesign.
 - `add_standard_part` power transmission parts: `helical_gear` (helix angle and hand; `mesh_with` pairs it with
   an opposite-handed gear), `internal_gear` (ring gears; a spur gear with `mesh_with` goes inside, or a ring
   around a pinion), `timing_pulley` (GT2, GT3, HTD 3M/5M/8M, MXL, XL, T5, T10, with flanges), `sprocket`
@@ -55,6 +63,7 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Changed
 
+- Shorter `hole` description, to leave room in the prompt for small context windows.
 - Sheet metal bend tables are interpolated between rows (by radius at the same thickness, else by R/t) instead of
   falling back to the generic chart.
 
