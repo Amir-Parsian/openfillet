@@ -99,19 +99,24 @@ def axis_name(a: Vec) -> str:
 
 def hole_callout(count: int, diameter: Optional[float] = None, thread: Optional[str] = None, through: bool = False,
                  depth: Optional[float] = None, head: Optional[Dict[str, Any]] = None,
-                 thread_depth: Optional[float] = None, inch: bool = False) -> str:
-    """ISO 15786 / ASME Y14.5 style hole note, e.g. '4× Ø3.4 THRU ⌴ Ø6.5 ↧3.3' or '2× M5 ↧10'.
+                 thread_depth: Optional[float] = None, inch: bool = False, tolerance: Optional[str] = None) -> str:
+    """ISO 15786 / ASME Y14.5 style hole note, e.g. '4× Ø3.4 THRU ⌴ Ø6.5 ↧3.3' or '2× M5 ↧10'; with an ISO 286
+    ``tolerance`` class 'Ø10 H7 ↧15'.
 
     Tapped holes show the thread and its depth (``thread_depth`` if given, else the hole depth).
     With ``inch`` (inch screws) the values are printed in decimal inches the ASME way, and a blind
     tapped hole names its tap drill too: 'Ø.201 ↧.50, 1/4-20 UNC-2B ↧.38'. Values are given in mm.
     """
     if inch:
-        return _inch_hole_callout(count, diameter, thread, through, depth, head, thread_depth)
+        text = _inch_hole_callout(count, diameter, thread, through, depth, head, thread_depth)
+        if tolerance and not thread:
+            d = "Ø" + _inch_dia_text(diameter or 0.0)
+            text = text.replace(d, "%s %s" % (d, tolerance), 1)
+        return text
     parts = []
     if count > 1:
         parts.append("%d×" % count)
-    parts.append(thread if thread else "Ø" + sheet.fmt_num(diameter or 0.0))
+    parts.append(thread if thread else "Ø" + sheet.fmt_num(diameter or 0.0) + (" " + tolerance if tolerance else ""))
     if through:
         parts.append("THRU")
     elif thread and thread_depth:
@@ -121,9 +126,17 @@ def hole_callout(count: int, diameter: Optional[float] = None, thread: Optional[
     if head:
         if head.get("kind") == "counterbore":
             parts.append("⌴ Ø%s ↧%s" % (sheet.fmt_num(head["diameter"]), sheet.fmt_num(head.get("depth") or 0.0)))
+        elif head.get("kind") == "spotface":  # ASME Y14.5: the counterbore symbol with SF
+            parts.append("⌴SF Ø%s ↧%s" % (sheet.fmt_num(head["diameter"]), sheet.fmt_num(head.get("depth") or 0.0)))
         elif head.get("kind") == "countersink":
             parts.append("⌵ Ø%s × %s°" % (sheet.fmt_num(head["diameter"]), sheet.fmt_num(head.get("angle") or 90.0, 1)))
     return " ".join(parts)
+
+
+def _inch_dia_text(mm: float) -> str:
+    from .units import fmt_inch, to_inch
+
+    return fmt_inch(to_inch(mm), 3)
 
 
 def _inch_hole_callout(count: int, diameter: Optional[float], thread: Optional[str], through: bool,
@@ -154,6 +167,8 @@ def _inch_hole_callout(count: int, diameter: Optional[float], thread: Optional[s
     if head:
         if head.get("kind") == "counterbore":
             parts.append("⌴ %s %s" % (dia(head["diameter"]), deep(head.get("depth") or 0.0)))
+        elif head.get("kind") == "spotface":
+            parts.append("⌴SF %s %s" % (dia(head["diameter"]), deep(head.get("depth") or 0.0)))
         elif head.get("kind") == "countersink":
             parts.append("⌵ %s × %s°" % (dia(head["diameter"]), sheet.fmt_num(head.get("angle") or 82.0, 1)))
     return " ".join(parts)

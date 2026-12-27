@@ -78,7 +78,10 @@ rather than a diameter whenever a screw is meant; inch screws work the same way 
 - Fine and pipe threads work the same way ('M8x1', 'G1/4', '1/4 NPT'). For a cross hole in a shaft, \
 give hole the cylindrical face and radial_positions [axial, angle]. Use thread (load_tools group \
 threads) for a thread on a shaft end or in an existing bore. Model the helix (hole: model_thread and \
-thread_clearance; thread: modeled and clearance) only for 3D printing.
+thread_clearance; thread: modeled and clearance) only for 3D printing. Lead screws are 'Tr8x8(P2)' \
+or '1/2-10 ACME'. hole takes a pattern (a bolt circle or a grid) instead of positions, head spotface, and \
+tolerance 'H7' on plain holes. For tightening torque, preload or how deep a screw must engage a tapped \
+hole, call bolt_joint (group threads).
 - For screws, nuts, washers, dowel pins, ball bearings, spur gears, racks and T-slot profiles use \
 add_standard_part (ISO sizes from tables, labelled with the designation) instead of modelling them. \
 To put screws into holes made with hole, call fasten: it picks the size, seat and length from the \

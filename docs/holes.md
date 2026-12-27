@@ -65,18 +65,20 @@ keys they don't know.
 | `face` | Flat face to drill into, for example `Face6`, or the cylindrical outside of a shaft or tube (radial holes) |
 | `positions` | Hole centers `[[x, y, z], ...]` on the face (within 0.05 mm of its plane, or of the cylinder) |
 | `radial_positions` | Cylindrical faces only, instead of `positions`: `[[axial, angle], ...]`, see [Radial holes](#radial-holes) |
-| `size` | `M1.6` … `M24` (coarse threads), fine `M3x0.35` … `M24x2` (`M8x1`, `M10x1.25`), inch `#0` … `2` in UNC, UNF, UNEF and 8-UN (`1/4-20 UNC`, `#10-32`, `1/2-13`, `3/8 UNF`, `1 1/4-7`, `1 1/2-8 UN`), pipe `G1/4`, `Rp1/2`, `Rc1/2`, `1/4 NPT` (tapped only), or `custom` with `diameter` |
-| `kind` | `clearance` (default with a screw size), `tapped` (default with a pipe size), or `plain` (default without a size; uses `diameter`) |
+| `pattern` | Flat faces only, instead of `positions`: a bolt circle or a grid, see [Hole patterns](#hole-patterns) |
+| `size` | `M1.6` … `M24` (coarse threads), fine `M3x0.35` … `M24x2` (`M8x1`, `M10x1.25`), inch `#0` … `2` in UNC, UNF, UNEF and 8-UN (`1/4-20 UNC`, `#10-32`, `1/2-13`, `3/8 UNF`, `1 1/4-7`, `1 1/2-8 UN`), pipe `G1/4`, `Rp1/2`, `Rc1/2`, `1/4 NPT` and lead screw `Tr16x4`, `Tr8x8(P2)`, `1/2-10 ACME` (tapped only), or `custom` with `diameter` |
+| `kind` | `clearance` (default with a screw size), `tapped` (default with a pipe or lead screw size), or `plain` (default without a size; uses `diameter`) |
+| `tolerance` | Plain holes: an ISO 286 hole class such as `H7`, see [Toleranced holes](#toleranced-holes) |
 | `fit` | Clearance fit per ISO 273 / ASME B18.2.8: `close`, `normal` (default), `loose` |
 | `diameter` | Hole diameter for `plain` holes or `size=custom` |
 | `depth` / `through_all` | Blind depth, or through the whole part (taper pipe ports need a depth) |
 | `thread_depth` | Tapped blind holes: thread depth when it is shorter than the drilled depth |
 | `units` | `mm` (default) or `in`: the unit of `diameter`, `depth`, `thread_depth`, `head_diameter`, `head_depth`, `thread_clearance` and the axial part of `radial_positions`. Positions are always document coordinates in mm |
-| `head` | `none` (default), `counterbore`, `countersink` |
+| `head` | `none` (default), `counterbore`, `countersink`, `spotface` (see [Spotfaces](#spotfaces)) |
 | `head_diameter`, `head_depth`, `countersink_angle` | Override the standard head dimensions |
 | `model_thread` | Cut the real helical thread instead of a cosmetic one (parallel threads only; slower) |
 | `thread_clearance` | Modeled threads: radial clearance added to the thread, 0 to 0.4 × pitch, for example 0.15 mm for FDM printing |
-| `left_hand`, `starts` | Tapped holes: a left-hand thread, and the number of starts (1 to 4, metric and Unified), see [Left-hand and multi-start threads](#left-hand-and-multi-start-threads) |
+| `left_hand`, `starts` | Tapped holes: a left-hand thread, and the number of starts (1 to 4, metric, Unified, Tr and ACME), see [Left-hand and multi-start threads](#left-hand-and-multi-start-threads) |
 | `drill_point` | `flat` (default) or `angled` (118°), for blind holes |
 | `label` | Label of the new feature |
 
@@ -211,7 +213,7 @@ quarters of a thin circle at the minor diameter in the view that looks at the th
 
 `left_hand: true` (on `hole` for tapped holes, and on `thread`) makes a left-hand thread; `starts` (2 to 4) a
 multi-start thread, whose lead is the number of starts times the pitch. Any thread can be left-hand; multi-start
-threads are metric or Unified.
+threads are metric, Unified or lead screw threads (Tr, ACME).
 
 | Thread | Designation | Drawing label |
 |---|---|---|
@@ -227,6 +229,103 @@ modeled multi-start thread is one helical sweep per start, turned evenly about t
 material a quarter turn on must sit a quarter lead further along the axis for a right-hand thread). FreeCAD's
 own `PartDesign::Hole` is set to a left-hand thread where it has the `ThreadDirection` property; it has no
 multi-start threads, so those are recorded (and modeled, if asked) by OpenFillet only.
+
+## Lead screw threads: trapezoidal and ACME
+
+Lead screws and their nuts have the flatter flanks of power screw threads. They work with `thread` (on a
+shaft, cosmetic or modeled) and with `hole` (a nut thread: `kind` defaults to `tapped`):
+
+| Thread | Sizes | Profile | Classes |
+|---|---|---|---|
+| Metric trapezoidal (ISO 2901 to 2904, DIN 103) | `Tr8x1.5` to `Tr50x8`, the pitches of ISO 2902 for each diameter; `Tr8x2` too (the common 3D printer lead screw) | 30°, flank height 0.5 P, crest clearance ac 0.15 to 1 mm | `7H` nut, `7e` screw (ISO 2903 medium) |
+| ACME general purpose (ASME B1.5) | `1/4-16 ACME` to `2-4 ACME` | 29°, height 0.5 P, allowance 0.010 in (10 tpi and finer) or 0.020 in | `2G` |
+
+A multi-start lead screw is given by its lead and pitch the ISO way, `Tr8x8(P2)` (four starts, 8 mm per turn),
+or as `Tr8x2` with `starts: 4`. Designations follow ISO 2903 (`Tr40x14(P7)LH-7e`) and ASME B1.5
+(`1/2-10 ACME-2G`, multi-start `.500-.100P-.200L (2 STARTS) ACME-2G`). A nut is bored to the minor diameter
+D1 = d - P; the modeled nut thread reaches D4 = d + 2 ac, the modeled screw thread's root d3 = d - P - 2 ac.
+
+```json
+{"tool": "thread", "args": {"object": "Shaft", "face": "Face1", "size": "Tr8x8(P2)", "length": 300, "modeled": true}}
+```
+
+## Thread chamfers and undercuts
+
+`thread` can also shape the ends of the thread (real geometry, also with a cosmetic thread):
+
+- `chamfer: true` chamfers the thread's start at 45°: a shaft's end down to the root diameter d3 (ISO 4753), a
+  bore's mouth out to the major diameter D (a 90° countersink). The result gives the chamfer's diameter.
+- `undercut: true` (external threads) cuts a DIN 76-1 form A thread undercut, a relief groove that lets the
+  die or the turning tool run out. When the thread runs the whole face (up to a shoulder), the groove takes the
+  last g2 of it and the result's `usable_length` is what is left of the thread; a shorter thread gets the groove
+  right after it. Groove diameter dg, width g2 and corner radius r come from the table for the pitch (0.5 to
+  3 mm; pitches in between, such as inch threads, are interpolated).
+
+| Pitch | 0.5 | 0.7 | 0.8 | 1 | 1.25 | 1.5 | 1.75 | 2 | 2.5 | 3 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| dg | d-0.8 | d-1.1 | d-1.3 | d-1.6 | d-2 | d-2.3 | d-2.6 | d-3 | d-3.6 | d-4.4 |
+| g2 | 1.75 | 2.45 | 2.8 | 3.5 | 4.4 | 5.2 | 6.1 | 7 | 8.7 | 10.5 |
+| r | 0.2 | 0.4 | 0.4 | 0.6 | 0.6 | 0.8 | 1 | 1 | 1.2 | 1.6 |
+
+In a Body each is a `PartDesign::Groove`; in the Part workflow one `Part::Cut` of the revolved shapes.
+
+## Spotfaces
+
+`head: "spotface"` cuts a shallow counterbore that gives a washer or a hex head a flat, square seat on a cast,
+forged or sawn surface. For metric sizes M3 to M24 its diameter is the ISO 7089 washer's outside diameter plus
+1 mm (M8: 17 mm) and its depth 0.5 mm; give `head_diameter` (required for inch sizes) and `head_depth` to
+change them. The callout writes it the ASME way, `Ø9 THRU ⌴SF Ø17 ↧0.5`, and `fasten` seats the screw with a
+washer on the spotface's floor.
+
+## Hole patterns
+
+On a flat face, `pattern` instead of `positions` lays the holes out:
+
+```json
+{"pattern": {"type": "bolt_circle", "center": [50, 50, 15], "diameter": 70, "count": 6, "start_angle": 0}}
+{"pattern": {"type": "grid", "origin": [10, 10, 20], "count": [3, 2], "spacing": [20, 20]}}
+```
+
+- **bolt_circle**: `center` (on the face, document coordinates in mm), `radius` or `diameter`, `count`, and
+  optionally `start_angle` (degrees, default 0) and `angle` (the spacing in degrees, for a partial circle;
+  default 360/count).
+- **grid**: `origin` (the first hole), `count` `[holes along, rows]`, `spacing` `[along, across]` or one
+  number, and optionally `angle` to turn the rows.
+
+Angles start from the face's reference direction, as for radial holes: +X on a face facing ±Z, +Y on a face
+facing ±X, +Z on a face facing ±Y. They turn counterclockwise looking at the face, and the grid's rows go
+that way too. Radii and spacings follow `units`.
+
+## Toleranced holes
+
+`tolerance` on a plain hole records an ISO 286 hole class, for example `H7` for a dowel pin or a bearing
+seat. The result gives the limits (`upper_deviation`, `lower_deviation`, `max_diameter`, `min_diameter`) and
+how such a hole is usually made (`drill` for IT9 and coarser; drill undersize and ream for IT7 and IT8; ream or
+bore, then hone or grind, for IT6 and finer). The callout carries the class: `Ø6 H7 ↧12`. The hole is modelled
+at its nominal diameter.
+
+## Bolt preload, torque and engagement
+
+`bolt_joint` works out, for a metric screw M3 to M24 (no model needed):
+
+- the **assembly preload** and **tightening torque** (VDI 2230-1): the preload that uses 90 % (`utilization`)
+  of the yield strength under the tension and the thread torque of tightening, and the torque that gives it
+  with thread friction `friction` (default 0.12, oiled) and head friction `head_friction`. The head (`socket`
+  or `hex`) sets the bearing face; the hole is the ISO 273 medium clearance hole. For M8 8.8 with a hex head
+  that is 18.6 kN and 24.6 N·m, as in VDI 2230's table.
+- with `tapped_material` (or `tensile_strength_mpa`), the **thread engagement** a tapped hole needs so the
+  bolt breaks before the internal thread strips, and with `engagement` how a given depth compares
+  (`stripping_load_kn`, `strength_ratio`, `bolt_breaks_first`).
+
+Property classes: 4.6, 5.6, 8.8, 10.9, 12.9 (ISO 898-1) and A2-70, A4-70, A4-80 (ISO 3506-1).
+
+```json
+{"tool": "bolt_joint", "args": {"size": "M8", "property_class": "10.9", "tapped_material": "aluminium 6061", "engagement": 12}}
+```
+
+The engagement is an estimate: the internal thread strips in shear at the bolt's major diameter over
+0.875 π d m (the basic profile), with a shear strength of 0.6 × the tensile strength (0.7 for aluminium, 0.9
+for grey cast iron) and a factor 0.75 for thread bending and the hole's dilation.
 
 ## Size tables
 
@@ -489,6 +588,23 @@ standards before you release a drawing.
 
 ## Limits
 
+- Lead screw threads are ISO 2904 trapezoidal and ASME B1.5 general purpose ACME only: no centralizing or
+  Stub ACME, no buttress (DIN 513) threads. Their nuts get no clearance hole or head, and FreeCAD's own
+  `PartDesign::Hole` has no lead screw threads, so in a Body the nut is a plain bored hole (with the thread
+  modeled by a helix, or recorded).
+- Thread undercuts are DIN 76-1 form A on external threads, modelled without the groove's corner radius (the
+  radius is in the result). Internal undercuts (forms C and D) and threads that fade out (thread runout) are
+  not modelled.
+- Hole patterns are bolt circles and rectangular grids on flat faces; holes are not skipped where the pattern
+  runs off the face (they are refused like any position off the face).
+- A spotface is a 0.5 mm counterbore at the washer's diameter, not DIN 974's tables; feature recognition and
+  drawings of an existing part read it as a counterbore.
+- Hole tolerances are recorded and shown in the hole's callout; drawing views' automatic hole callouts don't
+  show the class yet (put it on a dimension with `set_tolerance`).
+- `bolt_joint` is for metric screws with a fully threaded shank at room temperature: no inch grades, no
+  reduced shanks, temperature, settling, or the clamped parts' stiffness and surface pressure (a full VDI 2230
+  joint calculation). The thread engagement covers stripping of the tapped part's thread, not the bolt's.
+
 - Holes go into flat faces and, radially, into the outside of cylinders. Holes on other curved faces (cones,
   spheres, freeform), into the inside of a bore, or at an angle to the face normal need `pocket` or `run_python`.
 - Radial holes point at the axis; off-axis (tangential) holes and holes along the axis of a shaft from its side
@@ -498,7 +614,7 @@ standards before you release a drawing.
 - Modeled threads are parallel, basic-profile threads (no tolerance zone, no runout: the thread ends
   abruptly). They take seconds each; dozens of long, fine modeled threads make a slow model, and a multi-start
   thread costs one sweep per start.
-- Multi-start threads are metric and Unified only, up to 4 starts. ACME, trapezoidal, buttress and NPTF/NPS
+- Multi-start threads are metric, Unified, trapezoidal and ACME only, up to 4 starts. Buttress and NPTF/NPS
   threads are not in the tables.
 - The `thread` tool needs a full cylindrical face (not a split or partial one).
 - External threads are drawn and called out from the thread tool's record, in views that see the shaft from the

@@ -32,8 +32,9 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
     "cutting_files": ("1:1 DXF/SVG outlines of a face, section or projection (export_2d)", ("export_2d",)),
     "manufacturing_checks": ("printability (FDM/SLA) and manufacturability (CNC, sheet metal, moulding) checks",
                              ("check_printability", "check_manufacturability")),
-    "threads": ("external threads on shafts and pipe ends, threading an existing bore (cosmetic or modeled)",
-                ("thread",)),
+    "threads": ("external threads on shafts and pipe ends (also Tr and ACME lead screws), threading an existing "
+                "bore (cosmetic or modeled), start chamfers and DIN 76 undercuts; bolt preload, tightening torque "
+                "and thread engagement", ("thread", "bolt_joint")),
     "standard_parts": ("catalogue parts from ISO tables (screws, nuts, washers, dowel pins, ball bearings, spur gears, "
                        "racks, T-slot profiles; inch screws, nuts, washers), screws put into drilled holes (fasten) "
                        "and 3D printing pockets for heat-set inserts, nut traps and magnets",

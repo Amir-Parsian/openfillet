@@ -102,8 +102,10 @@ installing anything else.
   - holes: clearance, tapped, counterbored and countersunk holes for metric screws (M1.6 to M24, coarse
     and fine), with sizes from ISO tables, inch screws (#0 to 2", UNC/UNF/UNEF/8-UN) from ASME tables, and
     pipe ports (BSP G/Rp/Rc, NPT; taper ports get a 1:16 tapered bore); radial holes into shafts;
-    threads on shafts, pipe ends and bores; modeled (helical) threads with a clearance for 3D printing.
-    See [docs/holes.md](docs/holes.md).
+    threads on shafts, pipe ends and bores; modeled (helical) threads with a clearance for 3D printing;
+    trapezoidal (Tr8x8(P2)) and ACME lead screws and nuts, start chamfers and DIN 76 undercuts; spotfaces,
+    bolt circle and grid patterns, ISO 286 toleranced holes (H7); `bolt_joint` for the VDI 2230 preload,
+    tightening torque and thread engagement. See [docs/holes.md](docs/holes.md).
   - standard parts: ISO screws, nuts, washers and dowel pins, ball bearings, involute spur gears and
     racks, T-slot profiles, labelled with their designation; `fasten` puts matching screws (and washers
     and nuts) into drilled holes, seated and with the right length; inch socket head and flat head
@@ -248,8 +250,9 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
   ([variants](docs/variants.md#limits)).
 - Standard parts: threads on screws and nuts (plain shanks and bores), inch hex and button head screws,
   helical and bevel gears; bearings and T-slot profiles are simplified inside ([standard parts](docs/standard-parts.md#limits)).
-- Stress analysis: one solid at a time, fixed supports only, no contact, plasticity, buckling or fatigue;
-  modal analysis without damping or amplitudes ([stress analysis](docs/fem.md#limits)).
+- Stress analysis: one solid at a time, linear elastic: no contact, plasticity or fatigue; buckling is
+  linear (buckling factors, no post-buckling); modal analysis without damping or amplitudes
+  ([stress analysis](docs/fem.md#limits)).
 - CNC: setups on the part's sides (only top and bottom), countersinks and chamfers other than 45 degrees, 3D
   surfaces (only flat floors and vertical walls), more than one end mill per program
   ([CAM](docs/cam.md#limits)).
