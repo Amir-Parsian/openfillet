@@ -32,6 +32,9 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   `external_retaining_ring` (DIN 471) and `internal_retaining_ring` (DIN 472) with their groove sizes, and
   `spline_shaft` (ISO 14 light and medium series), all with bought prices for costing.
 - `set_screw` on spur and helical gears, pulleys and sprockets: a tapped-size radial hole through the hub.
+- Hypoid gears: `add_joint` and `edit_joint` take `hypoid` for a gears joint between hypoid gears (offset bevel
+  gears, the radii in the ratio of the teeth), and `motion_study` turns them the way bevel gears turn, from the
+  side of the crossing each gear is on. Without it, gears on crossed axes are taken as crossed helical gears.
 - `add_standard_part` types: `set_screw` (ISO 4026) and `cup_point_set_screw` (ISO 4029), `threaded_rod` (DIN 976-1,
   any length), `lock_nut` (nylon insert, ISO 10511), `thin_nut` (ISO 4035), `flange_nut` (DIN 6923) and
   `spring_washer` (DIN 127 B).

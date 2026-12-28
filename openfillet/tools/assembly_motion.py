@@ -762,8 +762,9 @@ def follow_couplings(asm, driven: List[Tuple[Any, List[float], float]]
     and the ring held, the carrier and planets turn; with the carrier driven, the sun turns; and so on.
     Bevel gears (axes that meet) turn by the same ratio about their axes pointing away from where the
     axes meet, so right-angle drives and bevel differentials are followed as well. Gears whose axes
-cross without meeting (crossed helical gears, worm drives) turn by the ratio of the radii, which way
-the hand of their teeth says. Helical gears on parallel axes turn like spur gears.
+    cross without meeting (crossed helical gears, worm drives) turn by the ratio of the radii, which way
+    the hand of their teeth says; hypoid gears (marked as such) turn like bevel gears. Helical gears on
+    parallel axes turn like spur gears.
     A rack-and-pinion joint moves the rack along its slider by the pinion's pitch radius times its turn,
     or carries the pinion's carriage along a fixed rack. Each driven joint (revolute, cylindrical or
     slider) gives one more equation; the system is solved for every step.
@@ -1066,16 +1067,17 @@ def _follow(asm, members: List[Any], driven: List[Tuple[Any, List[float], float]
                                 "belts on parallel axes only" % c.Label)
             pa_at, pb_at = api.jcs_global(asm, c, 1).Base, api.jcs_global(asm, c, 2).Base
             qa, qb, gap = _closest(pa_at, za, pb_at, zb)
-            if gap > 1e-3:
+            if gap > 1e-3 and not api.is_hypoid(c):
                 ratio, coef = _crossed(c, za, zb, qa, qb, ta, tb, da, db, gap)
                 return coef, ratio, hold
-            # bevel gears: about axes pointing away from where the axes meet, B turns -rA/rB times A
-            apex = (qa + qb) * 0.5
-            oa, ob = pa_at.sub(apex).dot(za), pb_at.sub(apex).dot(zb)
+            # bevel gears: about axes pointing away from where the axes meet, B turns -rA/rB times A. Hypoid
+            # gears (offset bevel gears) the same, from where each axis passes closest to the other, with the
+            # radii in the ratio of the teeth
+            oa, ob = pa_at.sub(qa).dot(za), pb_at.sub(qb).dot(zb)
             if abs(oa) < 1e-6 or abs(ob) < 1e-6:
-                raise ToolError("%s's references sit where the gears' axes meet, so the study can't tell which "
+                raise ToolError("%s's references sit where the gears' axes %s, so the study can't tell which "
                                 "side the gears are on; reference a face or edge of each gear (edit_joint)"
-                                % c.Label)
+                                % (c.Label, "meet" if gap <= 1e-3 else "pass closest to each other"))
             sa, sb = (1.0 if oa > 0 else -1.0), (1.0 if ob > 0 else -1.0)
             ratio = -da / db * sa * sb  # B's turn about its coupling axis per A's about its own
             coef = [y - ratio * x for x, y in zip(ta, tb)]

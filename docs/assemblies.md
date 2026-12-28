@@ -56,7 +56,8 @@ assembly: you can open it, drag parts, edit joints and add your own in the Assem
      and `hand`, the hand of their teeth (`right`, the default, or `left`; if the two gears differ,
      that of the one with the larger helix angle). A worm drive is the same with the ratio
      starts : teeth (1 and 30 for a single-start worm and a 30-tooth wheel; the smaller one is the
-     worm) and the worm's thread hand.
+     worm) and the worm's thread hand. Hypoid gears (offset bevel gears, as in a car's rear axle) are a
+     `gears` joint with the radii in the ratio of the teeth and `hypoid: true`.
    - Limits: revolute and cylindrical joints take `min_angle` / `max_angle` (degrees), slider and
      cylindrical joints `min_length` / `max_length` (mm). They are on FreeCAD's own scale, which the
      result reports as `position`: the angle of the second part's joint coordinate system about the
@@ -140,6 +141,9 @@ the lid open to 110 degrees without hitting the hinge?"*:
   between gears whose axes cross at any angle without meeting. The second gear turns by the ratio of
   the radii (the teeth); which way follows from the `hand` of the teeth and the side of the other gear
   each is on.
+- Hypoid gears too, when the joint has `hypoid: true`: they turn like bevel gears, by the ratio of
+  the radii (the teeth), the way the side of the crossing each gear is on says (taken from where
+  each axis passes closest to the other); `hand` is not used.
 - Worm drives too, the same way: the wheel turns starts/teeth of the worm's turn, which way the
   worm's `hand` and its side of the wheel say. The study can also turn the worm from the wheel,
   which a real self-locking worm would not allow.
@@ -256,14 +260,14 @@ same for the project's model.
   result says from which step. Collisions between steps are not seen, so use enough steps for thin
   parts.
 - Through gears and belts a motion study follows coupled parts whose axes are parallel, bevel
-  gears whose axes meet, and crossed helical gears and worm drives whose axes cross without meeting.
-  A `gears` joint between crossed axes is always taken as crossed helical gears meshing where the
-  axes come closest, so hypoid gears (offset bevel gears) are not followed correctly, and belts
-  between axes at an angle stop the study with an error. When the two gears of a pair turn on different
-  moving parts and neither gear's axis is the other part's axis of rotation, the gears could not
-  stay in mesh, and the study stops with an error. Those errors come only from couplings the study
-  turns: couplings that nothing driven turns, followable or not, are listed under
-  `couplings_not_followed`.
+  gears whose axes meet, and crossed helical gears, worm drives and hypoid gears whose axes cross
+  without meeting. A `gears` joint between crossed axes is taken as crossed helical gears meshing
+  where the axes come closest unless it has `hypoid: true`, so hypoid gears without it can turn
+  the wrong way. Belts between axes at an angle stop the study with an error. When the two gears of
+  a pair turn on different moving parts and neither gear's axis is the other part's axis of
+  rotation, the gears could not stay in mesh, and the study stops with an error. Those errors come
+  only from couplings the study turns: couplings that nothing driven turns, followable or not, are
+  listed under `couplings_not_followed`.
 - Moving parts are not checked for clearance against each other (most move together), only for
   collisions.
 - An exploded copy is a snapshot: if you move the assembly's parts or add parts, run

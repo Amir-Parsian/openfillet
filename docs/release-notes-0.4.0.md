@@ -21,6 +21,8 @@ request needs them, so ordinary requests do not get longer.
   timing pulleys (GT2, GT3, HTD, MXL, XL, T5, T10), ISO 606 and ANSI sprockets, DIN 705 shaft collars, DIN 471 and
   DIN 472 retaining rings with their grooves, and ISO 14 spline shafts. Gears, pulleys and sprockets can have a
   tapped set screw hole through the hub.
+- **Hypoid gears in motion studies.** Mark a gears joint `hypoid: true` (offset bevel gears, as in a car's rear
+  axle, with the radii in the ratio of the teeth) and `motion_study` turns them the way bevel gears turn.
 - **Fasteners.** ISO set screws, threaded rod, lock, thin and flange nuts, spring washers, fine metric screws and
   nuts from M8, and inch hex cap and button head screws. `fasten` can use a lock, thin or flange nut.
 - **Magnets** get an NdFeB material, so they have a mass and a price.

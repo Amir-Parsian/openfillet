@@ -788,6 +788,37 @@ def test_crossed_helical_gears_with_equal_teeth(monkeypatch):
     assert [(j.Name, vals[-1]) for j, vals, _c in extra] == [("Output", pytest.approx(90.0))]
 
 
+@pytest.mark.parametrize("wheel_at, turn", [((0, 0, 20), -45.0), ((0, 0, -20), 45.0)])
+def test_hypoid_gears_turn_like_bevel_gears(monkeypatch, wheel_at, turn):
+    from openfillet.tools.assembly_motion import follow_couplings
+
+    # the right-angle bevel drive with the pinion's axis moved 5 mm off the wheel's (a hypoid drive)
+    motor = joint("Motor", "Revolute", "Plate", "Pinion", z1=X)
+    out = joint("Output", "Revolute", "Plate", "Wheel")
+    mesh = bevel("Mesh", "Pinion", "Wheel", X, Z, (30, 5, 0), wheel_at, 10, 20)
+    mesh.Hypoid = True
+    _fake_drive(monkeypatch, [motor, out, mesh])
+    extra, info, _rest = follow_couplings(None, [(motor, [0.0, 90.0], 0.0)])
+    assert [(j.Name, vals[-1]) for j, vals, _c in extra] == [("Output", pytest.approx(turn))]
+    assert info[0]["turns"] == "Wheel" and abs(info[0]["ratio"]) == pytest.approx(0.5)
+    # whichever hand the teeth have
+    mesh.WormHand = "left"
+    extra, _info, _rest = follow_couplings(None, [(motor, [0.0, 90.0], 0.0)])
+    assert [(j.Name, vals[-1]) for j, vals, _c in extra] == [("Output", pytest.approx(turn))]
+
+
+def test_hypoid_gears_need_references_off_the_crossing(monkeypatch):
+    from openfillet.tools.assembly_motion import follow_couplings
+
+    motor = joint("Motor", "Revolute", "Plate", "Pinion", z1=X)
+    out = joint("Output", "Revolute", "Plate", "Wheel")
+    mesh = bevel("Mesh", "Pinion", "Wheel", X, Z, (0, 5, 0), (0, 0, 20), 10, 20)
+    mesh.Hypoid = True
+    _fake_drive(monkeypatch, [motor, out, mesh])
+    with pytest.raises(ToolError, match="pass closest to each other"):
+        follow_couplings(None, [(motor, [0.0, 90.0], 0.0)])
+
+
 def test_belts_between_axes_at_an_angle_are_refused(monkeypatch):
     from openfillet.tools.assembly_motion import follow_couplings
 
@@ -838,6 +869,9 @@ def test_hand_is_only_for_gears():
     _check_hand("belt", {})
     with pytest.raises(ToolError, match="hand of the teeth"):
         _check_hand("belt", {"hand": "left"})
+    _check_hand("gears", {"hypoid": True})
+    with pytest.raises(ToolError, match="hypoid gears"):
+        _check_hand("belt", {"hypoid": True})
 
 
 def test_placements_report_the_short_way_round():

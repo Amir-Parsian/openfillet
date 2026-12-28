@@ -303,6 +303,21 @@ def set_worm_hand(joint, hand: str) -> None:
     setattr(joint, WORM_HAND_PROP, hand)
 
 
+HYPOID_PROP = "Hypoid"
+
+
+def is_hypoid(joint) -> bool:
+    """Whether a gears joint between crossed axes is marked as hypoid gears (offset bevel gears)."""
+    return bool(getattr(joint, HYPOID_PROP, False))
+
+
+def set_hypoid(joint, hypoid: bool) -> None:
+    if not hasattr(joint, HYPOID_PROP):
+        joint.addProperty("App::PropertyBool", HYPOID_PROP, "Copilot",
+                          "This gears joint is between hypoid gears (offset bevel gears), not crossed helical gears")
+    setattr(joint, HYPOID_PROP, bool(hypoid))
+
+
 def set_values(joint, distance: Optional[float] = None, angle: Optional[float] = None,
                distance2: Optional[float] = None) -> None:
     """The joint's own parameters: Distance (distance, pitch radius), Distance2, and Angle (degrees)."""

@@ -678,18 +678,20 @@ def test_motion_study_follows_a_stepped_planet(App, doc, run, solver):
     assert study["restored"] is True
 
 
-def test_motion_study_follows_bevel_gears(App, doc, run, solver):
+@pytest.mark.parametrize("offset", [0, 6])
+def test_motion_study_follows_bevel_gears(App, doc, run, solver, offset):
     """A right-angle drive: a pinion (r 10) turning about X in a bracket, meshing a wheel (r 20) turning
-    about Z; the axes meet at (0, 0, 20), the pinion beside it, the wheel below."""
+    about Z; the axes meet at (0, 0, 20), the pinion beside it, the wheel below. With an offset the
+    pinion's axis passes that far from the wheel's: hypoid gears, which turn the same way."""
     import Part
 
     if tuple(int(v) for v in App.Version()[:2]) < (1, 1):
         pytest.skip("FreeCAD 1.0 has no working gear joints")
     bracket = Part.makeBox(5, 20, 30, App.Vector(38, -10, 0)).cut(
-        Part.makeCylinder(2, 5, App.Vector(38, 0, 20), App.Vector(1, 0, 0)))
+        Part.makeCylinder(2, 5, App.Vector(38, offset, 20), App.Vector(1, 0, 0)))
     feature(doc, "Plate", Part.makeBox(100, 100, 5, App.Vector(-50, -50, -5)).fuse(bracket))
     feature(doc, "Wheel", Part.makeCylinder(20, 8))
-    feature(doc, "Pinion", Part.makeCylinder(10, 8, App.Vector(30, 0, 20), App.Vector(1, 0, 0)))
+    feature(doc, "Pinion", Part.makeCylinder(10, 8, App.Vector(30, offset, 20), App.Vector(1, 0, 0)))
     doc.recompute()
     run("create_assembly", label="RightAngle")
     n = {k: run("add_part", source=k)["added"]["name"] for k in ("Plate", "Wheel", "Pinion")}
@@ -702,10 +704,11 @@ def test_motion_study_follows_bevel_gears(App, doc, run, solver):
     run("add_joint", type="revolute", a="%s:%s" % (n["Plate"], circle("Plate", 2, lambda b: b.XMax < 38.5)),
         b="%s:%s" % (n["Pinion"], circle("Pinion", 10, lambda b: b.XMin > 37.5)), orientation="aligned",
         label="Motor")
-    assert close(bb_list(bbox(doc.getObject(n["Pinion"]))), [30, -10, 10, 38, 10, 30])  # nothing moved
+    # nothing moved
+    assert close(bb_list(bbox(doc.getObject(n["Pinion"]))), [30, offset - 10, 10, 38, offset + 10, 30])
     run("add_joint", type="gears", a="%s:%s" % (n["Pinion"], circle("Pinion", 10, lambda b: b.XMax < 30.5)),
         b="%s:%s" % (n["Wheel"], circle("Wheel", 20, lambda b: b.ZMin > 7.5)), radius=10, radius_b=20,
-        label="Mesh")
+        hypoid=bool(offset), label="Mesh")
     assert close(bb_list(bbox(doc.getObject(n["Wheel"]))), [-20, -20, 0, 20, 20, 8])
     study = run("motion_study", joint="Motor", end=90, relative=True, steps=6)
     assert "blocked" not in study, study
