@@ -8,6 +8,8 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-28
+
 ### Added
 
 - `extrude` `taper`, `length2` (a second length to the other side) and `up_to_face`; `pocket` `up_to_face`.
@@ -538,7 +540,8 @@ For anyone who used the project from GitHub before this release:
 - `openfillet serve` needs a session token too, and a profile's saved API key is dropped when its address
   moves to another server.
 
-[Unreleased]: https://github.com/Amir-Parsian/openfillet/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/Amir-Parsian/openfillet/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/Amir-Parsian/openfillet/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Amir-Parsian/openfillet/compare/v0.1.1...v0.3.0
 [0.1.1]: https://github.com/Amir-Parsian/openfillet/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/Amir-Parsian/openfillet/releases/tag/v0.1.0
