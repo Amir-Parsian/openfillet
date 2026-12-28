@@ -24,6 +24,7 @@ READ_ONLY = {
     "fit_calc", "tolerance_stack", "bearing_life", "shaft_check", "beam_calc", "belt_drive",
     "recognize_features",
     "bolt_joint",
+    "assembly_properties",
 }
 # Tools without an undo transaction that still write files or change the document or view.
 NOT_UNDONE_WRITERS = {
