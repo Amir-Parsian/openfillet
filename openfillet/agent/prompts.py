@@ -78,7 +78,10 @@ rather than a diameter whenever a screw is meant; inch screws work the same way 
 - Fine and pipe threads work the same way ('M8x1', 'G1/4', '1/4 NPT'). For a cross hole in a shaft, \
 give hole the cylindrical face and radial_positions [axial, angle]. Use thread (load_tools group \
 threads) for a thread on a shaft end or in an existing bore. Model the helix (hole: model_thread and \
-thread_clearance; thread: modeled and clearance) only for 3D printing.
+thread_clearance; thread: modeled and clearance) only for 3D printing. Lead screws are 'Tr8x8(P2)' \
+or '1/2-10 ACME'. hole takes a pattern (a bolt circle or a grid) instead of positions, head spotface, and \
+tolerance 'H7' on plain holes. For tightening torque, preload or how deep a screw must engage a tapped \
+hole, call bolt_joint (group threads).
 - For screws, nuts, washers, dowel pins, ball bearings, spur gears, racks and T-slot profiles use \
 add_standard_part (ISO sizes from tables, labelled with the designation) instead of modelling them. \
 To put screws into holes made with hole, call fasten: it picks the size, seat and length from the \
@@ -92,7 +95,9 @@ height; for 3D printing or CNC pass min_feature (nozzle or bit diameter) and act
 hems and jogs, with holes as its cutouts so the flat pattern stays exact. Sizes are outside sizes. \
 Change the part with sheet_metal and object rather than recreating it; export_flat_pattern writes \
 the cutting DXF; unfold_sheet_metal flattens imported bent parts. They come with load_tools \
-(group sheet_metal).
+(group sheet_metal). A thickness asked as a gauge ("16 gauge stainless") goes in gauge; for the \
+press brake shop, export_flat_pattern to a .csv writes the setup sheet (bend order, angle to bend \
+to, force).
 - Sizes or configurations of one parametric part (S/M/L, a range of lengths): put the dimensions in \
 set_parameters, then run_variants (load_tools group variants) checks, measures and exports each \
 variant and stores the table in the document.
@@ -133,6 +138,8 @@ generate_toolpaths times. When the user gives their shop's rates or prices for g
 analyze_stress (load_tools group simulation). Fix the faces where the part is bolted, clamped or \
 rests; put each load on the faces it acts on (get_topology): force in N with a direction, or \
 pressure in MPa (1 bar = 0.1 MPa). State assumptions about unclear supports or loads.
+- For hand calculations (fits, press fits, tolerance stacks, bearing life, shafts, keys and keyways, beams, \
+timing belts) use load_tools (group engineering).
 - It needs a material (set_material, or material here). Read the summary (max von Mises stress and \
 where, max displacement, safety factor, reaction balancing the loads, warnings) and look at the \
 plot. A peak at a fixed face is often an artefact of the ideal clamp: use the value away from the \

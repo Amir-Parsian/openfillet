@@ -83,7 +83,9 @@ diameter, the length along the axis, the axis, the turned share and the features
 outline and cutouts) / the cutting speed for the thickness and material, plus `pierce_seconds` per
 contour, at `laser_rate`; bending = bends x `bend_cost`; sheet = the flat pattern's bounding rectangle
 plus `nesting_scrap_percent`, x thickness x density x price. Per batch: `laser_setup`, plus
-`bend_setup` for each different bend angle.
+`bend_setup` for each different bend angle. A `sheet_metal` part with forms adds forms x `form_cost`
+per part and `form_setup` per kind of form per batch; self-clinching hardware adds fasteners x
+`hardware_cost` per part.
 
 A flat plate needs no flat pattern: a part of constant thickness whose faces are all either flat
 across the thickness or run straight through it (the outline and holes cut square, no chamfers or
@@ -227,6 +229,9 @@ with what is wrong.
 | `laser_setup` | 20 | laser: loading the program and the sheet, per batch |
 | `bend_cost` | 0.5 | press brake: one bend on one part |
 | `bend_setup` | 30 | press brake: tooling and the first bend of each angle, per batch |
+| `form_cost` | 0.3 | forming: one form (emboss, rib, louvre, extruded hole) on one part |
+| `form_setup` | 25 | forming: setting up the form tool for each kind of form, per batch |
+| `hardware_cost` | 0.25 | hardware: buying and pressing in one self-clinching fastener |
 | `nesting_scrap_percent` | 20 | sheet: material lost around the parts when nesting, % |
 | `sheet_width` | 1250 | sheet: stock sheet width, mm (assemblies nest their sheet metal parts on it) |
 | `sheet_length` | 2500 | sheet: stock sheet length, mm |
@@ -321,8 +326,13 @@ per part (`null`: never).
 | Part | Unit price, EUR |
 |---|---|
 | screws (d, L in mm) | 0.04 + 0.0012 x d x L |
-| hex nuts | 0.02 + 0.0015 x d^2 |
+| hex nuts and thin nuts | 0.02 + 0.0015 x d^2 |
+| nylon lock nuts | 0.03 + 0.0025 x d^2 |
+| flange nuts | 0.03 + 0.002 x d^2 |
+| set screws (d, L in mm) | 0.04 + 0.0012 x d x L |
+| threaded rod (d, L in mm) | 0.3 + 0.00002 x d^2 x L |
 | washers (inner diameter d) | 0.01 + 0.0006 x d^2 |
+| spring lock washers (inner diameter d) | 0.01 + 0.0008 x d^2 |
 | dowel pins | 0.05 + 0.0015 x d x L |
 | heat-set inserts (outer diameter D) | 0.05 + 0.02 x D |
 | disc magnets (NdFeB, d x h) | 0.05 + 0.0008 x d^2 x h |

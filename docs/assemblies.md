@@ -133,7 +133,8 @@ the lid open to 110 degrees without hitting the hinge?"*:
 - Bevel gears are followed too: a `gears` joint between gears whose axes meet at an angle (a
   right-angle drive, a bevel differential). Each gear turns about its own joint's axis, by the ratio
   of the pitch radii; the side of the meeting point each gear is on, taken from the joint's
-  references, sets which way. A differential's spider gears turn on pins in the carrier: hold one
+  references, sets which way (the `ratio` in `couplings` is the second gear's turn per the first's,
+  each about its axis). A differential's spider gears turn on pins in the carrier: hold one
   wheel (drive its joint with `also`) or drive both, and the study turns the other wheel and the
   spiders.
 - Helical gears on parallel axes turn like spur gears. Crossed helical gears too: a `gears` joint
@@ -264,8 +265,9 @@ same for the project's model.
   where the axes come closest unless it has `hypoid: true`, so hypoid gears without it can turn
   the wrong way. Belts between axes at an angle stop the study with an error. When the two gears of
   a pair turn on different moving parts and neither gear's axis is the other part's axis of
-  rotation, the gears could not stay in mesh, and the study stops with an error. Couplings that nothing driven turns are listed
-  under `couplings_not_followed`.
+  rotation, the gears could not stay in mesh, and the study stops with an error. Those errors come
+  only from couplings the study turns: couplings that nothing driven turns, followable or not, are
+  listed under `couplings_not_followed`.
 - Moving parts are not checked for clearance against each other (most move together), only for
   collisions.
 - An exploded copy is a snapshot: if you move the assembly's parts or add parts, run

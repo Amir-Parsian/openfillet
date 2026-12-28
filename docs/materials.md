@@ -92,6 +92,7 @@ not certified minimums.
 | Copper C11000 (Cu-ETP) | 8890 | 115 | 0.31 | 69 ² | 17 | C11000, Cu-ETP, CW004A, C101 |
 | Titanium Ti-6Al-4V (Grade 5) | 4430 | 113.8 | 0.342 | 880 | 8.6 | Ti-6Al-4V, Ti6Al4V, Ti64, Grade 5 |
 | Grey cast iron EN-GJL-250 | 7200 | 110 | 0.26 | — ⁴ | 11 | EN-GJL-250, GJL-250, GG25, FC250 |
+| Neodymium magnet NdFeB (sintered) | 7500 | 160 | 0.24 | | | NdFeB, neodymium, N35, N42, N45, N52, rare earth magnet |
 | ABS | 1040 | 2.3 | 0.35 | 40 | 90 | ABS |
 | PLA | 1240 | 3.6 | 0.36 | 60 | 68 | PLA, polylactic acid |
 | PETG | 1270 | 2 | | 50 | | PETG, PET-G |

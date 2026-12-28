@@ -26,6 +26,7 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import fem
+from . import fem_more
 from . import materials as mat
 from .fc import FreeCADContext, document_shape, element_index, parse_subelements
 from .registry import (
@@ -243,6 +244,17 @@ def face_numbers(names: List[Any], faces: int, what: str) -> List[int]:
     return out
 
 
+def edge_numbers(names: List[Any], edges: int) -> List[int]:
+    out: List[int] = []
+    for n in parse_subelements(names, "Edge"):
+        i = element_index(n)
+        if not 1 <= i <= edges:
+            raise ToolError("refine_edges: %s does not exist; the part has Edge1 to Edge%d" % (n, edges))
+        if i not in out:
+            out.append(i)
+    return out
+
+
 def _vec(value: Any, what: str) -> Tuple[float, float, float]:
     try:
         v = (float(value[0]), float(value[1]), float(value[2]))
@@ -262,6 +274,15 @@ def parse_loads(items: List[Dict[str, Any]], faces: int, fixed: List[int]) -> Li
                             % (where, clash[0]))
         force, pressure, direction = item.get("force"), item.get("pressure"), item.get("direction")
         torque = item.get("torque")
+        if item.get("moment") is not None:
+            if force is not None or pressure is not None or torque is not None:
+                raise ToolError("%s: give a moment on its own; put a force on the same faces as a separate load, "
+                                "or give force, direction and point for a force acting away from the faces" % where)
+            m = _vec(item["moment"], "%s: moment" % where)
+            if m == (0.0, 0.0, 0.0):
+                raise ToolError("%s: moment must not be [0, 0, 0]" % where)
+            loads.append(fem.Load(nums, moment=(m[0] * 1000.0, m[1] * 1000.0, m[2] * 1000.0)))
+            continue
         if torque is not None:
             if force is not None or pressure is not None:
                 raise ToolError("%s: give a torque on its own; put a force or pressure on the same faces as a "
@@ -286,6 +307,15 @@ def parse_loads(items: List[Dict[str, Any]], faces: int, fixed: List[int]) -> Li
             if d == (0.0, 0.0, 0.0):
                 raise ToolError("%s: direction must not be [0, 0, 0]" % where)
             loads.append(fem.Load(nums, force=float(force), direction=d, bearing=True))
+            continue
+        if item.get("point") is not None and force is not None:
+            if direction is None:
+                raise ToolError("%s: a force at a point (a remote load) needs its direction" % where)
+            d = _vec(direction, "%s: direction" % where)
+            if d == (0.0, 0.0, 0.0):
+                raise ToolError("%s: direction must not be [0, 0, 0]" % where)
+            loads.append(fem.Load(nums, force=float(force), direction=d, point=_vec(item["point"], "%s: point"
+                                                                                       % where), remote=True))
             continue
         if pressure is not None:
             if direction is not None:
@@ -338,9 +368,9 @@ def parse_supports(a: Dict[str, Any], faces: int) -> List[fem.Support]:
             raise ToolError("%s: give how far the faces move in mm along x, y and/or z (0 holds them there; "
                             "a direction left out is free)" % where)
         out.append(fem.Support(nums, values, "displacement"))
-    if not out:
+    if not out and not a.get("springs"):
         raise ToolError("no supports: give fixed_faces (held completely), supports (held in some directions), "
-                        "symmetry_faces or displacements")
+                        "symmetry_faces, displacements or springs")
     seen: Dict[int, str] = {}
     for sup in out:
         for f in sup.faces:
@@ -348,6 +378,53 @@ def parse_supports(a: Dict[str, Any], faces: int) -> List[fem.Support]:
                 raise ToolError("Face%d is in two supports (%s and %s); give each face one support"
                                 % (f, seen[f], sup.kind))
             seen[f] = sup.kind
+    return out
+
+
+def parse_springs(a: Dict[str, Any], faces: int, fixed_faces: List[int]) -> List[fem_more.Spring]:
+    """Elastic supports. A spring may share faces with supports that hold some directions (a face that
+    slides on a soft floor), not with fixed faces, where it would carry nothing."""
+    out: List[fem_more.Spring] = []
+    seen = set(fixed_faces)
+    for k, item in enumerate(a.get("springs") or [], 1):
+        where = "springs[%d]" % k
+        nums = face_numbers(item.get("faces") or [], faces, where)
+        clash = [f for f in nums if f in seen]
+        if clash:
+            raise ToolError("Face%d is fixed or on another spring; a spring on it would carry nothing" % clash[0])
+        seen.update(nums)
+        stiffness, modulus = item.get("stiffness"), item.get("modulus")
+        if (stiffness is None) == (modulus is None):
+            raise ToolError("%s: give stiffness (N/mm, for all the faces together) or modulus (N/mm^3, a foundation's "
+                            "stiffness per unit area)" % where)
+        value = float(stiffness if stiffness is not None else modulus)
+        if not value > 0:
+            raise ToolError("%s: the stiffness must be positive" % where)
+        dirs = item.get("direction") or "normal"
+        dirs = [dirs] if isinstance(dirs, str) else list(dirs)
+        dirs = [str(d).strip().lower() for d in dirs]
+        bad = [d for d in dirs if d not in fem_more.SPRING_DIRECTIONS]
+        if bad or ("normal" in dirs and len(dirs) > 1):
+            raise ToolError("%s: direction is normal (default), or x, y and/or z" % where)
+        out.append(fem_more.Spring(nums, stiffness=float(stiffness) if stiffness is not None else None,
+                                   modulus=float(modulus) if modulus is not None else None, directions=dirs))
+    return out
+
+
+def parse_temperatures(a: Dict[str, Any], faces: int) -> List[fem_more.FaceTemperature]:
+    out: List[fem_more.FaceTemperature] = []
+    seen: set = set()
+    for k, item in enumerate(a.get("temperatures") or [], 1):
+        where = "temperatures[%d]" % k
+        nums = face_numbers(item.get("faces") or [], faces, where)
+        if seen & set(nums):
+            raise ToolError("%s: Face%d has two temperatures" % (where, sorted(seen & set(nums))[0]))
+        seen.update(nums)
+        try:
+            t = float(item.get("temperature"))
+        except (TypeError, ValueError):
+            raise ToolError("%s: give the faces' temperature in °C" % where)
+        out.append(fem_more.FaceTemperature(nums, t))
     return out
 
 
@@ -397,7 +474,8 @@ def fingerprint(shape: Any) -> List[float]:
 # ----------------------------------------------------------------------
 
 def _mesh(gmsh: str, workdir: str, brep: str, faces: int, size: float, fineness: fem.Fineness,
-          deadline: float, refine: Optional[Tuple[List[int], float]] = None) -> Tuple[fem.Mesh, float, float]:
+          deadline: float, refine: Optional[Tuple[List[int], float]] = None, refine_edges: List[int] = (),
+          refine_points: List[Tuple[float, float, float]] = ()) -> Tuple[fem.Mesh, float, float]:
     """Mesh, coarsening when the node limit is exceeded. Returns (mesh, element size, seconds)."""
     took = 0.0
     for attempt in range(MAX_MESH_ATTEMPTS):
@@ -405,7 +483,8 @@ def _mesh(gmsh: str, workdir: str, brep: str, faces: int, size: float, fineness:
         msh = os.path.join(workdir, "part.msh")
         with open(geo, "w") as fh:
             fh.write(fem.gmsh_script(brep, faces, size,
-                                     refine=(refine[0], size / refine[1]) if refine else None))
+                                     refine=(refine[0], size / refine[1]) if refine else None,
+                                     refine_edges=refine_edges, refine_points=refine_points))
         timeout = max(5.0, min(fineness.mesh_timeout, deadline - time.monotonic()))
         # one thread: Gmsh meshes faces in parallel otherwise, and the mesh (and the result) changes a
         # little from run to run
@@ -438,19 +517,19 @@ def _peak(mesh: fem.Mesh, values: Dict[int, float]) -> Tuple[float, Optional[int
 
 def _render(mesh: fem.Mesh, values: Dict[int, float], view: str, title: str, unit: str, peak_text: str,
             lines: List[str], displacement: Optional[Dict[int, List[float]]] = None,
-            scale: float = 0.0) -> Tuple[Optional[str], Optional[str]]:
+            scale: float = 0.0, low: float = 0.0) -> Tuple[Optional[str], Optional[str]]:
     """(base64 PNG, note): ``values`` on the mesh boundary, optionally on the deformed shape."""
     from ..scene.fem_plot import plot_scene, render_plot
     from ..scene.raster import Camera, RenderTimeout
 
     hi, peak_node = _peak(mesh, values)
-    scene = plot_scene(mesh.nodes, mesh.tris, mesh.tri_face, values, 0.0, hi, displacement, scale)
+    scene = plot_scene(mesh.nodes, mesh.tris, mesh.tri_face, values, low, hi, displacement, scale)
     peak = None
     if peak_node is not None:
         p, u = mesh.nodes[peak_node], (displacement or {}).get(peak_node) or (0.0, 0.0, 0.0)
         peak = tuple(p[k] + scale * u[k] for k in range(3))
     try:
-        png = render_plot(scene, Camera.standard(view), PLOT_SIZE[0], PLOT_SIZE[1], title, unit, 0.0, hi,
+        png = render_plot(scene, Camera.standard(view), PLOT_SIZE[0], PLOT_SIZE[1], title, unit, low, hi,
                           peak, peak_text, lines, time_limit=PLOT_TIME_LIMIT)
     except RenderTimeout:
         return None, "the plot took too long to draw and was left out"
@@ -459,6 +538,8 @@ def _render(mesh: fem.Mesh, values: Dict[int, float], view: str, title: str, uni
 
 def _plot_values(sol: fem.Solution, kind: str) -> Tuple[Dict[int, float], str, str]:
     """(nodal values, title, unit) of a static result plot."""
+    if kind == "temperature":
+        return dict(getattr(sol, "temperature", None) or {}), "TEMPERATURE", "C"
     if kind == "displacement":
         return {n: fem.norm(u[:3]) for n, u in sol.displacement.items()}, "DISPLACEMENT", "mm"
     return dict(sol.von_mises), "VON MISES STRESS", "MPa"
@@ -468,6 +549,11 @@ def _plot(sol: fem.Solution, kind: str, view: str, summary: Dict[str, Any], mate
           fixed: List[int], loads: List[fem.Load]) -> Tuple[Optional[str], Optional[str]]:
     """(base64 PNG, note): the stress or displacement plot."""
     values, title, unit = _plot_values(sol, kind)
+    if kind == "temperature":
+        lo = min(values.values()) if values else 0.0
+        hi = max(values.values()) if values else 0.0
+        return _render(sol.mesh, values, view, title, unit, "MAX %s C" % fem_label(hi),
+                       ["MIN %s C  MAX %s C" % (fem_label(lo), fem_label(hi))], low=lo)
     if kind == "displacement":
         peak_text = "MAX %s mm" % fem_label(summary["displacement"]["max_displacement_mm"])
     else:
@@ -571,31 +657,41 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
     nfaces = len(shape.Faces)
     supports = parse_supports(a, nfaces)
     support_faces = [f for sup in supports for f in sup.faces]
+    springs = parse_springs(a, nfaces, [f for sup in supports if sup.kind == "fixed" for f in sup.faces])
+    face_temps = [] if modal else parse_temperatures(a, nfaces)
+    if a.get("plot") == "temperature" and not face_temps:
+        raise ToolError("plot='temperature' needs temperatures (faces held at temperatures) in a static analysis")
     clamp_faces = [f for sup in supports if sup.kind in ("fixed", "displacement") for f in sup.faces]
     loads = [] if modal else parse_loads(a.get("loads") or [], nfaces, support_faces)
     gravity = (0.0, 0.0, -fem.GRAVITY_MM_S2) if a.get("gravity") and not modal else None
     rotation = parse_rotation(a["rotation"]) if a.get("rotation") and not modal else None
     dtemp = float(a["temperature_change"]) if a.get("temperature_change") and not modal else None
     moved = any(sup.kind == "displacement" and any(v for v in sup.values.values()) for sup in supports)
-    if not modal and not loads and gravity is None and rotation is None and dtemp is None and not moved:
-        raise ToolError("no loads: give loads (force in N, pressure in MPa or torque in N*m on faces), gravity=true, "
-                        "rotation, temperature_change or displacements that move faces")
-    if buckling and (dtemp is not None or moved):
+    if not modal and not loads and gravity is None and rotation is None and dtemp is None and not moved \
+            and not face_temps:
+        raise ToolError("no loads: give loads (force in N, pressure in MPa, torque or moment in N*m on faces), "
+                        "gravity=true, rotation, temperature_change, temperatures or displacements that move faces")
+    if buckling and (dtemp is not None or moved or face_temps):
         raise ToolError("a buckling analysis takes forces, pressures, torques, gravity and rotation; leave out "
-                        "temperature_change and moved faces")
+                        "temperature_change, temperatures and moved faces")
+    if face_temps and dtemp is not None:
+        raise ToolError("give either temperature_change (the whole part) or temperatures (faces held at "
+                        "temperatures), not both")
     modes = int(a.get("modes") or (fem.DEFAULT_BUCKLING_MODES if buckling else fem.DEFAULT_MODES))
     excitation = a.get("excitation_hz")
     material, mat_info = elastic_material(ctx, obj, a)
     if (gravity is not None or rotation is not None or modal) and not material.density_kg_m3:
         raise ToolError("%s needs a density: assign a material with set_material or pass material"
                         % ("a modal analysis" if modal else "gravity" if gravity else "rotation"))
-    if dtemp is not None and not material.expansion_per_k:
+    if (dtemp is not None or face_temps) and not material.expansion_per_k:
         raise ToolError("a temperature change needs the material's thermal expansion: assign a material that has "
                         "one, or pass expansion_um_m_k (e.g. 23 for aluminium, 12 for steel)")
     fineness = fem.FINENESS[a.get("mesh") or fem.DEFAULT_FINENESS]
     refine = None
-    if a.get("refine_faces"):
-        refine = (face_numbers(a["refine_faces"], nfaces, "refine_faces"),
+    refine_edges = edge_numbers(a["refine_edges"], len(shape.Edges)) if a.get("refine_edges") else []
+    refine_points = [_vec(p, "refine_points[%d]" % (k + 1)) for k, p in enumerate(a.get("refine_points") or [])]
+    if a.get("refine_faces") or refine_edges or refine_points:
+        refine = (face_numbers(a["refine_faces"], nfaces, "refine_faces") if a.get("refine_faces") else [],
                   float(a.get("refine_factor") or fem.REFINE_FACTOR))
     report_faces = face_numbers(a["report_faces"], nfaces, "report_faces") if a.get("report_faces") else []
     gmsh, ccx = find_programs(ctx.App)
@@ -612,22 +708,37 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
     try:
         brep = os.path.join(workdir, "part.brep")
         shape.exportBrep(brep)
-        mesh, size, mesh_time = _mesh(gmsh, workdir, brep, nfaces, size, fineness, deadline, refine)
+        mesh, size, mesh_time = _mesh(gmsh, workdir, brep, nfaces, size, fineness, deadline, refine,
+                                      refine_edges, refine_points)
         fem.check_face_numbers(mesh, [(float(f.Area), _xyz(f.CenterOfMass)) for f in shape.Faces], diagonal)
-        missing = [f for f in support_faces + [f for ld in loads for f in ld.faces] if f not in set(mesh.tri_face)]
+        missing = [f for f in support_faces + [f for ld in loads for f in ld.faces] +
+                   [f for sp in springs for f in sp.faces] + [f for ft in face_temps for f in ft.faces]
+                   if f not in set(mesh.tri_face)]
         if missing:
             raise ToolError("the mesh has no elements on Face%d (a face too small for the mesh?). Pick a larger "
                             "face, or use a finer mesh" % missing[0])
         for sup in supports:
             if sup.kind == "symmetry":
-                sup.values = {fem.symmetry_dof(mesh, sup.faces): 0.0}
+                dof = fem.symmetry_dof(mesh, sup.faces)
+                if dof:
+                    sup.values = {dof: 0.0}
+                else:
+                    sup.normal = fem.symmetry_normal(mesh, sup.faces)
+        inclined = any(sup.normal is not None for sup in supports)
+        spring_deck = None
+        if springs:
+            spring_deck = fem_more.spring_deck(
+                mesh.nodes, lambda fs: [t for t, f in zip(mesh.tris, mesh.tri_face) if f in set(fs)],
+                lambda t: fem.tri_area_normal(mesh, t), springs, max(mesh.nodes) + 1, len(mesh.tets) + 1)
         plain = all(sup.kind == "fixed" for sup in supports) and len(supports) == 1
         fixed_nodes = fem.support_nodes(mesh, supports)
-        general = None if plain and temperature is None and not buckling else supports
+        general = None if plain and temperature is None and not buckling and not springs and not face_temps \
+            else supports
         solve_time = 0.0
         if modal:
             _out, solve_time = _solve(ccx, workdir, fem.ccx_input(mesh, material, fixed_nodes, {}, modes,
-                                                                  supports=general), fineness, deadline, threads)
+                                                                  supports=general, springs=spring_deck),
+                                      fineness, deadline, threads)
             freqs, masses = fem.read_eigen(_read(workdir, "job.dat"))
             shapes = fem.mode_shapes(fem.read_frd_blocks(_read(workdir, "job.frd")))
         else:
@@ -641,7 +752,8 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
                 applied = [applied[k] + spin[k] for k in range(3)]
             scale = fem.load_scale(forces, applied)
             deck = fem.ccx_input(mesh, material, fixed_nodes, forces, supports=general, temperature=temperature,
-                                 buckling=modes if buckling else 0)
+                                 buckling=modes if buckling else 0, springs=spring_deck,
+                                 face_temperatures=face_temps)
             if buckling:
                 _out, solve_time = _solve(ccx, workdir, deck, fineness, deadline, threads)
                 factors = fem.read_buckling(_read(workdir, "job.dat"))
@@ -651,11 +763,13 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
                     _out, took = _solve(ccx, workdir, deck, fineness, deadline, threads)
                     solve_time += took
                     frd = fem.read_frd(_read(workdir, "job.frd"))
+                    if spring_deck is not None:  # the springs' ground nodes are not part of the solid
+                        frd = {k: {n: v for n, v in d.items() if n not in spring_deck.ground} for k, d in frd.items()}
                     dat = _read(workdir, "job.dat")
                     reactions = fem.read_reaction_list(dat) if dat else []
                     reaction = fem.support_reaction(reactions[-1] if reactions else None, forces,
                                                     fixed_nodes) if dat else None
-                    if moved or fem.balanced(reaction, applied, scale=scale):
+                    if moved or inclined or fem.balanced(reaction, applied, scale=scale):
                         break  # moved faces: the supports take whatever force moving them needs
                     if attempt == 1:
                         raise ToolError("the solver's result does not balance the loads (support reaction %s N for "
@@ -701,19 +815,36 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
                                 report_faces=report_faces)
         result["summary"] = _summary_line(obj.Label, summary)
         result.update(summary)
-        if len(supports) > 1 or moved:
-            per = reactions[:-1] if len(reactions) > len(supports) else []
-            if len(per) == len(supports):
-                summary["support_reactions_n"] = [{"support": sup.describe(), "force_n": [fem.sig(c) for c in r]}
-                                                  for sup, r in zip(supports, per)]
-                result["support_reactions_n"] = summary["support_reactions_n"]
+        holders = [sup.describe() for sup in supports] + [sp.describe() for sp in springs]
+        if len(holders) > 1 or moved or springs:
+            per = reactions[:-1] if len(reactions) > len(holders) else []
+            if len(per) == len(holders):
+                rows = [{"support": name, "force_n": [fem.sig(c) for c in r]} for name, r in zip(holders, per)]
+                rows = [row for row, sup in zip(rows, list(supports) + [None] * len(springs))
+                        if sup is None or sup.normal is None]  # inclined planes' reactions are not in RF
+                summary["support_reactions_n"] = rows
+                result["support_reactions_n"] = rows
+        if spring_deck is not None:
+            result["springs"] = [{"springs": sp.describe(), "stiffness_n_mm": fem.sig(k), "nodes": len(ns)}
+                                 for sp, k, ns in zip(springs, spring_deck.totals, spring_deck.per_spring)]
+        if face_temps:
+            result["temperature"] = fem_more.temperature_summary(frd.get("NDTEMP") or {}, mesh.used_nodes())
+        if inclined:
+            result.setdefault("notes", []).append(
+                "a symmetry plane at an angle holds its faces by equations, whose forces are not in the support "
+                "reaction: the equilibrium check was skipped")
         kind = "displacement" if plot == "displacement" else "stress"
+        if plot == "temperature":
+            kind = "temperature"
+            sol.temperature = {n: v[0] for n, v in (frd.get("NDTEMP") or {}).items() if v}
         view_values = _plot_values(sol, kind)[0]
         view_info = (("Displacement", "mm", "max %s mm" % fem_label(summary["displacement"]["max_displacement_mm"]))
                      if kind == "displacement" else
+                     ("Temperature", "°C", "max %s °C" % fem_label(result["temperature"]["max_c"]))
+                     if kind == "temperature" else
                      ("Von Mises stress", "MPa", "max %s MPa" % fem_label(summary["stress"]["max_von_mises_mpa"])))
     result["material"] = mat_info
-    result["supports"] = [sup.describe() for sup in supports]
+    result["supports"] = [sup.describe() for sup in supports] + [sp.describe() for sp in springs]
     if any(sup.kind == "symmetry" for sup in supports):
         result.setdefault("notes", []).append(
             "symmetry faces model the half (or quarter) of a symmetric part and load: give the loads on the part "
@@ -728,11 +859,18 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
                 rotation[0], ", ".join("%g" % c for c in rotation[1]), ", ".join("%g" % c for c in rotation[2])))
         if dtemp is not None:
             result["loads"].append("temperature change %+g K (whole part)" % dtemp)
+        for ft in face_temps:
+            result["loads"].append("temperature: " + ft.describe())
     result["mesh"] = {"fineness": fineness.name, "element_size_mm": fem.sig(size, 3),
                       "nodes": len(mesh.used_nodes()), "elements": len(mesh.tets),
                       "element_type": "10-node tetrahedra (C3D10)"}
     if refine:
-        result["mesh"]["refined_faces"] = ["Face%d" % f for f in refine[0]]
+        if refine[0]:
+            result["mesh"]["refined_faces"] = ["Face%d" % f for f in refine[0]]
+        if refine_edges:
+            result["mesh"]["refined_edges"] = ["Edge%d" % e for e in refine_edges]
+        if refine_points:
+            result["mesh"]["refined_points"] = [list(p) for p in refine_points]
         result["mesh"]["refined_element_size_mm"] = fem.sig(size / refine[1], 3)
     result["time_s"] = {"mesh": round(mesh_time, 2), "solve": round(solve_time, 2)}
 
@@ -878,7 +1016,10 @@ def register(reg: ToolRegistry) -> None:
             "torque": num("Or: a torque in N*m about 'axis' (right-hand rule), spread over the faces as a shaft "
                           "carries it (a shaft end, a hub's bore)."),
             "axis": vec3("Torque: its axis direction, e.g. [0, 0, 1]"),
-            "point": vec3("Torque: a point on its axis (default: the faces' centre)"),
+            "point": vec3("Torque: a point on its axis (default: the faces' centre). With force and direction: "
+                          "the force acts here, through a rigid bracket on the faces (a remote load)"),
+            "moment": vec3("Or: a moment vector in N*m (bending or twisting), carried by the faces as by a rigid "
+                           "bracket"),
             "bearing": boolean("With force and direction: spread like a pin or shaft bearing on a hole or journal "
                                "(cosine pressure on the half pushed against) instead of evenly."),
         },
@@ -914,9 +1055,11 @@ def register(reg: ToolRegistry) -> None:
         frequencies and mode shapes (no loads needed) and, with excitation_hz, whether a mode is near
         that frequency or its double (will it resonate at the motor's speed?); analysis='buckling' finds
         the factors by which the loads would make slender or thin parts buckle. Supports: fixed_faces,
-        supports held in some directions (sliding), symmetry_faces, displacements (faces moved by a
-        given amount, e.g. a snap-fit's deflection: the result gives the force needed). Loads: force,
-        pressure, torque or bearing loads on faces, gravity, rotation (rpm), temperature_change.
+        supports held in some directions (sliding), symmetry_faces (at any angle), displacements (faces
+        moved by a given amount, e.g. a snap-fit's deflection: the result gives the force needed), springs
+        (elastic supports). Loads: force, pressure, torque, moment, remote (a force at a point) or
+        bearing loads on faces, gravity, rotation (rpm), temperature_change, temperatures (faces held hot
+        or cold).
         Linear elastic, small deformation, no contact: a design check, not a certification.
         """,
         {
@@ -940,6 +1083,19 @@ def register(reg: ToolRegistry) -> None:
             "report_faces": array({"type": "string"}, "Faces to report the highest stress (and safety factor) on, "
                                   "e.g. a weld or a bolt seat."),
             "loads": array(load_item, "Loads on faces: force (N, with an optional direction) or pressure (MPa)."),
+            "springs": array({"type": "object", "properties": {
+                "faces": array({"type": "string"}, "Faces on the elastic support."),
+                "stiffness": num("Total stiffness in N/mm, shared over the faces.", minimum=0),
+                "modulus": num("Or a foundation modulus in N/mm^3 (stiffness per mm^2 of face).", minimum=0),
+                "direction": array(enum("normal (default), or x, y, z.", fem_more.SPRING_DIRECTIONS), "Directions."),
+            }, "required": ["faces"]}, "Elastic supports (rubber mounts, a soft floor, a bolted flange's give)."),
+            "temperatures": array({"type": "object", "properties": {
+                "faces": array({"type": "string"}, "Faces held at this temperature."),
+                "temperature": num("°C."),
+            }, "required": ["faces", "temperature"]}, "Faces held at temperatures: the part conducts between them "
+                                                      "(steady state) and the thermal stress follows."),
+            "refine_edges": array({"type": "string"}, "Edges to mesh finer (a sharp inside corner, a weld toe)."),
+            "refine_points": array(vec3("[x, y, z] mm"), "Points to mesh finer around."),
             "gravity": boolean("Add the part's own weight (gravity along -Z; needs a density).", default=False),
             "material": string("Optional material for this analysis instead of the assigned one, e.g. 'S355'."),
             "youngs_modulus_gpa": num("Optional Young's modulus in GPa (for materials without one).", minimum=0.0001),
@@ -947,8 +1103,8 @@ def register(reg: ToolRegistry) -> None:
             "yield_strength_mpa": num("Optional yield strength in MPa, for the safety factor.", minimum=0.001),
             "mesh": enum("Mesh fineness: coarse (fast check, seconds), medium (default), fine (closer stresses "
                          "at fillets and holes, minutes).", list(fem.FINENESS), default=fem.DEFAULT_FINENESS),
-            "plot": enum("Picture to return: von Mises stress (default), displacement, or none.",
-                         ["stress", "displacement", "none"], default="stress"),
+            "plot": enum("Picture to return: von Mises stress (default), displacement, temperature (with "
+                         "temperatures), or none.", ["stress", "displacement", "temperature", "none"], default="stress"),
             "view": enum("Camera direction of the plot.", VIEWS, default="iso"),
             "analysis": enum("static (stresses under the loads, default), modal (natural frequencies) or "
                              "buckling (how many times the loads would buckle it).",

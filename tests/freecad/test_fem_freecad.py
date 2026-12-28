@@ -263,15 +263,10 @@ def test_symmetry_planes_give_exact_uniaxial_tension(run, doc):
     bad = run.raw("analyze_stress", object="Bar", symmetry_faces=[end, f["y0"]], material="S235",
                   loads=[{"faces": [f["x0"]], "force": 1}])
     assert not bad.is_error or "symmetry" in bad.text  # x = 50 faces along x: allowed
-    import FreeCAD
-
-    turned = Part.makeBox(20, 10, 10)
-    turned.rotate(FreeCAD.Vector(0, 0, 0), FreeCAD.Vector(0, 0, 1), 30)
-    wedge = part(doc, "Turned", turned)
-    slanted = [("Face%d" % (i + 1)) for i, fc in enumerate(wedge.Shape.Faces)
-               if max(abs(c) for c in fc.normalAt(0, 0)) < 0.99]
-    refused = run.raw("analyze_stress", object="Turned", symmetry_faces=slanted[:1], material="S235", gravity=True)
-    assert refused.is_error and "face along x, y or z" in refused.text
+    rod = part(doc, "Rod", Part.makeCylinder(5, 40))
+    curved = face_of(rod, "Cylinder")
+    refused = run.raw("analyze_stress", object="Rod", symmetry_faces=curved, material="S235", gravity=True)
+    assert refused.is_error and "must be flat" in refused.text
 
 
 @needs_solver

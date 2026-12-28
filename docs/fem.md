@@ -42,18 +42,21 @@ Ctrl+K "stress", "fea" or "safety factor" writes a starter request.
 | `object` | The solid to analyse: a Part feature, a PartDesign Body, a fused part. One solid only; fuse touching parts first. |
 | `fixed_faces` | Faces held completely (no movement): where the part is bolted, clamped, welded or resting on its support. |
 | `supports` | Faces held in some directions only and free to slide in the others: `[{"faces": ["Face1"], "fix": ["z"]}]` for a foot resting on a floor. |
-| `symmetry_faces` | Flat faces on a plane of symmetry facing x, y or z: analyse half (or a quarter) of a symmetric part and load. Held normal to the face, free along it. |
+| `symmetry_faces` | Flat faces on a plane of symmetry: analyse half (or a quarter) of a symmetric part and load. Held normal to the face, free along it. A plane at any angle works (held by an equation per node). |
+| `springs` | Elastic supports: `[{"faces": ["Face1"], "stiffness": 2000}]` (N/mm in total) or `"modulus": 0.5` (N/mm³, a foundation's stiffness per mm² of face), along the faces' normal (default) or `"direction": ["x", "y", "z"]`. |
 | `displacements` | Faces moved by a given amount, e.g. `[{"faces": ["Face4"], "z": -2}]` for a snap-fit hook pushed 2 mm. A direction left out is free; `0` holds it. `support_reactions_n` gives the force it takes. |
-| `loads` | A list of loads, each on one or more faces: `force` in N, spread evenly over the faces, along `direction` (global axes, e.g. `[0, 0, -1]` for down) or, without a direction, pushing into the faces; or `pressure` in MPa pushing into the faces (negative pulls; 1 bar = 0.1 MPa); or `torque` in N·m about `axis` (and `point`); `bearing: true` with a force and direction spreads it like a pin in a hole. |
+| `loads` | A list of loads, each on one or more faces: `force` in N, spread evenly over the faces, along `direction` (global axes, e.g. `[0, 0, -1]` for down) or, without a direction, pushing into the faces; or `pressure` in MPa pushing into the faces (negative pulls; 1 bar = 0.1 MPa); or `torque` in N·m about `axis` (and `point`); `bearing: true` with a force and direction spreads it like a pin in a hole; or `moment` in N·m (a vector); or `force` and `direction` with a `point` away from the faces (a remote load, through a rigid bracket). |
 | `gravity` | `true` adds the part's own weight along -Z (needs a density). |
 | `rotation` | `{"rpm": 6000, "axis": [0, 0, 1], "point": [0, 0, 0]}`: the centrifugal load of a spinning part (needs a density). |
 | `temperature_change` | Heat (+) or cool (-) the whole part by this many kelvin from 20 °C: thermal stress where the supports stop it expanding (needs the material's thermal expansion, or `expansion_um_m_k`). |
+| `temperatures` | Faces held at temperatures, e.g. `[{"faces": ["Face1"], "temperature": 120}, {"faces": ["Face2"], "temperature": 20}]`: the part conducts heat between them (steady state) and the thermal stress follows. Not with `temperature_change`. |
 | `refine_faces`, `refine_factor` | Mesh these faces finer (default 3 times smaller elements, growing back over a few elements): closer stresses at a fillet or hole without a fine mesh everywhere. |
+| `refine_edges`, `refine_points` | Mesh finer around edges (`["Edge5"]`: an inside corner, a weld toe) or points (`[[x, y, z]]` in mm), with the same `refine_factor`. |
 | `report_faces` | Faces to report the highest stress, safety factor and displacement on (`faces` in the result): a weld, a bolt seat. |
 | `material` | Optional material for this analysis, instead of the one assigned with `set_material`. |
 | `youngs_modulus_gpa`, `poisson_ratio`, `yield_strength_mpa` | Optional overrides, for materials without these values or custom ones. |
 | `mesh` | `coarse` (seconds), `medium` (default) or `fine` (closer stresses at fillets and holes; up to a few minutes). |
-| `plot` | `stress` (default), `displacement` or `none`. |
+| `plot` | `stress` (default), `displacement`, `temperature` (with `temperatures`) or `none`. |
 | `view` | The plot's camera: `iso` (default), `front`, `back`, `top`, `bottom`, `left`, `right`. |
 | `analysis` | `static` (default: stresses under the loads), `modal` (natural frequencies; no loads needed) or `buckling` (how many times the loads would buckle the part). |
 | `modes` | Modal and buckling: how many modes, lowest first (default 6 for modal, 4 for buckling, at most 20). |
@@ -99,6 +102,26 @@ parallel.
   expand has no stress; where supports stop it, the stress is up to E·α·ΔT (about 2.5 MPa per kelvin for
   steel). Clamped faces stop it in every direction, so prefer sliding supports where the real part can
   move.
+
+**Brackets, springs and hot faces.**
+- **Moments** (`moment: [Mx, My, Mz]` in N·m) are carried by the faces as by a rigid bracket bolted to
+  them: tractions growing with the distance from the faces' centroid, turning the faces as a whole, so
+  the moment is exact and there is no net force. Bending a beam's end, a lever's twist about any axis.
+- **Remote loads** (`force` and `direction` with a `point` away from the faces) act through a rigid
+  bracket: the faces get the force plus its moment about them, like a distributing coupling (RBE3) in
+  other solvers. A sign on a post, a pedal on its arm, a motor hanging off a flange.
+- **Springs** (`springs`) hold faces elastically instead of rigidly: rubber mounts, a soft floor, the
+  give of a bolted joint. Give the total `stiffness` (N/mm) or a foundation `modulus` (N/mm³, per mm² of
+  face: about 0.01–0.1 for soil, 1–10 for a rubber pad); along the faces' normal, or along x, y and/or z.
+  The stiffness is shared over the faces' nodes like a pressure. `springs` lists each one's total
+  stiffness and `support_reactions_n` the force it takes. Springs may be the only support if they hold
+  every direction (springs along the normal only on a flat face leave the part free to slide).
+- **Inclined symmetry planes** work like those facing x, y or z. Their reaction forces are not in the
+  support reaction, so the equilibrium check is skipped for them (a note says so).
+- **Face temperatures** (`temperatures`) hold faces at temperatures; the part conducts between them and
+  the stress of the uneven expansion follows, all in one CalculiX step. The result gives the lowest and
+  highest temperature and `plot: "temperature"` shows the field. Only the held temperatures matter, not
+  the conductivity: the steady field between fixed temperatures depends on the shape alone.
 
 **Material.** `analyze_stress` takes Young's modulus, Poisson's ratio and yield strength from the
 material assigned with `set_material` (see [Materials](materials.md)): the built-in table, or FreeCAD's
@@ -306,27 +329,34 @@ singularity, see below).
 ## Limits
 
 - **Linear elastic, small deformation.** Stress is proportional to load and the geometry does not change
-  under it. Plastic yielding, large deflections, buckling, creep and fatigue are not modelled. A safety
-  factor against yield says nothing about buckling of thin walls or slender columns, or about fatigue
-  under repeated loads.
+  under it. Plastic yielding, large deflections, creep and fatigue are not modelled. A static analysis's
+  safety factor against yield says nothing about buckling of thin walls or slender columns, or about
+  fatigue under repeated loads; `analysis: "buckling"` gives linear buckling factors, but not
+  post-buckling behaviour or how sensitive the part is to imperfections, which can buckle it at a
+  fraction of the linear load.
 - **Isotropic material.** 3D-printed parts are weaker between layers, and wood is much weaker and softer
   across the grain; the analysis uses the solid material's values (along the grain for wood). Keep a
   larger safety factor for them.
 - **One solid, no contact.** Assemblies, bolts, press fits and parts that only touch are not analysed;
   analyse one part at a time with its supports and loads as faces.
-- **Supports are rigid.** Faces are held (in all or some directions), moved by a set amount or on a
-  symmetry plane facing x, y or z. Springs (elastic supports), bolt preload, contact and symmetry planes
-  at other angles are not offered; a fixed face is stiffer than a real support.
-- **Loads on faces only.** Forces are spread evenly over the faces (or as a bearing load or torque);
-  concentrated loads on a point or an edge are not offered (they would give infinite stress anyway).
-  Remote loads (a force acting at a distance through a rigid bracket) must be put on the faces as a
-  force and a torque.
-- **Temperature is uniform.** `temperature_change` heats the whole part evenly; temperature gradients
-  (a hot side and a cold side) and heat flow are not computed.
+- **Supports.** Faces are held (in all or some directions), moved by a set amount, on a symmetry plane
+  or on linear springs. Bolt preload, contact and springs that stiffen or only push (a part lifting off a
+  floor) are not offered; a fixed face is stiffer than a real support. A spring's direction does not
+  turn with the part (fine for small deflections). Springs cannot share faces with fixed faces or other
+  springs. An inclined symmetry plane's reaction is not reported, and the equilibrium check is skipped.
+- **Loads on faces only.** Forces are spread evenly over the faces (or as a bearing load, torque, moment
+  or remote load); concentrated loads on a point or an edge are not offered (they would give infinite
+  stress anyway). Moments and remote loads treat the faces as joined to a rigid bracket, which stiffens
+  them: stresses right at their edges are higher than with a real, flexible bracket. A moment on faces
+  that lie along a line (a single edge's width) is refused.
+- **Temperature.** `temperature_change` heats the whole part evenly; `temperatures` gives the steady
+  field between faces held at set temperatures. Heat flux, convection to the air, radiation and
+  transient warming are not offered, nor are temperatures together with `temperature_change`, modal or
+  buckling analyses. Material properties do not change with temperature.
 - **Buckling is linear.** The factor assumes a perfect part and elastic material; post-buckling,
   imperfection sensitivity and plastic collapse are not modelled.
-- **Refinement is by face.** `refine_faces` makes elements smaller near whole faces; refining around a
-  point or an edge alone is not offered.
+- **Refinement.** `refine_faces`, `refine_edges` and `refine_points` share one `refine_factor`; a point
+  far from the part refines nothing. Very fine refinement can exceed the node limit.
 - **Singularities.** Sharp re-entrant corners and the edges of fixed faces have stresses that grow with
   every mesh refinement; the value there depends on the mesh, not on the part. Round the corner (a real
   part always has some radius) or read the stress a little away from it.
@@ -348,6 +378,9 @@ singularity, see below).
   solid, faces, material, finding the programs, storing results).
 - `openfillet/tools/fem.py`: everything between the programs, in plain Python (Gmsh script and mesh
   reader, loads, CalculiX input, result files, summary).
+- `openfillet/tools/fem_more.py`: moments and remote loads, springs, inclined symmetry planes and face
+  temperatures (plain Python; hooked into `fem.py`). Tests: `tests/test_fem_more.py` and
+  `tests/freecad/test_fem_more_freecad.py`.
 - `openfillet/scene/fem_plot.py`: the plot (coloured mesh, legend and marker), drawn by the software
   renderer in `openfillet/scene/raster.py`, and the coloured mesh for the web app's 3D view
   (`view_payload`, served at `GET /api/projects/<id>/results` and drawn by `openfillet/web/static/viewer.js`).

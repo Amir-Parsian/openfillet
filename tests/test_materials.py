@@ -18,6 +18,7 @@ RANGES = {
     "cast iron": (6800, 7400),
     "plastic": (900, 1500),
     "wood": (300, 1000),
+    "magnet": (7300, 7700),  # sintered NdFeB
 }
 
 
@@ -48,7 +49,7 @@ def test_table_integrity():
 
 def test_proposal_materials_are_present():
     wanted = ["6061", "6082", "7075", "S235", "S355", "1018", "C15", "304", "316", "brass", "copper", "Ti-6Al-4V",
-              "cast iron", "ABS", "PLA", "PETG", "ASA", "PA12", "PC", "POM", "PEEK", "oak", "pine", "MDF"]
+              "cast iron", "ABS", "PLA", "PETG", "ASA", "PA12", "PC", "POM", "PEEK", "oak", "pine", "MDF", "NdFeB"]
     found = {mat.find_material(w, library=None).material.key for w in wanted}
     assert len(found) == len(mat.MATERIALS)
 

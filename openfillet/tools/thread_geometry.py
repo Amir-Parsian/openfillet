@@ -8,7 +8,8 @@ A thread is cut with one helical sweep of a planar profile around the thread axi
   tooth, from the outside of the cylinder down to the root diameter d3.
 
 The profiles follow the basic profile of :func:`standards.thread_profile` (ISO 68-1 / ASME B1.1 60
-degree threads, Whitworth 55 degree pipe threads) with flat crests and roots. A ``clearance`` moves the
+degree threads, Whitworth 55 degree pipe threads, ISO 2904 trapezoidal 30 degree and ASME B1.5 ACME 29
+degree lead screw threads) with flat crests and roots. A ``clearance`` moves the
 whole profile outwards (internal threads) or inwards (external threads) by that radial amount, which is
 how threads are usually loosened for 3D printing.
 
@@ -28,6 +29,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 Point = Tuple[float, float]  # (radius, axial position)
 
 OVERLAP = 0.15  # times the pitch: how far a profile reaches past the surface it must cut from
+CORE_INSET = 0.02  # mm: the internal cutter's inner corners sit this far inside the minor diameter
 VOLUME_TOLERANCE = 0.01  # relative: a swept solid whose volume is further off than this is refused
 
 
@@ -42,10 +44,12 @@ def internal_cutter_profile(profile: Dict[str, float], clearance: float = 0.0) -
     and the major diameter D (moved out by ``clearance``), reaching OVERLAP * P further in so it overlaps the
     drilled core. Centred on z = 0, as a closed polygon (first point not repeated)."""
     P = profile["pitch"]
-    r1 = profile["minor_internal"] / 2.0 + clearance
-    r2 = profile["major"] / 2.0 + clearance
+    # just inside the drilled core: a bore at exactly D1 (lead screw nuts) would share this face with the cutter
+    r1 = profile["minor_internal"] / 2.0 + clearance - CORE_INSET
+    major = profile.get("major_internal", profile["major"])  # lead screw nuts: D4 = d + 2 ac
+    r2 = major / 2.0 + clearance
     w1 = tooth_width(profile, profile["minor_internal"] / 2.0)
-    w2 = tooth_width(profile, profile["major"] / 2.0)
+    w2 = tooth_width(profile, major / 2.0)
     r0 = r1 - OVERLAP * P
     return [(r0, -w1 / 2), (r1, -w1 / 2), (r2, -w2 / 2), (r2, w2 / 2), (r1, w1 / 2), (r0, w1 / 2)]
 

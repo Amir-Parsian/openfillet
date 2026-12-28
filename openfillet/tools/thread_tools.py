@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from . import standards
 from . import thread_geometry as tg
 from .fc import FreeCADContext, add_to_frame, feature_frame, frame_placement, parse_subelements, r, rv
-from .hole_tools import _cylinder_info, _mm, _pd_profile_sketch, pd_helices
+from .hole_tools import _cylinder_info, _mm, _pd_profile_sketch, _perpendicular, pd_helices
 from .modeling_tools import _input_in, _label, is_partdesign_feature, pd_base_feature
 from .registry import Measured, ToolError, ToolRegistry, boolean, enum, integer, num, string
 from .units import MM_PER_INCH, fmt_inch_auto
@@ -27,6 +27,61 @@ from .units import MM_PER_INCH, fmt_inch_auto
 INTENT_PROPERTY = "CopilotThreads"
 UNITS = ["mm", "in"]
 LEAD = 0.5  # mm: a cut that starts at an end of the cylinder starts this far outside it
+REACH = 0.2  # mm: how far chamfer and undercut cutters reach past the surface they cut
+
+# DIN 76-1 thread undercut, form A (normal), for external metric threads: pitch -> (d - dg, g1 min, g2 max, r)
+DIN76_A: Dict[float, Tuple[float, float, float, float]] = {
+    0.5: (0.8, 1.1, 1.75, 0.2), 0.7: (1.1, 1.5, 2.45, 0.4), 0.75: (1.2, 1.6, 2.6, 0.4), 0.8: (1.3, 1.7, 2.8, 0.4),
+    1.0: (1.6, 2.1, 3.5, 0.6), 1.25: (2.0, 2.7, 4.4, 0.6), 1.5: (2.3, 3.2, 5.2, 0.8), 1.75: (2.6, 3.9, 6.1, 1.0),
+    2.0: (3.0, 4.5, 7.0, 1.0), 2.5: (3.6, 5.6, 8.7, 1.2), 3.0: (4.4, 6.7, 10.5, 1.6),
+}
+UNDERCUT_FLANK = 30.0  # degrees: the groove's flank on the thread side, from the radial plane
+
+
+def din76_undercut(size: str) -> Dict[str, Any]:
+    """The DIN 76-1 form A undercut at the end of an external thread: groove diameter dg, width g2 (the
+    groove, flank included), g1 and corner radius r. Pitches between the table's rows (inch threads) are
+    interpolated; pitch below 0.5 mm or above 3 mm, pipe and lead screw threads have none here."""
+    s = standards.normalize_size(size)
+    fam = standards.thread_family(s)
+    if fam not in ("metric", "metric_fine", "unified"):
+        raise ToolError("DIN 76 undercuts are for metric (and here Unified) screw threads, not %s" % s)
+    P = standards.pitch(s)
+    keys = sorted(DIN76_A)
+    if P < keys[0] - 1e-9 or P > keys[-1] + 1e-9:
+        raise ToolError("DIN 76 undercuts are tabulated for pitches 0.5 to 3 mm; %s has %s mm" % (s, _mm(P)))
+    lo = max(k for k in keys if k <= P + 1e-9)
+    hi = min(k for k in keys if k >= P - 1e-9)
+    f = 0.0 if hi == lo else (P - lo) / (hi - lo)
+    row = [a + f * (b - a) for a, b in zip(DIN76_A[lo], DIN76_A[hi])]
+    d = standards.nominal_diameter(s)
+    return {"standard": "DIN 76-1 form A", "groove_diameter": r(d - row[0]), "width": r(row[2]), "g1": r(row[1]),
+            "radius": r(row[3]), "interpolated": hi != lo}
+
+
+def undercut_profile(R: float, dg: float, width: float, z_end: float) -> List[Tuple[float, float]]:
+    """(r, z) polygon of the groove ending at ``z_end`` (z along the thread from its start): flat bottom at dg,
+    a 30 degree flank on the thread side, straight up at the far side (the shoulder)."""
+    rg = dg / 2.0
+    t = math.tan(math.radians(UNDERCUT_FLANK))
+    za = z_end - width
+    return [(R + REACH, za - REACH * t), (rg, za + (R - rg) * t), (rg, z_end), (R + REACH, z_end)]
+
+
+def chamfer_profile(spec: ThreadSpec, R: float, internal: bool) -> Tuple[List[Tuple[float, float]], float]:
+    """(r, z) polygon of a 45 degree chamfer at the thread's start (z = 0 at the end face, z into the part) and
+    the diameter it reaches: down to the root diameter d3 on a shaft (ISO 4753), out to the major diameter D at
+    a bore's mouth (a 90 degree countersink)."""
+    prof = standards.thread_profile(spec.size)
+    if internal:
+        rd = prof["major"] / 2.0 + spec.clearance
+        if rd <= R + 1e-6:
+            raise ToolError("the bore is already as wide as the thread's major diameter; there is nothing to chamfer")
+        lo = R - REACH
+        return [(lo, -LEAD), (rd + LEAD, -LEAD), (lo, rd - lo)], 2 * rd
+    rc = prof["minor_external"] / 2.0 - spec.clearance
+    hi = R + REACH
+    return [(rc - LEAD, -LEAD), (hi, -LEAD), (hi, hi - rc)], 2 * rc  # the hypotenuse passes through (rc, 0)
 
 
 @dataclass
@@ -69,9 +124,14 @@ def resolve_thread(a: Dict[str, Any]) -> ThreadSpec:
     if units not in UNITS:
         raise ToolError("unknown units %r; use mm or in" % units)
     try:
-        size = standards.normalize_size(a.get("size"))
+        raw, lead_starts = standards.split_lead(a.get("size"))
+        size = standards.normalize_size(raw)
     except ValueError as exc:
         raise ToolError(str(exc))
+    if lead_starts is not None:
+        if a.get("starts") not in (None, 1, lead_starts):
+            raise ToolError("%s has %d starts, not %s" % (a.get("size"), lead_starts, a.get("starts")))
+        a = dict(a, starts=lead_starts)
     length = _length_arg(a, "length")
     if length is not None and length <= 0:
         raise ToolError("length must be positive")
@@ -117,7 +177,8 @@ def diameter_window(spec: ThreadSpec, internal: bool) -> Tuple[float, float]:
 def sizes_for(diameter: float, internal: bool) -> List[str]:
     """Standard threads (coarse and fine metric, Unified, G) that a cylinder of ``diameter`` can take."""
     out = []
-    for size in standards.SIZES + standards.FINE_SIZES + standards.INCH_SIZES + ["G" + k for k in standards.BSP]:
+    for size in (standards.SIZES + standards.FINE_SIZES + standards.INCH_SIZES + ["G" + k for k in standards.BSP]
+                 + standards.LEAD_SCREW_SIZES):
         spec = ThreadSpec(size, standards.thread_family(size), standards.pitch(size), False, 0.0, None, "mm")
         lo, hi = diameter_window(spec, internal)
         if lo <= diameter <= hi:
@@ -230,18 +291,21 @@ def register(reg: ToolRegistry) -> None:
         default: the geometry stays and the thread is recorded for drawings and BOMs. modeled=true cuts the real
         helical thread (ISO / Unified 60 deg, Whitworth 55 deg for G and Rp), for 3D printing; clearance loosens
         it (internal threads grow, external shrink). Sizes as for the hole tool: M8, M8x1, 1/4-20 UNC, 1 1/4-7,
-        G1/2, R1/2 (external taper), Rp/Rc (internal), 1/2 NPT; taper threads are cosmetic only. The cylinder
+        G1/2, R1/2 (external taper), Rp/Rc (internal), 1/2 NPT; taper threads are cosmetic only. Lead screw
+        threads: trapezoidal Tr8x1.5 to Tr50x8 (ISO 2904, 30 deg; multi-start as 'Tr8x8(P2)' or starts) and
+        ACME '1/2-10 ACME' (ASME B1.5, 29 deg). The cylinder
         must suit the size (a shaft at the major diameter, a bore near the tap drill); the error lists sizes
         that fit. The thread starts at the free end of a shaft or the mouth of a bore (give start_face when both
-        ends qualify) and runs 'length' along the axis (default: the whole face). For new tapped holes use the
-        hole tool.
+        ends qualify) and runs 'length' along the axis (default: the whole face). chamfer and
+        undercut add a 45 deg start chamfer and a DIN 76 relief groove (real geometry, also with a cosmetic
+        thread). For new tapped holes use the hole tool.
         """,
         {
             "object": string("Body, PartDesign feature or Part solid."),
             "face": string("Cylindrical face: the outside of a shaft or pipe (external thread) or a bore (internal), "
                            "e.g. Face1 (see get_topology)."),
             "size": string("Thread: 'M8', 'M8x1', '1/4-20 UNC', '#10-32', '1 1/4-7', 'G1/2', 'R1/2', 'Rp1/2', "
-                           "'1/2 NPT'."),
+                           "'1/2 NPT', 'Tr16x4', 'Tr8x8(P2)', '1/2-10 ACME'."),
             "length": num("Thread length from the start end (mm, or in with units='in'); default the whole face.",
                           minimum=0),
             "start_face": string("Planar face at the end the thread starts from, when both ends of the cylinder are "
@@ -251,9 +315,14 @@ def register(reg: ToolRegistry) -> None:
             "clearance": num("Modeled threads: radial clearance, e.g. 0.15 mm for FDM printing (default 0).",
                              minimum=0),
             "left_hand": boolean("Left-hand thread.", default=False),
-            "starts": integer("Number of starts, 1 to 4 (metric and Unified); the lead is starts x pitch.", minimum=1,
+            "starts": integer("Number of starts, 1 to 4 (metric, Unified, Tr, ACME); the lead is starts x pitch.", minimum=1,
                               maximum=4, default=1),
             "units": enum("Units of length and clearance: mm (default) or in.", UNITS, default="mm"),
+            "chamfer": boolean("Also chamfer the thread's start at 45 deg: a shaft's end down to the root diameter "
+                               "(ISO 4753), a bore's mouth out to the major diameter (90 deg countersink).",
+                               default=False),
+            "undercut": boolean("External metric threads: cut a DIN 76-1 form A thread undercut (relief groove) at "
+                                "the thread's end; at a shoulder when the thread runs the whole face.", default=False),
             "label": string("Label for the new feature (modeled threads)."),
         },
         required=["object", "face", "size"],
@@ -288,6 +357,10 @@ def register(reg: ToolRegistry) -> None:
                             % (spec.size, spec.size[2:], spec.size[2:]))
         R = cyl["radius"]
         check_diameter(spec, 2 * R, internal, "%s of %s" % (face_name, obj.Name))
+        if a.get("undercut") and internal:
+            raise ToolError("undercut is for external threads (a groove at the end of a shaft's thread); internal "
+                            "undercuts (DIN 76 form C/D) are not offered")
+        undercut = din76_undercut(spec.size) if a.get("undercut") else None
         full = cyl["t1"] - cyl["t0"]
         length = full if spec.length is None else spec.length
         if length > full + 1e-6:
@@ -297,11 +370,25 @@ def register(reg: ToolRegistry) -> None:
         start = cyl["center"] + cyl["axis"] * t_start
         end = start + w * length
         is_full = length >= full - 1e-6
+        groove_end = None
+        if undercut is not None:
+            g = undercut["width"]
+            if is_full:  # the thread runs to the shoulder: the groove takes its last g2
+                if full < g + spec.pitch:
+                    raise ToolError("%s is %s mm long; a DIN 76 undercut (%s mm) leaves no thread" % (
+                        face_name, _mm(full), _mm(g)))
+                groove_end = full
+            elif length + g > full + 1e-6:
+                raise ToolError("the %s mm undercut does not fit after a %s mm thread on the %s mm face; shorten the "
+                                "thread to %s mm or less" % (_mm(g), _mm(length), _mm(full), _mm(full - g)))
+            else:
+                groove_end = length + g
 
         prof = standards.thread_profile(spec.size)
         c = spec.clearance
         if internal:
-            major, minor = prof["major"] + 2 * c, max(2 * R, standards.tap_drill(spec.size) + 2 * c)
+            major = prof.get("major_internal", prof["major"]) + 2 * c
+            minor = max(2 * R, standards.tap_drill(spec.size) + 2 * c)
         else:
             major, minor = min(2 * R, prof["major"]) - 2 * c, prof["minor_external"] - 2 * c
         record: Dict[str, Any] = {
@@ -361,6 +448,26 @@ def register(reg: ToolRegistry) -> None:
                 raise ToolError("the thread removed no material; check the face and the size")
             if not target.Shape.isValid():
                 raise ToolError("the modeled thread made an invalid solid; try a cosmetic thread")
+        profiles = []
+        if a.get("chamfer"):
+            pts, reach = chamfer_profile(spec, R, internal)
+            profiles.append(("chamfer", pts))
+            record["chamfer"] = {"angle": 90 if internal else 45, "diameter": r(reach)}
+        if undercut is not None:
+            profiles.append(("undercut", undercut_profile(min(R, prof["major"] / 2.0), undercut["groove_diameter"],
+                                                          undercut["width"], groove_end)))
+            undercut = dict(undercut, start=rv(start + w * (groove_end - undercut["width"])),
+                            end=rv(start + w * groove_end))
+            record["undercut"] = undercut
+            if is_full:
+                record["usable_length"] = r(full - undercut["width"])
+        if profiles:
+            before = target.Shape.Volume
+            target, made = _revolve_cuts(ctx, a, target, start, w, profiles)
+            out["relief_features"] = made
+            out["relief_removed_volume"] = r(before - target.Shape.Volume, 3)
+            if not target.Shape.isValid():
+                raise ToolError("the chamfer or undercut made an invalid solid")
         _append_intent(target, record)
         result: Dict[str, Any] = {"created": ctx.describe(target, detail=True),
                                   "workflow": out.pop("workflow", "cosmetic"), "property": INTENT_PROPERTY}
@@ -370,6 +477,45 @@ def register(reg: ToolRegistry) -> None:
             result["note"] = ("cosmetic thread: the geometry is unchanged and the thread is recorded in %s of %s"
                               % (INTENT_PROPERTY, target.Name))
         return result
+
+
+def _revolve_cuts(ctx: FreeCADContext, a, target, start, w, profiles):
+    """Cut each (name, (r, z) polygon) revolved about the thread axis (z along ``w`` from ``start``): PartDesign
+    Grooves in a Body, one Part::Cut of the fused solids otherwise. Returns (the last feature, feature names)."""
+    doc = ctx.active_doc()
+    body, _base = pd_base_feature(ctx, target)
+    if body is not None and (target.TypeId == "PartDesign::Body" or is_partdesign_feature(target)):
+        made, feat = [], None
+        for name, pts in profiles:
+            sk = _pd_profile_sketch(ctx, body, start, w, pts, 0.0, "%sSketch" % name.capitalize())
+            feat = body.newObject("PartDesign::Groove", name.capitalize())
+            feat.Profile = sk
+            feat.ReferenceAxis = (sk, ["V_Axis"])
+            feat.Angle = 360.0
+            ctx.hide(sk)
+            doc.recompute()
+            made.append(feat.Name)
+        return feat, made
+    import Part  # type: ignore
+
+    App = ctx.App
+    u = _perpendicular(App, w)
+    solids = []
+    for _name, pts in profiles:
+        poly = Part.makePolygon([start + u * rr + w * z for rr, z in pts] + [start + u * pts[0][0] + w * pts[0][1]])
+        solids.append(Part.Face(poly).revolve(start, w, 360.0))
+    tool = solids[0] if len(solids) == 1 else solids[0].fuse(solids[1:])
+    frame = feature_frame(target)
+    tool.Placement = frame_placement(frame).inverse().multiply(tool.Placement)
+    tools = doc.addObject("Part::Feature", "ReliefTool")
+    tools.Shape = tool
+    add_to_frame(tools, frame)
+    cut = doc.addObject("Part::Cut", "Relief")
+    cut.Base, cut.Tool = _input_in(ctx, target, frame), tools
+    add_to_frame(cut, frame)
+    ctx.hide(target, tools)
+    doc.recompute()
+    return cut, [cut.Name]
 
 
 def _append_intent(obj, record: Dict[str, Any]) -> None:

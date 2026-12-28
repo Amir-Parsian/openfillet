@@ -711,6 +711,7 @@ def bevel(name, r1, r2, z1, z2, at1, at2, d1, d2):
 
 @pytest.mark.parametrize("wheel_at, turn", [((0, 0, 20), -45.0), ((0, 0, -20), 45.0)])
 def test_bevel_gears_at_right_angles(monkeypatch, wheel_at, turn):
+    """The reported ratio is the wheel's turn per the pinion's, so its sign matches how they turn."""
     from openfillet.tools.assembly_motion import follow_couplings
 
     # a pinion (r 10) about X on the +X side of where the axes meet, a wheel (r 20) about Z above or below
@@ -720,7 +721,7 @@ def test_bevel_gears_at_right_angles(monkeypatch, wheel_at, turn):
     _fake_drive(monkeypatch, [motor, out, mesh])
     extra, info, _rest = follow_couplings(None, [(motor, [0.0, 90.0], 0.0)])
     assert [(j.Name, vals[-1]) for j, vals, _c in extra] == [("Output", pytest.approx(turn))]
-    assert info == [{"coupling": "Mesh", "type": "gears", "turns": "Wheel", "on": "Output", "ratio": -0.5}]
+    assert info == [{"coupling": "Mesh", "type": "gears", "turns": "Wheel", "on": "Output", "ratio": turn / 90.0}]
 
 
 def test_a_bevel_differential(monkeypatch):
@@ -949,3 +950,46 @@ def test_rack_problems_are_named(monkeypatch):
     _fake_drive(monkeypatch, js)
     with pytest.raises(ToolError, match="along the pinion's axis"):
         follow_couplings(None, [(js[0], [0.0, 90.0], 0.0)])
+
+
+@pytest.mark.parametrize("kind", ["belt", "apex", "pitch"])
+def test_a_coupling_the_study_cannot_follow_only_stops_it_when_turned(monkeypatch, kind):
+    from openfillet.tools.assembly_motion import follow_couplings
+
+    # a lid on a hinge, and elsewhere a pair the study can't follow: a belt between axes at an angle,
+    # bevel gears referenced where their axes meet, or gears with no pitch radius
+    hinge = joint("Hinge", "Revolute", "Plate", "Lid")
+    motor = joint("Motor", "Revolute", "Plate", "Pinion", z1=X)
+    out = joint("Output", "Revolute", "Plate", "Wheel")
+    mesh = bevel("Mesh", "Pinion", "Wheel", X, Z, (30, 0, 0), (0, 0, 20), 10, 20)
+    if kind == "belt":
+        mesh.t = "Belt"
+    elif kind == "apex":
+        mesh.at1 = (0, 0, 0)
+    else:
+        mesh.Distance2 = 0.0
+    _fake_drive(monkeypatch, [hinge, motor, out, mesh])
+    extra, info, rest = follow_couplings(None, [(hinge, [0.0, 90.0], 0.0)])
+    assert (extra, info, rest) == ([], [], [mesh])  # not turned: listed as not followed
+    with pytest.raises(ToolError, match={"belt": "belts on parallel axes", "apex": "where the gears' axes meet",
+                                         "pitch": "no pitch radius"}[kind]):
+        follow_couplings(None, [(motor, [0.0, 90.0], 0.0)])
+
+
+def test_a_driven_hinge_on_a_carrier_is_not_the_carrier_s_axis(monkeypatch):
+    from openfillet.tools.assembly_motion import follow_couplings
+
+    # a planetary train (ring held) with a cover hinged to the carrier about X, both driven at once
+    sun = joint("SunShaft", "Revolute", "Plate", "Sun")
+    carrier = joint("CarrierShaft", "Revolute", "Plate", "Carrier")
+    pin = joint("PlanetPin", "Revolute", "Carrier", "Planet", at=(15, 0, 0))
+    ring = joint("RingShaft", "Revolute", "Plate", "Ring")
+    cover = joint("CoverHinge", "Revolute", "Carrier", "Cover", z1=X)
+    js = [sun, carrier, pin, ring, cover, joint("SunPlanet", "Gears", "Sun", "Planet", d1=5, d2=10),
+          joint("PlanetRing", "Belt", "Planet", "Ring", d1=10, d2=25)]
+    _fake_drive(monkeypatch, js)
+    held = [(sun, [0.0, 90.0], 0.0), (ring, [0.0, 0.0], 0.0)]
+    alone = {j.Name: vals[-1] for j, vals, _c in follow_couplings(None, held)[0]}
+    assert alone == {"CarrierShaft": pytest.approx(15.0), "PlanetPin": pytest.approx(-37.5)}
+    both = {j.Name: vals[-1] for j, vals, _c in follow_couplings(None, held + [(cover, [0.0, 30.0], 0.0)])[0]}
+    assert both == alone

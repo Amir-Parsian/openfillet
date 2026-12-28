@@ -276,3 +276,56 @@ def test_manufacturability_reads_the_description(run, doc):
     good = run("sheet_metal", thickness=2, width=60, length=40, flanges=[{"edge": "front", "height": 20}])
     rep = run("check_manufacturability", object=good["created"]["name"], process="sheet_metal")
     assert rep["verdict"] == "pass", rep["issues"]
+
+
+# ----------------------------------------------------------------------------------------------
+# shop-floor numbers: gauge, press brake, bend order, blank, setup sheet, bend layers, grain
+# ----------------------------------------------------------------------------------------------
+
+def test_gauge_press_brake_bend_order_and_blank(run, doc):
+    res = run("sheet_metal", gauge=16, material="stainless 304", width=50, length=100, grain="y",
+              flanges=[{"edge": "left", "height": 30}, {"edge": "right", "height": 30},
+                       {"edge": "F1", "height": 10}, {"edge": "F2", "height": 10}])
+    t = 0.0625 * 25.4
+    assert res["thickness"] == pytest.approx(t, abs=1e-3) and res["gauge"].startswith("16 gauge stainless")
+    assert res["material_class"] == "hard" and res["grain"] == "y"
+    pb = res["press_brake"]
+    assert pb["v_die_mm"] == 12 and "Stainless steel 304" in pb["material"]
+    f1 = next(b for b in res["bends"] if b["id"] == "F1")
+    assert f1["bend_to_deg"] > 90 and f1["springback_deg"] > 0 and f1["to_grain"] == "along the grain"
+    assert f1["force_kn"] == pytest.approx(1.42 * 515 * t * t * 0.1 / 12, rel=0.01)  # 100 mm bend
+    assert [o["bend"] for o in res["bend_order"]][:2] in (["F3", "F4"], ["F4", "F3"])
+    flat = flat_of(doc, res)
+    blank = res["blank"]
+    assert blank["size_mm"] == pytest.approx([flat.BoundBox.XLength, flat.BoundBox.YLength], abs=0.01)
+    assert blank["mass_kg"] == pytest.approx(flat.Area * t * 8000e-9, rel=1e-3)
+    assert blank["per_sheet"] > 0 and blank["turned_on_sheet"] is False  # grain given: not turned
+    # the grain check flags the bends along the rolling direction
+    rep = run("check_manufacturability", object=res["created"]["name"], process="sheet_metal")
+    grain = [i for i in rep["issues"] if i["check"] == "grain_direction"]
+    assert sorted(i["feature"] for i in grain) == ["F1", "F2", "F3", "F4"]
+    # an edit to the thickness replaces the gauge
+    thick = run("sheet_metal", object=res["created"]["name"], thickness=2)
+    assert thick["thickness"] == 2 and "gauge" not in thick
+
+
+def test_setup_sheet_and_bend_layers(run, doc, tmp_path):
+    import csv
+
+    res = run("sheet_metal", thickness=2, width=60, length=40, material="S235",
+              flanges=[{"edge": "front", "height": 20}, {"edge": "back", "height": 20, "direction": "down"}])
+    name = res["created"]["name"]
+    sheet = run("export_flat_pattern", object=name, path=str(tmp_path / "setup.csv"))
+    assert sheet["bends"] == 2 and sheet["press_brake"]["v_die_mm"] == 16
+    with open(str(tmp_path / "setup.csv"), encoding="utf-8") as fh:
+        rows = list(csv.reader(fh))
+    assert rows[0][:4] == ["step", "bend", "direction", "angle_deg"]
+    assert sorted(r[2] for r in rows[1:]) == ["DOWN", "UP"] and all(float(r[4]) > 90 for r in rows[1:])
+    out = run("export_flat_pattern", object=name, path=str(tmp_path / "split.dxf"), bend_layers="by_direction")
+    drawing = read_drawing(str(tmp_path / "split.dxf"))
+    assert drawing.layers["BEND_UP"] == 1 and drawing.layers["BEND_DOWN"] == 1 and "BEND" not in drawing.layers
+    assert set(out["layers"]) >= {"OUTLINE", "BEND_UP", "BEND_DOWN"} and out["bend_order"]
+    plain = run("export_flat_pattern", object=name, path=str(tmp_path / "plain.dxf"))
+    assert read_drawing(str(tmp_path / "plain.dxf")).layers["BEND"] == 2 and plain["bends"][0]["bend_to_deg"] > 90
+    bad = run.raw("export_flat_pattern", object=name, path=str(tmp_path / "x.txt"))
+    assert bad.is_error and ".csv" in bad.text

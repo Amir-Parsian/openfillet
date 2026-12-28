@@ -17,7 +17,11 @@ match.
 - *"Add a hem to the front edge of the cover."*
 - *"Make the flanges 35 mm high and the sheet 2.5 mm."*
 - *"Export the flat pattern as DXF."*
+- *"A cover in 16 gauge stainless, grain along X."*
+- *"Write the press brake setup sheet for the bracket."*
 - *"Unfold this STEP of a bent bracket."* (see [Unfolding parts made elsewhere](#unfolding-parts-made-elsewhere))
+- *"Add two stiffening ribs across the cover and a row of louvres on the back flange."*
+- *"Press M4 self-clinching nuts into the bracket at the four corners."* (see [Forms and hardware](#forms-and-hardware))
 
 ## How the part is described
 
@@ -44,6 +48,13 @@ are `H1`..., jogs are `J1`....
 | `relief_width` | relief width; the relief goes one thickness past the bend | the thickness |
 | `gap` | hem: the inside gap; 0 makes a closed hem | the thickness |
 | `offset` | jog: the step between the faces before and after it | |
+
+**Thickness by gauge.** `gauge` gives the thickness from a gauge table instead of `thickness`: steel sheet
+uses the Manufacturers' Standard Gauge, galvanized and stainless steel their own tables, and aluminium,
+copper and brass the Brown & Sharpe (AWG) gauge. The material picks the table (`gauge_system` overrides
+it), so 16 gauge is 1.519 mm in mild steel, 1.587 mm in stainless and 1.291 mm in aluminium. The gauge is
+kept in the description: change the material and the thickness follows; give a `thickness` and it
+replaces the gauge.
 
 **Cutouts** are holes and openings in the base or in a flange: `circle` (by `diameter`), `rect` (`width`,
 `height`, optional corner `radius` and `angle`), `slot` (overall `length`, `width`, `angle`) or `polygon`
@@ -82,7 +93,10 @@ bending, by the material's hardness and R/t:
 | more than 3 | 0.50 | 0.50 | 0.50 |
 
 These are the usual values from press brake tables. If no material is given, the medium column is used.
-Your fabricator's numbers are better: put them in `bend_table` or `k_factor`. The result lists each bend
+Your fabricator's numbers are better: put them in `bend_table` or `k_factor`. A bend between two rows of
+the bend table gets a K-factor interpolated between them: by radius between rows of the same thickness,
+otherwise by R/t over all rows. Only a bend outside the table's range falls back to the chart, and the
+result says so. The result lists each bend
 with its angle, radius, K-factor and where it came from, the allowance and the deduction.
 
 The flat pattern is a hidden object next to the part, named after it with `_Flat`. It has the part's area
@@ -111,10 +125,99 @@ software reads:
 | `OUTLINE` | the cutting contours: the blank's outline and every hole and cutout |
 | `BEND` | the bend lines, dashed, in the middle of each bend zone |
 | `BEND_NOTES` | a note beside each bend line, for example `F1 UP 90° R2` |
+| `FORM` | the footprint of each form (and a small centre cross), for the form tool; not cut |
+
+With `bend_layers: by_direction` the bend lines go on `BEND_UP` and `BEND_DOWN` instead, as seen in the
+file, for machines and CAM programs that read the direction from the layer.
 
 By default the blank's corner is moved to (0, 0); the result says where the base's origin went. With
 `move_to_origin` false the base keeps its x and y. An `.svg` path writes the same contours and bend lines
 without the notes.
+
+## Forms and hardware
+
+`forms` adds shapes pressed into a face, and `hardware` adds self-clinching fasteners. Each sits on the
+flat part of one face (`face`: `base`, the default, or a flange id), at a point in that face's flat
+coordinates, like a cutout, and must stay off the bend zones and inside the face. Forms get ids `M1`,
+`M2`… and fasteners `P1`, `P2`…; change or remove them by id like flanges and cutouts. Removing a
+flange removes what is on it.
+
+| form | given by | what it is |
+|---|---|---|
+| `emboss` | `center`, `diameter` (circle) or `width` × `length` (rect, `angle`), `height` | a raised boss with sloped walls and a flat top, hollow underneath |
+| `rib` | `start`, `end`, `width`, `height` | a stiffening bead with round ends along a line |
+| `louvre` | `center`, `length`, `width`, `height`, `angle`, `open` | a raised hood open on one long side (`left` of its length direction, or `right`), for air |
+| `extruded_hole` | `center`, `diameter` or `thread`, `height`, `wall` | a hole with a collar drawn out of the sheet, to tap a thread in thin sheet |
+
+Forms rise toward the top face side (`side: up`, as for bends) or from the bottom face (`side: down`).
+`height` is the depth; the side walls are `wall_angle` from the face's normal (default 30°), and
+the sheet keeps its thickness through the form. A form whose inside would close up (too narrow for its
+height and the thickness) is refused.
+
+An extruded hole's `thread` (for example `M4`) sets the bore to the tap drill. The collar's wall is
+`wall` (default 0.4 × thickness) and its `height` is measured from the far face. The blank gets a pilot
+hole whose metal makes the collar: the disc between the pilot and the bore holds as much as the
+collar beyond the sheet. Without `height` the collar is as high as a pilot of half the bore allows,
+at most 2 × thickness. The result gives the pilot hole's diameter.
+
+| fastener | sizes | mounting hole |
+|---|---|---|
+| `nut` | M2.5 to M8 | pressed in from `side`; its body stands on that side, the other side is flush |
+| `stud` | M2.5 to M8 | its thread stands `length` (default 10 mm) out of `side`, the head flush on the other |
+| `standoff` | M2.5 to M5 | its barrel stands `length` (default 8 mm) out of `side` |
+
+The mounting hole is cut in the blank and is in the DXF. The fasteners are one object next to the part,
+`<part>_Hardware`, rebuilt with it, so the part's volume and mass stay the sheet's. The result lists
+each fastener's mounting hole, the thinnest sheet it holds in and the least distance from its centre
+to the sheet's edge. The sizes are typical values for steel self-clinching fasteners; take the
+mounting hole and edge distance from the catalogue of the fastener you buy.
+
+Forms are made from the flat blank, so the flat pattern is unchanged apart from pilot and mounting
+holes; the `FORM` layer of the DXF shows where each form goes. `estimate_cost` adds a forming cost
+per form and a tool setup for each kind of form per batch, and a cost per fastener
+([part-cost.md](part-cost.md)).
+
+## For the press brake
+
+The result has what the press brake operator needs for each bend, besides the K-factor and allowance:
+
+| field | meaning |
+|---|---|
+| `bend_to_deg`, `springback_deg` | The sheet springs back when the punch lifts, so the press bends further than the drawing: `bend_to_deg` is the angle to bend to so that the part ends up at its drawn angle and radius. Springback grows with the radius and the yield strength and falls with the stiffness and the thickness: a fraction of a degree for a tight bend in mild steel, several degrees for a large radius in aluminium. |
+| `force_kn` | The air bending force for that bend's length: F = 1.42 × Rm × t² × L / V (kN, with Rm in MPa, t and V in mm, L in m). |
+| `to_grain` | With `grain`: along the grain, across it, or at an angle. |
+
+`press_brake` gives the V die opening (about 8 × t, 6 × t for thin and 10 to 12 × t for thick sheet,
+rounded to a standard die), the inside radius air bending gives in it (about V / 6), the smallest flange
+that die can hold (about 0.7 × V), the force per metre and the largest force of the part. Young's modulus
+and the yield strength come from the material table when the material is in it; the tensile strength, and
+everything for materials not in the table, from a typical sheet grade of the K-factor class (aluminium
+5052-H32, cold-rolled mild steel or stainless 304). Give `tensile_strength_mpa` for your sheet's.
+
+A hem has no angle to bend to: it is pre-bent to 30 to 45° and then flattened.
+
+`bend_order` suggests an order for the bends. Bends on a flange (a channel's lips, a hem on a flange) come
+before the bend that carries that flange, so each is made while its flange is still flat. Among the
+others, short bends come before long ones, so opposite edges of a box follow each other. It does not
+check the part against the punch and the die: deep boxes and long return flanges may need goose-neck
+tools or another order.
+
+**Setup sheet.** `export_flat_pattern` with a `.csv` path writes these numbers as a setup sheet, one row
+per bend in the bend order: step, bend, direction, angle, angle to bend to, springback, inside radius,
+K-factor, bend allowance and deduction, length, force, grain and a note.
+
+## Blank, stock sheet and grain
+
+`blank` gives the flat pattern's bounding rectangle, its area and mass, and how many blanks fit on a stock
+sheet in a grid: `stock_sheet` (default 2500 × 1250 mm), 5 mm between blanks and 10 mm along the sheet's
+edges, the blank turned whichever way fits more. `material_used_percent` is the share of the sheet in
+parts and `sheet_mass_per_part_kg` the sheet's mass divided among them, which is what a part costs in
+material. Nesting software, which fits blanks of other shapes into each other, does better.
+
+`grain` is the rolling direction of the sheet, `x` or `y` in the flat pattern (the base's axes). Rolled
+sheet bends best across the grain; along it, the outside of the bend can crack, most of all in hard
+material and at small radii. With a grain each bend says how it lies to it, the blank is not turned on
+the stock sheet, and the manufacturability check flags bends along the grain.
 
 ## Unfolding parts made elsewhere
 
@@ -152,6 +255,16 @@ takes the thickness from it and adds three checks to the geometric ones ([dfm.md
 | Flange length | The flat part of each flange should be at least 4 × the thickness, so the press brake die can hold it. | warning |
 | Bend relief | A flange that ends inside its edge needs a relief at least as wide as the thickness. | warning |
 | Cutouts near bends | Non-round cutouts at least 2.5 × thickness + bend radius from a bend (round holes are measured by the geometric check). | warning |
+| Cutout spacing | Cutouts at least 2 × thickness apart, or the web between them tears or bulges (two round holes are measured by the geometric check). | warning |
+| Cutouts near edges | Non-round cutouts at least 2 × thickness from the sheet's edge. | warning |
+| Narrow cutouts | Slots and rectangular openings at least as wide as the sheet is thick, or the punch breaks. | warning |
+| Grain direction | With `grain`: bends along the rolling direction. A warning in hard material, at radii under 2 × thickness and for hems; otherwise information. | warning / info |
+| Forms near bends | Forms at least 3 × thickness + bend radius from a bend. | warning |
+| Forms near edges | Forms at least 3 × thickness from the sheet's edge. | warning |
+| Form depth | Embosses and ribs at most 3 × thickness deep, louvres 5 × thickness. | warning |
+| Form spacing | Forms and fasteners on one face at least 3 × thickness apart. | warning |
+| Fastener edge distance | A fastener's centre at least its catalogue edge distance from the sheet's edges and bends. | warning |
+| Fastener sheet | The sheet at least as thick as the fastener needs, and not stainless steel or titanium (self-clinching fasteners need a sheet softer than themselves). | warning |
 
 ## Limits
 
@@ -161,8 +274,22 @@ takes the thickness from it and adds three checks to the geometric ones ([dfm.md
 - Corners close only for two 90° flanges bent the same way at a square corner. Other corners stay open; if
   flanges would run into each other there, the tool refuses the part and says which ones collide.
 - A closed hem is built with a 0.05 mm gap, because two faces cannot touch in one solid.
-- The K-factor chart is a general guide for air bending. Bottoming and coining, springback and grain
-  direction are not modelled.
+- The K-factor chart is a general guide for air bending. Bottoming and coining are not modelled.
+- Springback, the V die and the bending force are rules of thumb for air bending: springback from the
+  elastic-plastic bending formula (no work hardening, no anisotropy), the force from the press brake
+  makers' formula. Use them to set up the first part and to choose a press, then go by your trials and
+  your tooling charts. Bottoming and coining forces are several times the air bending force.
+- The bend order is a heuristic; it does not check collisions with the punch, the die or the machine.
+- Nesting counts rectangular blanks in a grid on one stock sheet; it does not nest shapes into each other
+  or mix parts.
 - Holes made with the `hole` tool or by booleans on the folded solid are not in the part's own flat
   pattern. Use cutouts, or unfold the changed part with `unfold_sheet_metal`.
-- Forms (louvres, embosses, ribs) and curved (rolled) flanges are not supported.
+- Curved (rolled) flanges are not supported.
+- Forms are modelled with the sheet's full thickness and straight sloped walls; the metal thins and the
+  corners round in a real form tool. Embosses are round or rectangular, ribs straight. Lances, dimples,
+  card guides and bridges are not modelled. Forms cannot cross a bend.
+- The forms' depth and spacing rules are rules of thumb for steel and aluminium; your form tools set the
+  real limits.
+- Self-clinching fasteners are metric, M2.5 to M8, in three kinds; inch sizes, floating nuts, blind
+  fasteners and rivet nuts are not in the table. The bodies are simple cylinders, not the real knurled
+  shapes.

@@ -85,7 +85,7 @@ installing anything else.
 - **Streaming chat.** Replies stream in. Each tool call shows as a line you can click to expand, and
   Stop cancels mid-reply. The copilot's screenshots show under their step (click to enlarge), every
   message and code block has a copy button, and **Retry** and **Edit** run a request again.
-- **87 CAD tools**:
+- **100 CAD tools**:
   - inspect: document overview, object details, topology with geometric filters (for example "top
     edges"), selection, measure, geometry check, mass properties (mass, centre of mass, inertia)
   - feature recognition: the holes of a STEP import with their screw sizes ("M6 clearance", "M8 tap
@@ -93,21 +93,29 @@ installing anything else.
     `fasten` and drawing callouts ([guide](docs/feature-recognition.md))
   - materials: a built-in table of common metals, plastics and woods, plus FreeCAD's own material
     library on FreeCAD 1.0+, saved in the document
-  - create: primitives, sketches with constraints, extrude/pad, pocket, revolve/groove, loft, sweep,
-    PartDesign bodies
-  - modify: booleans, fillet, chamfer, shell, linear/polar/mirror patterns, move/rotate, copy, delete
+  - create: primitives, sketches with constraints, extrude/pad (tapered, two-sided, up to a face),
+    pocket, revolve/groove, loft, sweep, PartDesign bodies, helical compression springs with their rate
+    and stresses
+  - modify: booleans, fillet, chamfer (also unequal or by angle, all edges of a face),
+    shell, draft, split with a plane, offset a solid, linear/polar/mirror patterns and grids,
+    move/rotate, copy, delete ([more modelling](docs/modeling.md))
   - edit in place: set any property from text with units or an expression, suppress features, reorder
     a Body's features and set its tip, re-attach sketches, trim and offset sketch geometry
     (see [docs/editing.md](docs/editing.md))
   - holes: clearance, tapped, counterbored and countersunk holes for metric screws (M1.6 to M24, coarse
     and fine), with sizes from ISO tables, inch screws (#0 to 2", UNC/UNF/UNEF/8-UN) from ASME tables, and
     pipe ports (BSP G/Rp/Rc, NPT; taper ports get a 1:16 tapered bore); radial holes into shafts;
-    threads on shafts, pipe ends and bores; modeled (helical) threads with a clearance for 3D printing.
-    See [docs/holes.md](docs/holes.md).
-  - standard parts: ISO screws, nuts, washers and dowel pins, ball bearings, involute spur gears and
-    racks, T-slot profiles, labelled with their designation; `fasten` puts matching screws (and washers
+    threads on shafts, pipe ends and bores; modeled (helical) threads with a clearance for 3D printing;
+    trapezoidal (Tr8x8(P2)) and ACME lead screws and nuts, start chamfers and DIN 76 undercuts; spotfaces,
+    bolt circle and grid patterns, ISO 286 toleranced holes (H7); `bolt_joint` for the VDI 2230 preload,
+    tightening torque and thread engagement. See [docs/holes.md](docs/holes.md).
+  - standard parts: ISO screws, nuts, washers and dowel pins, ball bearings, involute spur, helical and
+    internal gears, racks, timing belt pulleys, roller chain sprockets, shaft collars, retaining rings,
+    spline shafts, T-slot profiles, labelled with their designation; `fasten` puts matching screws (and washers
     and nuts) into drilled holes, seated and with the right length; inch socket head and flat head
-    screws, nuts and SAE/USS washers (#4 to 1/2 in). See [docs/standard-parts.md](docs/standard-parts.md).
+    screws, nuts and SAE/USS washers (#4 to 1/2 in); set screws, threaded rod, nylon lock nuts, thin and
+    flange nuts, spring washers, fine metric threads, inch hex cap and button head screws, and NdFeB
+    magnets with a mass. See [docs/standard-parts.md](docs/standard-parts.md).
   - 3D printing hardware: pockets for brass heat-set inserts, nut traps (with a slot to slide the nut in)
     and magnets, with print clearance; `fasten` fills them. See [docs/print-hardware.md](docs/print-hardware.md).
   - text and logos: engrave or emboss part numbers and labels on flat faces or around cylinders, in
@@ -116,7 +124,10 @@ installing anything else.
   - sheet metal: bent parts from a base with flanges, hems and jogs, bend reliefs, boxes whose corners
     close, holes on any face, and the flat pattern from the K-factor (or your bend table) as a DXF with
     bend lines and bend notes; changing the thickness or a flange rebuilds both
-    ([guide](docs/sheet-metal.md)); bent parts from STEP files unfold into flat patterns too
+    ([guide](docs/sheet-metal.md)); bent parts from STEP files unfold into flat patterns too; thickness
+    by gauge, springback and the angle to bend to, press brake force and V die, a bend order, grain
+    direction, the blank's mass and count per stock sheet, and a CSV press brake setup sheet; embosses,
+    ribs, louvres, extruded holes for tapping and self-clinching nuts, studs and standoffs
   - parametric: parameter spreadsheets and expressions; design variants run a table of sizes or a
     sweep of one parameter, check, measure and export each, and keep the table in the document
     ([docs/variants.md](docs/variants.md))
@@ -162,12 +173,16 @@ installing anything else.
     made parts, bought standard parts with price breaks, sheet metal nested on stock sheets and fitting
     labour, with the largest costs; quote sheets (.md, .csv) to share, and costs in the bill of
     materials; an estimate, not a quote. See [docs/part-cost.md](docs/part-cost.md).
-  - stress analysis (FEA): will the part hold? Fixed, sliding, symmetry and moved faces; forces,
-    pressures, torques, bearing loads, its own weight, spinning and heating;
+  - stress analysis (FEA): will the part hold? Fixed, sliding, symmetry (at any angle), moved and
+    elastic (spring) faces; forces, pressures, torques, moments, remote and bearing loads, its own
+    weight, spinning, heating and faces held hot or cold; mesh refinement at faces, edges and points;
     peak von Mises stress and deflection with where they are, the safety factor against yield and a
     colour stress plot (also on the part in the web app's 3D view), solved with Gmsh and CalculiX like
     FreeCAD's FEM workbench; natural frequencies and mode shapes with a resonance check against a motor's
     speed; linear buckling factors. See [docs/fem.md](docs/fem.md).
+  - hand calculations: ISO 286 fits and press fits (holding torque, shrink temperature), tolerance
+    stack-ups (worst case and RSS), bearing life (ISO 281), shaft strength, DIN 6885 keys with the keyway
+    cut into the shaft or hub, beams and timing belt drives. See [docs/engineering.md](docs/engineering.md).
   - view: screenshots for vision models (rendered on the server when FreeCAD runs without its GUI)
   - escape hatch: `run_python` (asks for your approval) and `inspect_api` for FreeCAD API lookup
 - **Works with both FreeCAD workflows.** Tools detect Part (CSG) versus PartDesign (Body and feature
@@ -232,22 +247,27 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
 
 **Not supported yet:**
 
+- Modelling: variable-radius fillets, extension and torsion springs, splitting with a curved surface
+  ([more modelling](docs/modeling.md#limits)).
 - Holes: holes on curved faces other than the outside of a cylinder, angled holes, taper threads modeled
   as helices, ISO 6410 thread lines in section views ([holes](docs/holes.md#limits)).
 - Text: several lines in one call, text inside bores or on cones and spheres, logos on curved faces
   ([text](docs/text.md#limits)).
 - Feature recognition: threads (modelled or cosmetic) on imported parts, holes in curved walls other than
   cylinders, freeform pockets ([feature recognition](docs/feature-recognition.md#limits)).
-- Sheet metal: flanges on a flange's side edges, forms such as louvres, unfolding parts with rounded
-  edges ([sheet metal](docs/sheet-metal.md#limits)).
+- Sheet metal: flanges on a flange's side edges, forms other than embosses, ribs, louvres and extruded
+  holes, unfolding parts with rounded edges ([sheet metal](docs/sheet-metal.md#limits)).
 - Assemblies: time- or force-based simulation (motion studies step the joints) and FreeCAD's own
   exploded-view objects ([assemblies](docs/assemblies.md#limits)).
 - Design variants: features switched on or off per variant; variants change parameter values only
   ([variants](docs/variants.md#limits)).
-- Standard parts: threads on screws and nuts (plain shanks and bores), inch hex and button head screws,
-  helical and bevel gears; bearings and T-slot profiles are simplified inside ([standard parts](docs/standard-parts.md#limits)).
-- Stress analysis: one solid at a time, fixed supports only, no contact, plasticity, buckling or fatigue;
-  modal analysis without damping or amplitudes ([stress analysis](docs/fem.md#limits)).
+- Standard parts: threads on screws and nuts (plain shanks and bores), inch set screws and lock nuts,
+  bevel and worm gears; bearings and T-slot profiles are simplified inside ([standard parts](docs/standard-parts.md#limits)).
+- Stress analysis: one solid at a time, linear elastic: no contact, plasticity or fatigue; buckling is
+  linear (buckling factors, no post-buckling); modal analysis without damping or amplitudes
+  ([stress analysis](docs/fem.md#limits)).
+- Hand calculations: fatigue, shaft deflection between bearings, angular contact and tapered bearings,
+  V-belts and chains ([engineering calculations](docs/engineering.md#limits)).
 - CNC: setups on the part's sides (only top and bottom), countersinks and chamfers other than 45 degrees, 3D
   surfaces (only flat floors and vertical walls), more than one end mill per program
   ([CAM](docs/cam.md#limits)).

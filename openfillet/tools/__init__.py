@@ -35,6 +35,9 @@ _MODULES = (
     "fem_tools",
     "cam_tools",
     "cost_tools",
+    "bolt_calc",
+    "modeling_extra",
+    "engineering_calc",
 )
 
 

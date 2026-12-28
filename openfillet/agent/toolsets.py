@@ -32,8 +32,9 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
     "cutting_files": ("1:1 DXF/SVG outlines of a face, section or projection (export_2d)", ("export_2d",)),
     "manufacturing_checks": ("printability (FDM/SLA) and manufacturability (CNC, sheet metal, moulding) checks",
                              ("check_printability", "check_manufacturability")),
-    "threads": ("external threads on shafts and pipe ends, threading an existing bore (cosmetic or modeled)",
-                ("thread",)),
+    "threads": ("external threads on shafts and pipe ends (also Tr and ACME lead screws), threading an existing "
+                "bore (cosmetic or modeled), start chamfers and DIN 76 undercuts; bolt preload, tightening torque "
+                "and thread engagement", ("thread", "bolt_joint")),
     "standard_parts": ("catalogue parts from ISO tables (screws, nuts, washers, dowel pins, ball bearings, spur gears, "
                        "racks, T-slot profiles; inch screws, nuts, washers), screws put into drilled holes (fasten) "
                        "and 3D printing pockets for heat-set inserts, nut traps and magnets",
@@ -63,12 +64,18 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
                 "turning, sheet metal and plate, injection moulding, finishes), with the breakdown; compare "
                 "processes; cost a whole assembly with its bought parts; the shop's own rates and prices",
                 ("estimate_cost", "estimate_assembly_cost", "shop_rates")),
+    "shaping": ("draft, split, offset a solid, compression springs",
+                ("draft", "split", "offset_solid", "spring")),
+    "engineering": ("hand calculations: ISO fits and press fits, tolerance stacks, bearing life, shafts, keys and "
+                    "keyways, beams, timing belts",
+                    ("fit_calc", "tolerance_stack", "bearing_life", "shaft_check", "key_check", "beam_calc",
+                     "belt_drive")),
 }
 
 
 # Groups that wait for ``load_tools`` with every tool set (see the module's docstring).
 ON_REQUEST: Tuple[str, ...] = ("drawings", "assemblies", "standard_parts", "sheet_metal", "printing", "simulation",
-                               "threads", "variants", "cam", "costing", "recognition")
+                               "threads", "variants", "cam", "costing", "recognition", "engineering")
 
 
 def group_of(tool: str) -> str:

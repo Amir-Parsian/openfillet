@@ -242,3 +242,74 @@ def test_fasten_errors_leave_the_document_unchanged(run, doc):
     assert {o.Name for o in doc.Objects} == names
     res = run.raw("fasten", object=cut["created"]["name"], screw="countersunk_screw")
     assert res.is_error and "countersunk" in res.text
+
+
+# --------------------------------------------------------------------------------------------
+# more part types: lock, thin and flange nuts, spring washers, set screws, threaded rod, fine and
+# inch threads, NdFeB magnets
+# --------------------------------------------------------------------------------------------
+
+def test_nut_types(run, doc):
+    lock = _obj(doc, run("add_standard_part", type="lock_nut", size="M8"))
+    size3, (zmin, zmax) = _bbox(lock)
+    assert (zmin, zmax) == (approx(0, abs=1e-6), approx(8.0)) and size3[0] == approx(13)  # flats along X
+    assert lock.Shape.isValid() and len(lock.Shape.Solids) == 1 and _cyl_radii(lock.Shape)[0] == 4.0
+    # the round collar holding the insert is narrower than the hexagon
+    hexagon = _hex_area(13) * 8 - PI * 16 * 8
+    assert lock.Shape.Volume < hexagon and lock.Shape.Volume > 0.75 * hexagon * 0.8
+    thin = _obj(doc, run("add_standard_part", type="thin_nut", size="M10"))
+    assert _bbox(thin)[1] == (approx(0, abs=1e-6), approx(5.0))
+    assert thin.Shape.Volume == approx(_hex_area(16) * 5 - PI * 25 * 5, rel=0.06)  # less the chamfered corners
+    flange = _obj(doc, run("add_standard_part", type="flange_nut", size="M8"))
+    size3, (zmin, zmax) = _bbox(flange)
+    assert size3[:2] == [approx(17.9), approx(17.9)] and zmax == approx(8.0)
+    assert flange.Shape.isValid() and len(flange.Shape.Solids) == 1
+
+
+def test_spring_washer_set_screws_and_rod(run, doc):
+    sw = _obj(doc, run("add_standard_part", type="spring_washer", size="M6"))
+    assert sw.Shape.isValid() and len(sw.Shape.Solids) == 1
+    ring = PI * (5.9 ** 2 - 3.05 ** 2) * 1.6
+    assert sw.Shape.Volume == approx(ring - (5.9 - 3.05) * 1.6 * 1.6, rel=0.01)  # less the split
+    flat = run("add_standard_part", type="set_screw", size="M6", length=10, position=[0, 0, 0])
+    screw = _obj(doc, flat)
+    assert flat["axis"] == [0, 0, -1] and _bbox(screw)[1] == (approx(-10), approx(0, abs=1e-6))
+    assert screw.Shape.isValid() and len(screw.Shape.Solids) == 1
+    cup = _obj(doc, run("add_standard_part", type="cup_point_set_screw", size="M6", length=10, position=[20, 0, 0]))
+    assert cup.Shape.Volume < screw.Shape.Volume  # the cup is hollowed
+    rod = run("add_standard_part", type="threaded_rod", size="M10x1.25", length=300, material="stainless 304")
+    obj = _obj(doc, rod)
+    assert rod["part"]["pitch"] == 1.25 and _bbox(obj)[0][2] == approx(300) and rod["axis"] == [0, 0, 1]
+    assert obj.Shape.Volume == approx(PI * 25 * 300, rel=0.005)
+
+
+def test_fine_and_inch_screws(run, doc):
+    fine = run("add_standard_part", type="hex_head_screw", size="M10x1", length=40)
+    assert fine["created"]["label"] == "ISO 8676 M10x1x40" and fine["part"]["pitch"] == 1.0
+    cap = _obj(doc, run("add_standard_part", type="hex_head_bolt", size="1/2-13", length=2))
+    size3, (zmin, zmax) = _bbox(cap)
+    assert zmax == approx(5 / 16.0 * 25.4) and zmin == approx(-2 * 25.4) and size3[0] == approx(0.75 * 25.4)
+    button = _obj(doc, run("add_standard_part", type="button_head_screw", size="#10-32", length=0.5))
+    # the dome is 0.120 in high; the socket takes its apex
+    assert 0.85 * 0.120 * 25.4 < _bbox(button)[1][1] < 0.120 * 25.4 and button.Shape.isValid()
+
+
+def test_magnets_weigh_as_ndfeb(run, doc):
+    out = run("add_standard_part", type="magnet", size="10x5")
+    assert out["material"].startswith("Neodymium")
+    mass = run("mass_properties", objects=[out["created"]["name"]])["mass_kg"]
+    assert mass == approx(PI * 25 * 5 * 7500e-9, rel=0.01)  # slightly less: edge chamfers
+
+
+def test_fasten_with_lock_nuts_and_flange_nuts(run, doc):
+    obj, top = _plate(run, "Part", height=8)
+    cut = run("hole", object=obj, face=top, positions=[[10, 10, 8], [50, 30, 8]], size="M6", through_all=True)
+    out = run("fasten", object=cut["created"]["name"], nut=True, nut_type="lock_nut", washer=True)
+    designations = [p["designation"] for p in out["parts"]]
+    assert "ISO 10511 M6" in designations and out["holes"][0]["protrusion"] >= 2 * 1.0 - 1e-6
+    assert out["interference_check"]["ok"], out["interference_check"]
+    obj2, top2 = _plate(run, "Part", height=8)
+    cut2 = run("hole", object=obj2, face=top2, positions=[[30, 20, 8]], size="M8", through_all=True)
+    out2 = run("fasten", object=cut2["created"]["name"], nut=True, nut_type="flange_nut", washer=True)
+    names = [p["designation"] for p in out2["parts"]]
+    assert "DIN 6923 M8" in names and sum(p["quantity"] for p in out2["parts"] if p["designation"] == "ISO 7089 M8") == 1

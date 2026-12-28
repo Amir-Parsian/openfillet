@@ -87,14 +87,22 @@ FEATURES: Tuple[Feature, ...] = (
        "shafts and tubes.",
        "hole drill drilled thread threaded tap tapped metric bolt screw counterbore counterbored countersink "
        "countersunk cbore csk m3 m4 m5 m6 m8 iso inch imperial unc unf unef 1/4-20 #10-32 asme fine m8x1 pipe "
-       "bsp bspp bspt npt port cross radial shaft", "hole",
+       "bsp bspp bspt npt port cross radial shaft spotface spot face bolt circle pcd pitch circle grid pattern "
+       "array h7 reamed dowel tolerance iso 286 trapezoidal tr8 lead screw nut acme", "hole",
        "Add four M5 through holes, 8 mm from each corner of the top face."),
     _f("thread", "Thread a shaft or bore", "Modify",
        "Put a metric, inch or pipe thread on a shaft end or into an existing bore: cosmetic for drawings, or "
        "modeled for 3D printing.",
        "thread threaded external male bolt stud rod shaft pin pipe nipple tap tapped bore helix helical modeled "
-       "printed print clearance m8 m10 1/4-20 g1/2 npt", "thread",
+       "printed print clearance m8 m10 1/4-20 g1/2 npt trapezoidal tr8x8 tr16x4 acme lead screw leadscrew "
+       "chamfer undercut relief groove din 76 runout", "thread",
        "Thread the end of the selected shaft M8, 15 mm long."),
+    _f("bolt-joint", "Bolt torque, preload and thread engagement", "Modify",
+       "How hard to tighten a metric bolt (VDI 2230 preload and torque for 8.8, 10.9, 12.9, A2, A4) and how deep "
+       "it must engage a tapped hole in aluminium, steel, cast iron or plastic.",
+       "bolt torque tightening torque preload clamp force vdi 2230 8.8 10.9 12.9 a2-70 a4-80 friction torque "
+       "wrench thread engagement stripping strip tapped hole depth aluminium cast iron how deep", "bolt_joint",
+       "What torque for an M8 10.9 screw, and how deep must it go into 6061 aluminium?"),
     _f("text", "Engrave or emboss text", "Modify",
        "Cut text into a face or raise it: part numbers, labels, version marks, also around a knob or a pipe.",
        "text engrave engraving emboss embossed raised lettering letters label part number serial font marking "
@@ -108,6 +116,50 @@ FEATURES: Tuple[Feature, ...] = (
        "Cut a sketch into the part: recesses, slots, windows.",
        "cut recess slot cavity window depression subtract", "pocket",
        "Cut a 3 mm deep pocket with the selected sketch."),
+    _f("draft", "Draft angle", "Modify",
+       "Taper faces of a moulded or cast part so it releases from the mould.",
+       "draft taper mould mold casting release angle parting line injection", "draft",
+       "Add a 2° draft to the four side faces, with the base as the neutral face."),
+    _f("split", "Split with a plane", "Modify",
+       "Cut a solid in two halves with a plane, for printing in parts or looking inside.",
+       "split cut halves half slice section bisect two parts divide", "split",
+       "Split the part along the XY plane at z = 10 and keep both halves."),
+    _f("offset-solid", "Offset a solid", "Modify",
+       "Grow or shrink a whole solid by a distance on every face.",
+       "offset grow shrink inflate envelope clearance thicken allowance", "offset_solid",
+       "Grow the part by 0.5 mm on every face to make a clearance envelope."),
+    _f("spring", "Compression spring", "Create",
+       "Design and model a helical compression spring: rate, stresses and buckling.",
+       "spring coil helical compression rate stiffness wire music wire", "spring",
+       "Model a compression spring: 1 mm music wire, 10 mm outside, 30 mm free length, 8 active coils."),
+    _f("fit-calc", "Fits and press fits", "Inspect",
+       "ISO 286 fit limits and clearances, and the holding torque and shrink temperature of a press fit.",
+       "fit iso 286 h7 g6 p6 clearance interference transition press fit shrink lame hub", "fit_calc",
+       "What are the limits of a 20 H7/p6 fit, and what torque does it hold with a 40 mm steel hub 25 mm long?"),
+    _f("tolerance-stack", "Tolerance stack-up", "Inspect",
+       "Worst-case and statistical (RSS) stack-up of a chain of dimensions to a gap.",
+       "tolerance stack stackup chain gap worst case rss statistical", "tolerance_stack",
+       "Stack up a 50 ±0.1 housing against two 24.9 +0/-0.05 parts: what gap is left?"),
+    _f("bearing-life", "Bearing life", "Inspect",
+       "ISO 281 rating life of a ball or roller bearing in hours.",
+       "bearing life l10 iso 281 rating hours load ball roller", "bearing_life",
+       "How long does a bearing with C = 13.5 kN last at 1.2 kN radial and 1500 rpm?"),
+    _f("shaft-check", "Shaft strength", "Inspect",
+       "Stresses, safety factor and twist of a shaft under torque and bending, and the diameter it needs.",
+       "shaft torque bending von mises twist diameter strength", "shaft_check",
+       "Is a 20 mm steel shaft enough for 50 N·m of torque and 30 N·m of bending?"),
+    _f("key-check", "Keys and keyways", "Modify",
+       "DIN 6885 parallel key for a shaft, its strength, and the keyway cut into a shaft or hub.",
+       "key keyway din 6885 parallel key feather key hub torque groove", "key_check",
+       "Size a key for 60 N·m on this 25 mm shaft and cut the keyway."),
+    _f("beam-calc", "Beam bending", "Inspect",
+       "Deflection and stress of a cantilever or supported beam.",
+       "beam bending deflection cantilever simply supported stress sag", "beam_calc",
+       "How far does a 500 mm aluminium 20x20x2 tube cantilever bend under 100 N at its end?"),
+    _f("belt-drive", "Timing belt drive", "Inspect",
+       "GT2, HTD and other timing belts: belt length, centre distance and teeth in mesh.",
+       "belt timing gt2 htd pulley centre distance center teeth", "belt_drive",
+       "Which GT2 belt fits a 20 and a 60 tooth pulley about 150 mm apart?"),
     _f("shell", "Shell (hollow out)", "Modify",
        "Hollow a solid to a wall thickness, leaving chosen faces open.",
        "hollow wall thickness enclosure open box cup case housing", "shell",
@@ -256,7 +308,8 @@ FEATURES: Tuple[Feature, ...] = (
        "fea fem finite element stress strain strength load force pressure deflection displacement safety factor "
        "yield break hold calculix simulation modal natural frequency vibration resonance eigenfrequency hz rpm "
        "buckling buckle column torque torsion bearing pin lug centrifugal spinning thermal expansion temperature "
-       "symmetry sliding support snap fit deflection refine mesh",
+       "symmetry sliding support snap fit deflection refine mesh moment remote bracket spring elastic foundation "
+       "rubber mount inclined hot cold heat conduction gradient edge point",
        "analyze_stress stress_results",
        "Fix the bottom face, put 500 N down on the top face and check the safety factor."),
     # -- meshes (STL, OBJ, 3MF) -----------------------------------------------------------------------
@@ -305,15 +358,19 @@ FEATURES: Tuple[Feature, ...] = (
     _f("sheet-metal", "Sheet metal part (bent bracket, enclosure)", "Create",
        "A bent sheet metal part from a base and flanges, hems and jogs, with holes on any face.",
        "sheet metal bend bent bracket enclosure cover chassis box flange hem jog brake k-factor u channel "
-       "l bracket", "sheet_metal",
+       "l bracket emboss rib bead louvre louver vent extruded hole self-clinching clinch nut stud standoff "
+       "pem insert", "sheet_metal",
        "Make a U bracket 50 wide and 30 high from 2 mm aluminium, 40 deep, with an M5 hole in each side."),
     _f("sheet-metal-edit", "Change a sheet metal part", "Modify",
        "Change the thickness, bend radius, a flange's height or angle, and add flanges or holes.",
-       "sheet metal thickness gauge bend radius flange height angle k-factor regenerate", "sheet_metal",
+       "sheet metal thickness gauge bend radius flange height angle k-factor regenerate grain rolling direction "
+       "springback press brake tonnage force v die bend order sequence stock sheet blank nesting mass",
+       "sheet_metal",
        "Make the sheet metal part from 1.5 mm steel and the flanges 25 mm high."),
     _f("flat-pattern", "Flat pattern DXF with bend lines", "Files",
        "Unfold a sheet metal part into a DXF blank for laser cutting, with bend lines and bend notes.",
-       "flat pattern unfold blank dxf laser bend lines bend allowance developed length sheet metal",
+       "flat pattern unfold blank dxf laser bend lines bend allowance developed length sheet metal setup sheet csv "
+       "press brake bend up down layers",
        "export_flat_pattern",
        "Export the flat pattern of the bracket as a DXF for the laser."),
     _f("unfold-sheet-metal", "Unfold an imported sheet metal part", "Modify",
@@ -405,12 +462,16 @@ FEATURES: Tuple[Feature, ...] = (
        "dowel pins, ball bearings, involute spur gears and racks, T-slot aluminium profiles.",
        "standard part parts library catalogue catalog fastener screw bolt nut washer dowel pin bearing 608 6204 "
        "gear spur involute rack pinion module teeth extrusion profile t-slot tslot 2020 4040 iso 4762 4017 4032 "
-       "7089 8734 din 912 933 m3 m4 m5 m6 m8 mcmaster inch shcs 1/4-20 #10-32 sae uss asme", "add_standard_part",
+       "7089 8734 din 912 933 m3 m4 m5 m6 m8 mcmaster inch shcs 1/4-20 #10-32 sae uss asme set screw grub screw "
+       "threaded rod studding stud lock nut nyloc nylon insert jam nut thin nut flange nut spring washer split "
+       "lock washer fine thread m8x1 hex cap screw button head 10511 985 127 4026 4029 976 6923 helical gear "
+       "internal gear ring gear planetary timing pulley gt2 htd belt sprocket chain iso 606 shaft collar din 705 "
+       "circlip retaining ring 471 472 spline shaft iso 14", "add_standard_part",
        "Add a 6204 ball bearing and a 20-tooth module 2 spur gear meshing with a 31-tooth one."),
     _f("fasten", "Put screws in the holes", "Standard parts",
        "Fill drilled holes with matching screws (and washers and nuts): size, seat and length from the holes.",
        "fasten fastener fasteners screws bolts bolt up mounting holes counterbore countersink nut washer length "
-       "grip insert populate", "fasten",
+       "grip insert populate lock nut nyloc flange nut thin nut", "fasten",
        "Put M4 screws in all the mounting holes of the plate, with nuts underneath."),
     _f("print-hardware", "Heat-set inserts, nut traps and magnet pockets", "Standard parts",
        "Pockets for 3D printed parts: holes for brass heat-set inserts, captive nut traps (with a slot to slide "

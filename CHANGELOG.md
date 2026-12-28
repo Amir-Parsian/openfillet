@@ -8,11 +8,93 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-28
+
 ### Added
 
+- `extrude` `taper`, `length2` (a second length to the other side) and `up_to_face`; `pocket` `up_to_face`.
+- `chamfer` `size2` or `angle` for unequal chamfers; `fillet` and `chamfer` take every edge of given `faces`.
+- `pattern` grids (`count2`, `spacing2`, `direction2`) and `mirror_face` to mirror across a face.
+- New tools: `draft` (draft angles on faces), `split` (a solid in two with a plane), `offset_solid` (grow or shrink a
+  solid) and `spring` (helical compression springs: rate, stresses, buckling, natural frequency, and the model).
+- Engineering calculations, on request in the `engineering` tool group: `fit_calc` (ISO 286 fit limits and
+  clearances; with a hub, the Lamé press fit: pressure, holding torque, stresses, press force and shrink
+  temperature), `tolerance_stack` (worst case and RSS with each dimension's share and the expected out-of-spec
+  rate), `bearing_life` (ISO 281 L10 with X/Y factors and reliability), `shaft_check` (von Mises, safety factor,
+  twist, smallest diameter), `beam_calc` (cantilever, simply supported and fixed beams) and `belt_drive` (GT2,
+  HTD, T, MXL, XL and L timing belts: belt length and exact centre distance).
+- `key_check`: DIN 6885 parallel key for a shaft with its hub pressure and shear, and it cuts the keyway into a
+  shaft (form A or B) or a hub bore, in Part and PartDesign.
+- `add_standard_part` power transmission parts: `helical_gear` (helix angle and hand; `mesh_with` pairs it with
+  an opposite-handed gear), `internal_gear` (ring gears; a spur gear with `mesh_with` goes inside, or a ring
+  around a pinion), `timing_pulley` (GT2, GT3, HTD 3M/5M/8M, MXL, XL, T5, T10, with flanges), `sprocket`
+  (ISO 606 tooth form, chains 04B to 16B and ANSI 25 to 80), `shaft_collar` (DIN 705 A),
+  `external_retaining_ring` (DIN 471) and `internal_retaining_ring` (DIN 472) with their groove sizes, and
+  `spline_shaft` (ISO 14 light and medium series), all with bought prices for costing.
+- `set_screw` on spur and helical gears, pulleys and sprockets: a tapped-size radial hole through the hub.
 - Hypoid gears: `add_joint` and `edit_joint` take `hypoid` for a gears joint between hypoid gears (offset bevel
   gears, the radii in the ratio of the teeth), and `motion_study` turns them the way bevel gears turn, from the
   side of the crossing each gear is on. Without it, gears on crossed axes are taken as crossed helical gears.
+- `add_standard_part` types: `set_screw` (ISO 4026) and `cup_point_set_screw` (ISO 4029), `threaded_rod` (DIN 976-1,
+  any length), `lock_nut` (nylon insert, ISO 10511), `thin_nut` (ISO 4035), `flange_nut` (DIN 6923) and
+  `spring_washer` (DIN 127 B).
+- Fine metric threads (`M8x1`, `M12x1.5`, from M8) for hex head screws and bolts (ISO 8676, ISO 8765), socket head
+  cap screws (DIN 912), nuts (ISO 8673, 10512, 8675) and threaded rod; washers take fine sizes too.
+- Inch hex cap screws (`hex_head_screw`, `hex_head_bolt`, ASME B18.2.1, 1/4 to 1/2 in) and button head socket cap
+  screws (ASME B18.3, #4 to 1/2 in).
+- `fasten` `nut_type`: `lock_nut`, `thin_nut` or `flange_nut` instead of the ISO 4032 nut.
+- An NdFeB magnet material: magnets get a material and a mass by default, and a price per kg for costing; bought
+  prices for the new fasteners.
+- Lead screw threads for `thread` and `hole`: metric trapezoidal `Tr8x1.5` to `Tr50x8` (ISO 2904, multi-start as
+  `Tr8x8(P2)`) and ACME `1/4-16` to `2-4` (ASME B1.5), cosmetic or modeled.
+- `thread` `chamfer` (45 degree start chamfer to the root diameter, or a 90 degree countersink at a bore's mouth) and
+  `undercut` (DIN 76-1 form A relief groove at the end of an external thread).
+- `hole` `head: spotface` (a 0.5 mm washer seat; `fasten` puts the washer on it), `pattern` (bolt circles and grids
+  instead of positions) and `tolerance` (an ISO 286 class such as H7 on plain holes, with its limits and callout).
+- `bolt_joint`: preload and tightening torque of metric screws (VDI 2230, property classes 4.6 to 12.9, A2 and A4)
+  and the thread engagement a tapped hole needs.
+- `sheet_metal` `gauge` (and `gauge_system`): the thickness from the steel, galvanized, stainless or Brown & Sharpe
+  (aluminium, copper, brass) gauge table, following the material.
+- `sheet_metal` press brake numbers per bend: springback and the angle to bend to, the V die, the air bending force,
+  the smallest flange; `tensile_strength_mpa` overrides the typical value.
+- `sheet_metal` `bend_order`: a suggested bend sequence (lips and hems on flanges first, short bends before long).
+- `sheet_metal` `blank`: the blank's size and mass, and how many fit on a stock sheet (`stock_sheet`, default 2500 x
+  1250 mm) with the material used.
+- `sheet_metal` `grain`: the rolling direction; each bend says how it lies to the grain, the blank keeps it on the
+  sheet, and `check_manufacturability` flags bends along it.
+- `export_flat_pattern` to a `.csv` path writes a press brake setup sheet; `bend_layers: by_direction` puts bend lines
+  on `BEND_UP` and `BEND_DOWN`.
+- `check_manufacturability` (sheet metal): cutout spacing, cutout distance to the sheet's edge and narrow slots.
+- `sheet_metal` `forms`: embosses (round or rectangular), stiffening ribs, louvres and extruded holes for tapping
+  (the bore from `thread`, the pilot hole in the blank from the collar's volume), on any face, up or down.
+- `sheet_metal` `hardware`: self-clinching nuts, studs and standoffs (M2.5 to M8); the mounting holes are cut in the
+  blank and the fasteners are a separate object rebuilt with the part.
+- `export_flat_pattern`: a `FORM` layer with each form's footprint.
+- `check_manufacturability` (sheet metal): forms near bends and edges, form depth and spacing, fasteners' edge
+  distance, sheet thickness and hardness.
+- `estimate_cost` (sheet metal): forming per form with a tool setup per kind of form, and a cost per fastener
+  (`form_cost`, `form_setup`, `hardware_cost`).
+- `analyze_stress`: `moment` loads (N·m) and remote loads (a force at a `point`, through a rigid bracket on the
+  faces); `springs` (elastic supports by total stiffness or foundation modulus, along the normal or x/y/z, with
+  their reactions in the equilibrium check and `support_reactions_n`); symmetry planes at any angle;
+  `refine_edges` and `refine_points`; `temperatures` (faces held at temperatures: steady conduction and the
+  thermal stress in one step), with the temperature range in the result and `plot: "temperature"`.
+
+### Changed
+
+- Shorter `hole` description, to leave room in the prompt for small context windows.
+- Sheet metal bend tables are interpolated between rows (by radius at the same thickness, else by R/t) instead of
+  falling back to the generic chart.
+
+### Fixed
+
+- `motion_study`: a coupling it can't follow (a belt between axes at an angle, bevel gears referenced where their
+  axes meet, gears with no pitch radius) no longer stops a study that doesn't turn it; it is listed under
+  `couplings_not_followed`.
+- `motion_study`: driving a joint on a gear carrier as well (a cover hinged to it) no longer makes the study take
+  that joint for the carrier's own, which stopped it with an "axis at an angle" error.
+- `motion_study`: the `ratio` reported for bevel gears had the wrong sign when a gear sat on the far side of where
+  the axes meet; it now matches how the gears turn.
 
 ## [0.3.0] - 2026-12-26
 
@@ -456,7 +538,8 @@ For anyone who used the project from GitHub before this release:
 - `openfillet serve` needs a session token too, and a profile's saved API key is dropped when its address
   moves to another server.
 
-[Unreleased]: https://github.com/Amir-Parsian/openfillet/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/Amir-Parsian/openfillet/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/Amir-Parsian/openfillet/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Amir-Parsian/openfillet/compare/v0.1.1...v0.3.0
 [0.1.1]: https://github.com/Amir-Parsian/openfillet/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/Amir-Parsian/openfillet/releases/tag/v0.1.0
