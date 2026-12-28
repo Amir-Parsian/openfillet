@@ -8,6 +8,14 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ## [Unreleased]
 
+### Added
+
+- Assemblies: `assembly_properties` (mass, centre of gravity, inertia tensor about it, a point or an axis, principal
+  moments and axes, and each part's degrees of freedom: grounded, held, floating or free); `edit_part` (remove a part
+  with its joints, replace it with another object or file keeping its joints, ground or unground, move, rename);
+  `pattern_part` (linear, grid and circular patterns of a part, held to the original); `check_interference`
+  `holes` (holes in touching parts that are offset or of different sizes).
+
 ## [0.4.0] - 2026-12-28
 
 ### Added
@@ -76,11 +84,6 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   their reactions in the equilibrium check and `support_reactions_n`); symmetry planes at any angle;
   `refine_edges` and `refine_points`; `temperatures` (faces held at temperatures: steady conduction and the
   thermal stress in one step), with the temperature range in the result and `plot: "temperature"`.
-- Assemblies: `assembly_properties` (mass, centre of gravity, inertia tensor about it, a point or an axis, principal
-  moments and axes, and each part's degrees of freedom: grounded, held, floating or free); `edit_part` (remove a part
-  with its joints, replace it with another object or file keeping its joints, ground or unground, move, rename);
-  `pattern_part` (linear, grid and circular patterns of a part, held to the original); `check_interference`
-  `holes` (holes in touching parts that are offset or of different sizes).
 
 ### Changed
 
