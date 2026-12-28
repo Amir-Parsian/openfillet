@@ -134,7 +134,8 @@ installing anything else.
   - assemblies: add parts as links, mate them with joints (FreeCAD's Assembly workbench) with limits,
     screw, gear, belt and rack-and-pinion couplings, edit joints in place, check for collisions and
     clearances, motion studies that find the first colliding step (with an animated GIF), exploded
-    views and drawings, bill of materials
+    views and drawings, bill of materials, mass, centre of gravity and inertia, removing, replacing and
+    patterning parts, holes in mating parts that don't line up
   - files: STEP, IGES, BREP, STL, OBJ and 3MF import/export
   - meshes: measure imported STL/OBJ/3MF/PLY meshes (volume, watertightness), repair them, convert
     them to editable solids, scale and combine them ([guide](docs/meshes.md))

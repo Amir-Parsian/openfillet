@@ -456,6 +456,25 @@ FEATURES: Tuple[Feature, ...] = (
        "import step assembly multi body bodies solids another cad solidworks inventor fusion onshape product "
        "structure identical parts bom", "import_assembly",
        "Import gearbox.step as an assembly and list its parts."),
+    _f("assembly-mass", "Assembly mass, centre of gravity and inertia", "Assemblies",
+       "Total mass, centre of gravity and inertia (principal moments, about a point or an axis) of an assembly "
+       "from its parts' materials, and which parts are grounded, held or free.",
+       "mass weight centre center of gravity cog balance inertia moment of inertia principal axes rotor "
+       "flywheel degrees of freedom dof free floating", "assembly_properties",
+       "Where is the gearbox's centre of gravity, and what is its inertia about the output shaft?"),
+    _f("part-edit", "Remove, replace, ground and move parts", "Assemblies",
+       "Remove a part with its joints, swap it for another part or file keeping its joints, ground or unground, "
+       "move or rename it.",
+       "remove delete replace swap substitute exchange part ground unground fix free move rename",
+       "edit_part", "Replace the M6 bolt with the M8 one."),
+    _f("part-pattern", "Pattern parts", "Assemblies",
+       "Copies of a part in a row, grid or circle, held to the original so they move with it.",
+       "pattern array copies repeat circular linear grid bolt circle row instances", "pattern_part",
+       "Put six of the bolt around the flange's axis."),
+    _f("hole-alignment", "Holes that line up", "Assemblies",
+       "Find holes in mating parts that are offset or of different sizes, where a bolt would not pass.",
+       "hole alignment misaligned offset bolt pin dowel line up coaxial mating holes pattern mismatch",
+       "check_interference", "Do the bolt holes in the bracket and the plate line up?"),
     # -- standard parts ----------------------------------------------------------------------------
     _f("standard-parts", "Screws, nuts, bearings, gears and other standard parts", "Standard parts",
        "Catalogue parts from ISO tables: socket head, hex, countersunk and button head screws, nuts, washers, "

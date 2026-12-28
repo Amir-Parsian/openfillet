@@ -221,6 +221,51 @@ an assembly:
   `merge_identical=false` keeps one part per solid.
 - The imported objects are replaced by the source parts, labelled with the names in the file.
 
+## Mass, centre of gravity and inertia
+
+**`assembly_properties`** adds up the parts' masses from their materials (`set_material`), or from
+`density` (kg/m³) for parts without one:
+
+- `mass_kg` and `center_of_gravity` (mm, global coordinates);
+- `inertia_kg_mm2`: the inertia tensor about the centre of gravity in the global axes, the principal
+  moments (smallest first) and their axes; with `point`, the tensor about that point; with `axis`, the
+  moment about that axis through `point` (or through the centre of gravity): a rotor's inertia about its
+  shaft, what a motor has to spin up;
+- `parts`: each part's mass, centre of gravity and material; parts without a material or density
+  are listed under `not_included`;
+- `freedom` (assemblies with joints): each part's state, `grounded`, `held` (joints lead to a
+  grounded part), `floating` (joints, but none to ground) or `free` (no joints), its joints and an
+  estimate of the motion they leave it (6 minus what its joints remove).
+
+## Editing and patterning parts
+
+**`edit_part`** changes a part of an assembly:
+
+- `remove: true` deletes the part and every joint on it.
+- `source` swaps what the part shows for another object or a file, keeping its placement and its
+  joints. Joints on faces the new part does not have (by number: `Face3` must exist) are suppressed
+  and listed; re-pick them with `edit_joint`. Faces keep their numbers when the new part is the same
+  shape with other sizes (a longer bolt, a thicker plate).
+- `grounded` grounds the part or frees it.
+- `position`, `rotation_axis` and `rotation_angle` move it (assembly coordinates). Joints solve it
+  back where they hold it; a grounded part stays where it is put, and parts held to it follow.
+- `label` renames it.
+
+**`pattern_part`** copies a part in a row (`count`, `spacing`, `direction`), a grid (with `count2`,
+`spacing2`, `direction2`) or around an axis (`axis`, `center`, `angle`: 360° spaces them evenly all
+round, a smaller angle puts the last one at that angle). The copies are links to the same part, so
+the bill of materials counts them, and each is held to the original by a fixed joint, so moving the
+original moves the pattern (`attach: false` leaves them free).
+
+## Holes that line up
+
+**`check_interference`** with `holes: true` also looks at the cylindrical holes of parts that touch:
+holes whose axes are parallel, end to end within 0.5 mm along the axis and less than the larger
+radius apart are meant to line up. Each pair is `aligned`, `offset` (the axes are more than 0.01 mm
+apart: a bolt or dowel would bind; `passage` is the diameter still clear through both) or `size` (the
+diameters differ: often intended, a clearance hole over a tapped one, but worth a look). Offset holes
+make `ok` false.
+
 ## Downloads and exports
 
 STEP exports keep the assembly's structure: each part is a component, and repeated parts are
@@ -249,6 +294,16 @@ same for the project's model.
 
 ## Limits
 
+- `assembly_properties` takes the parts as solid and of one material each; hollow purchased parts
+  modelled solid, and parts without a material, make it wrong. Its degrees of freedom are an estimate
+  that ignores redundant joints.
+- `edit_part` matches joints to the new part by face number only; a face with the same number may be a
+  different face of the new part. Check the result, and re-pick joints with `edit_joint`.
+- `pattern_part` copies one part at a time; joints of the original are not copied (the copies are
+  fixed to it).
+- The hole check sees cylindrical holes in parts that touch (or overlap, or are within `clearance`),
+  at least half round; slots, threaded holes modelled as helices, tapered holes and holes in parts a
+  gap apart are not checked.
 - Limits are on FreeCAD's scale (see `position` above), not "from where the part is now". Angles are
   -180 to 180 degrees, so a range that crosses 180 can't be expressed with one pair of limits.
 - A motion study drives its joints at evenly spaced values; it doesn't simulate time,
