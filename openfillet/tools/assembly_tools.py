@@ -431,7 +431,10 @@ def register(reg: ToolRegistry) -> None:
         """
         Create an assembly: a container whose parts are positioned by joints (FreeCAD's Assembly
         workbench, FreeCAD 1.0+). Then add parts with add_part and mate them with add_joint. On older
-        FreeCAD this makes a plain App::Part container without joints.
+        FreeCAD this makes a plain App::Part container without joints. Ground one part, usually the
+        base or housing, and position the others with joints rather than absolute coordinates; check
+        the placements add_joint returns, then run check_interference. Change a joint with edit_joint
+        rather than deleting it.
         """,
         {"label": string("Display label, e.g. 'Gearbox'.", default="Assembly")},
         mutates=True,
@@ -552,7 +555,10 @@ def register(reg: ToolRegistry) -> None:
         slides), slider (slides), ball, distance, parallel, perpendicular, angle; couplings between
         joints: rack_pinion, screw (the rack or nut part needs a slider joint), gears, belt; grounded
         fixes part 'a' in place. Revolute, slider and cylindrical joints can have limits and report
-        their 'position' (angle, length). If the solver fails the joint is not added.
+        their 'position' (angle, length). If the solver fails the joint is not added. Pick references
+        with get_topology on the part in the assembly, where the parts meet: a circular edge or
+        cylindrical face for coaxial parts, a planar face for flush or touching faces; orientation
+        'aligned' for flush faces, 'opposed' for faces in contact.
         """,
         dict({
             "type": enum("Joint type.", joint_types),

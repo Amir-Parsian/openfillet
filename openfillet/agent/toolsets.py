@@ -21,52 +21,47 @@ TOOL_SETS = ("full", "lean")
 
 # group -> (what it is for, tool names)
 GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
-    "drawings": ("engineering drawings on a sheet: views, dimensions, section, detail and broken views, tolerances, "
-                 "GD&T and surface finish symbols, title block and notes, PDF/SVG/DXF export",
+    "drawings": ("engineering drawings: views (section, detail, broken), dimensions, tolerances, GD&T, surface "
+                 "finish, title block, PDF/SVG/DXF export",
                  ("create_drawing", "add_dimensions", "add_section_view", "add_detail_view", "set_tolerance",
                   "update_drawing", "export_drawing", "get_drawing_info", "add_gdt", "break_view")),
-    "assemblies": ("assemblies of several parts: parts, joints and their limits, interference checks, bill of "
-                   "materials, motion studies, exploded views, multi-body STEP files as assemblies, mass and inertia, "
-                   "editing, replacing and patterning parts",
+    "assemblies": ("assemblies: parts, joints and limits, interference, bill of materials, motion studies, exploded "
+                   "views, multi-body STEP, mass properties, editing and patterning parts",
                    ("create_assembly", "add_part", "add_joint", "check_interference", "bill_of_materials",
                     "edit_joint", "motion_study", "explode_assembly", "import_assembly", "assembly_properties",
                     "edit_part", "pattern_part")),
-    "cutting_files": ("1:1 DXF/SVG outlines of a face, section or projection (export_2d)", ("export_2d",)),
+    "cutting_files": ("1:1 DXF/SVG outlines of a face, section or projection", ("export_2d",)),
     "manufacturing_checks": ("printability (FDM/SLA) and manufacturability (CNC, sheet metal, moulding) checks",
                              ("check_printability", "check_manufacturability")),
-    "threads": ("external threads on shafts and pipe ends (also Tr and ACME lead screws), threading an existing "
-                "bore (cosmetic or modeled), start chamfers and DIN 76 undercuts; bolt preload, tightening torque "
-                "and thread engagement", ("thread", "bolt_joint")),
-    "standard_parts": ("catalogue parts from ISO tables (screws, nuts, washers, dowel pins, ball bearings, spur gears, "
-                       "racks, T-slot profiles; inch screws, nuts, washers), screws put into drilled holes (fasten) "
-                       "and 3D printing pockets for heat-set inserts, nut traps and magnets",
+    "threads": ("threads on shafts and in existing bores (also Tr and ACME lead screws), thread chamfers and "
+                "undercuts; bolt preload, torque and thread engagement", ("thread", "bolt_joint")),
+    "standard_parts": ("ISO and inch catalogue parts (screws, nuts, washers, pins, bearings, gears, pulleys, "
+                       "sprockets, collars, retaining rings, splines, T-slot profiles), screws into holes (fasten), "
+                       "heat-set insert, nut and magnet pockets for 3D printing",
                        ("add_standard_part", "fasten", "hardware_pocket")),
-    "meshes": ("imported STL/OBJ/3MF/PLY meshes: repair, convert to an editable solid, scale and combine",
+    "meshes": ("imported STL/OBJ/3MF/PLY meshes: repair, convert to a solid, scale and combine",
                ("repair_mesh", "mesh_to_solid", "edit_mesh")),
-    "sketch_rework": ("rework existing sketches and features: re-attach a sketch to another face, offset or trim "
-                      "sketch geometry, reorder a Body's features", ("reattach_sketch", "offset_sketch", "trim_sketch",
-                                                                     "reorder_feature")),
-    "text_and_logos": ("engraved or embossed text (part numbers, labels; flat faces and cylinders) and logos "
-                       "from SVG/DXF files", ("add_text",)),
-    "sheet_metal": ("bent sheet metal parts (brackets, enclosures, covers) with flanges, hems and jogs, their flat "
-                    "pattern DXF with bend lines, and unfolding imported bent parts",
+    "sketch_rework": ("re-attach, offset or trim sketches; reorder a Body's features",
+                      ("reattach_sketch", "offset_sketch", "trim_sketch", "reorder_feature")),
+    "text_and_logos": ("engraved or embossed text and SVG/DXF logos, on flat faces and cylinders", ("add_text",)),
+    "sheet_metal": ("bent sheet metal (flanges, hems, jogs, forms, clinch hardware), flat pattern DXF and press "
+                    "brake sheet, unfolding imported bent parts",
                     ("sheet_metal", "unfold_sheet_metal", "export_flat_pattern")),
-    "recognition": ("features of imported solids without history (STEP): holes with standard sizes and patterns, "
-                    "fillets, chamfers, pockets, slots, bosses, thin walls, part kind and stock, turned profile, "
-                    "sheet metal bends, draft and undercuts, mating holes; recording the holes for fasten and drawings",
+    "recognition": ("features of imported solids without history (STEP): holes and patterns, fillets, chamfers, "
+                    "pockets, slots, bosses, walls, part kind, turned profile, bends, draft; recording holes for "
+                    "fasten and drawings",
                     ("recognize_features", "record_recognized_holes")),
-    "printing": ("slice for a 3D printer with the installed slicer: G-code, print time, filament and cost",
+    "printing": ("3D printer slicing with the installed slicer: G-code, print time, filament, cost",
                  ("slice_for_print",)),
-    "cam": ("CNC milling and routing toolpaths: facing, pockets, drilling, profiles with tabs, G-code for "
-            "grbl, LinuxCNC, Mach3/4 or Marlin, with machining time", ("generate_toolpaths",)),
-    "simulation": ("structural FEA: will a part hold under loads (stress, deflection, safety factor)",
+    "cam": ("CNC milling and routing toolpaths and G-code (grbl, LinuxCNC, Mach3/4, Marlin) with machining time",
+            ("generate_toolpaths",)),
+    "simulation": ("FEA: will a part hold (stress, deflection, safety factor), vibration, buckling, thermal stress",
                    ("analyze_stress", "stress_results")),
-    "variants": ("design variants / configurations: run a table of parameter sets or a sweep, check, measure "
-                 "and export each, stored in the document; limits, best variant, goal seek",
+    "variants": ("design variants and configurations: parameter tables and sweeps, each checked, measured and "
+                 "exported; best variant, goal seek",
                  ("run_variants", "goal_seek")),
-    "costing": ("rough manufacturing cost per part and per batch (3D printing in plastic or metal, CNC milling and "
-                "turning, sheet metal and plate, injection moulding, finishes), with the breakdown; compare "
-                "processes; cost a whole assembly with its bought parts; the shop's own rates and prices",
+    "costing": ("rough manufacturing cost per part, batch or assembly (3D printing, CNC, sheet metal, moulding, "
+                "finishes), comparing processes; the shop's own rates",
                 ("estimate_cost", "estimate_assembly_cost", "shop_rates")),
     "shaping": ("draft, split, offset a solid, compression springs",
                 ("draft", "split", "offset_solid", "spring")),

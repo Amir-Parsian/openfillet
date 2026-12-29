@@ -1060,6 +1060,15 @@ def register(reg: ToolRegistry) -> None:
         (elastic supports). Loads: force, pressure, torque, moment, remote (a force at a point) or
         bearing loads on faces, gravity, rotation (rpm), temperature_change, temperatures (faces held hot
         or cold).
+        Hold only what the real support stops, put each load on the faces it acts on (get_topology;
+        1 bar = 0.1 MPa) and state assumptions about unclear supports or loads. A peak at a fixed face
+        is often an artefact of the ideal clamp: use the value away from it, and say so. To strengthen a
+        part, change the geometry where the stress is high (thicker section, larger fillet, rib) and run
+        again until the safety factor reaches the target (2 if none is given; more for printed plastics
+        and uncertain loads); iterate with mesh 'coarse', confirm with 'medium' or 'fine'. Excitation
+        in Hz is rpm / 60; to fix a resonance, stiffen or lighten the part to move the first natural
+        frequency well above it. Run buckling too for slender or thin parts in compression (factor at
+        least 3). The result is stored: stress_results answers follow-up questions without solving again.
         Linear elastic, small deformation, no contact: a design check, not a certification.
         """,
         {

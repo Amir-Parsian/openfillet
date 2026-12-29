@@ -305,7 +305,12 @@ def register(reg: ToolRegistry) -> None:
         Create a 2D engineering drawing (TechDraw page): orthographic views in a projection group plus
         an optional isometric view, on a standard ISO sheet with a filled-in title block. 'auto' scale
         picks the largest standard scale (1:1, 1:2, 2:1, 1:5 ...) at which the views fit without
-        overlapping. Then use add_dimensions, add_section_view and export_drawing.
+        overlapping. Then add_dimensions (mode auto first), add_section_view for hidden internal
+        features, and export_drawing once per requested format. Choose views that show every feature,
+        usually front, top and right plus an isometric; holes are only called out in a view along their
+        axis, so include one for each hole direction. Use the projection the user asks for (first angle
+        for ISO and Europe, third angle for ASME and the US) and put the material in the title block when
+        it is known. For a bare 1:1 outline to cut, use export_2d instead.
         """,
         {
             "objects": array({"type": "string"}, "Objects to draw (default: all visible solids)."),
@@ -526,7 +531,9 @@ def register(reg: ToolRegistry) -> None:
         thread such as 'M5' for tapped holes) in the view along the hole axis, and the hole positions
         from the lower-left datum. Already present dimensions are not repeated. mode 'explicit': one
         dimension of 'type' between 'references' (view edge / vertex names from get_drawing_info).
-        Views are moved apart to make room for the dimensions.
+        Views are moved apart to make room for the dimensions. Each size should appear once, in the
+        view where it is clearest: run auto first, check its not_dimensioned and layout_problems, and
+        add only what is still missing with explicit.
         """,
         {
             "page": string("Drawing page (default: the only page in the document)."),
@@ -832,7 +839,9 @@ def register(reg: ToolRegistry) -> None:
         Put a tolerance on dimensions: ±value (symmetric), +upper/lower deviations, limit sizes, an ISO
         286 fit such as H7 or g6 (the deviations are computed from the ISO 286 tables for the measured
         size and shown in brackets: 'Ø10 H7 (+0.015/0)'), or basic (theoretically exact, framed).
-        kind 'none' removes it. Dimensions without one follow the title block's general tolerance.
+        kind 'none' removes it. Dimensions without one follow the title block's general tolerance
+        (ISO 2768-m unless the user gives one), so tolerance only what matters: fits on bores and
+        shafts, ± on functional lengths.
         """,
         {
             "page": string("Drawing page (default: the only page)."),
