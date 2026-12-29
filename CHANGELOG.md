@@ -20,6 +20,13 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   `best` judge them, each variant is measured for surface area and centre of volume too and compared with the original
   (`change_percent`), and `report` writes the results to .csv or .md. New tool `goal_seek`: the value of one parameter
   that makes the mass, volume, area or a size hit a target.
+- Feature recognition: `recognize_features` reports the part's kind (turned, sheet metal, plate, prismatic or
+  freeform) with its stock (round bar, plate, sheet or block), the profile of a turned part (diameters along the axis,
+  grooves, chamfers, tapers), the thickness and bends of sheet metal, and the material around each hole (`wall`, with
+  a note when it is thin). New options: `pull` and `min_draft` (faces without enough draft, and undercuts), `mate`
+  (which holes line up with a mating part's, which are misaligned, and whether the sizes make a fastening), `datum`
+  (hole positions from the bounding box corner or centre), `face` (which feature a face belongs to), `only` (look for
+  some kinds of feature) and `report` (.csv or .md feature list).
 
 ## [0.4.0] - 2026-12-28
 

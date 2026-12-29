@@ -259,6 +259,21 @@ FEATURES: Tuple[Feature, ...] = (
        "record recognised holes imported step fasten screws hole callouts metadata",
        "record_recognized_holes",
        "Record the holes of the imported plate and put M6 screws into the counterbored ones."),
+    _f("part-kind", "What kind of part is it, and its stock", "Inspect",
+       "Tell a turned part (with its diameters, grooves and bar size), sheet metal (thickness and bends), a plate "
+       "or a milled block, with the stock to make it from.",
+       "part kind type turned lathe shaft diameters grooves bar stock plate sheet metal thickness bends block "
+       "blank raw material classify",
+       "recognize_features", "What stock do I need for the imported shaft, and where are its grooves?"),
+    _f("draft-check", "Draft and undercuts", "Inspect",
+       "Find faces without enough draft and undercuts for a mould or casting pull direction.",
+       "draft angle undercut mould mold casting injection moulding pull direction release parting",
+       "recognize_features", "Does the housing have at least 1° of draft when pulled up? Any undercuts?"),
+    _f("mating-holes", "Do the holes line up?", "Inspect",
+       "Check which holes of a part line up with a mating part's, which are off, and whether the sizes make a "
+       "screw or bolt fastening; also the wall around each hole.",
+       "mating holes line up align alignment misaligned offset clearance tapped fit lid base edge distance wall",
+       "recognize_features", "Do the lid's holes line up with the tapped holes in the base?"),
     _f("material", "Assign a material", "Inspect",
        "Make parts from steel, aluminium, plastics or woods, from a built-in table or FreeCAD's library.",
        "steel aluminium aluminum stainless brass copper titanium plastic abs pla petg nylon wood density",
