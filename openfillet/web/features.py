@@ -219,6 +219,16 @@ FEATURES: Tuple[Feature, ...] = (
        "variant variants configuration configurations family sizes design table sweep range s m l "
        "batch export each size", "run_variants",
        "Make variants S, M and L with width 20, 30 and 40 mm, and export a STEP file of each."),
+    _f("variant-study", "Compare variants: grids, limits, the best one", "Modify",
+       "Sweep two parameters as a grid or a list of values, check each variant against limits (mass, size, "
+       "area), pick the lightest or largest, compare with the original and write a CSV or Markdown report.",
+       "grid two parameters limits constraint lightest smallest best optimum optimise optimize compare trade-off "
+       "report csv table import remove area percent change", "run_variants",
+       "Sweep the wall from 1.5 to 3 mm and the rib count 2 to 6, keep those under 60 g and find the lightest."),
+    _f("goal-seek", "Goal seek", "Modify",
+       "Find the value of a parameter that gives a wanted mass, volume, area or size.",
+       "goal seek target solve find value hit wanted mass weight volume size what thickness length",
+       "goal_seek", "What wall thickness makes the housing weigh 40 g?"),
     # -- inspect -----------------------------------------------------------------------------------
     _f("overview", "Describe the model", "Inspect",
        "What the model is made of: its objects, their sizes and how they were built.",
