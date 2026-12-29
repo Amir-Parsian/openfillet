@@ -8,6 +8,8 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-29
+
 ### Added
 
 - Assemblies: `assembly_properties` (mass, centre of gravity, inertia tensor about it, a point or an axis, principal
@@ -567,7 +569,8 @@ For anyone who used the project from GitHub before this release:
 - `openfillet serve` needs a session token too, and a profile's saved API key is dropped when its address
   moves to another server.
 
-[Unreleased]: https://github.com/Amir-Parsian/openfillet/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/Amir-Parsian/openfillet/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/Amir-Parsian/openfillet/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/Amir-Parsian/openfillet/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Amir-Parsian/openfillet/compare/v0.1.1...v0.3.0
 [0.1.1]: https://github.com/Amir-Parsian/openfillet/compare/v0.1.0...v0.1.1
