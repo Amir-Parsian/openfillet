@@ -28,6 +28,13 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   (hole positions from the bounding box corner or centre), `face` (which feature a face belongs to), `only` (look for
   some kinds of feature) and `report` (.csv or .md feature list).
 
+### Changed
+
+- A shorter fixed prompt, about 1,150 tokens less (for a 32k context window, 15.1k of the 16.4k allowed instead of
+  16.3k): the working rules for drawings, stress analysis and assemblies moved from the system prompt into the
+  descriptions of those tools, which load on request, and the `load_tools` group list is shorter. The
+  `standard_parts` group now names the power transmission parts it holds.
+
 ## [0.4.0] - 2026-12-28
 
 ### Added

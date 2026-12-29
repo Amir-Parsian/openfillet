@@ -386,6 +386,8 @@ def register(reg: ToolRegistry) -> None:
         edge-on) or, for an axis (hole pattern, shaft), under its size dimension or hole callout
         ('dimension'). Example: datums [{letter A, face bottom}], frames [{characteristic position,
         tolerance 0.1, modifier M, datums [A, B], dimension holes}, {flatness 0.05, face top}].
+        Use it after add_dimensions, with datums on functional surfaces. Surface symbols are for single
+        surfaces finer than the title block's finish.
         """,
         {
             "page": string("Drawing page (default: the only page)."),
