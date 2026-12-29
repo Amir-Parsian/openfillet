@@ -8,6 +8,15 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ## [Unreleased]
 
+### Changed
+
+- A shorter fixed prompt, about 1,150 tokens less (for a 32k context window, 15.1k of the 16.4k allowed instead of
+  16.3k): the working rules for drawings, stress analysis and assemblies moved from the system prompt into the
+  descriptions of those tools, which load on request, and the `load_tools` group list is shorter. The
+  `standard_parts` group now names the power transmission parts it holds.
+
+## [0.5.0] - 2026-12-29
+
 ### Added
 
 - Assemblies: `assembly_properties` (mass, centre of gravity, inertia tensor about it, a point or an axis, principal
@@ -36,11 +45,6 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 - The MCP server's instructions now open with when to use it (designing parts, STEP and STL files, drawings, 3D
   printing, CNC, FEM), which clients that defer tools show the model first. Eleven short tool descriptions say
   more about what they act on (`fillet`, `chamfer`, `loft`, `sweep`, `create_body`, `get_selection`, ...).
-
-- A shorter fixed prompt, about 1,150 tokens less (for a 32k context window, 15.1k of the 16.4k allowed instead of
-  16.3k): the working rules for drawings, stress analysis and assemblies moved from the system prompt into the
-  descriptions of those tools, which load on request, and the `load_tools` group list is shorter. The
-  `standard_parts` group now names the power transmission parts it holds.
 
 ## [0.4.0] - 2026-12-28
 
@@ -572,7 +576,8 @@ For anyone who used the project from GitHub before this release:
 - `openfillet serve` needs a session token too, and a profile's saved API key is dropped when its address
   moves to another server.
 
-[Unreleased]: https://github.com/Amir-Parsian/openfillet/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/Amir-Parsian/openfillet/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/Amir-Parsian/openfillet/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/Amir-Parsian/openfillet/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Amir-Parsian/openfillet/compare/v0.1.1...v0.3.0
 [0.1.1]: https://github.com/Amir-Parsian/openfillet/compare/v0.1.0...v0.1.1

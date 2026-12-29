@@ -76,7 +76,7 @@ Registry](https://registry.modelcontextprotocol.io), which VS Code, GitHub and m
 The registry searches only the server's name, so the name is `io.github.Amir-Parsian/openfillet-freecad`:
 a search for "freecad" or "cad" finds it. To prove the PyPI package is ours, the registry reads the
 `mcp-name:` comment in the README of the **published** release, so publish a version only after it is on
-PyPI. 0.4.0 went out without the comment, so the first version that can be listed is the next one.
+PyPI. 0.4.0 went out without the comment, so 0.5.0 is the first version that can be listed.
 
 After the release is on PyPI, with [`mcp-publisher`](https://modelcontextprotocol.io/registry/quickstart)
 installed:
