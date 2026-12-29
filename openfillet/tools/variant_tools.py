@@ -16,8 +16,9 @@ import os
 import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from . import variant_more as vm
 from .fc import FreeCADContext, r
-from .registry import ToolError, ToolRegistry, array, boolean, integer, num, string
+from .registry import ToolError, ToolRegistry, array, boolean, enum, num, string
 
 TABLE = "Variants"
 MAX_VARIANTS = 50
@@ -290,17 +291,25 @@ def measure(ctx: FreeCADContext, reg: ToolRegistry, objs: List[Any]) -> Dict[str
     import FreeCAD as App  # type: ignore
 
     bb = App.BoundBox()
-    volume = 0.0
+    volume = area = 0.0
+    moment = App.Vector(0, 0, 0)
     for o in objs:
         shape = ctx.shape_of(o)
         if shape.isNull():
             continue
         bb.add(shape.BoundBox)
-        volume += sum(abs(s.Volume) for s in shape.Solids)
+        for s in shape.Solids:
+            volume += abs(s.Volume)
+            area += s.Area
+            moment += s.CenterOfMass * abs(s.Volume)
     out: Dict[str, Any] = {}
     if bb.isValid():
         out["size"] = [r(bb.XLength), r(bb.YLength), r(bb.ZLength)]
     out["volume_mm3"] = r(volume)
+    out["area_mm2"] = r(area)
+    if volume > 0:
+        c = moment * (1.0 / volume)
+        out["center_of_volume"] = [r(c.x), r(c.y), r(c.z)]
     tool = reg.get("mass_properties")
     if tool is not None:
         try:
@@ -335,27 +344,45 @@ def check(ctx: FreeCADContext, doc, objs: List[Any], before_bad: Dict[str, str])
     return errors, warnings
 
 
+def sweep_schema() -> Dict[str, Any]:
+    return {"type": "object", "description": "One parameter's range or list; each value is a variant.",
+            "properties": {"parameter": {"type": "string"}, "start": {"type": "number"}, "stop": {"type": "number"},
+                           "count": {"type": "integer", "minimum": 2}, "step": num("Instead of count."),
+                           "values": array({"type": "number"}, "Instead of a range."),
+                           "parameter2": string("Grid: every combination with this one's values2."),
+                           "values2": {"type": "array", "items": {"type": "number"}}},
+            "required": ["parameter"]}
+
+
+def _sweep_values(sweep: Dict[str, Any], what: str) -> List[float]:
+    if sweep.get("values") is not None:
+        return vm.value_list(sweep["values"], what, MAX_VARIANTS)
+    if sweep.get("start") is None or sweep.get("stop") is None:
+        raise ToolError("%s needs start and stop (with count or step), or values" % what)
+    return sweep_values(float(sweep["start"]), float(sweep["stop"]), sweep.get("count"), sweep.get("step"))
+
+
 def register(reg: ToolRegistry) -> None:
     @reg.tool(
         "run_variants",
         """
         Design variants (configurations) of a parametric model. Each variant sets parameters of the
-        parameter spreadsheet (set_parameters); for each, the model is recomputed, checked, measured
-        (size, volume, mass if a material is set) and optionally exported to files named after the
-        variant; then the original values are restored. The table is stored in the document (sheet
-        'Variants'): new variants are added, a known name updates its values, and without
-        'variants'/'sweep' the stored table runs again.
+        parameter spreadsheet (set_parameters); each is recomputed, checked, measured (size, volume,
+        area, mass if a material is set) and optionally exported to files named after it; then the
+        original values return. The table is kept in the sheet 'Variants': a known name updates its
+        values; without 'variants'/'sweep' the stored table runs again.
         """,
         {
             "variants": array({"type": "object", "properties": {
                 "name": string("Variant name, e.g. 'M6' or 'large'."),
                 "values": array({"type": "string"}, "Parameter values, e.g. ['width=30', 'height=20 mm']."),
             }, "required": ["name", "values"]}, "Variants to add or update."),
-            "sweep": {"type": "object", "description": "Range of one parameter; each value is a variant.",
-                      "properties": {"parameter": string("Parameter name."), "start": num("First value."),
-                                     "stop": num("Last value."), "count": integer("Number of values.", minimum=2),
-                                     "step": num("Step (instead of count).")},
-                      "required": ["parameter", "start", "stop"]},
+            "sweep": sweep_schema(),
+            "table_file": string("CSV: name, parameters."),
+            "remove": array({"type": "string"}, "Variants to delete."),
+            "limits": array({"type": "string"}, "e.g. 'mass_g<=50', 'size_z>=10' (also volume_mm3, area_mm2)."),
+            "best": string("Lowest within limits, e.g. 'mass_g' ('-mass_g': highest)."),
+            "report": string("Results to .csv or .md."),
             "only": array({"type": "string"}, "Run just these stored variants."),
             "objects": array({"type": "string"}, "Parts to check, measure and export (default: visible solids)."),
             "export": array({"type": "string"}, "Formats per variant: step, stl, 3mf, dxf (top-view outline), ..."),
@@ -382,25 +409,60 @@ def register(reg: ToolRegistry) -> None:
             if not name:
                 raise ToolError("a variant needs a name")
             new.append((name, parse_assignments(v["values"], "variant %r" % name)))
+        if a.get("table_file"):
+            from .io_tools import resolve_path
+
+            path = resolve_path(ctx, a["table_file"])
+            if not os.path.isfile(path):
+                raise ToolError("no file %s" % path)
+            with open(path, encoding="utf-8-sig") as fh:
+                new.extend(vm.read_variant_csv(fh.read()))
         sweep = a.get("sweep")
         if sweep:
-            p = sweep["parameter"].strip()
-            if p not in cells:
-                raise ToolError("unknown parameter %r; %s has: %s" % (p, params.Name, ", ".join(sorted(cells))))
-            values = sweep_values(float(sweep["start"]), float(sweep["stop"]), sweep.get("count"), sweep.get("step"))
-            new.extend(sweep_variants(p, values, unit_of(params.getContents(cells[p]))))
+            sweeps = []
+            for key, vals in (("parameter", None), ("parameter2", "values2")):
+                p = (sweep.get(key) or "").strip()
+                if not p:
+                    continue
+                if p not in cells:
+                    raise ToolError("unknown parameter %r; %s has: %s" % (p, params.Name, ", ".join(sorted(cells))))
+                if vals and not sweep.get(vals):
+                    raise ToolError("sweep: parameter2 needs values2")
+                values = vm.value_list(sweep[vals], "sweep values2", MAX_VARIANTS) if vals else \
+                    _sweep_values(sweep, "sweep")
+                sweeps.append((p, values, unit_of(params.getContents(cells[p]))))
+            if sweep.get("values2") and len(sweeps) < 2:
+                raise ToolError("sweep: values2 needs parameter2")
+            if len(sweeps) == 2:
+                new.extend(vm.grid_variants(sweeps[0], sweeps[1], fmt_number, MAX_VARIANTS))
+            else:
+                new.extend(sweep_variants(*sweeps[0]))
         for name, values in new:
             unknown = [p for p, _ in values if p not in cells]
             if unknown:
                 raise ToolError("variant %r: unknown parameter(s) %s; %s has: %s"
                                 % (name, ", ".join(unknown), params.Name, ", ".join(sorted(cells))))
 
+        limits = vm.parse_limits(a.get("limits") or [])
+        best = (a.get("best") or "").strip()
+        best_mode = "maximize" if best.startswith("-") else "minimize"
+        best_q = vm.check_quantity_name(best.lstrip("-+"), "best") if best else ""
         stored = read_table(doc)
+        removed: List[str] = []
+        if a.get("remove"):
+            stored, missing = vm.remove_variants(stored, a["remove"])
+            if missing:
+                raise ToolError("unknown variant(s) %s to remove; the table has: %s"
+                                % (", ".join(missing), ", ".join(n for n, _ in read_table(doc))))
+            removed = list(a["remove"])
         table = merge_table(stored, new)
-        if not table:
+        if not table and not removed:
             raise ToolError("no variants: pass 'variants' or 'sweep' (the document has no stored Variants table)")
-        if new:
+        if new or removed:
             write_table(doc, table)
+        if removed and not new and not a.get("only") and not a.get("apply"):
+            return {"table": TABLE, "removed": removed, "variants_stored": len(table),
+                    "stored": [n for n, _ in table]}
 
         names = [n for n, _ in table]
         lookup = {n.lower(): n for n in names}
@@ -448,6 +510,7 @@ def register(reg: ToolRegistry) -> None:
         doc.recompute()
         before_bad = ctx.invalid_objects(doc)
         rows: List[Dict[str, Any]] = []
+        baseline = measure(ctx, reg, objs) if chosen else {}
 
         def apply(name: str) -> None:
             for p in used:
@@ -473,6 +536,13 @@ def register(reg: ToolRegistry) -> None:
                 except Exception as exc:
                     row["errors"] = row.get("errors", []) + ["%s: %s" % (type(exc).__name__, exc)]
                 row["ok"] = not row.get("errors")
+                if row["ok"] and limits:
+                    failures = vm.limit_failures(row, limits)
+                    row["within_limits"] = not failures
+                    if failures:
+                        row["limit_failures"] = failures
+                if row["ok"] and baseline:
+                    row["change_percent"] = vm.changes(row, baseline)
                 rows.append(row)
         finally:
             for p in used:
@@ -488,11 +558,109 @@ def register(reg: ToolRegistry) -> None:
             out["applied"] = apply_name
         else:
             out["restored"] = True
+        if removed:
+            out["removed"] = removed
         if rows:
             out["summary"] = summary_line(rows)
+            if limits:
+                outside = [row["variant"] for row in rows if row.get("within_limits") is False]
+                out["limits"] = ("all variants that built are within the limits" if not outside else
+                                 "%d outside the limits: %s" % (len(outside), ", ".join(outside)))
+            out["original"] = baseline
             out["variants"] = rows
+            if best:
+                pick = vm.pick_best(rows, best_q, best_mode)
+                out["best"] = ({"variant": pick["variant"], best_q: vm.quantity(pick, best_q), "values": pick["values"]}
+                               if pick else "no variant builds and meets the limits")
             if not any("mass_g" in row for row in rows):
                 out["note"] = "no mass: assign a material with set_material"
+            if a.get("report"):
+                out["report"] = _write_report(ctx, a["report"], rows, doc.Label)
         if folder:
             out["folder"] = folder
         return out
+
+    @reg.tool(
+        "goal_seek",
+        """
+        Find the value of one parameter of the parameter spreadsheet (between start and stop) that
+        makes a measured quantity hit a target: the wall thickness for a mass of 40 g, the length
+        for a volume. Recomputes for each try; the original value is put back.
+        """,
+        {
+            "parameter": string("Parameter name."),
+            "start": num("Low end of the range."),
+            "stop": num("High end."),
+            "quantity": enum("What to hit.", list(vm.QUANTITIES)),
+            "target": num("The wanted value (g, mm^3, mm^2 or mm)."),
+            "tolerance": num("Accepted difference (default 0.1 % of the target).", minimum=0),
+            "objects": array({"type": "string"}, "Parts to measure (default: visible solids)."),
+            "spreadsheet": string("Parameter spreadsheet (default Params).", default="Params"),
+        },
+        required=["parameter", "start", "stop", "quantity", "target"],
+        mutates=True,
+        category="edit",
+    )
+    def goal_seek(ctx: FreeCADContext, a: Dict[str, Any]):
+        doc = ctx.active_doc()
+        params = _sheet(doc, a["spreadsheet"])
+        if params is None:
+            raise ToolError("no spreadsheet %r; create the parameters with set_parameters first" % a["spreadsheet"])
+        return _goal(ctx, reg, a, doc, params, parameter_cells(params))
+
+
+def _write_report(ctx: FreeCADContext, target: str, rows: List[Dict[str, Any]], title: str) -> str:
+    from .io_tools import resolve_path
+
+    path = resolve_path(ctx, target)
+    ext = os.path.splitext(path)[1].lower()
+    if ext not in (".csv", ".md", ".markdown"):
+        raise ToolError("write the report to a .csv or .md file")
+    folder = os.path.dirname(path)
+    if folder and not os.path.isdir(folder):
+        os.makedirs(folder, exist_ok=True)
+    text = vm.report_csv(rows) if ext == ".csv" else vm.report_markdown(rows, title)
+    with open(path, "w", encoding="utf-8", newline="") as fh:
+        fh.write(text)
+    return path
+
+
+def _goal(ctx: FreeCADContext, reg: ToolRegistry, a: Dict[str, Any], doc, params, cells) -> Dict[str, Any]:
+    """Goal seek on one parameter; the original value is put back."""
+    g = a
+    p = g["parameter"].strip()
+    if p not in cells:
+        raise ToolError("unknown parameter %r; %s has: %s" % (p, params.Name, ", ".join(sorted(cells))))
+    q = vm.check_quantity_name(g["quantity"], "goal")
+    target = float(g["target"])
+    tol = float(g["tolerance"]) if g.get("tolerance") is not None else max(1e-9, abs(target) * 1e-3)
+    objs = _parts(ctx, a.get("objects"))
+    cell = cells[p]
+    original = params.getContents(cell)
+    unit = unit_of(original)
+    doc.recompute()
+    before_bad = ctx.invalid_objects(doc)
+
+    def f(x: float):
+        text = fmt_number(x)
+        params.set(cell, cell_value((text + " " + unit) if unit else text))
+        doc.recompute()
+        errors, _warnings = check(ctx, doc, objs, before_bad)
+        if errors:
+            return None
+        return vm.quantity(measure(ctx, reg, objs), q)
+
+    try:
+        found = vm.goal_seek(f, float(g["start"]), float(g["stop"]), target, tol)
+    finally:
+        params.set(cell, original)
+        doc.recompute()
+    value = fmt_number(found["value"])
+    out: Dict[str, Any] = {"goal": {"parameter": p, "quantity": q, "target": target, "tolerance": tol,
+                                    "value": value + (" " + unit if unit else ""), "result": r(found["result"], 6),
+                                    "reached": found["reached"], "evaluations": len(found["steps"])},
+                           "steps": found["steps"], "restored": True,
+                           "next": "keep it with set_parameters, or add it as a variant with run_variants"}
+    if not found["reached"]:
+        out["note"] = "the closest value did not reach the tolerance (the quantity may jump with this parameter)"
+    return out
