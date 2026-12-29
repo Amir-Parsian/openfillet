@@ -315,9 +315,44 @@ def test_executor_runs_tools_and_context():
     assert calls == ["execute", "<lambda>", "<lambda>"]
 
 
+def test_registry_listing_matches_the_package():
+    """server.json (the official MCP Registry's entry) agrees with the README, the version and the CLI.
+
+    The registry finds servers by name only, so the name carries "freecad"; it proves the PyPI package is
+    ours by the ``mcp-name`` line in the README that PyPI publishes."""
+    import re
+
+    with open(os.path.join(ROOT, "server.json"), encoding="utf-8") as fh:
+        entry = json.load(fh)
+    with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as fh:
+        readme = fh.read()
+    with open(os.path.join(ROOT, "pyproject.toml"), encoding="utf-8") as fh:
+        version = re.search(r'^version = "([^"]+)"', fh.read(), re.M).group(1)
+    name = entry["name"]
+    assert re.match(r"^io\.github\.Amir-Parsian/[a-zA-Z0-9._-]+$", name) and "freecad" in name
+    assert re.findall(r"mcp-name: (\S+)", readme) == [name]
+    assert len(entry["description"]) <= 100 and len(entry["title"]) <= 100  # the schema's limits
+    assert entry["version"] == version
+    (package,) = entry["packages"]
+    assert (package["registryType"], package["identifier"], package["version"]) == ("pypi", "openfillet", version)
+    args = package["packageArguments"]
+    assert args[0] == {"type": "positional", "value": "mcp"}
+    for arg in args[1:]:  # every named argument is one that `openfillet mcp` takes
+        parsed = build_parser().parse_args(["mcp", arg["name"], "value"])
+        assert getattr(parsed, arg["name"].lstrip("-").replace("-", "_")) == "value"
+    from openfillet.desktop.freecad import ENV_VAR
+    assert [v["name"] for v in package["environmentVariables"]] == [ENV_VAR]
+    registry = build_registry()
+    offered = [s for s in registry.specs(gui_available=False) if not registry.get(s.name).risky]
+    assert len(offered) >= 100, "the description says 100+ tools"
+
+
 def test_guidance_texts():
     text = server_instructions("1.0.2", gui=False, root="/work/cad")
     assert "FreeCAD 1.0.2" in text and "freecad://context" in text and "/work/cad" in text
+    # what tool search shows first: when to use the server, in the words a request would use
+    assert text.startswith("OpenFillet: CAD tools for FreeCAD. Use them when the user wants to design")
+    assert all(word in text for word in ("STEP", "STL", "3D printing", "drawings", "sheet metal", "assembly"))
     prompt = copilot_prompt("1.0.2", "Always use PartDesign.", gui=True)
     assert "You are OpenFillet" in prompt and "freecad://context" in prompt
     assert prompt.rstrip().endswith("Always use PartDesign.")  # the user's instructions come last

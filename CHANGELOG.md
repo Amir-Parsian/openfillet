@@ -27,8 +27,15 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   (which holes line up with a mating part's, which are misaligned, and whether the sizes make a fastening), `datum`
   (hole positions from the bounding box corner or centre), `face` (which feature a face belongs to), `only` (look for
   some kinds of feature) and `report` (.csv or .md feature list).
+- `server.json`, the entry for the official MCP Registry, as `io.github.Amir-Parsian/openfillet-freecad`, and the
+  README's `mcp-name` line that proves the PyPI package is ours
+  (see [releasing.md](docs/releasing.md#the-mcp-registry-listing)).
 
 ### Changed
+
+- The MCP server's instructions now open with when to use it (designing parts, STEP and STL files, drawings, 3D
+  printing, CNC, FEM), which clients that defer tools show the model first. Eleven short tool descriptions say
+  more about what they act on (`fillet`, `chamfer`, `loft`, `sweep`, `create_body`, `get_selection`, ...).
 
 - A shorter fixed prompt, about 1,150 tokens less (for a 32k context window, 15.1k of the 16.4k allowed instead of
   16.3k): the working rules for drawings, stress analysis and assemblies moved from the system prompt into the

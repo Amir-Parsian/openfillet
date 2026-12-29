@@ -30,7 +30,8 @@ the project gets a documentation site or its own domain later, point it there.)
 
 **Topics** (20, GitHub's maximum): `freecad`, `cad`, `ai`, `llm`, `copilot`, `ai-agent`,
 `mechanical-engineering`, `3d-modeling`, `parametric-design`, `cad-automation`, `engineering-drawings`,
-`techdraw`, `step`, `mcp`, `model-context-protocol`, `claude`, `openai`, `gemini`, `ollama`, `python`.
+`techdraw`, `step`, `mcp`, `model-context-protocol`, `claude`, `openai`, `gemini`, `ollama`, `mcp-server`.
+`mcp-server` replaced `python` on 2026-12-29, because MCP directories crawl that topic.
 
 The commands, to set them again or change them (they change the live repository):
 
@@ -44,7 +45,7 @@ gh api -X PATCH repos/Amir-Parsian/openfillet -f homepage='https://pypi.org/proj
 gh api -X PUT repos/Amir-Parsian/openfillet/topics --input - <<'EOF'
 {"names": ["freecad", "cad", "ai", "llm", "copilot", "ai-agent", "mechanical-engineering", "3d-modeling",
            "parametric-design", "cad-automation", "engineering-drawings", "techdraw", "step", "mcp",
-           "model-context-protocol", "claude", "openai", "gemini", "ollama", "python"]}
+           "model-context-protocol", "claude", "openai", "gemini", "ollama", "mcp-server"]}
 EOF
 
 # check

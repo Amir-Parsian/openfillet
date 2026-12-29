@@ -417,7 +417,7 @@ def register(reg: ToolRegistry) -> None:
 
     @reg.tool(
         "fillet",
-        "Round edges with a radius. Uses PartDesign::Fillet inside Bodies, Part::Fillet otherwise.",
+        "Fillet (round) edges of a solid with a radius. Uses PartDesign::Fillet inside Bodies, Part::Fillet otherwise.",
         dict(edge_props, radius=num("Fillet radius (mm).")),
         required=["object", "radius"],
         mutates=True,
@@ -435,7 +435,8 @@ def register(reg: ToolRegistry) -> None:
 
     @reg.tool(
         "chamfer",
-        "Bevel edges by a distance. Uses PartDesign::Chamfer inside Bodies, Part::Chamfer otherwise.",
+        "Chamfer (bevel) edges of a solid by a distance. Uses PartDesign::Chamfer inside Bodies, Part::Chamfer "
+        "otherwise.",
         chamfer_props,
         required=["object", "size"],
         mutates=True,
@@ -878,7 +879,8 @@ def register(reg: ToolRegistry) -> None:
     # ------------------------------------------------------------------
     @reg.tool(
         "create_body",
-        "Create a PartDesign Body (container for a sketch-based feature chain) and make it active.",
+        "Create a PartDesign Body (one parametric part: a chain of pads, pockets, holes and fillets) and make it "
+        "active.",
         {"label": string("Label for the Body.")},
         mutates=True,
         category="create",
@@ -897,7 +899,7 @@ def register(reg: ToolRegistry) -> None:
     # ------------------------------------------------------------------
     @reg.tool(
         "loft",
-        "Create a solid lofted through two or more closed profiles (sketches), in order.",
+        "Loft a solid through two or more closed profiles (sketches) in order, e.g. a square into a circle.",
         {
             "profiles": array({"type": "string"}, "Profile sketches in order.", minItems=2),
             "ruled": boolean("Straight (ruled) faces between profiles.", default=False),
@@ -930,7 +932,7 @@ def register(reg: ToolRegistry) -> None:
 
     @reg.tool(
         "sweep",
-        "Sweep a closed profile along a path (sketch, wire or edge object) to create a solid.",
+        "Sweep a closed profile along a path (sketch, wire or edge object) into a solid: pipes, rails, bent rods.",
         {
             "profile": string("Profile sketch name or label."),
             "path": string("Path object name or label."),

@@ -1,0 +1,45 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.Amir-Parsian/openfillet-freecad",
+  "title": "OpenFillet: FreeCAD for AI agents",
+  "description": "FreeCAD for AI agents: 100+ CAD tools for parts, drawings, sheet metal, assemblies, FEM, CNC, STEP",
+  "repository": {
+    "url": "https://github.com/Amir-Parsian/openfillet",
+    "source": "github"
+  },
+  "websiteUrl": "https://github.com/Amir-Parsian/openfillet",
+  "version": "0.4.0",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "registryBaseUrl": "https://pypi.org",
+      "identifier": "openfillet",
+      "version": "0.4.0",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        },
+        {
+          "type": "named",
+          "name": "--root",
+          "description": "Folder that the file tools (imports, exports, drawings) may read and write; they cannot leave it",
+          "format": "filepath",
+          "isRequired": false
+        }
+      ],
+      "environmentVariables": [
+        {
+          "name": "OPENFILLET_FREECAD",
+          "description": "FreeCAD to run in, if it isn't found automatically: its program, installation folder or macOS app bundle",
+          "format": "filepath",
+          "isRequired": false
+        }
+      ]
+    }
+  ]
+}
