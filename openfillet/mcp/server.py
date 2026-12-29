@@ -399,9 +399,17 @@ def _stderr_log(text: str) -> None:
 # ----------------------------------------------------------------------
 
 def server_instructions(freecad_version: str = "", gui: bool = False, root: Optional[str] = None) -> str:
-    """Short guidance sent to clients with ``initialize`` / ``server/discover``."""
+    """Short guidance sent to clients with ``initialize`` / ``server/discover``.
+
+    Clients that defer tool definitions (tool search) show the model these instructions before any tool,
+    so the first sentence says when to use the server, in the words a request would use."""
     where = "the user's open FreeCAD window" if gui else "a headless FreeCAD without a 3D view"
     text = (
+        "OpenFillet: CAD tools for FreeCAD. Use them when the user wants to design, change, inspect or export "
+        "a mechanical part, 3D model or assembly: parametric solids from sketches, holes and threads, standard "
+        "parts (screws, bearings, gears), sheet metal and flat patterns, 2D engineering drawings (PDF, SVG, "
+        "DXF), STEP, STL and 3MF files, mesh repair, 3D printing, CNC toolpaths, stress analysis (FEM), mass "
+        "and cost estimates. "
         "These tools model in FreeCAD%s, in %s. They act on the active document; units are millimetres and "
         "degrees. Read the freecad://context resource (or call get_document_info) to see the document and "
         "selection before you change it. Every modifying call is one undo step and is rolled back if it fails "
