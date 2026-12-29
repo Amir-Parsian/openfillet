@@ -89,8 +89,9 @@ installing anything else.
   - inspect: document overview, object details, topology with geometric filters (for example "top
     edges"), selection, measure, geometry check, mass properties (mass, centre of mass, inertia)
   - feature recognition: the holes of a STEP import with their screw sizes ("M6 clearance", "M8 tap
-    drill") and patterns, its fillets, chamfers, pockets, slots and bosses; recorded holes work with
-    `fasten` and drawing callouts ([guide](docs/feature-recognition.md))
+    drill") and patterns, its fillets, chamfers, pockets, slots and bosses, the part's kind and stock (a
+    turned profile with grooves, sheet metal bends), draft and undercuts, and holes that line up with a
+    mating part; recorded holes work with `fasten` and drawing callouts ([guide](docs/feature-recognition.md))
   - materials: a built-in table of common metals, plastics and woods, plus FreeCAD's own material
     library on FreeCAD 1.0+, saved in the document
   - create: primitives, sketches with constraints, extrude/pad (tapered, two-sided, up to a face),
