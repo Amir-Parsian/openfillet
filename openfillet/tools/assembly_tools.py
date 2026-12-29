@@ -750,6 +750,8 @@ def register(reg: ToolRegistry) -> None:
             "assembly": string("Assembly name (default: the document's only assembly)."),
             "clearance": num("Also report pairs closer than this (mm, default 0).", default=0.0, minimum=0),
             "max_pairs": integer("Maximum pairs to list (default 50).", default=50, minimum=1),
+            "holes": boolean("Also check holes in touching parts that should line up: offset axes (a bolt "
+                             "would not pass) or different sizes.", default=False),
         },
         category="assembly",
     )
@@ -773,6 +775,11 @@ def register(reg: ToolRegistry) -> None:
             out["skipped"] = skipped[:20]
         out["ok"] = not counts["interference"] and not counts["clearance"] and not any(
             p["status"] == "unknown" for p in pairs)
+        if a.get("holes"):
+            from .assembly_more import hole_report
+
+            out.update(hole_report(items, pairs))
+            out["ok"] = out["ok"] and not out["misaligned"]
         out["seconds"] = round(time.time() - started, 2)
         return out
 

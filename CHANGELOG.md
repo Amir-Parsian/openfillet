@@ -8,6 +8,14 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ## [Unreleased]
 
+### Added
+
+- Assemblies: `assembly_properties` (mass, centre of gravity, inertia tensor about it, a point or an axis, principal
+  moments and axes, and each part's degrees of freedom: grounded, held, floating or free); `edit_part` (remove a part
+  with its joints, replace it with another object or file keeping its joints, ground or unground, move, rename);
+  `pattern_part` (linear, grid and circular patterns of a part, held to the original); `check_interference`
+  `holes` (holes in touching parts that are offset or of different sizes).
+
 ## [0.4.0] - 2026-12-28
 
 ### Added

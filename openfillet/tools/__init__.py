@@ -30,6 +30,7 @@ _MODULES = (
     "assembly_tools",
     "assembly_motion",
     "assembly_import",
+    "assembly_more",
     "python_tools",
     "print_tools",
     "fem_tools",
