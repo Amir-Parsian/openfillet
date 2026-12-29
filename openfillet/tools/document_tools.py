@@ -217,7 +217,8 @@ def register(reg: ToolRegistry) -> None:
     # ------------------------------------------------------------------
     @reg.tool(
         "get_selection",
-        "The objects and sub-elements (faces/edges/vertices) the user has selected in the 3D view.",
+        "The objects and sub-elements (faces/edges/vertices) the user has selected in the 3D view (\"this\", "
+        "\"these edges\").",
         {},
         category="inspect",
     )
@@ -280,7 +281,8 @@ def register(reg: ToolRegistry) -> None:
     # ------------------------------------------------------------------
     @reg.tool(
         "delete_objects",
-        "Delete objects. Fails if other objects depend on them unless with_dependents is true.",
+        "Delete objects (solids, sketches, features). Fails if other objects depend on them unless with_dependents "
+        "is true.",
         {
             "objects": array({"type": "string"}, "Object names or labels."),
             "with_dependents": boolean("Also delete objects that use them (default false).", default=False),
@@ -461,7 +463,7 @@ def register(reg: ToolRegistry) -> None:
     # ------------------------------------------------------------------
     @reg.tool(
         "set_appearance",
-        "Change visibility, color or transparency of objects.",
+        "Show or hide objects, or set their color or transparency.",
         {
             "objects": array({"type": "string"}, "Object names or labels."),
             "visible": boolean("Show or hide."),
@@ -499,7 +501,7 @@ def register(reg: ToolRegistry) -> None:
     # ------------------------------------------------------------------
     @reg.tool(
         "undo",
-        "Undo (or redo) the last document changes, e.g. to revert your own step that went wrong.",
+        "Undo (or redo) the last changes to the model, e.g. to revert your own step that went wrong.",
         {
             "steps": integer("How many steps (default 1).", default=1, minimum=1, maximum=50),
             "redo": boolean("Redo instead of undo.", default=False),
@@ -529,7 +531,7 @@ def register(reg: ToolRegistry) -> None:
     # ------------------------------------------------------------------
     @reg.tool(
         "recompute",
-        "Recompute the active document and report objects that are in an error state.",
+        "Recompute (rebuild) the active FreeCAD document and report objects in an error state.",
         {},
         category="edit",
     )

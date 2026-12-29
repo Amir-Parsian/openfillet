@@ -35,8 +35,9 @@ workflow through GitHub's OpenID Connect token, so no PyPI API token is created 
 
 ## Each release
 
-1. Set the version in `pyproject.toml`, `openfillet/__init__.py` and `package.xml` (they must agree;
-   the workflow and `tests/test_packaging.py` check the first two), commit and push to `main`.
+1. Set the version in `pyproject.toml`, `openfillet/__init__.py`, `package.xml` and both `version` fields of
+   `server.json` (they must agree; the workflow and `tests/test_packaging.py` check the first two,
+   `tests/test_mcp.py` checks `server.json`), commit and push to `main`.
    A pre-release (`0.1.0a1`, `0.2.0rc1`) is the exception: `package.xml` keeps the version of the release
    it leads to. FreeCAD's Addon Manager reads a suffix as newer than the plain version (0.1.0 < 0.1.0a1),
    so with the suffix in the manifest the release itself would look like a step back. Add a section for
@@ -67,6 +68,27 @@ The workflow then:
 
 A version can be uploaded to PyPI only once. If something is wrong after publishing, fix it and release
 the next version (yanking the bad one on PyPI if needed).
+
+## The MCP Registry listing
+
+[`server.json`](../server.json) is OpenFillet's entry in the official [MCP
+Registry](https://registry.modelcontextprotocol.io), which VS Code, GitHub and many other MCP catalogs copy.
+The registry searches only the server's name, so the name is `io.github.Amir-Parsian/openfillet-freecad`:
+a search for "freecad" or "cad" finds it. To prove the PyPI package is ours, the registry reads the
+`mcp-name:` comment in the README of the **published** release, so publish a version only after it is on
+PyPI. 0.4.0 went out without the comment, so the first version that can be listed is the next one.
+
+After the release is on PyPI, with [`mcp-publisher`](https://modelcontextprotocol.io/registry/quickstart)
+installed:
+
+```bash
+mcp-publisher validate                # checks server.json against the registry's schema
+mcp-publisher login github            # opens a browser; grants the io.github.Amir-Parsian/* names
+mcp-publisher publish
+curl -s "https://registry.modelcontextprotocol.io/v0/servers?search=openfillet-freecad"
+```
+
+A published version can't be changed, only replaced by a newer one.
 
 ## Building and checking locally
 

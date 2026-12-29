@@ -163,7 +163,8 @@ def register(reg: ToolRegistry) -> None:
 
     @reg.tool(
         "set_view",
-        "Change the user's 3D view: standard direction and/or fit all objects.",
+        "Point the user's 3D view of the model in a standard direction (front, top, isometric, ...) and/or zoom to "
+        "fit all objects. capture_view takes a picture.",
         {
             "view": enum("Camera direction.", list(_VIEWS)),
             "fit": boolean("Fit all objects (default true).", default=True),

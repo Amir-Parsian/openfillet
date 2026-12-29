@@ -715,6 +715,8 @@ name with `--allow-host`.
 
 ## Use from an MCP client
 
+<!-- mcp-name: io.github.Amir-Parsian/openfillet-freecad -->
+
 OpenFillet is also an [MCP](https://modelcontextprotocol.io) server. An AI app you already use, such as
 Claude Desktop, Claude Code, Cursor or another MCP client, can then model in FreeCAD with the same
 tools. The client's own model does the work, so OpenFillet's model profiles and API keys aren't used.
