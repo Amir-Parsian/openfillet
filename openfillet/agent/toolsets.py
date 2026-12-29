@@ -52,7 +52,8 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
                     "pattern DXF with bend lines, and unfolding imported bent parts",
                     ("sheet_metal", "unfold_sheet_metal", "export_flat_pattern")),
     "recognition": ("features of imported solids without history (STEP): holes with standard sizes and patterns, "
-                    "fillets, chamfers, pockets, slots, bosses, thin walls; recording the holes for fasten and drawings",
+                    "fillets, chamfers, pockets, slots, bosses, thin walls, part kind and stock, turned profile, "
+                    "sheet metal bends, draft and undercuts, mating holes; recording the holes for fasten and drawings",
                     ("recognize_features", "record_recognized_holes")),
     "printing": ("slice for a 3D printer with the installed slicer: G-code, print time, filament and cost",
                  ("slice_for_print",)),

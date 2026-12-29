@@ -28,8 +28,9 @@ import math
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from . import recognition as rec
+from . import recognition_more as rm
 from .fc import FreeCADContext, r, rv
-from .registry import ToolError, ToolRegistry, array, boolean, num, string
+from .registry import ToolError, ToolRegistry, array, boolean, enum, num, string, vec3
 
 HOLE_PROPERTY = "CopilotHoles"
 SOURCE = "recognize_features"
@@ -833,7 +834,10 @@ def _hole_text(row: Dict[str, Any]) -> str:
     return "%d x %s%s" % (row["count"], what, (", " + pat) if pat else "")
 
 
-def recognize(App, shape, min_wall: Optional[float] = None, assume_tapped: bool = True) -> Dict[str, Any]:
+def recognize(App, shape, min_wall: Optional[float] = None, assume_tapped: bool = True,
+              kinds: Optional[Set[str]] = None) -> Dict[str, Any]:
+    """The features of a one-solid shape; ``kinds`` (recognition_more.KINDS) limits what is looked for
+    (holes are always found, so other features skip their faces). ``_topo`` holds the faces read."""
     solids = shape.Solids
     if not solids:
         raise ToolError("the object has no solid to recognise features on")
@@ -845,12 +849,21 @@ def recognize(App, shape, min_wall: Optional[float] = None, assume_tapped: bool 
     topo = Topo(App, solid)
     holes, hole_faces, notes = find_holes(App, topo)
     hole_rows = _hole_rows(App, holes, assume_tapped)
-    fillets = find_fillets(topo, hole_faces)
-    chamfers = find_chamfers(App, topo, hole_faces)
-    pockets, pocket_walls = find_pockets(App, topo, hole_faces)
-    cutouts, bosses = find_openings(App, topo, hole_faces, pocket_walls)
-    out: Dict[str, Any] = {"faces": len(topo.faces), "holes": hole_rows}
-    summary = [_hole_text(h) for h in hole_rows]
+    want = (lambda k: True) if kinds is None else (lambda k: k in kinds)
+    fillets = find_fillets(topo, hole_faces) if want("fillets") else []
+    chamfers = find_chamfers(App, topo, hole_faces) if want("chamfers") else []
+    pockets, pocket_walls = find_pockets(App, topo, hole_faces) if want("pockets") or want("cutouts") or \
+        want("bosses") else ([], set())
+    cutouts, bosses = find_openings(App, topo, hole_faces, pocket_walls) if want("cutouts") or want("bosses") \
+        else ([], [])
+    if not want("pockets"):
+        pockets = []
+    if not want("cutouts"):
+        cutouts = []
+    if not want("bosses"):
+        bosses = []
+    out: Dict[str, Any] = {"faces": len(topo.faces), "holes": hole_rows, "_topo": topo}
+    summary = [_hole_text(h) for h in hole_rows] if want("holes") else []
     if fillets:
         out["fillets"] = fillets
         summary.append("fillets " + ", ".join("%d x R%s" % (f["count"], rec._fmt(f["radius"])) for f in fillets))
@@ -881,7 +894,7 @@ def recognize(App, shape, min_wall: Optional[float] = None, assume_tapped: bool 
                                                   b["on"]))
     if slots:
         out["slot_count"] = len(slots)
-    if min_wall:
+    if min_wall and want("thin_walls"):
         walls = find_thin_walls(topo, float(min_wall))
         out["thin_walls"] = walls
         if walls:
@@ -940,6 +953,24 @@ def hole_record(obj, row: Dict[str, Any], face: Optional[str]) -> Dict[str, Any]
     return out
 
 
+def _write_report(ctx: FreeCADContext, target: str, out: Dict[str, Any], title: str) -> str:
+    import os
+
+    from .io_tools import resolve_path
+
+    path = resolve_path(ctx, target)
+    ext = os.path.splitext(path)[1].lower()
+    if ext not in (".csv", ".md", ".markdown"):
+        raise ToolError("write the report to a .csv or .md file")
+    folder = os.path.dirname(path)
+    if folder and not os.path.isdir(folder):
+        os.makedirs(folder, exist_ok=True)
+    text = rm.report_csv(out) if ext == ".csv" else rm.report_markdown(out, title)
+    with open(path, "w", encoding="utf-8", newline="") as fh:
+        fh.write(text)
+    return path
+
+
 def register(reg: ToolRegistry) -> None:
     @reg.tool(
         "recognize_features",
@@ -948,21 +979,81 @@ def register(reg: ToolRegistry) -> None:
         simple, counterbored, countersunk; diameter, depth, axis, matched to ISO/ASME tables as 'M6
         clearance (normal)' or 'M8 tap drill', grouped with their pattern: row, grid or PCD), fillets and
         chamfers with their sizes, pockets, slots and through cut-outs with depth and floor face, bosses,
-        and with min_wall the walls thinner than that. Everything is reported by face name. Read only;
-        record_recognized_holes makes the holes usable by fasten and drawings.
+        and with min_wall the walls thinner than that; the material around each hole; the part's kind
+        (turned with its diameters and grooves, sheet metal with thickness and bends, plate, prismatic)
+        and its stock. Everything is reported by face name. Read only; record_recognized_holes makes the
+        holes usable by fasten and drawings.
         """,
         {
             "object": string("The solid."),
             "min_wall": num("Also list walls thinner than this (mm), e.g. 1.", minimum=0),
+            "only": array({"type": "string", "enum": list(rm.KINDS)}, "Look for just these."),
+            "face": string("Which feature has this face, e.g. 'Face12'."),
+            "datum": enum("Hole positions also from the bounding box corner or centre.", ["corner", "center"]),
+            "pull": vec3("Mould or casting pull direction: faces without draft, and undercuts."),
+            "min_draft": num("Least draft, degrees (default 1).", minimum=0),
+            "mate": string("A mating part: which holes line up with its holes, and whether they fit."),
+            "report": string("Write a .csv or .md feature list."),
         },
         required=["object"],
         category="inspect",
     )
     def recognize_features(ctx: FreeCADContext, a: Dict[str, Any]):
         obj = ctx.get_shape_obj(a["object"])
-        out = recognize(ctx.App, ctx.shape_of(obj), a.get("min_wall"))
-        out["holes"] = _public(out["holes"])
-        return dict([("object", obj.Name)] + list(out.items()))
+        kinds = rm.check_only(a.get("only"))
+        shape = ctx.shape_of(obj)
+        out = recognize(ctx.App, shape, a.get("min_wall"), kinds=kinds)
+        topo = out.pop("_topo")
+        want = (lambda k: True) if kinds is None else (lambda k: k in kinds)
+        notes = out.pop("notes", [])
+        summary = out.pop("summary")
+        if want("holes"):
+            rm.walls_of(topo, out["holes"])
+            notes += [n for n in (rm.hole_wall_note(row) for row in out["holes"]) if n]
+        if a.get("datum"):
+            bb = shape.BoundBox
+            origin = rm.datum_point(a["datum"], ((bb.XMin, bb.YMin, bb.ZMin), (bb.XMax, bb.YMax, bb.ZMax)))
+            out["datum"] = [r(c, 4) for c in origin]
+            for row in out["holes"]:
+                row["from_datum"] = rm.from_datum(row["positions"], origin)
+        if a.get("mate"):
+            other = ctx.get_shape_obj(a["mate"])
+            if other.Name == obj.Name:
+                raise ToolError("mate: give another part")
+            theirs = recognize(ctx.App, ctx.shape_of(other), kinds=set())
+            theirs.pop("_topo")
+            m = rm.match_holes(out["holes"], theirs["holes"])
+            out["mate"] = dict([("object", other.Name)] + list(m.items()))
+            summary.append("with %s: %s" % (other.Label, m["text"]))
+        if want("part"):
+            part = rm.part_of(ctx.App, topo)
+            out["part"] = part
+            text = "%s part, %s" % (part["kind"].replace("_", " "), part["stock"]["text"])
+            if part.get("turned"):
+                text = rm.describe_profile(part["turned"]) + "; " + part["stock"]["text"]
+            elif part.get("bends"):
+                text += "; %s thick, %d bend(s)" % (rm._fmt(part["thickness"]), sum(b["count"] for b in part["bends"]))
+            summary.append(text)
+        if a.get("pull"):
+            d = rm.draft_of(ctx.App, topo, a["pull"], float(a.get("min_draft", 1.0)))
+            out["draft"] = d
+            summary.append(d["text"])
+        if not want("holes"):
+            out.pop("holes")
+        else:
+            out["holes"] = _public(out["holes"])
+        if a.get("face"):
+            hits = rm.features_with_face(out, a["face"])
+            out["face"] = {"face": a["face"], "features": hits}
+            summary.insert(0, "%s: %s" % (a["face"], "; ".join(
+                "%s %s" % (h["feature"], h["id"]) for h in hits) or "a plain face, not part of a feature found"))
+        if notes:
+            out["notes"] = notes
+        out["summary"] = summary
+        result = dict([("object", obj.Name)] + list(out.items()))
+        if a.get("report"):
+            result["report"] = _write_report(ctx, a["report"], result, obj.Label)
+        return result
 
     @reg.tool(
         "record_recognized_holes",
