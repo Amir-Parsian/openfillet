@@ -129,7 +129,9 @@ installing anything else.
     direction, the blank's mass and count per stock sheet, and a CSV press brake setup sheet; embosses,
     ribs, louvres, extruded holes for tapping and self-clinching nuts, studs and standoffs
   - parametric: parameter spreadsheets and expressions; design variants run a table of sizes or a
-    sweep of one parameter, check, measure and export each, and keep the table in the document
+    sweep of one parameter (or a grid of two), check, measure and export each against limits, pick the
+    best and write a report, and keep the table in the document; goal seek finds the value for a target
+    mass or size
     ([docs/variants.md](docs/variants.md))
   - assemblies: add parts as links, mate them with joints (FreeCAD's Assembly workbench) with limits,
     screw, gear, belt and rack-and-pinion couplings, edit joints in place, check for collisions and

@@ -15,6 +15,11 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   with its joints, replace it with another object or file keeping its joints, ground or unground, move, rename);
   `pattern_part` (linear, grid and circular patterns of a part, held to the original); `check_interference`
   `holes` (holes in touching parts that are offset or of different sizes).
+- Design variants: `run_variants` sweeps take a list of `values` and a second parameter (`parameter2`, `values2`: a
+  grid), `table_file` adds variants from a CSV file, `remove` deletes stored ones, `limits` (e.g. `mass_g<=50`) and
+  `best` judge them, each variant is measured for surface area and centre of volume too and compared with the original
+  (`change_percent`), and `report` writes the results to .csv or .md. New tool `goal_seek`: the value of one parameter
+  that makes the mass, volume, area or a size hit a target.
 
 ## [0.4.0] - 2026-12-28
 

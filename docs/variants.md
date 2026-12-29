@@ -65,6 +65,42 @@ stored in the table like any other. The value keeps the unit of the parameter's 
 parameter set as `20 mm` gets `15 mm`; one set as a plain number or an expression gets plain numbers).
 With a step, the stop value always runs, even when the last step is shorter.
 
+`values` lists the values instead of a range: `{"parameter": "ribs", "values": [2, 3, 5]}`. With
+`parameter2` and `values2`, every combination of the two runs as a grid, each variant named
+`wall=1.5, ribs=2` (at most 50 in one call).
+
+## Tables from a file, and removing variants
+
+`table_file` adds the variants of a CSV file (comma, semicolon or tab separated): the header names
+the parameters after a first column of variant names, each row is a variant, and an empty cell
+leaves that parameter as it is. A spreadsheet saved as CSV works. `remove` deletes variants from the
+stored table by name (any case); on its own it runs nothing.
+
+## Limits, the best variant and the comparison
+
+Each variant is measured for `size`, `volume_mm3`, `area_mm2` (the surface area: paint, plating or
+anodising), `center_of_volume` and, with materials, `mass_g`. The original model is measured first
+(`original` in the result), and each variant has `change_percent`, its change from the original.
+
+`limits` are what each variant must meet: `["mass_g<=50", "size_z>=10"]` (also `<`, `>`, `=`, and
+`volume_mm3`, `area_mm2`, `size_x`, `size_y`). Each variant gets `within_limits` and, if not,
+`limit_failures`; the result's `limits` line lists those outside. `best` picks the variant with the
+lowest value of a quantity (`"mass_g"`) or the highest (`"-volume_mm3"`) among those that build and meet
+the limits.
+
+`report` writes the results to a `.csv` or `.md` file: the variants with their values, what was
+measured and whether each built and met the limits.
+
+## Goal seek
+
+**`goal_seek`** finds the value of one parameter between `start` and `stop` that makes a quantity
+(`mass_g`, `volume_mm3`, `area_mm2`, `size_x`, `size_y` or `size_z`) hit `target`, within
+`tolerance` (default 0.1 % of the target): the wall thickness that makes a housing weigh 40 g, the
+width that gives a plate a set area. It tries both ends, then halves the range (with a straight-line guess
+every other try), up to 30 recomputes. The quantity has to pass the target between the ends: if it
+doesn't, it says so and asks for a wider range. The original value is put back; keep the one found
+with `set_parameters` or as a variant.
+
 ## Exports
 
 `export` lists formats: `step` (or `stp`), `iges`, `brep`, `stl`, `obj`, `3mf`, `ply`, and `dxf` or `svg`
@@ -83,7 +119,12 @@ updates its files.
 | Parameter | Meaning |
 |---|---|
 | `variants` | `[{"name": "M", "values": ["width=30", "height=8 mm"]}]`; values are `name=value` |
-| `sweep` | `parameter`, `start`, `stop` and `count` or `step` |
+| `sweep` | `parameter`, `start`, `stop` and `count` or `step`, or `values`; `parameter2` and `values2` for a grid |
+| `table_file` | CSV file of variants to add |
+| `remove` | Variants to delete from the table |
+| `limits` | What each variant must meet, e.g. `mass_g<=50` |
+| `best` | Quantity to minimise (`-` in front: maximise) |
+| `report` | `.csv` or `.md` file for the results |
 | `only` | Run just these stored variants |
 | `objects` | Parts to check, measure and export (default: visible solids) |
 | `export` | Formats to write for each variant |
@@ -93,6 +134,14 @@ updates its files.
 | `spreadsheet` | Parameter spreadsheet (default `Params`) |
 
 ## Limits
+
+- Limits, `best` and goal seek use what `run_variants` measures (mass, volume, area, size); stress,
+  stiffness, cost or printability are not part of them: run `analyze_stress`, `estimate_cost` or
+  `check_printability` on the variants you shortlist.
+- Goal seek varies one parameter and assumes the quantity passes the target once between `start` and
+  `stop`. A quantity that jumps (a pattern count that changes with the size) may leave it at the
+  closest value without reaching the tolerance; it says so.
+- A grid varies two parameters; for more, write the table (`variants` or `table_file`).
 
 - Variants change parameters of one spreadsheet, the one `set_parameters` made (or another named in
   `spreadsheet`), by alias. A property that is not driven by a parameter can't be varied: bind it to one
