@@ -10,6 +10,8 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Changed
 
+- The package's description and keywords (PyPI, the FreeCAD Addon Manager) and the README's opening say
+  "AI CAD copilot" and "text-to-CAD", so the project is found by those searches.
 - A shorter fixed prompt, about 1,150 tokens less (for a 32k context window, 15.1k of the 16.4k allowed instead of
   16.3k): the working rules for drawings, stress analysis and assemblies moved from the system prompt into the
   descriptions of those tools, which load on request, and the `load_tools` group list is shorter. The
