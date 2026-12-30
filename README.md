@@ -139,6 +139,10 @@ installing anything else.
     clearances, motion studies that find the first colliding step (with an animated GIF), exploded
     views and drawings, bill of materials, mass, centre of gravity and inertia, removing, replacing and
     patterning parts, holes in mating parts that don't line up
+  - dynamic simulation: an assembly over time as rigid bodies under gravity, motors, springs, dampers
+    and forces, with joint limits and friction, a floor and contact between parts; joint forces, motor
+    torque, power and work, events with their times, a CSV of every sample and an animated GIF
+    ([docs/dynamics.md](docs/dynamics.md))
   - files: STEP, IGES, BREP, STL, OBJ and 3MF import/export
   - meshes: measure imported STL/OBJ/3MF/PLY meshes (volume, watertightness), repair them, convert
     them to editable solids, scale and combine them ([guide](docs/meshes.md))
@@ -261,8 +265,9 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
   cylinders, freeform pockets ([feature recognition](docs/feature-recognition.md#limits)).
 - Sheet metal: flanges on a flange's side edges, forms other than embosses, ribs, louvres and extruded
   holes, unfolding parts with rounded edges ([sheet metal](docs/sheet-metal.md#limits)).
-- Assemblies: time- or force-based simulation (motion studies step the joints) and FreeCAD's own
-  exploded-view objects ([assemblies](docs/assemblies.md#limits)).
+- Assemblies: FreeCAD's own exploded-view objects ([assemblies](docs/assemblies.md#limits)).
+- Dynamic simulation: flexible parts, gears, belts and screws, contact in holes and hollows (parts collide
+  as their convex hulls) ([dynamic simulation](docs/dynamics.md#limits)).
 - Design variants: features switched on or off per variant; variants change parameter values only
   ([variants](docs/variants.md#limits)).
 - Standard parts: threads on screws and nuts (plain shanks and bores), inch set screws and lock nuts,
@@ -437,6 +442,8 @@ Some examples:
 - *"Assemble the housing, bearing and shaft: bearing flush in the housing bore, shaft through the
   bearing. Then check for collisions and write a bill of materials to bom.csv."* (see
   [Assemblies](docs/assemblies.md))
+- *"Let the arm fall onto its stop: how fast does it hit, and what torque would a motor need to lift it
+  back in half a second?"* (see [dynamic simulation](docs/dynamics.md))
 - *"Check the bracket for FDM printing and fix what would fail."* (see [manufacturing checks](docs/dfm.md))
 - *"Fix the two bolt holes and hang 200 N from the end of the arm: will it hold in PLA? Thicken it until the
   safety factor is 2."* (see [stress analysis](docs/fem.md))

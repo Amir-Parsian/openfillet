@@ -1,0 +1,340 @@
+"""Dynamic simulation of an assembly: what its parts do over time under gravity, motors, springs,
+forces and contact.
+
+``simulate_dynamics`` reads the assembly (each part's mass, centre of gravity and inertia from its
+material, the joints with their axes, positions and limits, and the outline of each solid for
+contact), hands that to :mod:`openfillet.dynamics` and reports what happened: where the joints went
+and how fast, the forces in them, what a motor has to deliver, what touched what. The simulation runs
+on numbers only, so the document is not changed; for the frames and the animation the parts are put
+where the simulation had them and then back.
+
+``motion_study`` (assembly_motion.py) is the kinematic counterpart: it moves a joint through a range
+and checks for collisions, without time, mass or forces.
+"""
+
+from __future__ import annotations
+
+import math
+import os
+import time
+from typing import Any, Dict, List, Optional, Tuple
+
+from . import assembly_api as api
+from .assembly_tools import find_assembly, leaf_shape, target_of, walk
+from .fc import FreeCADContext, global_placement
+from .io_tools import resolve_path
+from .registry import ToolError, ToolOutput, ToolRegistry, array, boolean, enum, integer, num, object_schema, string, vec3
+
+MAX_FRAMES = 24
+MAX_SHAPES = 16  # solids of one part that collide each with their own outline; more share one
+MAX_RIMS = 16  # round edges of one solid that roll on the floor
+TIME_LIMIT = 60.0  # seconds of computing
+PLACED_PARTS = 12
+
+
+# ----------------------------------------------------------------------
+# reading the assembly
+# ----------------------------------------------------------------------
+
+def _xyz(v) -> List[float]:
+    return [float(v.x), float(v.y), float(v.z)]
+
+
+def solid_outline(solid) -> Dict[str, Any]:
+    """What a solid collides with: a ball as its centre and radius, anything else as the points of its
+    surface (the simulation takes their convex hull) and its full circular edges (which roll)."""
+    import Part  # type: ignore
+
+    faces = solid.Faces
+    if len(faces) == 1 and isinstance(faces[0].Surface, Part.Sphere):
+        surface = faces[0].Surface
+        if abs(faces[0].Area - 4.0 * math.pi * surface.Radius ** 2) <= 1e-6 * faces[0].Area:
+            return {"sphere": [_xyz(surface.Center), float(surface.Radius)]}
+    box = solid.BoundBox
+    points, _triangles = solid.tessellate(max(1e-3, 0.005 * box.DiagonalLength))
+    rims: List[Tuple[List[float], List[float], float]] = []
+    seen = set()
+    for edge in solid.Edges:
+        try:
+            curve = edge.Curve
+            if not isinstance(curve, Part.Circle):
+                continue
+            if abs(abs(edge.LastParameter - edge.FirstParameter) - 2.0 * math.pi) > 1e-6:
+                continue
+            centre = _xyz(curve.Location if hasattr(curve, "Location") else curve.Center)
+            key = tuple(round(c, 4) for c in centre) + (round(float(curve.Radius), 4),)
+        except Exception:
+            continue
+        if key in seen:
+            continue
+        seen.add(key)
+        rims.append((centre, _xyz(curve.Axis), float(curve.Radius)))
+    rims.sort(key=lambda rim: -rim[2])
+    return {"points": [_xyz(p) for p in points], "rims": rims[:MAX_RIMS]}
+
+
+def read_assembly(ctx: FreeCADContext, asm, density: Optional[float] = None) -> Dict[str, Any]:
+    """The assembly as the simulation takes it (see ``dynamics.scenario``): parts and joints in
+    document coordinates, mm, kg, kg mm^2 and degrees."""
+    from . import materials as mat
+    from .assembly_more import _matrix, _vec, combine
+
+    leaves: Dict[str, List[Tuple[Any, Any]]] = {}
+    for obj, path, _qty in walk(asm):
+        try:
+            shape = leaf_shape(asm, path)
+        except Exception:
+            continue
+        if shape is None or shape.isNull() or not shape.Solids:
+            continue
+        leaves.setdefault(path.split(".", 1)[0], []).append((obj, shape))
+    grounded = {p.Name for p in api.grounded(asm)}
+    parts: List[Dict[str, Any]] = []
+    without_solid: List[str] = []
+    for comp in api.components(asm):
+        if comp.Name not in leaves:
+            without_solid.append(comp.Label)
+            continue
+        bodies, shapes, weighed = [], [], True
+        for obj, shape in leaves[comp.Name]:
+            try:
+                assigned = mat.object_material(obj)
+            except Exception:
+                assigned = None
+            rho = assigned.density if assigned is not None and assigned.density else density
+            for solid in shape.Solids:
+                if rho:
+                    inertia = [[mat.inertia_kg_mm2(x, rho) for x in row] for row in _matrix(solid.MatrixOfInertia)]
+                    bodies.append((mat.mass_kg(solid.Volume, rho), _vec(solid.CenterOfMass), inertia))
+                else:
+                    weighed = False
+                shapes.append(solid_outline(solid))
+        if len(shapes) > MAX_SHAPES:  # too many to test one by one: one outline around all of them
+            shapes = [{"points": [p for s in shapes for p in s.get("points", [])]}]
+        source = target_of(comp)
+        part: Dict[str, Any] = {"name": comp.Name, "label": comp.Label, "static": comp.Name in grounded,
+                                "aliases": sorted({source.Name, source.Label} - {comp.Name, comp.Label}),
+                                "shapes": shapes, "mass": None, "cog": None, "inertia": None}
+        if weighed and bodies and sum(b[0] for b in bodies) > 0.0:
+            mass, cog, inertia = combine(bodies)
+            part.update(mass=mass, cog=list(cog), inertia=inertia)
+        else:
+            box = None
+            for _obj, shape in leaves[comp.Name]:
+                box = shape.BoundBox if box is None else box.united(shape.BoundBox)
+            part["cog"] = _xyz(box.Center)  # held parts need no mass; this is where forces on them act
+        parts.append(part)
+
+    App = ctx.App
+    joints: List[Dict[str, Any]] = []
+    for joint in api.joints(asm):
+        kind = api.joint_type(joint)
+        a, b = api.joint_parts(asm, joint)
+        item: Dict[str, Any] = {"name": joint.Name, "label": joint.Label, "type": kind,
+                                "a": a.Name if a is not None else None, "b": b.Name if b is not None else None,
+                                "active": api.is_active(joint)}
+        try:
+            frame = api.jcs_global(asm, joint, 1)
+            item["point"] = _xyz(frame.Base)
+            item["axis"] = _xyz(frame.Rotation.multVec(App.Vector(0, 0, 1)))
+            if kind in api.ANGLE_LIMIT_JOINTS:
+                item["angle"] = api.joint_angle(asm, joint)
+            if kind in api.LENGTH_LIMIT_JOINTS:
+                item["length"] = api.joint_length(asm, joint)
+            item["limits"] = api.get_limits(joint)
+        except Exception:
+            item["active"] = False  # a joint whose references are broken holds nothing
+        joints.append(item)
+    return {"parts": parts, "joints": joints, "without_solid": without_solid}
+
+
+def moved_placement(App, base, start, rotation, shift):
+    """Where a part is after the simulation turned it by ``rotation`` (a quaternion) and moved it by
+    ``shift`` (mm) in document coordinates; ``base`` is the assembly's placement, ``start`` the part's
+    own."""
+    move = App.Placement(App.Vector(*shift), App.Rotation(*rotation))
+    return base.inverse().multiply(move).multiply(base).multiply(start)
+
+
+def _target(ctx: FreeCADContext, path: Optional[str], extension: str, what: str, overwrite: bool) -> Optional[str]:
+    if not path:
+        return None
+    full = resolve_path(ctx, path)
+    if os.path.splitext(full)[1].lower() != extension:
+        raise ToolError("%s is written as a %s file" % (what, extension))
+    if os.path.exists(full) and not overwrite:
+        raise ToolError("%s already exists; set overwrite=true to replace it" % full)
+    return full
+
+
+def _write(path: str, data: bytes) -> None:
+    folder = os.path.dirname(path)
+    if folder and not os.path.isdir(folder):
+        os.makedirs(folder, exist_ok=True)
+    with open(path, "wb") as fh:
+        fh.write(data)
+
+
+# ----------------------------------------------------------------------
+# the tool
+# ----------------------------------------------------------------------
+
+def register(reg: ToolRegistry) -> None:
+    joint_schema = object_schema({
+        "joint": string("The joint (name or label)."),
+        "motion": enum("Cylindrical joints: which of its two motions this entry is about.", ["turn", "slide"]),
+        "speed": num("Motor: hold this speed (deg/s, or mm/s for a sliding joint)."),
+        "ramp": num("Seconds over which the motor reaches 'speed' (default 0: it starts at that speed).", minimum=0),
+        "move_to": num("Motor: move to this position (deg or mm, the joint's 'position'), starting and stopping "
+                       "gently."),
+        "move_time": num("Seconds the move takes (default: the duration)."),
+        "torque": num("Constant torque about the joint axis on its second part (N m). Turning joints."),
+        "force": num("Constant force along the joint axis on its second part (N). Sliding joints."),
+        "stiffness": num("Spring in the joint: N m/deg (turning) or N/mm (sliding).", minimum=0),
+        "rest": num("Position at which that spring is relaxed (deg or mm; default: where the joint is now)."),
+        "damping": num("Damper in the joint: N m s/deg or N s/mm.", minimum=0),
+        "friction": num("Dry friction in the joint: N m or N.", minimum=0),
+        "initial_speed": num("Speed at the start (deg/s or mm/s)."),
+    }, required=["joint"])
+    force_schema = object_schema({
+        "part": string("The part the force acts on."),
+        "force": vec3("Force (N, document coordinates)"),
+        "torque": vec3("Torque (N m)"),
+        "at": vec3("Point of the force (mm; default: the part's centre of gravity)"),
+        "from": num("Acts from this time (s, default 0).", minimum=0),
+        "to": num("Until this time (s; default: to the end)."),
+        "follow": boolean("The force turns with the part (a thruster) instead of keeping its direction."),
+    }, required=["part"])
+    spring_schema = object_schema({
+        "name": string("A name for the report."),
+        "a": string("Part at one end (omit for a fixed point in space)."),
+        "point_a": vec3("That end (mm; default: the part's centre of gravity)"),
+        "b": string("Part at the other end."),
+        "point_b": vec3("The other end (mm)"),
+        "stiffness": num("N/mm.", minimum=0),
+        "damping": num("N s/mm.", minimum=0),
+        "free_length": num("Length at which the spring is relaxed (mm; default: its length now).", minimum=0),
+        "force": num("A constant force pushing the ends apart (N; negative pulls): a gas strut, an actuator."),
+    })
+    velocity_schema = object_schema({
+        "part": string("The part."),
+        "linear": vec3("Velocity of its centre of gravity (mm/s)"),
+        "angular": vec3("Angular velocity (deg/s)"),
+    }, required=["part"])
+
+    @reg.tool(
+        "simulate_dynamics",
+        """
+        Simulate an assembly over time as rigid bodies: gravity, motors, springs, dampers, forces, joint
+        limits and friction, a floor and contact between parts ("does the arm reach 90 degrees in 0.5 s
+        with a 2 N m motor?", "what torque holds the lid?", "where does it land?"). Masses come from the
+        parts' materials (set_material) or 'density'; grounded parts stay put, parts joined by fixed
+        joints move as one, and revolute, slider, cylindrical and ball joints move with their limits as
+        stops. Returns each joint's travel and speed, the force in it, what a motor delivers (torque or
+        force, power, work), contacts, events with their times, and a time series; csv writes every
+        sample, frames an image, path a GIF. The document is left as it was. motion_study is the
+        kinematic check (collisions over a joint's range, no time or forces).
+        """,
+        {
+            "assembly": string("Assembly name (default: the document's only assembly)."),
+            "duration": num("Seconds to simulate (default 2).", default=2.0, minimum=0.001, maximum=600),
+            "steps": integer("Samples reported over the duration (default 100).", default=100, minimum=1, maximum=2000),
+            "joints": array(joint_schema, "Motors, loads, springs, dampers, friction and starting speeds of joints. "
+                                          "Joints not listed move freely."),
+            "forces": array(force_schema, "Forces and torques on parts."),
+            "springs": array(spring_schema, "Springs, dampers and struts between two points."),
+            "velocities": array(velocity_schema, "Starting velocities of parts."),
+            "gravity": vec3("Gravity (m/s^2; default [0, 0, -9.80665]; [0, 0, 0] for none)"),
+            "floor": num("Height (Z, mm) of a floor the parts land on and rest on."),
+            "contacts": boolean("Parts collide with each other (as their convex outlines), not only with the "
+                                "floor.", default=False),
+            "friction": num("Friction coefficient of floor and contacts (default 0.5).", default=0.5, minimum=0),
+            "restitution": num("Bounce: 0 none (default) to 1 fully elastic.", default=0.0, minimum=0, maximum=1),
+            "hold": array({"type": "string"}, "Parts to keep in place, besides the grounded ones."),
+            "ignore_joints": array({"type": "string"}, "Joints to leave out (gears, belts, screws, distance and "
+                                                       "angle joints cannot be simulated)."),
+            "until": object_schema({"joint": string("The joint."), "value": num("Position (deg or mm)."),
+                                    "motion": enum("Cylindrical joints.", ["turn", "slide"])},
+                                   required=["joint", "value"]),
+            "stop_at_rest": boolean("End the run when everything has come to rest.", default=False),
+            "density": num("Density (kg/m^3) for parts without a material, e.g. 7850 for steel.", minimum=0),
+            "time_step": num("Integration step (ms). Default: 1 ms or less, chosen from the speeds and springs.",
+                             minimum=0.001, maximum=50),
+            "report": integer("Rows of the time series in the result (default 10).", default=10, minimum=2, maximum=50),
+            "csv": string("Write every sample (joints, forces, part positions, energy) to this .csv file."),
+            "frames": integer("Moments to render as one image (0-%d)." % MAX_FRAMES, default=0, minimum=0,
+                              maximum=MAX_FRAMES),
+            "view": enum("Camera for the frames.", ["iso", "front", "back", "top", "bottom", "left", "right"],
+                         default="iso"),
+            "path": string("Write an animated .gif here (12 frames unless 'frames' is set)."),
+            "overwrite": boolean("Replace existing files.", default=False),
+        },
+        category="assembly",
+    )
+    def simulate_dynamics(ctx: FreeCADContext, a: Dict[str, Any]):
+        from ..dynamics.engine import SimulationError
+        from ..dynamics.scenario import Scenario
+
+        started = time.time()
+        asm = find_assembly(ctx, a.get("assembly"))
+        gif_path = _target(ctx, a.get("path"), ".gif", "the animation", bool(a["overwrite"]))
+        csv_path = _target(ctx, a.get("csv"), ".csv", "the table", bool(a["overwrite"]))
+        frames = int(a["frames"]) or (12 if gif_path else 0)
+        model = read_assembly(ctx, asm, a.get("density"))
+        if not model["parts"]:
+            raise ToolError("%s has no solid parts to simulate" % asm.Name)
+        try:
+            scenario = Scenario(model, a)
+            rec = scenario.run(TIME_LIMIT)
+        except SimulationError as exc:
+            raise ToolError(str(exc))
+        out: Dict[str, Any] = {"assembly": asm.Name}
+        out.update(scenario.report(rec, int(a["report"])))
+        if model["without_solid"]:
+            out["left_out"] = {"parts": model["without_solid"][:20], "why": "no solid"}
+
+        App = ctx.App
+        parts = {p.Name: p for p in api.components(asm)}
+        original = {name: p.Placement for name, p in parts.items()}
+        base = global_placement(asm)
+        moving = [name for name in scenario.moving_parts() if name in parts]
+
+        def placements(index: int) -> Dict[str, Any]:
+            placed = dict(original)
+            for name in moving:
+                rotation, shift = scenario.placement(rec, name, index)
+                placed[name] = moved_placement(App, base, original[name], rotation, shift)
+            return placed
+
+        last = len(rec.times) - 1
+        end = placements(last)
+        out["end_placements"] = [dict({"part": name}, **ctx.describe_placement(base.multiply(end[name])))
+                                 for name in moving[:PLACED_PARTS]]
+        if csv_path:
+            _write(csv_path, scenario.csv(rec).encode("utf-8"))
+            out["csv"] = csv_path
+        images: List[Any] = []
+        if frames and last > 0:
+            from .assembly_motion import _place, _render_frames, _sheet_image, frame_steps
+
+            picked = frame_steps(last, frames)
+            size = (480, 360) if len(picked) <= 4 else (320, 240)
+            try:
+                rgb = _render_frames(ctx, asm, [placements(i) for i in picked], list(range(len(picked))),
+                                     a["view"], size)
+            finally:
+                _place(parts, original)
+            images = [_sheet_image(rgb, size)]
+            out["frames"] = {"count": len(picked), "at_s": [round(rec.times[i], 4) for i in picked]}
+            if gif_path:
+                from ..scene.gif import encode_gif
+
+                # played at the speed it happened, as far as a GIF's frame times allow
+                delay = int(min(1000.0, max(40.0, 1000.0 * rec.times[-1] / max(1, len(picked) - 1))))
+                _write(gif_path, encode_gif(rgb, size[0], size[1], delay_ms=delay))
+                out["frames"]["gif"] = gif_path
+        out["restored"] = all(p.Placement.isSame(original[name], 1e-9) for name, p in parts.items())
+        out["seconds"] = round(time.time() - started, 2)
+        if images:
+            return ToolOutput(out, images)
+        return out
