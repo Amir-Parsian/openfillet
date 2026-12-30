@@ -774,6 +774,7 @@ class ElasticMaterial:
     tensile_strength_mpa: Optional[float] = None  # ultimate; brittle materials (no yield) are checked against it
     compressive_strength_mpa: Optional[float] = None
     category: str = ""  # the material family in OpenFillet's table ("steel", "aluminium", ...), for fatigue
+    key: str = ""  # the material table's key, when the strengths are the table's (for measured fatigue data)
 
 
 def _nset(out: List[str], name: str, nodes: Sequence[int]) -> None:
@@ -1494,13 +1495,15 @@ def fatigue_summary(sol: Solution, material: ElasticMaterial, spec: Dict[str, An
     """The fatigue check of a static result (see :mod:`fem_checks`): where the part fails first under the
     repeated load, its safety factor for the wanted life and how long it lasts.
 
-    ``spec``: ``stress_ratio`` and optionally ``cycles``, ``surface``, ``endurance_limit_mpa``, ``factor``."""
+    ``spec``: ``stress_ratio`` and optionally ``cycles``, ``surface``, ``reliability``,
+    ``endurance_limit_mpa``, ``factor``."""
     from . import fem_checks
 
     mesh = sol.mesh
     line = fem_checks.fatigue_strength(material.category, material.tensile_strength_mpa,
                                        material.yield_strength_mpa, spec.get("endurance_limit_mpa"),
-                                       spec.get("surface"), float(spec.get("factor") or 1.0))
+                                       spec.get("surface"), float(spec.get("factor") or 1.0),
+                                       spec.get("reliability"), material.key)
     ratio, cycles = float(spec["stress_ratio"]), spec.get("cycles")
     brittle = not material.yield_strength_mpa
     signed = signed_stress(sol, brittle)

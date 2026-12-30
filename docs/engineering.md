@@ -105,6 +105,8 @@ the strength by 15 % and has no size effect).
 that analysis repeats. The analysis already has the part's notches in its mesh, so no `kt` is needed, but
 refine the mesh there: a coarse mesh underestimates the peak. When the peak is at a fixed face, the result
 names the largest stress away from the supports, which is often the better number to check.
+`analyze_stress` can also do this check itself, on every point of the part and with the sign of its
+stress: see its [`fatigue` option](fem.md#fatigue). Both use the same material data.
 
 Notches on a shaft:
 

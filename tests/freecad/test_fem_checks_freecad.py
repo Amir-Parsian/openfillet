@@ -67,6 +67,28 @@ def test_fatigue_of_a_steel_cantilever(run, doc):
     assert run("stress_results", object="Beam")["fatigue"]["endurance_limit_mpa"] == f["endurance_limit_mpa"]
 
 
+def test_fatigue_agrees_with_fatigue_check_on_the_same_result(run, doc, App):
+    """The fatigue option looks at every point, fatigue_check at the largest stress of the stored result:
+    where that peak is in tension and away from the supports they are the same check."""
+    import Part
+
+    plate = part(doc, "Plate", Part.makeBox(100, 40, 5).cut(Part.makeCylinder(5, 5, App.Vector(50, 20, 0))))
+    run("set_material", objects=["Plate"], material="aluminium 6061")
+    for force, surface in ((6000, "machined"), (9000, "ground")):
+        r, _ = analyze(run, object="Plate", fixed_faces=[plane_at(plate, "x", 0)], mesh="coarse", plot="none",
+                       loads=[{"faces": [plane_at(plate, "x", 100)], "force": force, "direction": [1, 0, 0]}],
+                       fatigue={"stress_ratio": 0.1, "surface": surface})
+        f = r["fatigue"]
+        assert not f.get("at_support") and "rotating-beam tests of 6061-T6" in f["endurance_limit_from"]
+        hand = run("fatigue_check", object="Plate", stress_ratio=0.1, surface=surface)
+        assert hand["from_analysis"]["max_von_mises_mpa"] == r["stress"]["max_von_mises_mpa"]
+        assert hand["endurance_limit"]["part_mpa"] == approx(f["endurance_limit_mpa"], rel=1e-3)
+        assert hand["safety_factor"] == approx(f["safety_factor"], abs=0.006)
+        assert hand["alternating_stress_mpa"] == approx(f["stress_amplitude_mpa"], rel=1e-3)
+        if hand["life_cycles"] and hand["life_cycles"] < 1e9:
+            assert f["life_cycles"] == approx(hand["life_cycles"], rel=0.06)  # two figures here, three there
+
+
 def test_cast_iron_gets_a_safety_factor_against_fracture(run, doc):
     """A bar in pure tension (symmetry planes on three sides): 50 MPa against a tensile strength of 250."""
     import Part
@@ -149,4 +171,8 @@ def test_errors_for_the_checks(run, doc):
         assert res.is_error and message in res.text, res.text
     # a printed plastic with its endurance limit from a data sheet
     r, _ = analyze(run, material="PLA", fatigue={"stress_ratio": 0, "endurance_limit_mpa": 12}, **base)
-    assert "Soderberg" in r["fatigue"]["method"] and r["fatigue"]["endurance_limit_mpa"] == 12
+    assert "Soderberg" in r["fatigue"]["method"]
+    assert r["fatigue"]["endurance_limit_mpa"] == approx(12 * 0.897, rel=1e-3)  # 90 % reliability
+    r, _ = analyze(run, material="PLA", fatigue={"stress_ratio": 0, "endurance_limit_mpa": 12, "reliability": "50"},
+                   **base)
+    assert r["fatigue"]["endurance_limit_mpa"] == 12

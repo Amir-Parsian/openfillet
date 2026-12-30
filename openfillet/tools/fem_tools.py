@@ -231,8 +231,10 @@ def elastic_material(ctx: FreeCADContext, obj: Any, a: Dict[str, Any]) -> Tuple[
         raise ToolError("the tensile strength (%g MPa) is below the yield strength (%g MPa); check the values"
                         % (uts, yld))
     label = name or "Custom"
+    # measured fatigue data belong to the table's own strength, not to a given one
+    own = builtin is not None and a.get("tensile_strength_mpa") is None
     em = fem.ElasticMaterial(label, e, nu, density, yld, alpha, uts, ucs,
-                             builtin.category if builtin is not None else "")
+                             builtin.category if builtin is not None else "", builtin.key if own else "")
     info: Dict[str, Any] = {"name": label, "source": source or "given", "youngs_modulus_gpa": fem.sig(e / 1000.0),
                             "poisson_ratio": nu}
     if yld:
@@ -481,13 +483,13 @@ def parse_fatigue(item: Any, material: fem.ElasticMaterial) -> Optional[Dict[str
         spec["cycles"] = float(item["cycles"])
         if spec["cycles"] < 1:
             raise ToolError("fatigue: cycles must be at least 1")
-    for key in ("surface", "endurance_limit_mpa", "factor"):
+    for key in ("surface", "reliability", "endurance_limit_mpa", "factor"):
         if item.get(key) is not None:
             spec[key] = item[key]
     # raises when the material cannot be estimated, with what to pass instead
     fem_checks.fatigue_strength(material.category, material.tensile_strength_mpa, material.yield_strength_mpa,
                                 spec.get("endurance_limit_mpa"), spec.get("surface"),
-                                float(spec.get("factor") or 1.0))
+                                float(spec.get("factor") or 1.0), spec.get("reliability"), material.key)
     return spec
 
 
@@ -1212,10 +1214,12 @@ def register(reg: ToolRegistry) -> None:
         "cycles": num("Load cycles the part must survive; leave out for an unlimited life.", minimum=1),
         "surface": enum("Surface finish where the stress is highest (default %s)." % fem_checks.DEFAULT_SURFACE,
                         list(fem_checks.SURFACES)),
+        "reliability": enum("Reliability in percent (default %s; 50: the mean of the test data)."
+                            % fem_checks.DEFAULT_RELIABILITY, list(fem_checks.RELIABILITIES)),
         "endurance_limit_mpa": num("The material's fully reversed fatigue strength from a data sheet, instead of "
                                    "the estimate from its tensile strength (needed for plastics).", minimum=0.001),
-        "factor": num("Further reduction of the endurance limit for size, reliability, temperature, corrosion or "
-                      "welds (default 1).", minimum=0.01, maximum=1.0),
+        "factor": num("Further reduction of the endurance limit for size, temperature, corrosion or welds "
+                      "(default 1).", minimum=0.01, maximum=1.0),
     }, required=["stress_ratio"]), description="Static: also check fatigue under the loads repeated as cycles.")
 
     @reg.tool(

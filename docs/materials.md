@@ -86,9 +86,9 @@ not certified minimums.
 | Structural steel S235 | 7850 | 210 | 0.3 | 235 | 360 | 12 | S235, S235JR, S235J0, S235J2, St37 |
 | Structural steel S355 | 7850 | 210 | 0.3 | 355 | 470 | 12 | S355, S355JR, S355J0, S355J2, St52 |
 | Carbon steel 1018 / C15 | 7870 | 205 | 0.29 | 370 ¹ | 440 | 11.5 | 1018, AISI 1018, C15, C15E, 1.0401 |
-| Stainless steel 304 | 8000 | 193 | 0.29 | 215 ² | 515 | 17.2 | 304, 304L, 1.4301, 1.4307, A2, 18/8 |
+| Stainless steel 304 | 8000 | 193 | 0.29 | 215 ² | 505 | 17.2 | 304, 304L, 1.4301, 1.4307, A2, 18/8 |
 | Stainless steel 316 | 8000 | 193 | 0.3 | 205 ² | 515 | 15.9 | 316, 316L, 1.4401, 1.4404, A4 |
-| Brass C36000 (free-cutting) | 8500 | 97 | 0.31 | 310 ³ | 400 | 20.5 | C36000, CuZn36Pb3, CW603N, CuZn39Pb3, CW614N |
+| Brass C36000 (free-cutting) | 8500 | 97 | 0.31 | 310 ³ | 385 | 20.5 | C36000, CuZn36Pb3, CW603N, CuZn39Pb3, CW614N |
 | Copper C11000 (Cu-ETP) | 8890 | 115 | 0.31 | 69 ² | 220 | 17 | C11000, Cu-ETP, CW004A, C101 |
 | Titanium Ti-6Al-4V (Grade 5) | 4430 | 113.8 | 0.342 | 880 | 950 | 8.6 | Ti-6Al-4V, Ti6Al4V, Ti64, Grade 5 |
 | Grey cast iron EN-GJL-250 | 7200 | 110 | 0.26 | — ⁴ | 250 | 11 | EN-GJL-250, GJL-250, GG25, FC250 |

@@ -145,7 +145,7 @@ MATERIALS: Tuple[Material, ...] = (
              tensile_strength_mpa=440),
     Material("ss-304", "Stainless steel 304", "stainless steel", 8000, 193, 0.29, 215, 17.2,  # [SS]
              ("304", "304L", "AISI 304", "1.4301", "1.4307", "X5CrNi18-10", "X2CrNi18-9", "A2", "18/8", "18-8"),
-             _STAINLESS, note="yield strength for annealed plate", tensile_strength_mpa=515),
+             _STAINLESS, note="yield strength for annealed plate", tensile_strength_mpa=505),
     Material("ss-316", "Stainless steel 316", "stainless steel", 8000, 193, 0.30, 205, 15.9,  # [SS]
              ("316", "316L", "AISI 316", "1.4401", "1.4404", "X5CrNiMo17-12-2", "X2CrNiMo17-12-2", "A4",
               "marine grade stainless"),
@@ -154,7 +154,7 @@ MATERIALS: Tuple[Material, ...] = (
     Material("brass-c36000", "Brass C36000 (free-cutting)", "copper alloy", 8500, 97, 0.31, 310, 20.5,  # [CDA]
              ("C36000", "CuZn36Pb3", "CW603N", "CuZn39Pb3", "CW614N", "CZ121", "CZ124", "360 brass",
               "free cutting brass", "free machining brass"),
-             ("brass", "cu", "uns"), note="yield strength for half-hard rod", tensile_strength_mpa=400),
+             ("brass", "cu", "uns"), note="yield strength for half-hard rod", tensile_strength_mpa=385),
     Material("copper-c11000", "Copper C11000 (Cu-ETP)", "copper alloy", 8890, 115, 0.31, 69, 17.0,  # [CDA]
              ("C11000", "Cu-ETP", "CW004A", "ETP copper", "C101", "electrolytic copper", "pure copper"),
              ("copper", "cu", "uns"), note="yield strength for annealed copper", tensile_strength_mpa=220),

@@ -70,26 +70,72 @@ def test_summary_gives_a_brittle_material_a_safety_factor_against_fracture():
 
 def test_endurance_limit_follows_the_material_family():
     # steel: half the tensile strength, times Shigley's surface factor 4.51 Sut^-0.265 for a machined surface
+    # and 0.897 for 90 % reliability
     line = fem_checks.fatigue_strength("steel", 470.0, 355.0)
-    assert line.endurance_mpa == approx(0.5 * 470 * 4.51 * 470 ** -0.265)
+    assert line.endurance_mpa == approx(0.5 * 470 * 4.51 * 470 ** -0.265 * 0.897)
     assert line.knee == 1e6 and line.limit and "machined" in line.basis and "0.5 x tensile strength 470" in line.basis
-    assert fem_checks.fatigue_strength("steel", 470.0, 355.0, surface="polished").endurance_mpa == approx(235.0)
+    assert "0.897 for 90 % reliability" in line.basis
+    mean = dict(surface="polished", reliability="50")  # the polished specimen's mean strength
+    assert fem_checks.fatigue_strength("steel", 470.0, 355.0, **mean).endurance_mpa == approx(235.0)
+    assert fem_checks.fatigue_strength("steel", 470.0, 355.0, surface="polished",
+                                       reliability="99").endurance_mpa == approx(235.0 * 0.814)
     assert fem_checks.surface_factor("hot_rolled", 470.0) == approx(57.7 * 470 ** -0.718)
     assert fem_checks.surface_factor("ground", 100.0) == 1.0  # never above 1
     # high-strength steel: capped at 700 MPa
-    strong = fem_checks.fatigue_strength("steel", 1800.0, 1500.0, surface="polished")
+    strong = fem_checks.fatigue_strength("steel", 1800.0, 1500.0, **mean)
     assert strong.endurance_mpa == 700.0 and "capped" in strong.basis
+    assert strong.low_fraction < 0.9  # and weaker at 1000 cycles than 0.9 of its tensile strength
     # aluminium has no endurance limit: a fatigue strength at 5e8 cycles, 130 MPa at most
-    alu = fem_checks.fatigue_strength("aluminium", 310.0, 276.0, surface="polished")
-    assert alu.endurance_mpa == approx(93.0) and alu.knee == 5e8 and not alu.limit
-    assert fem_checks.fatigue_strength("aluminium", 572.0, 503.0, surface="polished").endurance_mpa == 130.0
+    alu = fem_checks.fatigue_strength("aluminium", 310.0, 276.0, **mean)
+    assert alu.endurance_mpa == approx(124.0) and alu.knee == 5e8 and not alu.limit
+    assert fem_checks.fatigue_strength("aluminium", 572.0, 503.0, **mean).endurance_mpa == 130.0
+    # the material table's alloys have measured values instead
+    measured = fem_checks.fatigue_strength("aluminium", 310.0, 276.0, key="al-6061-t6", **mean)
+    assert measured.endurance_mpa == 96.5 and "rotating-beam tests" in measured.basis
     # cast iron: no surface factor (its graphite flakes are worse than any finish)
-    iron = fem_checks.fatigue_strength("cast iron", 250.0, None, surface="as_forged")
+    iron = fem_checks.fatigue_strength("cast iron", 250.0, None, surface="forged", reliability="50")
     assert iron.endurance_mpa == approx(100.0) and "no surface factor" in iron.basis
     # a given endurance limit, and a further reduction
-    given = fem_checks.fatigue_strength("steel", 470.0, 355.0, endurance_mpa=200.0, surface="polished", factor=0.8)
+    given = fem_checks.fatigue_strength("steel", 470.0, 355.0, endurance_mpa=200.0, factor=0.8, **mean)
     assert given.endurance_mpa == approx(160.0) and "given endurance limit 200" in given.basis
     assert "0.8" in given.basis
+    with pytest.raises(ToolError, match="surface is one of"):
+        fem_checks.fatigue_strength("steel", 470.0, 355.0, surface="as_forged")
+    with pytest.raises(ToolError, match="reliability is one of"):
+        fem_checks.fatigue_strength("steel", 470.0, 355.0, reliability="80")
+
+
+def test_both_fatigue_tools_agree_on_a_material():
+    """analyze_stress's fatigue option and fatigue_check use the same material data: the same endurance
+    limit of the part, and the same safety factor and life for the same stress."""
+    from openfillet.tools import fatigue as hand
+    from openfillet.tools.bolt_calc import TENSILE
+
+    checked = 0
+    for m in mat.MATERIALS:
+        if m.tensile_strength_mpa is not None:
+            assert m.tensile_strength_mpa == TENSILE[m.key], m.name  # one tensile strength per material
+        if m.category not in fem_checks.FATIGUE_RULES:
+            continue
+        for surface, reliability, cycles in (("machined", "90", None), ("hot_rolled", "99", 2e5)):
+            asked = {"material": m.name, "stress_max_mpa": 120.0, "stress_ratio": 0.0, "surface": surface,
+                     "reliability": reliability}
+            if cycles:
+                asked["cycles"] = cycles
+            theirs = hand.fatigue_check(asked)
+            line = fem_checks.fatigue_strength(m.category, m.tensile_strength_mpa, m.yield_strength_mpa,
+                                               surface=surface, reliability=reliability, key=m.key)
+            assert round(line.endurance_mpa, 1) == theirs["endurance_limit"]["part_mpa"], m.name
+            point = fem_checks.fatigue_point(120.0, 0.0, line, cycles)
+            assert round(point["safety_factor"], 2) == theirs["safety_factor"], m.name
+            if theirs["infinite_life"]:
+                assert point.get("unlimited_life"), m.name
+            elif "life_cycles_more_than" in point:  # lives are not extrapolated beyond a billion cycles here
+                assert theirs["life_cycles"] > fem_checks.MAX_LIFE, m.name
+            else:
+                assert point["life_cycles"] == approx(theirs["life_cycles"], rel=0.01), m.name
+            checked += 1
+    assert checked >= 24
 
 
 def test_fatigue_needs_values_it_cannot_guess():
@@ -102,8 +148,10 @@ def test_fatigue_needs_values_it_cannot_guess():
     with pytest.raises(ToolError, match="tensile or yield strength"):
         fem_checks.fatigue_strength("", None, None, endurance_mpa=20.0)
     # a plastic with its endurance limit from a data sheet: the yield strength bounds the mean stress
-    pla = fem_checks.fatigue_strength("plastic", None, 60.0, endurance_mpa=15.0, surface="machined")
+    pla = fem_checks.fatigue_strength("plastic", None, 60.0, endurance_mpa=15.0, surface="machined",
+                                      reliability="50")
     assert pla.endurance_mpa == 15.0 and pla.mean_bound_mpa == 60.0 and "Soderberg" in pla.method
+    assert "no surface factor" in pla.basis
     assert pla.exponent is None and pla.life(10.0) == math.inf and pla.life(20.0) is None
 
 
@@ -179,10 +227,10 @@ def test_fatigue_summary_of_a_static_result():
     sol = bar_solution(fixed_peak=True)  # 200 MPa at node 1 on the fixed face, 10 MPa elsewhere
     near = fem.near_supports(sol.mesh, [1], 1.0, 17.3)
     assert near(1) and not near(4)
-    out = fem.fatigue_summary(sol, S355, {"stress_ratio": 0.0, "cycles": 1e5, "surface": "polished"}, near,
-                              1.0, 17.3)
+    out = fem.fatigue_summary(sol, S355, {"stress_ratio": 0.0, "cycles": 1e5, "surface": "polished",
+                                          "reliability": "50"}, near, 1.0, 17.3)
     assert out["endurance_limit_mpa"] == 235.0 and out["cycles"] == 1e5 and "Goodman" in out["method"]
-    line = fem_checks.fatigue_strength("steel", 470.0, 355.0, surface="polished")
+    line = fem_checks.fatigue_strength("steel", 470.0, 355.0, surface="polished", reliability="50")
     assert out["fatigue_strength_mpa"] == fem.sig(line.at(1e5))
     assert out["stress_amplitude_mpa"] == 100.0 and out["mean_stress_mpa"] == 100.0
     assert out["safety_factor"] == fem.sig(1 / (100 / line.at(1e5) + 100 / 470.0), 3)
@@ -199,8 +247,8 @@ def test_fatigue_summary_of_a_static_result():
     sol.von_mises[1] = 200.0
     assert fem.signed_stress(sol, brittle=False)[1] == -200.0 and fem.signed_stress(sol, brittle=True)[1] == -200.0
     out = fem.fatigue_summary(sol, IRON, {"stress_ratio": -1.0}, near, 1.0, 17.3)
-    assert out["endurance_limit_mpa"] == 100.0 and any("principal stress" in n for n in out["notes"])
-    assert out["safety_factor"] == 0.5 and isinstance(out["life_cycles"], int)
+    assert out["endurance_limit_mpa"] == 89.7 and any("principal stress" in n for n in out["notes"])
+    assert out["safety_factor"] == 0.449 and isinstance(out["life_cycles"], int)
 
 
 def test_fatigue_inputs_are_checked_before_anything_is_solved():
@@ -385,7 +433,9 @@ def test_registry_entries_for_the_checks():
             "compressive_strength_mpa"} <= set(props)
     fatigue = props["fatigue"]
     assert fatigue["required"] == ["stress_ratio"] and fatigue["description"]
-    assert set(fatigue["properties"]) == {"stress_ratio", "cycles", "surface", "endurance_limit_mpa", "factor"}
+    assert set(fatigue["properties"]) == {"stress_ratio", "cycles", "surface", "reliability",
+                                          "endurance_limit_mpa", "factor"}
+    assert fatigue["properties"]["reliability"]["enum"] == list(fem_checks.RELIABILITIES)
     assert fatigue["properties"]["surface"]["enum"] == list(fem_checks.SURFACES)
     assert props["check_convergence"]["default"] is False and props["large_deflection"]["default"] is False
 

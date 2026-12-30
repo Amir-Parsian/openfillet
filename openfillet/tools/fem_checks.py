@@ -6,10 +6,12 @@
   for brittle materials (Shigley's Mechanical Engineering Design, section 5-9).
 - **Fatigue** (:func:`fatigue_check`): a stress-life estimate for a load that is repeated. The stress at
   every node cycles in proportion to the load, between the analysed load and ``stress_ratio`` times it.
-  The endurance limit is estimated from the tensile strength and the surface finish, the mean stress
-  is taken into account with the Goodman line, and a finite life comes from the straight line in the
-  log-log S-N diagram between 1000 cycles and the endurance limit (Shigley, chapter 6; Juvinall &
-  Marshek, Fundamentals of Machine Component Design, chapter 8).
+  The endurance limit is estimated from the tensile strength, the surface finish and the reliability,
+  with the material data of the fatigue_check tool (:mod:`fatigue`), so both agree on a material's
+  strength. The mean stress is taken into account with the Goodman line, and a finite life comes from
+  the straight line in the log-log S-N diagram between 1000 cycles and the endurance limit (Shigley,
+  chapter 6). fatigue_check works on one stress by hand, with notch factors and Miner's rule; this
+  works on every node of a result, with the sign of its stress.
 - **Mesh convergence** (:func:`convergence`): the same analysis on a finer mesh, and by how much the
   peak stress and the displacement changed.
 
@@ -22,6 +24,7 @@ import math
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
+from . import fatigue as hand
 from .registry import ToolError
 
 # ----------------------------------------------------------------------
@@ -92,34 +95,25 @@ class FatigueRule:
     what: str
 
 
-# Shigley table 6-2 / eq. 6-8 (steels); Juvinall & Marshek 8.3 and 8.4 (cast iron, titanium); for the
-# heat-treated wrought aluminium alloys about 0.3 of the tensile strength fits the data sheets (ASM:
-# 6061-T6 96.5 MPa, 2024-T4 138 MPa, 7075-T6 159 MPa at 5e8 cycles) better than the 0.4 of the older rule;
-# copper alloys from CDA data (C36000 138 MPa, C11000 76 MPa at 1e8 cycles).
+# The material data are those of the fatigue_check tool (fatigue.py), so that both give the same endurance
+# limit for the same material: the rule per family, the measured values of the table's alloys, the surface
+# and reliability factors and the strength at 1000 cycles.
+FAMILIES = {"steel": "steel", "stainless steel": "stainless steel", "cast iron": "cast iron",
+            "titanium": "titanium alloys", "aluminium": "aluminium alloys", "copper alloy": "copper alloys"}
 FATIGUE_RULES: Dict[str, FatigueRule] = {
-    "steel": FatigueRule(0.5, 700.0, 1.0e6, True, "steel"),
-    "stainless steel": FatigueRule(0.5, 700.0, 1.0e6, True, "stainless steel"),
-    "cast iron": FatigueRule(0.4, None, 1.0e6, True, "cast iron"),
-    "titanium": FatigueRule(0.5, None, 1.0e6, True, "titanium alloys"),
-    "aluminium": FatigueRule(0.3, 130.0, 5.0e8, False, "wrought aluminium alloys"),
-    "copper alloy": FatigueRule(0.33, None, 1.0e8, False, "copper alloys"),
-}
+    category: FatigueRule(ratio, cap, knee, limit, FAMILIES.get(category, category))
+    for category, (ratio, cap, knee, limit, _words) in hand.ENDURANCE_RULES.items()}
 GIVEN_RULE = FatigueRule(1.0, None, 1.0e6, True, "the given endurance limit")
 
-# Shigley table 6-2: surface factor ka = a * Sut^b (Sut in MPa), from tests on steels
-SURFACES: Dict[str, Tuple[float, float]] = {
-    "polished": (1.0, 0.0),
-    "ground": (1.58, -0.085),
-    "machined": (4.51, -0.265),
-    "hot_rolled": (57.7, -0.718),
-    "as_forged": (272.0, -0.995),
-}
+SURFACES: Tuple[str, ...] = tuple(hand.SURFACES)
 DEFAULT_SURFACE = "machined"
+RELIABILITIES: Tuple[str, ...] = tuple(hand.RELIABILITY)
+DEFAULT_RELIABILITY = "90"  # percent; 50 is the mean of the test data
 
 
-def surface_factor(surface: str, tensile_mpa: float) -> float:
-    a, b = SURFACES[surface]
-    return min(1.0, a * tensile_mpa ** b)
+def surface_factor(surface: str, tensile_mpa: float, category: str = "steel") -> float:
+    """Shigley's surface factor ka = a Rm^b; 1 for materials it has no data for (cast iron, plastics)."""
+    return hand.surface_factor(surface, tensile_mpa, category)
 
 
 @dataclass(frozen=True)
@@ -132,12 +126,13 @@ class FatigueStrength:
     tensile_mpa: Optional[float]  # None: no finite life, and the yield strength bounds the mean stress
     mean_bound_mpa: float  # the Goodman line's end on the mean stress axis
     basis: str
+    low_fraction: float = LOW_CYCLE_FRACTION  # the strength at 1000 cycles as a share of the tensile strength
 
     @property
     def low_mpa(self) -> Optional[float]:
         if not self.tensile_mpa:
             return None
-        return max(LOW_CYCLE_FRACTION * self.tensile_mpa, self.endurance_mpa)
+        return max(self.low_fraction * self.tensile_mpa, self.endurance_mpa)
 
     @property
     def exponent(self) -> Optional[float]:
@@ -183,28 +178,36 @@ class FatigueStrength:
 
 def fatigue_strength(category: str, tensile_mpa: Optional[float], yield_mpa: Optional[float],
                      endurance_mpa: Optional[float] = None, surface: Optional[str] = None,
-                     factor: float = 1.0) -> FatigueStrength:
-    """The S-N line for a material: from ``endurance_mpa`` when given (the material's fully reversed
-    fatigue strength, e.g. from a data sheet), else estimated from the tensile strength by the rule
-    for its ``category``. ``surface`` and ``factor`` reduce it (size, reliability, temperature,
-    corrosion, welds)."""
+                     factor: float = 1.0, reliability: Optional[str] = None, key: str = "") -> FatigueStrength:
+    """The S-N line for a material: from ``endurance_mpa`` when given (the fully reversed fatigue strength
+    of a polished specimen, e.g. from a data sheet), else the measured value of the material table's alloy
+    ``key``, else estimated from the tensile strength by the rule for its ``category``. ``surface``,
+    ``reliability`` (percent) and ``factor`` (size, temperature, corrosion, welds) reduce it."""
     if not 0 < factor <= 1:
         raise ToolError("fatigue: factor must be above 0 and at most 1 (it reduces the endurance limit)")
+    if surface is not None and surface not in SURFACES:
+        raise ToolError("fatigue: surface is one of %s" % ", ".join(SURFACES))
+    reliability = str(reliability) if reliability is not None else DEFAULT_RELIABILITY
+    if reliability not in hand.RELIABILITY:
+        raise ToolError("fatigue: reliability is one of %s (percent)" % ", ".join(RELIABILITIES))
     rule = FATIGUE_RULES.get(category)
     parts: List[str] = []
+    knee, limit = (rule.knee, rule.limit) if rule else (GIVEN_RULE.knee, GIVEN_RULE.limit)
     if endurance_mpa is not None:
         if endurance_mpa <= 0:
             raise ToolError("fatigue: endurance_limit_mpa must be positive")
         base = float(endurance_mpa)
-        knee, limit = (rule.knee, rule.limit) if rule else (GIVEN_RULE.knee, GIVEN_RULE.limit)
         parts.append("given endurance limit %g MPa" % base)
+    elif key in hand.PUBLISHED:
+        base, source = hand.PUBLISHED[key]
+        parts.append("%g MPa from %s (at %s cycles)" % (base, source, cycles_text(knee)))
     else:
         if rule is None:
             raise ToolError(
                 "fatigue: OpenFillet has no endurance limit estimate for this material (%s). Pass "
                 "fatigue.endurance_limit_mpa, the fully reversed fatigue strength from its data sheet. Typical: "
-                "about half the tensile strength for steels and titanium, 0.3 for heat-treated aluminium "
-                "alloys, 0.4 for cast iron; plastics and printed parts vary too much for a rule"
+                "about half the tensile strength for steels and titanium, 0.4 for cast iron and for aluminium "
+                "alloys (at most 130 MPa); plastics and printed parts vary too much for a rule"
                 % (category or "no known family"))
         if not tensile_mpa:
             raise ToolError("fatigue: the material has no tensile strength to estimate the endurance limit "
@@ -213,26 +216,29 @@ def fatigue_strength(category: str, tensile_mpa: Optional[float], yield_mpa: Opt
         capped = rule.cap is not None and base > rule.cap
         if capped:
             base = float(rule.cap)  # type: ignore[arg-type]
-        knee, limit = rule.knee, rule.limit
         parts.append("%g x tensile strength %g MPa%s (%s, at %s cycles)" % (
             rule.ratio, tensile_mpa, ", capped at %g MPa" % base if capped else "", rule.what, cycles_text(knee)))
     ka = 1.0
-    # the surface factors come from steels and grow with the tensile strength; cast iron's graphite flakes
-    # are worse than any surface finish, and without a tensile strength there is nothing to scale with
-    if tensile_mpa and category not in ("cast iron", "plastic", "wood"):
+    # the surface factors come from wrought metals and grow with the tensile strength; cast iron's graphite
+    # flakes are worse than any surface finish, and without a tensile strength there is nothing to scale with
+    if tensile_mpa and category in hand.METALS_WITH_SURFACE_DATA:
         chosen = surface or DEFAULT_SURFACE
-        ka = surface_factor(chosen, tensile_mpa)
+        ka = surface_factor(chosen, tensile_mpa, category)
         parts.append("x %s for a %s surface" % (_g3(ka), chosen.replace("_", " ")))
-    elif surface:
+    elif surface and surface != "polished":
         parts.append("no surface factor for this material")
+    ke = hand.RELIABILITY[reliability]
+    if ke != 1.0:
+        parts.append("x %s for %s %% reliability" % (_g3(ke), reliability))
     if factor != 1.0:
         parts.append("x %s (given factor)" % _g3(factor))
-    endurance = base * ka * factor
+    endurance = base * ka * ke * factor
     bound = tensile_mpa or yield_mpa
     if not bound:
         raise ToolError("fatigue: a mean stress needs the material's tensile or yield strength. Pass "
                         "tensile_strength_mpa (or yield_strength_mpa)")
-    return FatigueStrength(endurance, knee, limit, tensile_mpa or None, float(bound), " ".join(parts))
+    low = hand.life_fraction(tensile_mpa, category) if tensile_mpa else LOW_CYCLE_FRACTION
+    return FatigueStrength(endurance, knee, limit, tensile_mpa or None, float(bound), " ".join(parts), low)
 
 
 def _g3(x: float) -> str:

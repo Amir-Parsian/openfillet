@@ -17,9 +17,9 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   of several sizes, and the shaft diameter needed. It takes the loads on a round shaft, stresses, or the largest
   stress of an `analyze_stress` result.
 - `analyze_stress` `fatigue`: the same stress-life check on every point of a stress analysis (`stress_ratio`,
-  `cycles`, `surface`, `endurance_limit_mpa`, `factor`), with the sign of each point's stress, so it reports where
-  the part fails first, the safety factor for the wanted life and the estimated life. See
-  [Fatigue](docs/fem.md#fatigue).
+  `cycles`, `surface`, `reliability`, `endurance_limit_mpa`, `factor`), with the sign of each point's stress, so it
+  reports where the part fails first, the safety factor for the wanted life and the estimated life. It uses
+  `fatigue_check`'s material data, so both give the same endurance limit. See [Fatigue](docs/fem.md#fatigue).
 - `analyze_stress` gives brittle materials (a tensile strength, no yield point: grey cast iron, or any material
   with `tensile_strength_mpa`) a safety factor against fracture from the principal stresses (Coulomb-Mohr with
   `compressive_strength_mpa`), where they had none before.

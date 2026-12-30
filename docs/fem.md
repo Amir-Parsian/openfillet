@@ -215,9 +215,10 @@ times, at a stress well below yield. `fatigue` adds a **stress-life estimate** t
 |-------|------------|
 | `stress_ratio` | Required. The smallest load of a cycle divided by the largest: `-1` when the load reverses fully (a rotating shaft, vibration about zero), `0` when it is applied and removed, `0.5` when it varies between half and all of the given loads. Give the loads at their largest. |
 | `cycles` | How many load cycles the part must survive. Leave it out for an unlimited life. |
-| `surface` | The finish where the stress is highest: `polished`, `ground`, `machined` (default), `hot_rolled` or `as_forged`. Rough surfaces start cracks earlier. |
+| `surface` | The finish where the stress is highest: `polished`, `ground`, `machined` (default), `hot_rolled` or `forged`. Rough surfaces start cracks earlier. |
+| `reliability` | How sure the estimate should be, in percent: `50` (the mean of the test data), `90` (default), `95`, `99`, `99.9` or `99.99`. |
 | `endurance_limit_mpa` | The material's fully reversed fatigue strength from a data sheet, instead of the estimate below. Needed for plastics and other materials without a rule. |
-| `factor` | A further reduction of the endurance limit (0 to 1, default 1) for size, reliability, temperature, corrosion or welds. |
+| `factor` | A further reduction of the endurance limit (0 to 1, default 1) for size, temperature, corrosion or welds. |
 
 A 40 mm wide S355 plate with a 10 mm hole, pulled with 20 kN and let go again: it holds the load
 once with a safety factor of 1.13 against yield, but not a million times.
@@ -226,13 +227,13 @@ once with a safety factor of 1.13 against yield, but not a million times.
 "fatigue": {
   "load": "applied and removed (stress ratio 0)",
   "method": "stress-life, Goodman mean stress line",
-  "endurance_limit_mpa": 207.6,
-  "endurance_limit_from": "0.5 x tensile strength 470 MPa (steel, at 1 million cycles) x 0.883 for a machined surface",
-  "cycles": 1000000, "fatigue_strength_mpa": 207.6,
+  "endurance_limit_mpa": 186.2,
+  "endurance_limit_from": "0.5 x tensile strength 470 MPa (steel, at 1 million cycles) x 0.883 for a machined surface x 0.897 for 90 % reliability",
+  "cycles": 1000000, "fatigue_strength_mpa": 186.2,
   "stress_amplitude_mpa": 157.0, "mean_stress_mpa": 157.0,
-  "safety_factor": 0.917, "life_cycles": 290000,
+  "safety_factor": 0.849, "life_cycles": 140000,
   "location_mm": [50.0, 25.0, 0.0], "faces": ["Face5", "Face7"],
-  "verdict": "does not last 1 million cycles: it fails by fatigue after about 290,000 cycles",
+  "verdict": "does not last 1 million cycles: it fails by fatigue after about 140,000 cycles",
   "notes": ["A stress-life estimate from typical material values, not test data: ..."]
 }
 ```
@@ -244,18 +245,21 @@ How it is worked out:
    mean stress. The stress is the von Mises stress with the sign of the largest principal stress
    (tension positive), or for a brittle material that principal stress itself. The finite element
    result already contains the stress concentration of holes and fillets, so no notch factor is added.
-2. **The endurance limit** is estimated from the tensile strength: half of it for steels and titanium
-   alloys (at most 700 MPa), 0.4 for cast iron, 0.3 for heat-treated wrought aluminium alloys (at most
-   130 MPa, at 500 million cycles) and 0.33 for copper alloys (at 100 million cycles). It is then
-   reduced for the surface finish (Shigley's factors, which fall with the tensile strength: 0.88 for a
-   machined surface of S355, 0.69 hot-rolled) and by `factor`. Aluminium and copper alloys have no true
-   endurance limit: their fatigue strength keeps falling, so "unlimited" means the cycles named.
+2. **The endurance limit** comes from the same material data as
+   [`fatigue_check`](engineering.md#fatigue-fatigue_check), so both give the same strength for a
+   material: half the tensile strength for steels (at most 700 MPa) and titanium alloys, 0.4 for cast
+   iron (at most 160 MPa), aluminium alloys (at most 130 MPa) and copper alloys (at most 100 MPa), and
+   measured values for the aluminium and titanium alloys of the built-in table. It is then reduced for
+   the surface finish (Shigley's factors, which fall with the tensile strength: 0.88 for a machined
+   surface of S355, 0.69 hot-rolled), for the `reliability` (0.897 at 90 %) and by `factor`. Aluminium
+   and copper alloys have no true endurance limit: their fatigue strength keeps falling, so "unlimited"
+   means 500 million cycles.
 3. **The mean stress** counts with the Goodman line: amplitude / fatigue strength + tensile mean stress /
    tensile strength = 1 / safety factor. A compressive mean stress is ignored (neither help nor harm).
    Without a tensile strength the yield strength bounds the mean stress instead (Soderberg, more
    cautious).
 4. **A finite life** comes from the straight line in the log-log S-N diagram between 90 % of the tensile
-   strength at 1000 cycles and the endurance limit. `life_cycles` is the estimated life (to two
+   strength at 1000 cycles (less for steels above 483 MPa) and the endurance limit. `life_cycles` is the estimated life (to two
    figures) where the stress is above the endurance limit, `unlimited_life` is true below it, and
    `fatigue_strength_mpa` is the amplitude the material survives for the `cycles` asked for.
 
@@ -263,6 +267,13 @@ The **safety factor** is on stress: by how much every load could grow before the
 life. Fatigue lives scatter by a factor of ten between identical parts, so aim for 1.5 or more on stress;
 the verdict says when the margin is smaller. As for the static result, a governing point at a fixed
 face comes with the values away from the supports (`away_from_supports`).
+
+**Two ways to check fatigue.** This option checks every point of the analysed part with the sign of its
+stress, so it finds where the part fails first, also when that is not where the von Mises stress
+peaks. [`fatigue_check`](engineering.md#fatigue-fatigue_check) is the hand calculation: a round shaft
+from its loads with the notch factors of shoulders, keyways and grooves, other mean stress criteria,
+the size effect and Miner's rule for loads of several sizes. It also takes the largest stress of a
+stored analysis; for a peak in tension away from the supports the two give the same safety factor.
 
 Plastics, printed parts, wood and materials from FreeCAD's library have no rule here: pass
 `endurance_limit_mpa` from the data sheet (the analysis stops and says so otherwise). Below 1000
