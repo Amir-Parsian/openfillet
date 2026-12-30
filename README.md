@@ -32,9 +32,9 @@ project** on the first screen plays a recorded demo without an API key. More: [I
 start](#install-and-start), [Set up a model](#set-up-a-model), [Use from an MCP client](#use-from-an-mcp-client),
 [What works and what doesn't yet](#what-works-and-what-doesnt-yet).
 
-An AI CAD copilot with its own interface and [FreeCAD](https://www.freecad.org) as the engine in the
-background. Describe a part in plain language, and the copilot builds or changes it through FreeCAD
-tools. It sketches, extrudes, pockets, fillets, applies booleans, assigns materials, measures mass and
+An AI CAD copilot for [FreeCAD](https://www.freecad.org): text-to-CAD with the LLM of your choice, in its
+own interface, with FreeCAD as the engine in the background. Describe a part in plain language, and the
+copilot builds or changes it through FreeCAD tools. It sketches, extrudes, pockets, fillets, applies booleans, assigns materials, measures mass and
 exports, and it makes dimensioned 2D drawings (PDF, SVG, DXF). Every step is one undo step, and it can
 check its own work by measuring the geometry and looking at the 3D view.
 
