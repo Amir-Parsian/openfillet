@@ -1,5 +1,6 @@
 """Engineering hand calculations: ISO 286 fits and press fits, tolerance stack-ups, rolling bearing life, shaft
-strength, parallel keys (with the keyway cut into a shaft or hub), beams and timing belt drives.
+strength, parallel keys (with the keyway cut into a shaft or hub), beams and timing belt drives. Fatigue is in
+fatigue.py.
 
 The calculations are plain functions (no FreeCAD); only cutting a keyway needs FreeCAD, imported lazily.
 """
@@ -651,7 +652,8 @@ def register(reg: ToolRegistry) -> None:
         """
         Static strength of a round shaft under torque, bending moment and axial force: stresses, von Mises
         equivalent, safety factor against yield, twist per metre, and the smallest solid diameter for the
-        required safety factor. Static only (no fatigue or stress concentrations).
+        required safety factor. Static only, without stress concentrations: for a shaft that rotates or whose
+        load varies, use fatigue_check.
         """,
         {
             "diameter": num("Shaft diameter (mm)."),

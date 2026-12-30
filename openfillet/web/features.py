@@ -148,6 +148,12 @@ FEATURES: Tuple[Feature, ...] = (
        "Stresses, safety factor and twist of a shaft under torque and bending, and the diameter it needs.",
        "shaft torque bending von mises twist diameter strength", "shaft_check",
        "Is a 20 mm steel shaft enough for 50 N·m of torque and 30 N·m of bending?"),
+    _f("fatigue-check", "Fatigue life", "Inspect",
+       "Will a shaft or part survive a load that repeats: endurance limit, notch factors, safety factor and life "
+       "in cycles.",
+       "fatigue endurance limit cycles life goodman notch stress concentration rotating shaft repeated load s-n "
+       "miner damage", "fatigue_check",
+       "Does a 30 mm S355 shaft with a keyway survive 200 N·m of bending and 150 N·m of torque while rotating?"),
     _f("key-check", "Keys and keyways", "Modify",
        "DIN 6885 parallel key for a shaft, its strength, and the keyway cut into a shaft or hub.",
        "key keyway din 6885 parallel key feather key hub torque groove", "key_check",

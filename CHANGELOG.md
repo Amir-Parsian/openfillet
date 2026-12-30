@@ -8,6 +8,15 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ## [Unreleased]
 
+### Added
+
+- Fatigue: `fatigue_check` (engineering group) estimates whether a metal part survives a load that repeats, by the
+  stress-life method: the endurance limit from the tensile strength, surface, size and reliability, the fatigue
+  notch factor (shoulder fillets, keyways, retaining ring grooves, or a given Kt), the safety factor with the mean
+  stress (Goodman, Gerber, Soderberg or ASME elliptic), the yield check, the life in cycles, Miner's rule for loads
+  of several sizes, and the shaft diameter needed. It takes the loads on a round shaft, stresses, or the largest
+  stress of an `analyze_stress` result.
+
 ### Changed
 
 - A shorter fixed prompt, about 1,150 tokens less (for a 32k context window, 15.1k of the 16.4k allowed instead of
