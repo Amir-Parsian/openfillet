@@ -15,6 +15,13 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   descriptions of those tools, which load on request, and the `load_tools` group list is shorter. The
   `standard_parts` group now names the power transmission parts it holds.
 
+### Fixed
+
+- Settings, *Fetch models* in the app: the Model field now lists every model the endpoint offers. Before, the list
+  showed only names that matched the text already in the field, so a profile whose model is not installed (a new
+  Ollama profile, for example) offered nothing to pick. The note under the field says when the profile's model is not
+  one of the fetched ones.
+
 ## [0.5.0] - 2026-12-29
 
 ### Added
