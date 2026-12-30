@@ -8,6 +8,27 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ## [Unreleased]
 
+### Added
+
+- `analyze_stress` `fatigue`: a stress-life check for a load that repeats (`stress_ratio`, `cycles`, `surface`,
+  `endurance_limit_mpa`, `factor`). It estimates the endurance limit from the tensile strength and the surface
+  finish, counts the mean stress with the Goodman line, and reports the safety factor for the wanted life, the
+  estimated life and where the part fails first. See [Fatigue](docs/fem.md#fatigue).
+- `analyze_stress` gives brittle materials (a tensile strength, no yield point: grey cast iron, or any material
+  with `tensile_strength_mpa`) a safety factor against fracture from the principal stresses (Coulomb-Mohr with
+  `compressive_strength_mpa`), where they had none before.
+- `analyze_stress` `check_convergence`: solves again with elements 1.5 times smaller and says whether the peak
+  stress depends on the mesh (`convergence`: the change in percent and a verdict).
+- `analyze_stress` warns when the highest stress is at a sharp inside corner (`at_sharp_corner` names the two
+  faces): the stress there is unlimited in theory, so the value depends on the mesh. The convergence check
+  reports "not converged" there whatever the two meshes say.
+- `analyze_stress` `large_deflection`: a static analysis with geometric nonlinearity (CalculiX NLGEOM) for thin
+  or slender parts that bend by more than about half their thickness. The warning about large deflections now
+  names it.
+- Materials: tensile strengths for the built-in metals, and the compressive strength of grey cast iron
+  (`tensile_strength_mpa`, `compressive_strength_mpa` in `set_material`'s properties and the
+  [table](docs/materials.md)).
+
 ### Changed
 
 - A shorter fixed prompt, about 1,150 tokens less (for a 32k context window, 15.1k of the 16.4k allowed instead of
