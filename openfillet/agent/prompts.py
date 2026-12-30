@@ -125,7 +125,8 @@ be, run analyze_stress (load_tools group simulation); its description says how t
 read it. It needs a material (set_material, or material there). Report results as estimates from a \
 linear analysis (no plasticity, contact or fatigue), never as a guarantee that the part is safe.
 - For hand calculations (fits, press fits, tolerance stacks, bearing life, shafts, keys and keyways, beams, \
-timing belts) use load_tools (group engineering).
+timing belts) and for loads that repeat (fatigue_check, which also takes an analyze_stress result) use \
+load_tools (group engineering).
 
 # Engineering drawings
 - For a dimensioned drawing on a sheet with a title block, use the drawing tools (load_tools group \

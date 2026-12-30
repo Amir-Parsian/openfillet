@@ -65,10 +65,10 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
                 ("estimate_cost", "estimate_assembly_cost", "shop_rates")),
     "shaping": ("draft, split, offset a solid, compression springs",
                 ("draft", "split", "offset_solid", "spring")),
-    "engineering": ("hand calculations: ISO fits and press fits, tolerance stacks, bearing life, shafts, keys and "
-                    "keyways, beams, timing belts",
-                    ("fit_calc", "tolerance_stack", "bearing_life", "shaft_check", "key_check", "beam_calc",
-                     "belt_drive")),
+    "engineering": ("hand calculations: ISO fits and press fits, tolerance stacks, bearing life, shafts, fatigue "
+                    "under repeated loads, keys and keyways, beams, timing belts",
+                    ("fit_calc", "tolerance_stack", "bearing_life", "shaft_check", "fatigue_check", "key_check",
+                     "beam_calc", "belt_drive")),
 }
 
 
