@@ -183,7 +183,10 @@ installing anything else.
     peak von Mises stress and deflection with where they are, the safety factor against yield and a
     colour stress plot (also on the part in the web app's 3D view), solved with Gmsh and CalculiX like
     FreeCAD's FEM workbench; natural frequencies and mode shapes with a resonance check against a motor's
-    speed; linear buckling factors. See [docs/fem.md](docs/fem.md).
+    speed; linear buckling factors; a fatigue check for loads that repeat (safety factor and estimated
+    life), a fracture check for brittle materials such as cast iron, a mesh-convergence check with a
+    warning when the peak sits in a sharp inside corner, and large deflections for thin parts that bend
+    a lot. See [docs/fem.md](docs/fem.md).
   - hand calculations: ISO 286 fits and press fits (holding torque, shrink temperature), tolerance
     stack-ups (worst case and RSS), bearing life (ISO 281), shaft strength, fatigue under repeated loads
     (endurance limit, notch factors, safety factor and life in cycles, also from a stress analysis), DIN 6885
@@ -269,9 +272,9 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
   ([variants](docs/variants.md#limits)).
 - Standard parts: threads on screws and nuts (plain shanks and bores), inch set screws and lock nuts,
   bevel and worm gears; bearings and T-slot profiles are simplified inside ([standard parts](docs/standard-parts.md#limits)).
-- Stress analysis: one solid at a time, linear elastic: no contact or plasticity (fatigue is a hand
-  calculation on its largest stress); buckling is linear (buckling factors, no post-buckling); modal
-  analysis without damping or amplitudes ([stress analysis](docs/fem.md#limits)).
+- Stress analysis: one solid at a time, elastic material: no contact or plasticity; fatigue is a
+  stress-life estimate for one load that repeats; buckling is linear (buckling factors, no
+  post-buckling); modal analysis without damping or amplitudes ([stress analysis](docs/fem.md#limits)).
 - Hand calculations: fatigue of welds, plastics and printed parts, shaft deflection between bearings,
   angular contact and tapered bearings, V-belts and chains
   ([engineering calculations](docs/engineering.md#limits)).
@@ -284,8 +287,9 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
 
 **Check before you make a part.** The manufacturing checks are heuristics that catch common mistakes; they
 don't promise that a part will print or machine ([docs/dfm.md](docs/dfm.md)). Mass assumes a uniform, solid
-material. The stress analysis is linear and elastic, a design check rather than a certification, and needs
-Gmsh and CalculiX ([docs/fem.md](docs/fem.md)). Check dimensions yourself.
+material. The stress analysis assumes an elastic material and its fatigue check is an estimate from typical
+values: a design check rather than a certification. It needs Gmsh and CalculiX
+([docs/fem.md](docs/fem.md)). Check dimensions yourself.
 
 **Still changing.** Settings, tool names and the MCP surface may change before 1.0; the
 [changelog](CHANGELOG.md) will say when they do.

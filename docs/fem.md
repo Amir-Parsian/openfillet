@@ -13,6 +13,12 @@ With `analysis: "modal"` it finds the part's **natural frequencies** and mode sh
 them against a frequency the part is shaken at: "will it resonate at the motor's 50 Hz?" (see
 [Natural frequencies](#natural-frequencies-modal-analysis)).
 
+A static analysis can also check **fatigue** under a load that repeats ([Fatigue](#fatigue)), gives
+**brittle materials** such as grey cast iron a safety factor against fracture
+([Brittle materials](#brittle-materials)), tells you whether the peak stress depends on the mesh
+([Mesh convergence](#mesh-convergence)) and can include **large deflections**
+([Large deflections](#large-deflections)).
+
 In the web app the result also colours the part in the 3D view (see [In the 3D view](#in-the-3d-view)).
 
 It is a design check, not a certification. Read [Limits](#limits) before you rely on a number.
@@ -26,12 +32,16 @@ In chat, ask in your own words:
 - *"Thicken the arm until the safety factor is at least 2."*
 - *"How much does the shelf sag under its own weight in PLA?"*
 - *"The bracket holds a motor running at 3000 rpm. Will it resonate?"*
+- *"The lever is pulled with 300 N and let go, a million times. Does it last?"*
+- *"Is 78 MPa at the hole a real number, or does it depend on the mesh?"*
+- *"The clip bends 8 mm, far more than its thickness. Check it with large deflections."*
 
 The copilot looks up the faces with `get_topology`, assigns or asks for a material, runs the analysis,
 looks at the plot, and reports the numbers. To make a part stronger it changes the geometry where the
 stress is high (a thicker section, a larger fillet, a rib) and runs the analysis again until the safety
 factor reaches the target: 2 when you give none, more for printed plastics and uncertain loads. It uses
-a coarse mesh while it iterates and a medium or fine one to confirm.
+a coarse mesh while it iterates and a medium or fine one to confirm, with `check_convergence` when a
+number decides something.
 
 Ctrl+K "stress", "fea" or "safety factor" writes a starter request.
 
@@ -55,6 +65,10 @@ Ctrl+K "stress", "fea" or "safety factor" writes a starter request.
 | `report_faces` | Faces to report the highest stress, safety factor and displacement on (`faces` in the result): a weld, a bolt seat. |
 | `material` | Optional material for this analysis, instead of the one assigned with `set_material`. |
 | `youngs_modulus_gpa`, `poisson_ratio`, `yield_strength_mpa` | Optional overrides, for materials without these values or custom ones. |
+| `tensile_strength_mpa`, `compressive_strength_mpa` | Optional strengths: the tensile strength for the fatigue check, and both for the safety factor of a brittle material (one without a yield strength). |
+| `fatigue` | Check fatigue under the loads repeated as cycles: `{"stress_ratio": 0, "cycles": 1000000}`, with optional `surface`, `endurance_limit_mpa` and `factor` (see [Fatigue](#fatigue)). Static only. |
+| `check_convergence` | `true` solves again with elements 1.5 times smaller and reports how much the peak stress and the displacement changed (see [Mesh convergence](#mesh-convergence)). Static only; slower. |
+| `large_deflection` | `true` includes large deflections (geometric nonlinearity; see [Large deflections](#large-deflections)). Static only; slower. |
 | `mesh` | `coarse` (seconds), `medium` (default) or `fine` (closer stresses at fillets and holes; up to a few minutes). |
 | `plot` | `stress` (default), `displacement`, `temperature` (with `temperatures`) or `none`. |
 | `view` | The plot's camera: `iso` (default), `front`, `back`, `top`, `bottom`, `left`, `right`. |
@@ -126,8 +140,10 @@ parallel.
 **Material.** `analyze_stress` takes Young's modulus, Poisson's ratio and yield strength from the
 material assigned with `set_material` (see [Materials](materials.md)): the built-in table, or FreeCAD's
 material library on FreeCAD 1.0+. When a material has no Poisson's ratio, a typical value is assumed and
-the result says so (0.38 for plastics, 0.35 for wood, 0.3 otherwise). Materials without a yield strength
-(grey cast iron, woods, MDF) get no safety factor.
+the result says so (0.38 for plastics, 0.35 for wood, 0.3 otherwise). A material without a yield
+strength but with a tensile strength (grey cast iron, or any material you pass `tensile_strength_mpa`
+for) is treated as brittle (see [Brittle materials](#brittle-materials)); one with neither (woods, MDF,
+magnets) gets no safety factor.
 
 ## The result
 
@@ -167,8 +183,14 @@ the result says so (0.38 for plastics, 0.35 for wood, 0.3 otherwise). Materials 
 - **Reaction.** The supports' total reaction must balance the loads (`equilibrium_error_percent` near
   0). A solution that does not balance is solved again once and then refused, so a number that comes
   back has passed this check.
-- **Warnings** cover peaks at supports, stress above yield, and large deflections (more than 5 % of the
-  part's size or half its smallest dimension), where a small-deformation analysis is only approximate.
+- **Sharp inside corners.** When the highest stress is at a sharp inside (re-entrant) edge between two
+  faces, `at_sharp_corner` names the faces and a warning says so. The stress at a perfectly sharp inside
+  corner is unlimited in theory, so the number there depends on the mesh and not on the part. Model the
+  fillet the real part has (even a small radius) and run again, or judge the stress a little away from
+  the corner. Faces that meet smoothly (a fillet) and outside edges do not count.
+- **Warnings** cover peaks at supports and at sharp inside corners, stress above yield, and large
+  deflections (more than 5 % of the part's size or half its smallest dimension), where a small-deformation
+  analysis is only approximate: run it again with `large_deflection: true`.
 - **The plot** colours the part's surface by von Mises stress (or displacement) in 12 bands from blue
   to red, with the band limits in a legend, the part's edges, a ring at the maximum (dashed and marked
   "behind" when the maximum is on a side turned away from the camera), the supports and loaded faces,
@@ -179,6 +201,152 @@ The result summary is stored on the object in a hidden property (`CopilotStress`
 document. `stress_results` returns it later, with `stale: true` when the part has changed since, so
 follow-up questions don't need another solve. The analysis is one undo step, like any change the
 copilot makes.
+
+## Fatigue
+
+A part that carries a load once may still break when the load is repeated thousands or millions of
+times, at a stress well below yield. `fatigue` adds a **stress-life estimate** to a static analysis:
+
+```json
+"fatigue": {"stress_ratio": 0, "cycles": 1000000, "surface": "machined"}
+```
+
+| Field | What it is |
+|-------|------------|
+| `stress_ratio` | Required. The smallest load of a cycle divided by the largest: `-1` when the load reverses fully (a rotating shaft, vibration about zero), `0` when it is applied and removed, `0.5` when it varies between half and all of the given loads. Give the loads at their largest. |
+| `cycles` | How many load cycles the part must survive. Leave it out for an unlimited life. |
+| `surface` | The finish where the stress is highest: `polished`, `ground`, `machined` (default), `hot_rolled` or `as_forged`. Rough surfaces start cracks earlier. |
+| `endurance_limit_mpa` | The material's fully reversed fatigue strength from a data sheet, instead of the estimate below. Needed for plastics and other materials without a rule. |
+| `factor` | A further reduction of the endurance limit (0 to 1, default 1) for size, reliability, temperature, corrosion or welds. |
+
+A 40 mm wide S355 plate with a 10 mm hole, pulled with 20 kN and let go again: it holds the load
+once with a safety factor of 1.13 against yield, but not a million times.
+
+```json
+"fatigue": {
+  "load": "applied and removed (stress ratio 0)",
+  "method": "stress-life, Goodman mean stress line",
+  "endurance_limit_mpa": 207.6,
+  "endurance_limit_from": "0.5 x tensile strength 470 MPa (steel, at 1 million cycles) x 0.883 for a machined surface",
+  "cycles": 1000000, "fatigue_strength_mpa": 207.6,
+  "stress_amplitude_mpa": 157.0, "mean_stress_mpa": 157.0,
+  "safety_factor": 0.917, "life_cycles": 290000,
+  "location_mm": [50.0, 25.0, 0.0], "faces": ["Face5", "Face7"],
+  "verdict": "does not last 1 million cycles: it fails by fatigue after about 290,000 cycles",
+  "notes": ["A stress-life estimate from typical material values, not test data: ..."]
+}
+```
+
+How it is worked out:
+
+1. **The stress cycle.** Every point's stress is taken to cycle in step with the load, between its value
+   under the given loads and `stress_ratio` times it. That gives each point a stress amplitude and a
+   mean stress. The stress is the von Mises stress with the sign of the largest principal stress
+   (tension positive), or for a brittle material that principal stress itself. The finite element
+   result already contains the stress concentration of holes and fillets, so no notch factor is added.
+2. **The endurance limit** is estimated from the tensile strength: half of it for steels and titanium
+   alloys (at most 700 MPa), 0.4 for cast iron, 0.3 for heat-treated wrought aluminium alloys (at most
+   130 MPa, at 500 million cycles) and 0.33 for copper alloys (at 100 million cycles). It is then
+   reduced for the surface finish (Shigley's factors, which fall with the tensile strength: 0.88 for a
+   machined surface of S355, 0.69 hot-rolled) and by `factor`. Aluminium and copper alloys have no true
+   endurance limit: their fatigue strength keeps falling, so "unlimited" means the cycles named.
+3. **The mean stress** counts with the Goodman line: amplitude / fatigue strength + tensile mean stress /
+   tensile strength = 1 / safety factor. A compressive mean stress is ignored (neither help nor harm).
+   Without a tensile strength the yield strength bounds the mean stress instead (Soderberg, more
+   cautious).
+4. **A finite life** comes from the straight line in the log-log S-N diagram between 90 % of the tensile
+   strength at 1000 cycles and the endurance limit. `life_cycles` is the estimated life (to two
+   figures) where the stress is above the endurance limit, `unlimited_life` is true below it, and
+   `fatigue_strength_mpa` is the amplitude the material survives for the `cycles` asked for.
+
+The **safety factor** is on stress: by how much every load could grow before the part fails at the wanted
+life. Fatigue lives scatter by a factor of ten between identical parts, so aim for 1.5 or more on stress;
+the verdict says when the margin is smaller. As for the static result, a governing point at a fixed
+face comes with the values away from the supports (`away_from_supports`).
+
+Plastics, printed parts, wood and materials from FreeCAD's library have no rule here: pass
+`endurance_limit_mpa` from the data sheet (the analysis stops and says so otherwise). Below 1000
+cycles the static check governs.
+
+## Brittle materials
+
+Grey cast iron, glass, ceramics and sintered magnets do not yield: they crack, without warning, where
+the largest tensile stress reaches the tensile strength, and carry several times more in compression.
+The von Mises safety factor does not fit them. A material with a tensile strength but no yield strength
+(grey cast iron EN-GJL-250 in the built-in table, or any material you pass `tensile_strength_mpa` for)
+gets its safety factor from the **principal stresses**:
+
+```json
+"safety": {
+  "tensile_strength_mpa": 250, "compressive_strength_mpa": 840,
+  "criterion": "Coulomb-Mohr for brittle materials: principal stresses against the tensile and compressive strength",
+  "safety_factor": 3.62, "safety_factor_away_from_supports": 4.49,
+  "governed_by": {"location_mm": [0.0, 10.0, 10.0], "faces": ["Face1", "Face4", "Face6"],
+                  "principal_mpa": [69.08, 17.86, 14.11]},
+  "note": "a brittle material does not yield, so stress peaks at corners and notches count in full ..."
+}
+```
+
+- With a compressive strength the criterion is Coulomb-Mohr for brittle materials: tension is measured
+  against the tensile strength, compression against the compressive strength, and mixed states against
+  both (σ₁ / tensile − σ₃ / compressive = 1 / safety factor).
+- Without one only tension counts (the maximum principal stress); pass `compressive_strength_mpa` to
+  check compression too.
+- `governed_by` is the point nearest to fracture, which is often not where the von Mises stress peaks.
+- Aim for a safety factor of 3 or more: nothing yields to even out a stress peak, so sharp corners and
+  notches count in full, and the strength of castings scatters.
+
+## Mesh convergence
+
+A finite element result is only as good as its mesh. `check_convergence: true` answers "is this number
+real?" by solving the same analysis twice: on the mesh you asked for, and on one with elements 1.5 times
+smaller (about three times as many). The finer result is the one reported, and `convergence` says how
+much it differs from the coarser one:
+
+```json
+"convergence": {
+  "stress_change_percent": -0.1, "displacement_change_percent": 0.0,
+  "compared": "peak stress", "converged": true,
+  "verdict": "converged: with elements 1.5 times smaller the peak stress fell by 0.1 %, so it does not depend on the mesh",
+  "compared_stress_mpa": 78.44,
+  "coarser_mesh": {"element_size_mm": 2.78, "nodes": 11091, "compared_stress_mpa": 78.52, "max_displacement_mm": 0.0126}
+}
+```
+
+- **Converged** means the peak stress changed by 5 % or less. Up to 15 % it is "nearly converged":
+  refine the mesh where the stress peaks (`refine_faces`) if the number decides something. More than
+  that is "not converged".
+- **At a fixed face** the peak never converges (see [The result](#the-result)), so the peaks away from
+  the supports are compared instead; `compared` says which. They are taken outside the same band around
+  the supports on both meshes, so `compared_stress_mpa` can differ a little from the result's own value.
+- **At a sharp inside corner** the verdict is "not converged" whatever the two meshes say: the stress
+  there is unlimited in theory, and two meshes that happen to agree prove nothing. Model the fillet.
+- Displacements converge much faster than stresses; a displacement that still changes by more than a
+  percent or two means the mesh is too coarse everywhere.
+- It takes several times as long as one analysis. When the finer mesh would exceed the node limit of
+  the next finer setting, or cannot be solved, the result stands without the check and the verdict
+  starts with "not checked".
+
+## Large deflections
+
+A linear analysis assumes the part barely moves: loads act on the undeformed shape. Thin strips, clips,
+springs and membranes that bend by more than about half their thickness behave differently: a strip
+bent far over stiffens and shortens, and a plate starts to carry load as a membrane. The result warns
+when the deflection is large enough to matter. `large_deflection: true` then solves the static analysis
+with **geometric nonlinearity** (CalculiX's NLGEOM): the load goes on in increments and equilibrium is
+found on the deformed shape.
+
+- The result has the same fields, with `large_deflection: true`. Stresses are true (Cauchy) stresses on
+  the deformed shape.
+- **Loads keep their direction.** A force stays along its axis and a pressure does not turn with the
+  surface as it bends.
+- **It does not find buckling.** A perfectly straight column loaded past its buckling load can stay
+  straight in the solution. Run `analysis: "buckling"` for slender or thin parts in compression.
+- When the part gives way before the full load is on it (it snaps through or collapses), the analysis
+  stops and says so.
+- The material stays elastic: a large deflection with stress above yield is still not plasticity.
+- It takes a few to some tens of times as long as a linear analysis. It does not go with `temperatures`
+  (use `temperature_change`), nor with modal or buckling analyses.
 
 ## Natural frequencies (modal analysis)
 
@@ -321,21 +489,34 @@ The integration tests compare results with textbook solutions:
 | Same: first axial mode 1/4L √(E / ρ) | medium | 12931 Hz | 12970 Hz |
 | Same: effective mass of the first mode | medium | 61.3 % | 61.2 % |
 
+| Slender cantilever 100 x 2 x 2 mm with F L² / E I = 1, `large_deflection`: tip deflection (elastica) | coarse | 30.17 mm down, 5.64 mm back | 30.1 mm down, 5.6 mm back (linear: 33.3 mm down, 0 back) |
+| Cast iron bar in tension, 50 MPa: safety factor against fracture, tensile strength / stress | coarse | 5.00 | 5.00; in compression 16.8 (840 / 50) |
+| Plate with a hole, `check_convergence` | coarse / medium | converged | peak changes by 0.6 % / 0.1 % |
+| L bracket with a sharp inside corner, `check_convergence` | coarse / medium | never converges | peak changes by 5.5 % / 30 %; flagged as a sharp inside corner on both |
+
 Deflections converge quickly with 10-node elements; peak stresses at fillets, holes and notches need a
-finer mesh. When a number decides something, run the analysis again with `mesh: "fine"` and compare: if
-the peak changes by more than a few percent, the mesh is not fine enough there (or the peak is a
+finer mesh. When a number decides something, run the analysis with `check_convergence: true`: if the
+peak changes by more than a few percent, the mesh is not fine enough there (or the peak is a
 singularity, see below).
 
 ## Limits
 
-- **Linear elastic, small deformation.** Stress is proportional to load and the geometry does not change
-  under it. Plastic yielding, large deflections, creep and fatigue are not modelled. A static analysis's
-  safety factor against yield says nothing about buckling of thin walls or slender columns, or about
-  fatigue under repeated loads. For a load that repeats, [`fatigue_check`](engineering.md#fatigue-fatigue_check)
-  takes the largest stress of the analysis and estimates the safety factor against fatigue and the life in
-  cycles; `analysis: "buckling"` gives linear buckling factors, but not
-  post-buckling behaviour or how sensitive the part is to imperfections, which can buckle it at a
-  fraction of the linear load.
+- **Elastic material.** Stress is proportional to strain however high it gets: plastic yielding and
+  creep are not modelled, with or without `large_deflection`. A static analysis's safety factor against
+  yield says nothing about buckling of thin walls or slender columns; `analysis: "buckling"` gives
+  linear buckling factors, but not post-buckling behaviour or how sensitive the part is to
+  imperfections, which can buckle it at a fraction of the linear load.
+- **Fatigue is an estimate.** The stress-life method with endurance limits estimated from the tensile
+  strength is a first check, with a scatter of a factor of ten in life. Every stress is taken to cycle in
+  step with one load; loads that vary out of step, low-cycle fatigue with yielding, welds, corrosion,
+  fretting and the layers of printed parts are not covered, and plastics need their endurance limit from
+  a data sheet. For loads of several sizes (Miner's rule), other mean stress criteria and the notch
+  factors of a shaft worked out by hand, use [`fatigue_check`](engineering.md#fatigue-fatigue_check).
+- **Brittle materials.** The fracture check compares principal stresses with typical strengths. It does
+  not know about flaws, casting skin or the size effect, which decide the real strength of brittle
+  parts. Only grey cast iron has strengths in the built-in table.
+- **Large deflections.** Loads keep their direction (no follower pressure), buckling is not found
+  unless something disturbs the part, and `temperatures`, modal and buckling analyses stay linear.
 - **Isotropic material.** 3D-printed parts are weaker between layers, and wood is much weaker and softer
   across the grain; the analysis uses the solid material's values (along the grain for wood). Keep a
   larger safety factor for them.
@@ -361,7 +542,10 @@ singularity, see below).
   far from the part refines nothing. Very fine refinement can exceed the node limit.
 - **Singularities.** Sharp re-entrant corners and the edges of fixed faces have stresses that grow with
   every mesh refinement; the value there depends on the mesh, not on the part. Round the corner (a real
-  part always has some radius) or read the stress a little away from it.
+  part always has some radius) or read the stress a little away from it. The result flags a peak at a
+  fixed face or at a sharp inside edge between two faces (from 30 degrees between their normals); it
+  does not flag the edges of loaded faces or a sharp point such as the tip of a cone.
+- **The convergence check** compares two meshes only: a change within 5 % is strong evidence, not proof.
 - **Mesh sensitivity.** Results come from a mesh of tetrahedra; very small features (text, tiny fillets)
   make the mesh large and slow or exceed the node limit, so remove details that carry no load before you
   analyse.
@@ -383,6 +567,10 @@ singularity, see below).
 - `openfillet/tools/fem_more.py`: moments and remote loads, springs, inclined symmetry planes and face
   temperatures (plain Python; hooked into `fem.py`). Tests: `tests/test_fem_more.py` and
   `tests/freecad/test_fem_more_freecad.py`.
+- `openfillet/tools/fem_checks.py`: the fatigue check, the fracture criterion for brittle materials and
+  the convergence verdict (plain Python). The large-deflection step and the search for sharp inside
+  corners are in `fem.py`. Tests: `tests/test_fem_checks.py` and
+  `tests/freecad/test_fem_checks_freecad.py`.
 - `openfillet/scene/fem_plot.py`: the plot (coloured mesh, legend and marker), drawn by the software
   renderer in `openfillet/scene/raster.py`, and the coloured mesh for the web app's 3D view
   (`view_payload`, served at `GET /api/projects/<id>/results` and drawn by `openfillet/web/static/viewer.js`).

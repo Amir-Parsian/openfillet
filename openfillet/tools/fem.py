@@ -771,6 +771,9 @@ class ElasticMaterial:
     density_kg_m3: Optional[float] = None
     yield_strength_mpa: Optional[float] = None
     expansion_per_k: Optional[float] = None  # linear thermal expansion, 1/K
+    tensile_strength_mpa: Optional[float] = None  # ultimate; brittle materials (no yield) are checked against it
+    compressive_strength_mpa: Optional[float] = None
+    category: str = ""  # the material family in OpenFillet's table ("steel", "aluminium", ...), for fatigue
 
 
 def _nset(out: List[str], name: str, nodes: Sequence[int]) -> None:
@@ -786,10 +789,12 @@ def _fmt(x: float) -> str:
 def ccx_input(mesh: Mesh, material: ElasticMaterial, fixed_nodes: Sequence[int],
               forces: Dict[int, List[float]], modes: int = 0, supports: Optional[Sequence[Support]] = None,
               temperature: Optional[Tuple[float, float]] = None, buckling: int = 0,
-              springs: Any = None, face_temperatures: Sequence[Any] = ()) -> str:
+              springs: Any = None, face_temperatures: Sequence[Any] = (), nonlinear: bool = False) -> str:
     """A CalculiX input deck (C3D10 elements): a linear static step with the loads as nodal forces, or
     with ``modes`` > 0 a frequency step for the lowest natural frequencies and their mode shapes, or with
     ``buckling`` > 0 a linear buckling step for the lowest buckling factors of the loads.
+    ``nonlinear`` solves the static step with large deflections (geometric nonlinearity, CalculiX's
+    NLGEOM): the load is applied in increments and equilibrium is found on the deformed shape.
 
     ``supports`` replaces ``fixed_nodes`` (all held in place) with fixed, sliding, symmetry and moved faces;
     ``temperature`` (from, to) in degrees C heats or cools the whole part (needs the expansion).
@@ -797,11 +802,11 @@ def ccx_input(mesh: Mesh, material: ElasticMaterial, fixed_nodes: Sequence[int],
     temperatures, solved with the stress in one coupled step (see :mod:`fem_more`)."""
     if supports or springs is not None or face_temperatures:
         return _ccx_general(mesh, material, forces, modes, list(supports or []), temperature, buckling,
-                            springs=springs, face_temperatures=face_temperatures)
+                            springs=springs, face_temperatures=face_temperatures, nonlinear=nonlinear)
     if temperature is not None or buckling:
         fixed_faces = sorted({f for t, f in zip(mesh.tris, mesh.tri_face) if set(t) <= set(fixed_nodes)})
         return _ccx_general(mesh, material, forces, modes, [Support(fixed_faces, {1: 0.0, 2: 0.0, 3: 0.0})],
-                            temperature, buckling, fixed_nodes=list(fixed_nodes))
+                            temperature, buckling, fixed_nodes=list(fixed_nodes), nonlinear=nonlinear)
     out: List[str] = ["** written by OpenFillet (analyze_stress); units mm, N, MPa, t/mm^3", "*NODE, NSET=Nall"]
     nodes = mesh.nodes
     for nid in mesh.used_nodes():
@@ -823,7 +828,7 @@ def ccx_input(mesh: Mesh, material: ElasticMaterial, fixed_nodes: Sequence[int],
         out += ["*SOLID SECTION, ELSET=Eall, MATERIAL=MAT", "*BOUNDARY", "Nfixed,1,3,0.", "*STEP", "*FREQUENCY",
                 "%d" % modes, "*NODE FILE", "U", "*END STEP"]
         return "\n".join(out) + "\n"
-    out += ["*SOLID SECTION, ELSET=Eall, MATERIAL=MAT", "*STEP", "*STATIC", "*BOUNDARY", "Nfixed,1,3,0."]
+    out += ["*SOLID SECTION, ELSET=Eall, MATERIAL=MAT"] + static_step(nonlinear) + ["*BOUNDARY", "Nfixed,1,3,0."]
     loaded = [(n, f) for n, f in sorted(forces.items()) if any(abs(c) > 0 for c in f)]
     if loaded:
         out.append("*CLOAD")
@@ -835,10 +840,22 @@ def ccx_input(mesh: Mesh, material: ElasticMaterial, fixed_nodes: Sequence[int],
     return "\n".join(out) + "\n"
 
 
+NONLINEAR_INCREMENTS = 400  # at most this many load increments in a large-deflection step
+NONLINEAR_FIRST = 0.1  # the first increment's share of the load; CalculiX enlarges or cuts the next ones
+
+
+def static_step(nonlinear: bool) -> List[str]:
+    """The opening lines of a static step: linear, or with large deflections (NLGEOM), where the load
+    goes on in increments (results are read from the last one)."""
+    if not nonlinear:
+        return ["*STEP", "*STATIC"]
+    return ["*STEP, NLGEOM, INC=%d" % NONLINEAR_INCREMENTS, "*STATIC", "%s,1.,1e-5,1." % _fmt(NONLINEAR_FIRST)]
+
+
 def _ccx_general(mesh: Mesh, material: ElasticMaterial, forces: Dict[int, List[float]], modes: int,
                  supports: Sequence[Support], temperature: Optional[Tuple[float, float]], buckling: int,
                  fixed_nodes: Optional[List[int]] = None, springs: Any = None,
-                 face_temperatures: Sequence[Any] = ()) -> str:
+                 face_temperatures: Sequence[Any] = (), nonlinear: bool = False) -> str:
     from . import fem_more
 
     out: List[str] = ["** written by OpenFillet (analyze_stress); units mm, N, MPa, t/mm^3", "*NODE, NSET=Nall"]
@@ -911,10 +928,10 @@ def _ccx_general(mesh: Mesh, material: ElasticMaterial, forces: Dict[int, List[f
         out += boundary + ["*STEP", "*FREQUENCY", "%d" % modes, "*NODE FILE", "U", "*END STEP"]
         return "\n".join(out) + "\n"
     if tsets:
-        step = ["*COUPLED TEMPERATURE-DISPLACEMENT, STEADY STATE", "1.,1."]
+        step = ["*STEP", "*COUPLED TEMPERATURE-DISPLACEMENT, STEADY STATE", "1.,1."]
     else:
-        step = ["*BUCKLE", "%d" % buckling] if buckling else ["*STATIC"]
-    out += ["*STEP"] + step + boundary
+        step = ["*STEP", "*BUCKLE", "%d" % buckling] if buckling else static_step(nonlinear)
+    out += step + boundary
     loaded = [(n, f) for n, f in sorted(forces.items()) if any(abs(c) > 0 for c in f)]
     if loaded:
         out.append("*CLOAD")
@@ -998,6 +1015,11 @@ def check_ccx_output(output: str) -> None:
                            "do not hold it in every direction. Fix at least one face that stops all movement, "
                            "and if the part is made of separate solids, fuse them so they act as one")
     errors = [ln.strip() for ln in output.splitlines() if "*ERROR" in ln.upper()]
+    if "increment size smaller than minimum" in low or "too many cutbacks" in low \
+            or "best solution and residuals are in the frd file" in low:
+        raise ProgramError("the large-deflection solution did not converge: the part gives way before the full "
+                           "load is on it (it buckles, snaps through or collapses). Run analysis='buckling' to "
+                           "see whether it buckles, reduce the load, or strengthen the part")
     if errors:
         raise ProgramError("CalculiX reported: %s" % "; ".join(errors[:3])[:600])
     if "job finished" not in low:
@@ -1267,16 +1289,69 @@ def solution(mesh: Mesh, frd: Dict[str, Dict[int, List[float]]], reaction: Optio
     return Solution(mesh, disp, stress, vm, reaction)
 
 
+SHARP_ANGLE = 30.0  # degrees between two faces' normals from which their shared edge counts as sharp
+
+
+def sharp_inside_edges(mesh: Mesh, min_angle: float = SHARP_ANGLE) -> Dict[int, Tuple[int, int]]:
+    """Boundary nodes on sharp inside (re-entrant) edges, each with the two faces that meet there.
+
+    The stress at a perfectly sharp inside corner is unlimited in theory (a singularity), so a peak
+    there grows or jumps with every mesh: it says nothing about the part. Two boundary triangles on
+    different faces share such an edge when their normals differ by ``min_angle`` or more and each lies
+    on the outward side of the other's plane. Faces that meet smoothly (a fillet) and outside edges do not
+    count."""
+    by_edge: Dict[Tuple[int, int], List[int]] = {}
+    for i, t in enumerate(mesh.tris):
+        for a, b in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0])):
+            by_edge.setdefault((a, b) if a < b else (b, a), []).append(i)
+    limit = math.cos(math.radians(min_angle))
+    out: Dict[int, Tuple[int, int]] = {}
+    nodes = mesh.nodes
+    for (a, b), tris in by_edge.items():
+        if len(tris) != 2:
+            continue
+        i, j = tris
+        f1, f2 = mesh.tri_face[i], mesh.tri_face[j]
+        if f1 == f2:
+            continue
+        _a1, n1 = tri_area_normal(mesh, mesh.tris[i])
+        _a2, n2 = tri_area_normal(mesh, mesh.tris[j])
+        if _dot(n1, n2) > limit:
+            continue  # the faces meet smoothly
+        # the far corner of the second triangle is above the first one's plane at an inside edge
+        far = [n for n in mesh.tris[j][:3] if n != a and n != b]
+        if not far:
+            continue
+        d = _sub(nodes[far[0]], nodes[a])
+        if _dot(d, n1) <= 1e-9 * max(norm(d), 1e-30):
+            continue  # an outside edge
+        pair = (min(f1, f2), max(f1, f2))
+        t = mesh.tris[i]
+        mid = {frozenset((t[0], t[1])): t[3], frozenset((t[1], t[2])): t[4], frozenset((t[2], t[0])): t[5]}
+        for n in (a, b, mid[frozenset((a, b))]):
+            out.setdefault(n, pair)
+    return out
+
+
+def near_supports(mesh: Mesh, fixed_faces: Sequence[int], size: float, diagonal: float) -> Callable[[int], bool]:
+    """A test for "this node is on or next to a fixed face" (within one and a half elements of ``size``):
+    an ideal clamp makes stress peaks there that are not the real part's."""
+    fixed_nodes = set(mesh.face_nodes(fixed_faces))
+    grid = NodeGrid({n: mesh.nodes[n] for n in fixed_nodes}, max(size, diagonal / 200.0))
+    near = 1.5 * size
+    return lambda n: n in fixed_nodes or grid.within(mesh.nodes[n], near)
+
+
 def summarize(sol: Solution, material: ElasticMaterial, fixed_faces: Sequence[int], applied: Sequence[float],
               size: float, diagonal: float, min_dimension: float, scale: Optional[float] = None,
-              report_faces: Sequence[int] = ()) -> Dict[str, Any]:
-    """What the model needs: peaks with locations, safety factor, equilibrium and warnings."""
+              report_faces: Sequence[int] = (), nonlinear: bool = False) -> Dict[str, Any]:
+    """What the model needs: peaks with locations, safety factor, equilibrium and warnings.
+    ``nonlinear`` says the result comes from a large-deflection analysis (no warning about one)."""
     mesh = sol.mesh
     faces_of = node_faces(mesh)
     surface = {nid: mesh.nodes[nid] for nid in faces_of}
     grid = NodeGrid(surface, max(size, diagonal / 200.0))
-    fixed_nodes = set(mesh.face_nodes(fixed_faces))
-    fixed_grid = NodeGrid({n: mesh.nodes[n] for n in fixed_nodes}, max(size, diagonal / 200.0))
+    near_support = near_supports(mesh, fixed_faces, size, diagonal)
 
     vm = sol.von_mises
     peak = max(vm, key=lambda n: vm[n])
@@ -1290,9 +1365,8 @@ def summarize(sol: Solution, material: ElasticMaterial, fixed_faces: Sequence[in
 
     # Peaks at a fixed face are often an artefact of the ideal clamp (it stops the Poisson contraction
     # and makes a sharp corner): give the peak away from the supports too.
-    near = 1.5 * size
-    at_support = peak in fixed_nodes or fixed_grid.within(mesh.nodes[peak], near)
-    away = [n for n in vm if n not in fixed_nodes and not fixed_grid.within(mesh.nodes[n], near)]
+    at_support = near_support(peak)
+    away = [n for n in vm if not near_support(n)]
     peak_away = max(away, key=lambda n: vm[n]) if away else None
     if at_support:
         stress["at_support"] = True
@@ -1304,6 +1378,22 @@ def summarize(sol: Solution, material: ElasticMaterial, fixed_faces: Sequence[in
                         "and makes stress peaks at its edges that grow as the mesh gets finer; the peak away "
                         "from the supports (away_from_supports) is usually the better estimate there, unless "
                         "the real part has a sharp corner at that place.")
+
+    # A peak at a sharp inside corner is a singularity: say so, for the peak that counts (the one away
+    # from the supports when the highest is at a clamp).
+    corners = sharp_inside_edges(mesh)
+    governing = peak_away if at_support and peak_away is not None else peak
+    if corners:
+        corner_grid = NodeGrid({n: mesh.nodes[n] for n in corners}, max(size, diagonal / 200.0))
+        hit = corner_grid.nearest(mesh.nodes[governing])
+        if hit is not None and _dist2(mesh.nodes[hit], mesh.nodes[governing]) <= (1.5 * size) ** 2:
+            pair = ["Face%d" % f for f in corners[hit]]
+            (stress["away_from_supports"] if governing != peak else stress)["at_sharp_corner"] = pair
+            warnings.append("The highest stress%s is at the sharp inside corner between %s and %s. At a perfectly "
+                            "sharp inside corner the stress is unlimited in theory, so this value depends on the "
+                            "mesh and not on the part: model the fillet the real part has there (even a small "
+                            "radius) and run again, or judge the stress a little away from the corner."
+                            % (" away from the supports" if governing != peak else "", pair[0], pair[1]))
 
     dmag = {nid: norm(u[:3]) for nid, u in sol.displacement.items()}
     dpeak = max(dmag, key=lambda n: dmag[n])
@@ -1322,9 +1412,15 @@ def summarize(sol: Solution, material: ElasticMaterial, fixed_faces: Sequence[in
         if peak_vm > material.yield_strength_mpa:
             warnings.append("The stress exceeds the yield strength: the part would deform permanently there. "
                             "Linear results above yield are not accurate; strengthen the part and run again.")
+    elif material.tensile_strength_mpa:
+        sf = brittle_safety(sol, material, away if at_support else None, faces_of, grid)
+        if sf.get("safety_factor") is not None and sf["safety_factor"] < 1:
+            warnings.append("The stress exceeds the strength of this brittle material: it would crack there, "
+                            "without warning. Strengthen the part and run again.")
     else:
         sf["safety_factor"] = None
-        sf["note"] = "the material has no yield strength (brittle or unknown), so no safety factor"
+        sf["note"] = ("the material has no yield strength (brittle or unknown), so no safety factor; pass "
+                      "yield_strength_mpa, or tensile_strength_mpa for a brittle material")
     out["safety"] = sf
 
     if report_faces:
@@ -1341,11 +1437,109 @@ def summarize(sol: Solution, material: ElasticMaterial, fixed_faces: Sequence[in
             if err > 1.0:
                 warnings.append("The support reaction does not balance the applied loads (%.1f %% off)." % err)
 
-    if dmag[dpeak] > 0.05 * diagonal or (min_dimension > 0 and dmag[dpeak] > 0.5 * min_dimension):
+    if not nonlinear and (dmag[dpeak] > 0.05 * diagonal or (min_dimension > 0 and dmag[dpeak] > 0.5 * min_dimension)):
         warnings.append("The part deflects a lot (%.3g mm): a linear small-deformation analysis is only "
-                        "approximate here (thin walls stiffen or buckle as they bend)." % dmag[dpeak])
+                        "approximate here (thin walls stiffen or buckle as they bend). Run it again with "
+                        "large_deflection=true." % dmag[dpeak])
     if warnings:
         out["warnings"] = warnings
+    return out
+
+
+def brittle_safety(sol: Solution, material: ElasticMaterial, away: Optional[Sequence[int]],
+                   faces_of: Dict[int, List[int]], grid: Optional[NodeGrid]) -> Dict[str, Any]:
+    """The safety factor of a brittle material (a tensile strength but no yield point) against fracture,
+    from the principal stresses (see :mod:`fem_checks`). ``away``: the nodes away from the supports,
+    when the stress peak is at one."""
+    from . import fem_checks
+
+    sut, suc = material.tensile_strength_mpa or 0.0, material.compressive_strength_mpa
+    principal = {n: principal_stresses(s) for n, s in sol.stress.items()}
+    sf: Dict[str, Any] = {"tensile_strength_mpa": sig(sut)}
+    if suc:
+        sf["compressive_strength_mpa"] = sig(suc)
+    sf["criterion"] = fem_checks.brittle_criterion(suc)
+    tiny = 1e-6  # less than this share of the strength is rounding in the principal stresses, not a stress
+    worst, used = fem_checks.brittle_check(principal, sut, suc)
+    sf["safety_factor"] = sig(1.0 / used, 3) if worst is not None and used > tiny else None
+    if worst is not None and used > tiny:
+        sf["governed_by"] = dict(_where(sol.mesh, worst, faces_of, grid),
+                                 principal_mpa=[sig(x) for x in principal[worst]])
+    if away is not None:
+        far, used_far = fem_checks.brittle_check(principal, sut, suc, away)
+        if far is not None and used_far > tiny:
+            sf["safety_factor_away_from_supports"] = sig(1.0 / used_far, 3)
+    if sf["safety_factor"] is None:
+        sf["note"] = "nothing is in tension, and no compressive strength is known for this material"
+    else:
+        sf["note"] = ("a brittle material does not yield, so stress peaks at corners and notches count in full "
+                      "and it breaks without warning: aim for a safety factor of %g or more"
+                      % fem_checks.BRITTLE_MARGIN)
+    return sf
+
+
+def signed_stress(sol: Solution, brittle: bool) -> Dict[int, float]:
+    """Each node's stress for a fatigue check, tension positive: the von Mises stress with the sign of the
+    principal stress of largest size, or for a brittle material that principal stress itself."""
+    out: Dict[int, float] = {}
+    for n, s in sol.stress.items():
+        p = principal_stresses(s)
+        big = p[0] if p[0] >= -p[2] else p[2]
+        out[n] = big if brittle else math.copysign(sol.von_mises[n], big)
+    return out
+
+
+def fatigue_summary(sol: Solution, material: ElasticMaterial, spec: Dict[str, Any],
+                    near_support: Callable[[int], bool], size: float, diagonal: float) -> Dict[str, Any]:
+    """The fatigue check of a static result (see :mod:`fem_checks`): where the part fails first under the
+    repeated load, its safety factor for the wanted life and how long it lasts.
+
+    ``spec``: ``stress_ratio`` and optionally ``cycles``, ``surface``, ``endurance_limit_mpa``, ``factor``."""
+    from . import fem_checks
+
+    mesh = sol.mesh
+    line = fem_checks.fatigue_strength(material.category, material.tensile_strength_mpa,
+                                       material.yield_strength_mpa, spec.get("endurance_limit_mpa"),
+                                       spec.get("surface"), float(spec.get("factor") or 1.0))
+    ratio, cycles = float(spec["stress_ratio"]), spec.get("cycles")
+    brittle = not material.yield_strength_mpa
+    signed = signed_stress(sol, brittle)
+    faces_of = node_faces(mesh)
+    grid = NodeGrid({nid: mesh.nodes[nid] for nid in faces_of}, max(size, diagonal / 200.0))
+
+    def report(node: int, point: Dict[str, Any]) -> Dict[str, Any]:
+        row: Dict[str, Any] = {}
+        for key in ("stress_amplitude_mpa", "mean_stress_mpa"):
+            row[key] = sig(point[key])
+        row["safety_factor"] = sig(point["safety_factor"], 3) if point.get("safety_factor") else None
+        for key in ("life_cycles", "life_cycles_more_than"):
+            if key in point:
+                row[key] = int(sig(point[key], 2))
+        if point.get("unlimited_life"):
+            row["unlimited_life"] = True
+        row.update(_where(mesh, node, faces_of, grid))
+        row["verdict"] = fem_checks.fatigue_verdict(point, line, cycles)
+        return row
+
+    out: Dict[str, Any] = {"load": fem_checks.load_text(ratio), "method": line.method,
+                           "endurance_limit_mpa": sig(line.endurance_mpa), "endurance_limit_from": line.basis}
+    if cycles:
+        out["cycles"] = int(cycles) if float(cycles).is_integer() else cycles
+        out["fatigue_strength_mpa"] = sig(line.at(cycles))
+    worst, point = fem_checks.fatigue_check(signed, ratio, line, cycles)
+    if worst is None:
+        raise ToolError("no stress results for the fatigue check")
+    out.update(report(worst, point))
+    if near_support(worst):
+        out["at_support"] = True
+        far, far_point = fem_checks.fatigue_check(signed, ratio, line, cycles,
+                                                  [n for n in signed if not near_support(n)])
+        if far is not None:
+            out["away_from_supports"] = report(far, far_point)
+    notes = list(fem_checks.FATIGUE_NOTES)
+    if brittle:
+        notes.append("brittle material: the largest principal stress is used instead of the von Mises stress")
+    out["notes"] = notes
     return out
 
 

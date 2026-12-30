@@ -340,7 +340,9 @@ FEATURES: Tuple[Feature, ...] = (
        "yield break hold calculix simulation modal natural frequency vibration resonance eigenfrequency hz rpm "
        "buckling buckle column torque torsion bearing pin lug centrifugal spinning thermal expansion temperature "
        "symmetry sliding support snap fit deflection refine mesh moment remote bracket spring elastic foundation "
-       "rubber mount inclined hot cold heat conduction gradient edge point",
+       "rubber mount inclined hot cold heat conduction gradient edge point fatigue cycles endurance life "
+       "repeated cyclic cast iron brittle fracture crack convergence mesh independent singularity sharp corner "
+       "large deflection nonlinear",
        "analyze_stress stress_results",
        "Fix the bottom face, put 500 N down on the top face and check the safety factor."),
     # -- meshes (STL, OBJ, 3MF) -----------------------------------------------------------------------

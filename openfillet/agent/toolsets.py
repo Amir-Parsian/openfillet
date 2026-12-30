@@ -55,7 +55,8 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
                  ("slice_for_print",)),
     "cam": ("CNC milling and routing toolpaths and G-code (grbl, LinuxCNC, Mach3/4, Marlin) with machining time",
             ("generate_toolpaths",)),
-    "simulation": ("FEA: will a part hold (stress, deflection, safety factor), vibration, buckling, thermal stress",
+    "simulation": ("FEA: will a part hold (stress, deflection, safety factor, fatigue), vibration, buckling, "
+                   "thermal stress",
                    ("analyze_stress", "stress_results")),
     "variants": ("design variants and configurations: parameter tables and sweeps, each checked, measured and "
                  "exported; best variant, goal seek",
