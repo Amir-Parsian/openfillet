@@ -205,6 +205,9 @@ installing anything else.
   - heat transfer: how hot a part gets, where and how fast, with heat sources, faces held at a
     temperature, convection and radiation; final temperatures or a run over time. See
     [docs/thermal.md](docs/thermal.md).
+  - topology optimisation: where material can be removed from a part while it stays stiff under its
+    loads; the result is a mesh to remodel from, with a stress check of it. See
+    [docs/topology.md](docs/topology.md).
   - simulation in the app: a dynamics run plays in the 3D view on a timeline, with charts of joint
     positions, speeds, forces, torque, power and energy; every analysis is kept as a study that can
     be run again after the model changed, old and new numbers side by side. See
@@ -303,6 +306,9 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
   ([several parts](docs/fem-assembly.md#limits)).
 - Vibration: random vibration (PSD), loads out of step with each other, a measured shock history,
   rebound after a drop ([vibration](docs/vibration.md#limits)).
+- Topology optimisation: one load case, stiffness as the only goal, no manufacturing constraints
+  (draw direction, overhangs); the result is a mesh to remodel, not an editable solid
+  ([topology optimisation](docs/topology.md#limits)).
 - Heat transfer: the air or liquid around the part (convection coefficients are inputs), radiation
   between faces that see each other, several parts with contact resistance, properties that change
   with temperature ([heat transfer](docs/thermal.md#limits)).
@@ -485,6 +491,8 @@ Some examples:
   safety factor is 2."* (see [stress analysis](docs/fem.md))
 - *"The bracket sits on a machine that shakes at 2 g between 20 and 500 Hz: does it hold?"* (see
   [vibration](docs/vibration.md))
+- *"The bracket is bolted at the two holes and carries 800 N at the end. Where can I remove half the
+  material?"* (see [topology optimisation](docs/topology.md))
 - *"The heat sink gets 15 W on its base in still air at 25 °C: how hot does it get, and how long until
   it is within 5 degrees of that?"* (see [heat transfer](docs/thermal.md))
 - *"Export the body as STEP and STL to ~/exports."*

@@ -376,6 +376,14 @@ FEATURES: Tuple[Feature, ...] = (
        "simulation simulations study studies saved rerun run again repeat stale outdated compare before after "
        "list history analysis analyses results rename delete",
        "simulation_studies", "Rerun the stale simulation studies and tell me what changed."),
+    _f("topology-optimisation", "Topology optimisation", "Inspect",
+       "Find where material can be removed from a part and keep it stiff: the lightest layout that carries the "
+       "loads to the supports, as a shape to remodel from.",
+       "topology optimisation optimization optimize lightweight lighten light weight reduce mass save material "
+       "remove material generative design simp stiffness stiff compliance load path truss ribs pockets lattice "
+       "design space bracket organic shape fea calculix",
+       "optimize_topology",
+       "Keep the bolt faces fixed, put 800 N down on the end face and show where I can remove half the material."),
     # -- meshes (STL, OBJ, 3MF) -----------------------------------------------------------------------
     _f("mesh-repair", "Repair a mesh (STL, OBJ, 3MF)", "Meshes",
        "Fix an imported mesh: holes, flipped or duplicate triangles, non-manifold parts, self-intersections.",

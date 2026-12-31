@@ -38,7 +38,7 @@ NOT_UNDONE_WRITERS = {
 }
 # Tools that reach beyond the document and local files (run code or another program).
 OPEN_WORLD = {"run_python", "slice_for_print", "analyze_stress", "analyze_vibration", "analyze_heat",
-              "analyze_assembly_stress", "simulation_studies"}
+              "analyze_assembly_stress", "optimize_topology", "simulation_studies"}
 
 
 def test_every_tool_is_in_at_most_one_group_and_groups_name_real_tools():

@@ -57,9 +57,10 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
             ("generate_toolpaths",)),
     "simulation": ("FEA: will a part hold (stress, deflection, safety factor, fatigue), vibration, buckling, "
                    "thermal stress; the response to shaking, shock and a drop; heat transfer (temperatures, "
-                   "cooling, warm-up time); several parts together, bonded or in contact; saved studies to rerun",
+                   "cooling, warm-up time); several parts together, bonded or in contact; topology optimisation "
+                   "(where to remove material); saved studies to rerun",
                    ("analyze_stress", "stress_results", "analyze_vibration", "analyze_heat", "heat_results",
-                    "analyze_assembly_stress", "simulation_studies")),
+                    "analyze_assembly_stress", "optimize_topology", "simulation_studies")),
     "dynamics": ("simulating an assembly over time as rigid bodies: gravity, motors, springs, dampers, forces, "
                  "joint limits and friction, gears, belts and screws, a floor and contact; joint forces, motor "
                  "torque and power, the loads on one part for a stress analysis",

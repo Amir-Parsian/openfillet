@@ -418,6 +418,16 @@ flows integrated at the solver's integration points so that heat in and heat out
 result that does not balance is refused. A transient analysis is solved with two time-step sizes and
 extrapolated, since CalculiX's time integration is first-order. The summary is stored in a hidden
 `CopilotHeat` property with the same fingerprint.
+### Topology optimisation
+`tools/topology_tools.py` registers `optimize_topology`; the user guide is [topology.md](topology.md). It
+meshes the design space once with the stress analysis's functions and runs CalculiX some tens of times.
+The method is in `tools/topology.py`, plain Python: SIMP densities on the elements, a sensitivity filter
+that sets the smallest member, the optimality-criteria update, and the cut of the final shape from the
+smoothed density (loose pieces dropped, the boundary smoothed without leaving the design space's faces).
+The loop solves on linear tetrahedra with one material per density level and reads the elements' strain
+energies; the design space and the result are each solved once with the stress analysis's own deck, and
+the reported numbers come from those. The result is a `Mesh::Feature` in one undo step.
+
 ### Saved studies and playback
 `tools/studies.py` keeps a record of every successful run of a study tool (`STUDY_TOOLS`) as JSON in the
 document's hidden `CopilotStudies` property: tool, arguments without their output paths, the result's
