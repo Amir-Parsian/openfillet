@@ -49,7 +49,7 @@ Ctrl+K "stress", "fea" or "safety factor" writes a starter request.
 
 | Parameter | What it is |
 |-----------|------------|
-| `object` | The solid to analyse: a Part feature, a PartDesign Body, a fused part. One solid only; fuse touching parts first. |
+| `object` | The solid to analyse: a Part feature, a PartDesign Body, a fused part. One solid only; fuse touching parts first, or analyse several parts together with [`analyze_assembly_stress`](fem-assembly.md). |
 | `fixed_faces` | Faces held completely (no movement): where the part is bolted, clamped, welded or resting on its support. |
 | `supports` | Faces held in some directions only and free to slide in the others: `[{"faces": ["Face1"], "fix": ["z"]}]` for a foot resting on a floor. |
 | `symmetry_faces` | Flat faces on a plane of symmetry: analyse half (or a quarter) of a symmetric part and load. Held normal to the face, free along it. A plane at any angle works (held by an equation per node). |
@@ -532,7 +532,9 @@ singularity, see below).
   across the grain; the analysis uses the solid material's values (along the grain for wood). Keep a
   larger safety factor for them.
 - **One solid, no contact.** Assemblies, bolts, press fits and parts that only touch are not analysed;
-  analyse one part at a time with its supports and loads as faces.
+  analyse one part at a time with its supports and loads as faces. Several parts with their own
+  materials, bonded where they touch or in contact, are the job of
+  [`analyze_assembly_stress`](fem-assembly.md).
 - **Supports.** Faces are held (in all or some directions), moved by a set amount, on a symmetry plane
   or on linear springs. Bolt preload, contact and springs that stiffen or only push (a part lifting off a
   floor) are not offered; a fixed face is stiffer than a real support. A spring's direction does not
