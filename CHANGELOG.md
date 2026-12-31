@@ -33,9 +33,37 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   from a density and viscosity. The result says whether the flow settled and warns about what limits it;
   `keep_case` keeps the case for ParaView. It runs **OpenFOAM** (the openfoam.com releases, v1912 or newer),
   which is installed separately and found on its own (`OPENFILLET_OPENFOAM` points at another place); tested
-  on Linux with v1912. Before its first analysis an installation's solver must get a flow with a known answer
-  right: a build that computes wrongly, as conda-forge's openfoam 2412 package does, is refused. The case writer, the readers and the force and flow calculations are a new pure-Python package,
-  `openfillet.cfd`. See [docs/cfd.md](docs/cfd.md).
+  on Linux with v1912 (Ubuntu 24.04's package) and v2412 (openfoam.com's package and conda-forge's). Before
+  its first analysis an installation's solver must get a flow with a known answer right: a build that
+  computes wrongly is refused. conda-forge's openfoam 2412 package does so with ordinary solver settings (it
+  transposes a temporary field wrongly, which puts a quarter too much viscous drag on a flow); the solver
+  settings keep the velocity gradient (`cache { grad(U); }`), which avoids the fault, so that package passes
+  the check and can be used. The case writer, the readers and the force and flow calculations are a new
+  pure-Python package, `openfillet.cfd`. See [docs/cfd.md](docs/cfd.md).
+- **Material library**: the built-in material table grows from 24 to 104 materials in 17 categories (wrought
+  and cast aluminium, carbon, alloy and stainless steels, grey and ductile cast irons, copper alloys, titanium,
+  nickel alloys, magnesium, zinc, lead, tungsten alloy, engineering and printing plastics, rubbers, G-10 and
+  carbon fibre laminates, glass, alumina, concrete, woods and plywood), in the new
+  `openfillet/tools/material_library.py`. Each material has the properties the analyses read: density, Young's
+  modulus, Poisson's ratio, yield, tensile and compressive strength, elongation at break, a measured fatigue
+  strength where one is published, thermal expansion, conductivity and specific heat, with the condition the
+  strengths belong to and the sources of the row. `list_materials` looks one material up, lists a family, or
+  ranks materials by a property (density, stiffness, strength, strength for weight, expansion, conductivity).
+  The stress analysis, `fatigue_check`, `bolt_joint`, sheet metal, CAM and cost estimates read from the library:
+  brittle materials are checked against fracture, rubber and laminates get a stiffness result without a safety
+  factor, castings that break below 5 % elongation get a note, ductile iron takes the full notch factor in
+  fatigue, and materials without cutting data or a typical price make CAM and the cost estimate ask instead of
+  guessing. See [docs/materials.md](docs/materials.md).
+- **Heat transfer analysis** (`analyze_heat`, in the `simulation` tool group): how hot a part gets and
+  where, solved with Gmsh and CalculiX like the stress analysis. Heat enters as a power or flux on faces
+  or is generated inside the part; it leaves by convection to air or a liquid, by radiation and through
+  faces held at a temperature. The steady state gives the hottest and coldest points, the heat through
+  every condition with a balance check, the thermal resistance of a heat sink, the largest heat flux and
+  a check against a temperature limit; `analysis: "transient"` follows warming up and cooling down over
+  time and reports when a temperature is reached. The result comes with a colour plot of the temperature
+  (also on the part in the web app's 3D view) and is stored on the part for `stress_results`.
+  `analyze_stress` takes `heat_analysis: true` for the thermal stress of the last steady heat analysis.
+  Thermal conductivity and specific heat come from the material library. See [docs/heat.md](docs/heat.md).
 - **Dynamic simulation of assemblies** (`simulate_dynamics`, loaded with the new `dynamics` tool group): an
   assembly simulated over time as rigid bodies. Masses come from the parts' materials; grounded parts stay
   put, parts joined by fixed joints move as one, and revolute, slider, cylindrical and ball joints move
@@ -47,6 +75,19 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   their times, energy and a time series; `csv` writes every sample, `frames` an image and `path` an
   animated GIF. The document is left as it was. The simulation is a new pure-Python package,
   `openfillet.dynamics`. See [docs/dynamics.md](docs/dynamics.md).
+- **Assemblies: Explode, Board and Assemble.** The ribbon of the app and of the FreeCAD add-on has an
+  Assembly group: **Explode** shows the assembly's parts moved apart along their joints, **Board** shows
+  them separated, lying flat side by side on a board, and **Assemble** shows the assembly again. The
+  buttons are there when a part of an assembly is selected, and with nothing selected when the model has
+  one assembly; the view that is shown stays pressed, and each click is one undo step.
+- `explode_assembly` `layout="board"` (copilot and MCP): the parts overview behind the Board button. Every
+  part lies on its own (sub-assemblies opened up, identical parts next to each other), turned onto its
+  flattest side, in rows on a plate; `spacing` scales the gaps and `board=false` leaves the plate out. The
+  plate is shown in the 3D view and in screenshots but is not exported, and `create_drawing` draws the
+  board with the parts list and balloons. See
+  [docs/assemblies.md](docs/assemblies.md#exploded-views-and-parts-on-a-board).
+- `openfillet explode FILE.FCStd [--board | --assemble]`: the same from the command line, with `--image`
+  for a picture and `--save` for the document; `/explode`, `/board` and `/assemble` in `openfillet chat`.
 - Fatigue: `fatigue_check` (engineering group) estimates whether a metal part survives a load that repeats, by the
   stress-life method: the endurance limit from the tensile strength, surface, size and reliability, the fatigue
   notch factor (shoulder fillets, keyways, retaining ring grooves, or a given Kt), the safety factor with the mean
@@ -82,15 +123,52 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   running a model: one line per check and a verdict to paste into a report. The file is not changed.
 - Benchmark tasks: an `expression_drives` check can hold `python` checks, which run on the model after the
   parameter change (for example, that holes moved with an edge).
+- **Efficient 3D printing** (`plan_print` and `print_guidelines`, in the `printing` tool group). Ask the
+  copilot to make a part efficient to print, or to print it faster, stronger or with less filament.
+  `plan_print` compares the print orientations by support, time and filament and picks one for the goal
+  (`balanced`, `fast`, `strong` with a load direction, or `fine`); gives the slicer settings for the goal
+  and material (layer height, walls, infill, supports on the bed or everywhere, a brim for tall parts,
+  small feet and materials that warp); and lists design changes with the faces and edges involved and what
+  each saves: ceilings and long bridges, horizontal holes (with the teardrop that replaces them), fillets
+  on the bed, thin pins printed upright, sharp footprint corners, a part with no flat base, a part too big
+  for the printer. Its `slice_arguments` go straight into `slice_for_print`. `print_guidelines` returns the
+  design rules of printing as numbers for a process, material and nozzle (walls, holes, fits, overhangs,
+  first layer, warping, strength, time and material), which the copilot reads before it models a part for
+  printing. FDM and resin. See [docs/print-design.md](docs/print-design.md).
+- `slice_for_print` takes `walls` (perimeters) and `brim` (width in mm) and passes them to PrusaSlicer, the
+  OrcaSlicer family and CuraEngine. Its rough estimate without a slicer now follows the layer height and
+  the nozzle (thicker layers print faster) and the wall count.
 
 ### Changed
 
+- Materials: names that both the new material library and FreeCAD's library have (`PA6`, `PP`, `PTFE`, `PVC`,
+  `PMMA`, `PET`, `Invar`) now mean OpenFillet's material, with its sourced properties; FreeCAD's exact name
+  (`PA6-Generic`) still picks FreeCAD's. `Delrin` is now the homopolymer POM-H (it was assumed to be POM-C), and
+  `glass`, `concrete`, `bronze`, `rubber`, `magnesium` and other generic names pick a typical material and say
+  so. Two values of the earlier table were corrected against their sources: Poisson's ratio of copper C11000
+  is 0.33 (was 0.31) and the thermal expansion of grey cast iron EN-GJL-250 is 11.7 µm/(m·K) (was 11). ASA now
+  has a yield strength (51 MPa), so the stress analysis gives it a safety factor; thread engagement and
+  `fatigue_check` use a tensile strength of 51 MPa for ASA (was 40) and 60 MPa for PLA (was 50). The press brake sheet takes the
+  bending force from the assigned material's own tensile strength where the library has it (505 MPa for
+  stainless 304, where the typical value of its class, 515 MPa, was used). Sintered NdFeB magnets now have a
+  tensile and a compressive strength, so the stress analysis checks them against fracture, with a note that a
+  magnet should not carry load.
 - The package's description and keywords (PyPI, the FreeCAD Addon Manager) and the README's opening say
   "AI CAD copilot" and "text-to-CAD", so the project is found by those searches.
+- `explode_assembly` run again without `steps` or `auto` keeps the moves the exploded view was made with
+  and redoes them from the assembly as it is now, and without `spacing` it keeps the view's spacing.
+  Before, it replaced them with the automatic explode at spacing 1; `auto=true` and `spacing=1` still do
+  that.
 - A shorter fixed prompt, about 1,150 tokens less (for a 32k context window, 15.1k of the 16.4k allowed instead of
   16.3k): the working rules for drawings, stress analysis and assemblies moved from the system prompt into the
   descriptions of those tools, which load on request, and the `load_tools` group list is shorter. The
   `standard_parts` group now names the power transmission parts it holds.
+- More room for the conversation with a small context window, about 1,750 tokens: for a 32k window (a local
+  model) the fixed prompt is 14.4k of the 16.4k allowed instead of 16.1k. With such a window, and with the lean
+  tool set, the material and mass tools (new group `materials`), `loft` and `sweep` (group `shaping`) and
+  `suppress_feature` and `set_tip` (group `sketch_rework`) now load on request like the other specialised
+  tools; larger windows keep them in every request. The system prompt no longer repeats what the descriptions
+  of `hole`, `add_standard_part`, `add_text` and `sheet_metal` say.
 - The install page ([docs/install.md](docs/install.md)) is in the order you need it: install and start, update,
   uninstall, then what the installer does. Uninstalling is now step by step with commands for each system: how to
   tell which way the installer chose, the Start menu and PATH entries, FreeCAD, and your settings, projects, cache
@@ -98,6 +176,14 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Fixed
 
+- Web and desktop app: **Redo did nothing after Undo** in a project with an assembly, a PartDesign body or a part
+  turned to an odd angle, and after a restart the first Undo in such a project changed nothing. FreeCAD saves such a
+  model differently once it has loaded it from its file (the last digit of a rotation, a sketch's attacher engine,
+  the numbers in an element map), and the version history took that for a change of yours: it recorded a version
+  named *Changes not yet in the history*, which emptied the redo stack. The history now looks at how FreeCAD saves a
+  version it has loaded and takes both for the same model. Drawing an assembly in the 3D view no longer counts as a
+  change either (FreeCAD measured the bounding box of a part's triangles once it had them). See
+  [docs/history.md](docs/history.md#how-it-works).
 - `simulate_dynamics`: a mechanism with a motor at a speed, or a joint with `initial_speed`, now starts with all its
   parts at the speeds its joints make them move at. Before, the parts of a closed loop (a four-bar, a slider-crank),
   and of any chain in which a light part moves a heavy one, started too slowly and were jerked to speed in the first
@@ -114,6 +200,16 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   to five times as long. Other mechanisms give the same numbers as before and take about a tenth longer over a
   thousand steps. Where the joints do not come to agree (a mechanism that locks), `notes` says in how many steps,
   and that the forces there are an estimate.
+- FreeCAD 1.0: redoing the removal of linked objects left the document broken, and FreeCAD crashed when the
+  document was closed. In the add-on it happened after collapsing an exploded view (`explode_assembly` with
+  `collapse`), then **Undo**, then **Redo** or **Redo turn**; `edit_part` with `remove`, `explode_assembly` run
+  again after a part had left the assembly, and `delete_objects` on a link failed the same way. On FreeCAD 1.0
+  these tools now unlink what they remove in an undo step of its own, "Copilot: explode_assembly (prepare)", as
+  `add_part` already does when it creates a link. The copilot's undo and redo and **Undo turn** / **Redo turn**
+  treat the pair as one step; FreeCAD's own Edit menu takes two. Newer FreeCAD versions did not have the problem
+  and keep one step. The app's Undo and Redo were not affected: they use saved versions.
+- Undo after `explode_assembly` `collapse=true` shows the exploded view alone again. Before, the assembly
+  stayed visible on top of it.
 - On FreeCAD 26, changing a parameter in a document that was opened from a file (a project you come back to) left
   the model as it was, while `set_parameters`, `run_variants` and `goal_seek` reported the new value. They now mark
   what depends on the spreadsheet before recomputing.
@@ -124,6 +220,18 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   showed only names that matched the text already in the field, so a profile whose model is not installed (a new
   Ollama profile, for example) offered nothing to pick. The note under the field says when the profile's model is not
   one of the fetched ones.
+- Drawings follow later changes of the model on FreeCAD 1.0 (and in the FreeCAD window on later versions). Before,
+  a view could stay one change behind, or stop at the first of two changes made in a row; the dimensions were
+  measured before TechDraw had finished, so `get_drawing_info` showed the size before the change beside a hole
+  position after it; and the positions of holes that a change hid behind material read 0, because FreeCAD 1.0 gives
+  hidden edges no centre point. The drawing tools now wait for TechDraw's background work, project a view again if
+  it shows an older model, and put the dimensions that `add_dimensions` placed back on their landmarks: overall
+  sizes, hole positions, and hole callouts with the text the holes call for now. A dimension whose edge or vertex is
+  gone is reported with a `problem` instead of the value 0, and `add_dimensions` places it anew (`replaced`).
+- A change of the model is no longer rolled back with "the operation produced invalid features (Dimension…: 2d
+  reference is a Line)" when it renumbers the view edge a hole callout points at.
+- `check_printability` no longer reports a face that is exactly at the overhang limit as an overhang. Rounding in
+  the face's normal put a 45° chamfer a hair over 45°, so the fix the check itself proposes failed the check.
 
 ## [0.5.0] - 2026-12-29
 

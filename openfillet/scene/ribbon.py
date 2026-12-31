@@ -37,6 +37,7 @@ COMMAND_TOOLS = ("fillet", "chamfer", "shell", "hole", "extrude", "pocket", "mea
 # ... and the web Properties panel's edits and the feature commands of the web ribbon and design tree
 COMMAND_TOOLS += ("set_property", "suppress_feature", "reorder_feature", "set_tip", "reattach_sketch")
 COMMAND_TOOLS += ("slice_for_print",)  # the web ribbon's Slice command
+COMMAND_TOOLS += ("explode_assembly",)  # the Assembly group: exploded, on a board, assembled again
 # commands that change the model outside an undo step (a colour is kept on the object)
 NO_UNDO_COMMANDS = ("set_appearance",)
 
@@ -98,6 +99,63 @@ def object_info(obj: Any) -> ObjectInfo:
         mesh=type_id.startswith("Mesh::"), sketch=type_id.startswith("Sketcher::"), in_body=in_body,
         shown=has_geometry, visible=bool(getattr(obj, "Visibility", True)),
     )
+
+
+class AssemblyInfo(NamedTuple):
+    """The assembly the Assembly commands are about."""
+
+    name: str
+    label: str
+    layout: str = "assembled"  # how it is shown now: assembled, exploded or board
+
+
+def assembly_of(objects: Sequence[Any], selected: Sequence[str] = ()) -> Optional[AssemblyInfo]:
+    """The assembly the Assembly commands are about, among a document's ``objects`` (duck-typed, as
+    in scene/tree.py): the one a selected object belongs to (the assembly itself, something inside it,
+    or its exploded view, its board layout, a part of those or the board's plate), else the document's
+    only assembly. None without one, or when it is not clear which of several is meant."""
+    from .tree import is_assembly
+
+    by_name = {o.Name: o for o in objects}
+    parent: Dict[str, Any] = {}
+    for o in objects:
+        group = getattr(o, "Group", None)
+        for child in group if isinstance(group, (list, tuple)) else ():
+            parent.setdefault(getattr(child, "Name", ""), o)
+
+    def outermost(o: Any) -> Any:
+        found = None
+        for _ in range(64):
+            if o is None:
+                break
+            plate = getattr(o, "BoardFor", "")
+            if plate and isinstance(plate, str):  # the plate stands for the layout lying on it
+                o = by_name.get(plate, o)
+            shows = getattr(o, "ExplodedFrom", "")
+            if shows and isinstance(shows, str):  # a copy stands for its assembly
+                o = by_name.get(shows)
+                continue
+            if is_assembly(o):
+                found = o
+            o = parent.get(o.Name)
+        return found
+
+    asm = None
+    for name in selected:
+        asm = outermost(by_name.get(name))
+        if asm is not None:
+            break
+    if asm is None:
+        top = [o for o in objects if is_assembly(o) and outermost(parent.get(o.Name)) is None]
+        if len(top) != 1:
+            return None
+        asm = top[0]
+    layout = "assembled"
+    for o in objects:
+        if getattr(o, "ExplodedFrom", "") == asm.Name and getattr(o, "Visibility", True):
+            layout = "board" if getattr(o, "ExplodedLayout", "") == "board" else "exploded"
+            break
+    return AssemblyInfo(asm.Name, str(getattr(asm, "Label", "") or asm.Name), layout)
 
 
 class Ref(NamedTuple):
@@ -238,11 +296,15 @@ class Command(NamedTuple):
     title: str  # the tooltip
     why: Optional[str]  # why it cannot run for this selection (None: it can)
     tool: str = ""
-    kind: str = "form"  # form (parameters, then the tool), result (the tool, then its answer), menu, delete
+    # form (parameters, then the tool), result (the tool, then its answer), run (the tool with ``args``, at
+    # once), menu, delete
+    kind: str = "form"
     form: Optional[Form] = None
     menu: Tuple[str, ...] = ()
     danger: bool = False
     close_on_change: bool = False
+    args: Optional[Dict[str, Any]] = None  # run: the tool's arguments
+    active: bool = False  # drawn pressed: what the command shows is what is shown now
 
 
 class Group(NamedTuple):
@@ -255,16 +317,38 @@ def _remembered(remembered: Dict[str, Dict[str, Any]], cid: str, key: str, defau
     return default if value is None or value == "" and isinstance(default, str) else value
 
 
+def assembly_group(asm: AssemblyInfo) -> Group:
+    """Explode, Board and Assemble: three ways to show an assembly. They change what is shown, never
+    the assembly or its joints."""
+    target = {"assembly": asm.name}
+    return Group("Assembly", (
+        Command("explode", "Explode", "explode",
+                "Show %s exploded: its parts moved apart along their joints" % asm.label, None,
+                tool="explode_assembly", kind="run", args=dict(target, layout="exploded"),
+                active=asm.layout == "exploded"),
+        Command("board", "Board", "board",
+                "Show the parts of %s separated, lying side by side on a board" % asm.label, None,
+                tool="explode_assembly", kind="run", args=dict(target, layout="board"),
+                active=asm.layout == "board"),
+        Command("assemble", "Assemble", "assemble", "Show %s assembled again" % asm.label,
+                "It is shown assembled" if asm.layout == "assembled" else None,
+                tool="explode_assembly", kind="run", args=dict(target, collapse=True)),
+    ))
+
+
 def command_groups(a: Analysis, face_info: Optional[Callable[[str, str], Optional[Dict[str, Any]]]] = None,
-                   remembered: Optional[Dict[str, Dict[str, Any]]] = None) -> List[Group]:
+                   remembered: Optional[Dict[str, Dict[str, Any]]] = None,
+                   assembly: Optional[AssemblyInfo] = None) -> List[Group]:
     """The command groups for a selection, as the web ribbon shows them (without its View group).
 
     ``face_info(object, face)`` is {"planar": bool, "center": [x, y, z]} or None when the face cannot
-    be looked at; ``remembered`` holds each command's last values ({"fillet": {"radius": 2}})."""
+    be looked at; ``remembered`` holds each command's last values ({"fillet": {"radius": 2}});
+    ``assembly`` is the assembly the selection belongs to or the model's only one (:func:`assembly_of`):
+    its commands are offered with nothing selected too."""
     r = remembered or {}
     out: List[Group] = []
     if not a.items:
-        return out
+        return [assembly_group(assembly)] if assembly is not None else out
     objs = a.objects
     obj = objs[0] if a.one is not None else None
 
@@ -406,6 +490,9 @@ def command_groups(a: Analysis, face_info: Optional[Callable[[str, str], Optiona
                 kind="delete", danger=True),
     )))
 
+    if assembly is not None:
+        out.append(assembly_group(assembly))
+
     out.append(Group("Inspect", (
         Command("measure", "Measure", "measure",
                 "Distance and angle between the two selected things" if len(a.refs) == 2
@@ -451,7 +538,8 @@ def suggestions(a: Analysis) -> List[str]:
     return ["What is this part? Give me its size, volume and mass.",
             "Make a copy 50 mm along X.",
             "Make an A3 drawing of this part with dimensions, as PDF.",
-            "Check this part for problems before 3D printing it."]
+            "Check this part for problems before 3D printing it.",
+            "Make this part efficient to 3D print: best orientation, settings and design changes."]
 
 
 # ----------------------------------------------------------------------
@@ -748,6 +836,12 @@ def done_message(command: Command, result: Any, labels: Sequence[str]) -> str:
                                                      names(labels), mass_text)
     if command.id == "colour":
         return "Colour changed."
+    if command.id == "explode":
+        return "Exploded view shown. Assemble puts the parts back."
+    if command.id == "board" and isinstance(result, dict):
+        return "%s parts laid out on a board. Assemble puts them back." % num(result.get("count") or 0, 0)
+    if command.id == "assemble":
+        return "Shown assembled again."
     if command.id == "delete" and isinstance(result, dict):
         return "Deleted %s." % names([str(n) for n in result.get("deleted") or []])
     created = result.get("created") if isinstance(result, dict) else None

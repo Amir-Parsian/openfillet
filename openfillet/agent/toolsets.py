@@ -26,7 +26,7 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
                  ("create_drawing", "add_dimensions", "add_section_view", "add_detail_view", "set_tolerance",
                   "update_drawing", "export_drawing", "get_drawing_info", "add_gdt", "break_view")),
     "assemblies": ("assemblies: parts, joints and limits, interference, bill of materials, motion studies, exploded "
-                   "views, multi-body STEP, mass properties, editing and patterning parts",
+                   "views, parts laid out on a board, multi-body STEP, mass properties, editing and patterning parts",
                    ("create_assembly", "add_part", "add_joint", "check_interference", "bill_of_materials",
                     "edit_joint", "motion_study", "explode_assembly", "import_assembly", "assembly_properties",
                     "edit_part", "pattern_part")),
@@ -41,8 +41,11 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
                        ("add_standard_part", "fasten", "hardware_pocket")),
     "meshes": ("imported STL/OBJ/3MF/PLY meshes: repair, convert to a solid, scale and combine",
                ("repair_mesh", "mesh_to_solid", "edit_mesh")),
-    "sketch_rework": ("re-attach, offset or trim sketches; reorder a Body's features",
-                      ("reattach_sketch", "offset_sketch", "trim_sketch", "reorder_feature")),
+    "sketch_rework": ("re-attach, offset or trim sketches; suppress or reorder a Body's features, move its tip",
+                      ("reattach_sketch", "offset_sketch", "trim_sketch", "reorder_feature", "suppress_feature",
+                       "set_tip")),
+    "materials": ("assign a material; mass, centre of mass and inertia; look up material properties",
+                  ("set_material", "mass_properties", "list_materials")),
     "text_and_logos": ("engraved or embossed text and SVG/DXF logos, on flat faces and cylinders", ("add_text",)),
     "sheet_metal": ("bent sheet metal (flanges, hems, jogs, forms, clinch hardware), flat pattern DXF and press "
                     "brake sheet, unfolding imported bent parts",
@@ -51,13 +54,14 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
                     "pockets, slots, bosses, walls, part kind, turned profile, bends, draft; recording holes for "
                     "fasten and drawings",
                     ("recognize_features", "record_recognized_holes")),
-    "printing": ("3D printer slicing with the installed slicer: G-code, print time, filament, cost",
-                 ("slice_for_print",)),
+    "printing": ("3D printing: design rules, an efficient print plan (orientation, settings, design changes "
+                 "with their savings), slicing with the installed slicer: G-code, print time, filament, cost",
+                 ("print_guidelines", "plan_print", "slice_for_print")),
     "cam": ("CNC milling and routing toolpaths and G-code (grbl, LinuxCNC, Mach3/4, Marlin) with machining time",
             ("generate_toolpaths",)),
     "simulation": ("FEA: will a part hold (stress, deflection, safety factor, fatigue), vibration, buckling, "
-                   "thermal stress",
-                   ("analyze_stress", "stress_results")),
+                   "thermal stress; heat transfer (how hot a part gets, heat sinks, warming up and cooling down)",
+                   ("analyze_stress", "analyze_heat", "stress_results")),
     "flow": ("CFD: the flow of air, water or another fluid around a part (drag, lift, wind load) or through one "
              "(pressure drop, how the flow divides), solved with OpenFOAM",
              ("analyze_flow", "flow_results")),
@@ -70,8 +74,8 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
     "costing": ("rough manufacturing cost per part, batch or assembly (3D printing, CNC, sheet metal, moulding, "
                 "finishes), comparing processes; the shop's own rates",
                 ("estimate_cost", "estimate_assembly_cost", "shop_rates")),
-    "shaping": ("draft, split, offset a solid, compression springs",
-                ("draft", "split", "offset_solid", "spring")),
+    "shaping": ("loft, sweep, draft, split, offset a solid, compression springs",
+                ("loft", "sweep", "draft", "split", "offset_solid", "spring")),
     "engineering": ("hand calculations: ISO fits and press fits, tolerance stacks, bearing life, shafts, fatigue "
                     "under repeated loads, keys and keyways, beams, timing belts",
                     ("fit_calc", "tolerance_stack", "bearing_life", "shaft_check", "fatigue_check", "key_check",

@@ -22,7 +22,7 @@ import math
 import re
 import struct
 import zlib
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from .printers import FILAMENT_DIAMETER
 
@@ -332,11 +332,23 @@ def summary(raw: Dict[str, Any], density: float, price_per_kg: Optional[float],
 # without a slicer
 # ----------------------------------------------------------------------
 
-# Volumetric flow (mm³/s) a typical printer sustains for each kind of line, and a fixed overhead.
+# Volumetric flow (mm³/s) a typical printer sustains for each kind of line with 0.2 mm layers from a
+# 0.4 mm nozzle, and a fixed overhead. Thicker layers and wider nozzles lay more plastic at the same
+# speed, up to what a standard hot end melts.
 SHELL_FLOW, INFILL_FLOW, SUPPORT_FLOW = 4.0, 9.0, 7.0
+REFERENCE_SECTION = 0.2 * 0.4  # layer height × nozzle diameter the flows above are for
+MAX_FLOW = 12.0
 SUPPORT_DENSITY = 0.15  # share of the support volume that is plastic
 SECONDS_PER_LAYER = 2.0  # layer change, retractions, travel
 WARMUP_SECONDS = 180.0
+
+
+def flow_rates(layer_height: float = 0.2, nozzle: float = 0.4) -> Tuple[float, float, float]:
+    """Flow (mm³/s) of walls, infill and support for a layer height and nozzle: the lines move at the
+    same speed whatever their size, so the flow follows their cross-section, capped at ``MAX_FLOW``."""
+    scale = max(0.05, layer_height * nozzle / REFERENCE_SECTION) if layer_height > 0 and nozzle > 0 else 1.0
+    return (min(MAX_FLOW, SHELL_FLOW * scale), min(MAX_FLOW, INFILL_FLOW * scale),
+            min(MAX_FLOW, SUPPORT_FLOW * scale))
 
 
 def rough_estimate(volume: float, area: float, height: float, layer_height: float = 0.2,
@@ -349,7 +361,9 @@ def rough_estimate(volume: float, area: float, height: float, layer_height: floa
     ``top_bottom`` mm on top and bottom (about the same, so one thickness is used for the whole surface),
     capped at the part's volume; the rest is filled at ``infill`` %. Supports add ``support_volume`` (from
     ``check_printability``'s orientation estimate) at 15 % density. Time divides each volume by a typical
-    flow rate and adds a few seconds per layer and a warm-up. Expect ±30 % on material and ±50 % on time.
+    flow rate and adds a few seconds per layer and a warm-up. The flow rates are for 0.2 mm layers from a
+    0.4 mm nozzle and scale with ``layer_height`` × ``nozzle`` (see :func:`flow_rates`): half the layer
+    height takes about twice as long. Expect ±30 % on material and ±50 % on time.
     """
     wall = max(perimeters * 1.125 * nozzle, top_bottom)
     shell = min(volume, area * wall)
@@ -358,7 +372,8 @@ def rough_estimate(volume: float, area: float, height: float, layer_height: floa
     per_copy = shell + core + support
     total = per_copy * copies
     layers = int(math.ceil(height / layer_height)) if layer_height > 0 else 0
-    secs = copies * (shell / SHELL_FLOW + core / INFILL_FLOW + support / SUPPORT_FLOW) \
+    shell_flow, infill_flow, support_flow = flow_rates(layer_height, nozzle)
+    secs = copies * (shell / shell_flow + core / infill_flow + support / support_flow) \
         + layers * SECONDS_PER_LAYER + WARMUP_SECONDS
     raw = {"time": secs, "filament_cm3": total / 1000.0, "layers": layers}
     out = summary(raw, density, price_per_kg, diameter)

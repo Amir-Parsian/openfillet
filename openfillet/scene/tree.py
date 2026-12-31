@@ -107,6 +107,20 @@ def is_helper(obj: Any) -> bool:
         return False
 
 
+def is_assembly(obj: Any) -> bool:
+    """An assembly: FreeCAD's own, or an App::Part that holds only links (one made without the Assembly
+    workbench). The copies that show an assembly exploded or on a board (explode_assembly) are not."""
+    t = _type(obj)
+    if _prop(obj, "ExplodedFrom"):
+        return False
+    if t == "Assembly::AssemblyObject":
+        return True
+    if t != "App::Part":
+        return False
+    parts = [o for o in (_prop(obj, "Group") or []) if _is_object(o) and not is_helper(o)]
+    return bool(parts) and all(_type(o).startswith("App::Link") for o in parts)
+
+
 def claimed_children(obj: Any) -> List[Any]:
     """The objects ``obj`` holds in the tree, before nesting (see the module docstring)."""
     t = _type(obj)
@@ -222,7 +236,9 @@ def _reachable(claims: Dict[str, List[str]]) -> Dict[str, Set[str]]:
 
 def design_tree(doc: Optional[Any]) -> Dict[str, Any]:
     """The document as nested nodes ``{name, label, type, icon, visible, error, group?, suppressed?,
-    children?}`` (Bodies also with ``features``, their history in order, and ``tip``)
+    children?}`` (Bodies also with ``features``, their history in order, and ``tip``; assemblies with
+    ``assembly``; a copy that shows one exploded or on a board with ``shows``, the assembly's name, and
+    ``layout``; the plate under a board with ``board_for``)
     in document order, with a ``key`` that changes whenever anything in the tree changes."""
     objs = [o for o in (getattr(doc, "Objects", None) or []) if not is_helper(o)] if doc is not None else []
     by_name = {o.Name: o for o in objs}
@@ -264,6 +280,14 @@ def design_tree(doc: Optional[Any]) -> Dict[str, Any]:
             n["group"] = True
         if _prop(o, "Suppressed") is True:
             n["suppressed"] = True
+        if is_assembly(o):
+            n["assembly"] = True
+        shows, plate = _prop(o, "ExplodedFrom"), _prop(o, "BoardFor")
+        if shows and isinstance(shows, str):  # explode_assembly's copy of that assembly
+            n["shows"] = shows
+            n["layout"] = "board" if _prop(o, "ExplodedLayout") == "board" else "exploded"
+        if plate and isinstance(plate, str):
+            n["board_for"] = plate
         if n["type"] == "PartDesign::Body":  # the feature history, for moving features up and down
             n["features"] = [f.Name for f in (_prop(o, "Group") or []) if f.Name in by_name]
             tip = _prop(o, "Tip")

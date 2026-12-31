@@ -250,6 +250,10 @@ class FreeCADBackend:
     def save(self) -> None:
         self.App.ActiveDocument.save()
 
+    def save_copy(self, path: str) -> None:
+        """Write the open document to ``path``; its own file stays as it is."""
+        self.App.ActiveDocument.saveCopy(path)
+
     def tool_context(self, file_root: str):
         from ..tools.fc import FreeCADContext
 
@@ -318,7 +322,19 @@ class FreeCADBackend:
         """The shapes of the model as numbers that survive saving and opening it again (the version
         history's fingerprint uses them instead of the BREP files, which also hold triangulations)."""
         def r(x: float) -> float:
-            return round(float(x), 6) + 0.0  # (no -0.0)
+            x = float(x)
+            if abs(x) >= 1e9:  # too large for six decimals to hide the last digit (a datum plane is 2e100 wide)
+                return float("%.12g" % x)
+            return round(x, 6) + 0.0  # (no -0.0)
+
+        def bounds(shape: Any) -> Any:
+            """The bounding box of the shape itself. FreeCAD takes the one of the shape's triangulation
+            where it has one (the viewer leaves one on a part that links show), which is smaller on
+            curved faces; a copy comes without it."""
+            try:
+                return shape.copy().BoundBox
+            except Exception:
+                return shape.BoundBox
 
         lines = []
         for obj in self.App.ActiveDocument.Objects:
@@ -326,7 +342,7 @@ class FreeCADBackend:
                 shape = getattr(obj, "Shape", None)
                 if shape is None or shape.isNull():
                     continue
-                bb = shape.BoundBox
+                bb = bounds(shape)
                 points = sorted((r(v.X), r(v.Y), r(v.Z)) for v in shape.Vertexes)
                 try:
                     measures = (r(shape.Volume), r(shape.Area), r(shape.Length))
@@ -1487,20 +1503,57 @@ class ProjectService:
         is rendered from the open document); a failure here never fails the change itself."""
         render = getattr(self.backend, "thumbnail", None)
         thumbnail = (lambda: render(rt.ctx)) if render is not None else None
-        signature = getattr(self.backend, "geometry_signature", None)
-        geometry = (lambda: signature(rt.ctx)) if signature is not None else None
         try:
-            return self._hist(rt).record(source, label, thumbnail, limits=self._history_limits(), geometry=geometry,
-                                         **extra)
+            return self._hist(rt).record(source, label, thumbnail, limits=self._history_limits(),
+                                         geometry=self._signature(rt), **extra)
         except OSError:
             return None
+
+    def _signature(self, rt: _Runtime) -> Optional[Callable[[], Optional[bytes]]]:
+        """The shapes of the open document for the history's fingerprint (None: the backend has none)."""
+        signature = getattr(self.backend, "geometry_signature", None)
+        return (lambda: signature(rt.ctx)) if signature is not None else None
 
     def _history_baseline(self, rt: _Runtime, fresh: bool) -> None:
         """The first version of a project: its new, empty model, or (``fresh`` false: projects made
         before there was a history) the model as it was the first time it was opened since. On the
-        FreeCAD thread, right after the document was opened."""
+        FreeCAD thread, right after the document was opened. A model that was opened from its file is
+        also looked at as FreeCAD will save it from now on (see _reloaded)."""
         if self._hist(rt).empty():
             self._record_version(rt, "initial", "New project" if fresh else "The model when its history began")
+        if not fresh:
+            self._reloaded(rt)
+
+    def _reloaded(self, rt: _Runtime, vid: Optional[int] = None) -> None:
+        """The document was just opened from the model file, which held version ``vid`` (None: the
+        current version, if the file still is that; a file that was changed elsewhere is left for the
+        next change, or Undo, to make a version of). FreeCAD does not write a model back as it read
+        it, so the history looks at a copy as FreeCAD saves it now and takes that for the same
+        version (see history.py): later saves are then no change. The model file is not written. On
+        the FreeCAD thread. A failure only leaves the history without that knowledge."""
+        hist = self._hist(rt)
+
+        def save_copy(path: str) -> None:
+            copy = getattr(self.backend, "save_copy", None)
+            if copy is not None:
+                copy(path)
+            else:  # a backend that only saves the model itself
+                self.backend.save()
+                shutil.copyfile(self.store.model_path(rt.pid), path)
+
+        try:
+            signature = self._signature(rt)
+            if signature is not None:  # the shapes are the same for the file and the copy: read them once
+                shapes = signature()
+                signature = lambda: shapes
+            if vid is None:
+                current = hist.current()
+                if current is None or not hist.holds_current(signature):
+                    return
+                vid = current["id"]
+            hist.reloaded(vid, save_copy, signature)
+        except Exception:
+            pass
 
     def _mark_turn(self, rt: _Runtime, agent: Agent, turn: Turn) -> None:
         """Remember the turn's place in the conversation and the version it starts from."""
@@ -1534,6 +1587,7 @@ class ProjectService:
                 rt.ctx.state["camera"] = camera
             if rt.agent is not None:
                 rt.agent.ctx = rt.ctx
+            self._reloaded(rt, vid)
 
         self.worker.call(job)
 
@@ -1621,7 +1675,9 @@ class ProjectService:
                 return self._after_move(pid, rt, {"restored": False, "version": public(current)})
             self._load_version(rt, old["id"])
             label = label or 'Restored version %d: %s' % (old["id"], old["label"])
-            new = self.in_project(rt, lambda: self._record_version(rt, "restore", label, restored_from=old["id"]))
+            # (force: a restore is a version of its own, also of a model the history takes for the current one)
+            new = self.in_project(rt, lambda: self._record_version(rt, "restore", label, restored_from=old["id"],
+                                                                   force=True))
             if new is None:  # cannot happen unless the disk failed
                 raise StoreError("could not record the restored version", 500)
             hist.add_note('the user restored version %d ("%s"), so the model is as it was then; it is now version %d'

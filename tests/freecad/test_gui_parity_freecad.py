@@ -129,6 +129,77 @@ def test_ribbon_runs_commands_in_one_undo_step(panel, App):
     assert len(doc.UndoNames) == undo + 1
 
 
+def test_ribbon_shows_an_assembly_exploded_on_a_board_and_assembled(panel, App):
+    """Explode, Board and Assemble: offered for the document's assembly with nothing selected, one click
+    and one undo step each, and the one that is shown is drawn pressed."""
+    import Part
+
+    from openfillet.tools import build_registry
+    from openfillet.tools.assembly_api import is_container
+    from openfillet.tools.fc import FreeCADContext
+
+    doc = App.newDocument("Fixture")
+    App.setActiveDocument(doc.Name)
+    for name, shape in (("Plate", Part.makeBox(40, 30, 10)), ("Pin", Part.makeCylinder(3, 20))):
+        doc.addObject("Part::Feature", name).Shape = shape
+    doc.recompute()
+    from conftest import Runner
+
+    run = Runner(build_registry(), FreeCADContext(gui=False))
+    run("create_assembly", label="Fixture")
+    run("add_part", source="Plate")
+    pin = run("add_part", source="Pin", position=[10, 15, 10])["added"]["name"]
+    asm = [o for o in doc.Objects if is_container(o)][0]
+    ws = panel.workspace
+    rib = ws.ribbon
+
+    def state():
+        return {k: (rib.buttons[k].isEnabled(), rib.buttons[k].isChecked()) for k in ("explode", "board", "assemble")}
+
+    rib.refresh()  # nothing selected: only the assembly's commands
+    assert list(rib.buttons) == ["explode", "board", "assemble"]
+    assert state() == {"explode": (True, False), "board": (True, False), "assemble": (False, False)}
+    assert "Fixture" in rib.buttons["board"].toolTip() and "It is shown assembled" in rib.buttons["assemble"].toolTip()
+
+    rib.activate_id("board")
+    assert panel.status.text() == "2 parts laid out on a board. Assemble puts them back."
+    assert doc.UndoNames[0] == "Copilot: explode_assembly"
+    board = [o for o in doc.Objects if getattr(o, "ExplodedLayout", "") == "board"][0]
+    assert board.Visibility and not asm.Visibility and doc.getObject("BoardPlate").Visibility
+    assert ws.projects.commands[-1].startswith("explode_assembly(assembly=%s, layout=board" % asm.Name)
+    rib.refresh()
+    assert state() == {"explode": (True, False), "board": (True, True), "assemble": (True, False)}
+
+    rib.activate_id("explode")
+    assert panel.status.text() == "Exploded view shown. Assemble puts the parts back."
+    rib.refresh()
+    assert state() == {"explode": (True, True), "board": (True, False), "assemble": (True, False)}
+    assert not board.Visibility and not doc.getObject("BoardPlate").Visibility
+
+    # with a part of it selected the commands stay, among the part's own
+    panel.selection.items = [{"object": pin, "label": "Pin", "elements": []}]
+    rib.refresh()
+    assert {"explode", "board", "assemble", "material", "delete"} <= set(rib.buttons)
+    rib.activate_id("assemble")
+    assert panel.status.text() == "Shown assembled again."
+    assert asm.Visibility and not [o for o in doc.Objects if getattr(o, "ExplodedFrom", "") or getattr(o, "BoardFor", "")]
+    rib.refresh()
+    assert state()["assemble"] == (False, False)
+    # one undo step each: the last one brings the exploded view back
+    assert rib.tool_context().undo_turn() >= 1
+    back = {getattr(o, "ExplodedLayout", "") or "exploded": o.Visibility for o in doc.Objects
+            if getattr(o, "ExplodedFrom", "")}
+    assert back == {"exploded": True, "board": False} and not asm.Visibility
+    assert rib.tool_context().redo_turn() >= 1 and asm.Visibility  # (FreeCAD 1.0 could not redo this)
+    assert not [o for o in doc.Objects if getattr(o, "ExplodedFrom", "") or getattr(o, "BoardFor", "")]
+
+    # two assemblies and nothing selected: nothing says which one, so the commands are not offered
+    run("create_assembly", label="Second")
+    panel.selection.items = []
+    rib.refresh()
+    assert list(rib.buttons) == []
+
+
 def test_dialogs(panel, App):
     doc = make_box(App)
     ws = panel.workspace
