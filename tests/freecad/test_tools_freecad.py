@@ -142,6 +142,53 @@ def test_parameters_and_expressions(run, doc):
     assert box.Width.Value == approx(20)
 
 
+def test_set_parameters_on_a_sheet_made_by_hand(run, doc):
+    """A spreadsheet without the tool's layout: aliases in the first row and in another column."""
+    sheet = doc.addObject("Spreadsheet::Sheet", "Params")
+    sheet.set("B1", "=80 mm")
+    sheet.setAlias("B1", "width")
+    sheet.set("D3", "=6 mm")
+    sheet.setAlias("D3", "thickness")
+    box = doc.addObject("Part::Box", "Box")
+    doc.recompute()
+    box.setExpression("Length", "Params.width")
+    box.setExpression("Height", "Params.thickness")
+    p = run("set_parameters", parameters=[{"name": "width", "value": "100 mm"}, {"name": "thickness", "value": "8 mm"},
+                                          {"name": "depth", "value": "50 mm", "description": "along Y"}])
+    doc.recompute()
+    assert p["values"] == {"width": "100 mm", "thickness": "8 mm", "depth": "50 mm"}
+    assert box.Length.Value == approx(100) and box.Height.Value == approx(8)
+    assert sheet.getContents("B1") == "=100 mm" and sheet.getContents("D3") == "=8 mm"
+    assert sheet.getAlias("B4") == "depth"  # a new parameter goes under what is there
+    assert [sheet.getContents(c).lstrip("'") for c in ("A4", "C4")] == ["depth", "along Y"]
+
+
+def test_a_parameter_change_reaches_the_model_after_reopening(App, run, doc, tmp_path):
+    """FreeCAD 26 left the model as it was when a spreadsheet cell changed in a document opened from a file."""
+    import shutil
+
+    run("set_parameters", parameters=[{"name": "width", "value": "80 mm"}])
+    run("create_primitive", kind="box", length=80, width=50, height=6)
+    run("set_expression", object="Box", property="Length", expression="Params.width")
+    doc.recompute()
+    doc.saveAs(str(tmp_path / "plate.FCStd"))
+    shutil.copy(str(tmp_path / "plate.FCStd"), str(tmp_path / "copy.FCStd"))
+    again = App.openDocument(str(tmp_path / "copy.FCStd"))
+    App.setActiveDocument(again.Name)
+    try:
+        box = again.getObject("Box")
+        run("set_parameters", parameters=[{"name": "width", "value": "100 mm"}])
+        assert box.Shape.BoundBox.XLength == approx(100)
+        out = run("run_variants", variants=[{"name": "wide", "values": ["width=120 mm"]}])
+        assert out["variants"][0]["size"] == approx([120, 50, 6]) and out["restored"] is True
+        assert box.Shape.BoundBox.XLength == approx(100)
+        goal = run("goal_seek", parameter="width", quantity="volume_mm3", target=90 * 50 * 6, start=60, stop=140)
+        assert abs(float(goal["goal"]["value"].split()[0]) - 90) < 0.1
+    finally:
+        App.closeDocument(again.Name)
+        App.setActiveDocument(doc.Name)
+
+
 def test_transform_copy_mirror_delete(run, doc):
     run("create_primitive", kind="box", length=10, width=10, height=10)
     run("transform_object", object="Box", translate=[5, 0, 0])

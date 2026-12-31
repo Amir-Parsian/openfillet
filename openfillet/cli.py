@@ -640,6 +640,30 @@ def cmd_bench_table(args) -> int:
     return 0
 
 
+def cmd_bench_check(args, suite, tasks) -> int:
+    """``bench --task ID --check FILE``: check a FreeCAD document you made against one task's checks."""
+    from .bench import runner
+
+    if len(tasks) != 1:
+        print("--check needs one task: add --task ID (%d tasks match; see 'openfillet bench --list')." % len(tasks),
+              file=sys.stderr)
+        return 2
+    path = os.path.abspath(os.path.expanduser(args.check))
+    if not os.path.isfile(path):
+        print("--check: no file at %s" % path, file=sys.stderr)
+        return 2
+    if not path.lower().endswith(".fcstd"):
+        print("--check takes a FreeCAD document (.FCStd): the checks read its feature tree and parameters.",
+              file=sys.stderr)
+        return 2
+    elsewhere = without_freecad(args)
+    if elsewhere is not None:
+        return elsewhere
+    result = runner.check_file(suite, tasks[0], path, args.answer)
+    print(runner.check_file_report(result))
+    return 0 if result["passed"] else 1
+
+
 def cmd_bench(args) -> int:
     from .bench.runner import BenchOptions, ProfileRef, run_bench
     from .bench.tasks import TaskError, load_suite
@@ -666,6 +690,11 @@ def cmd_bench(args) -> int:
         print("%d task(s) in %s" % (len(tasks), suite.tasks_dir))
         return 0
 
+    if args.check:
+        return cmd_bench_check(args, suite, tasks)
+    if args.answer is not None:
+        print("--answer goes with --check.", file=sys.stderr)
+        return 2
     if args.budget is not None and not 0 < args.budget < float("inf"):
         print("--budget must be more than 0.", file=sys.stderr)
         return 2
@@ -860,6 +889,11 @@ def build_parser() -> argparse.ArgumentParser:
     mode.add_argument("--record", metavar="DIR", help="also store every provider exchange as a cassette in DIR")
     mode.add_argument("--replay", metavar="DIR", help="replay the cassettes in DIR instead of calling a model (no keys)")
     mode.add_argument("--solutions", action="store_true", help="run the reference solutions instead of a model")
+    mode.add_argument("--check", metavar="FILE",
+                      help="check a FreeCAD document you made (.FCStd) against the checks of the one task named "
+                           "with --task, instead of running a model; the file is not changed")
+    bench.add_argument("--answer", metavar="TEXT",
+                       help="with --check: the copilot's final answer, for tasks that check a number in it")
     bench.add_argument("--jobs", type=int, default=1, help="runs in parallel (default: 1)")
     bench.add_argument("--in-process", action="store_true",
                        help="run everything in this process (no crash isolation, time limit between steps only)")

@@ -19,6 +19,7 @@ Check types
 ``uses_partdesign``    the result is a PartDesign Body; ``features`` lists required feature types
 ``parameter``          a spreadsheet alias ``name`` (or one of a list) exists, optionally with ``value``
 ``expression_drives``  setting ``parameter`` to ``value`` and recomputing satisfies ``checks``
+                       (shape checks, and ``python`` checks run on the changed model)
 ``file_exported``      a file at ``path`` and/or of ``format`` was written; ``checks`` run on its content
 ``answer_number``      the final answer contains ``value`` (or one of a list) within ``rel`` / ``tol``
 ``python``             ``function`` in the suite's ``checks.py`` (run inside FreeCAD) returned true
@@ -39,6 +40,8 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 PROBE_TYPES = ("expression_drives", "python")
 # Check types allowed inside ``expression_drives`` / ``file_exported``.
 SHAPE_TYPES = ("solids", "valid", "bbox", "volume", "area", "cyl_faces")
+# ``expression_drives`` also takes ``python`` checks: they run on the changed model, before it is restored.
+NESTED_TYPES = {"expression_drives": SHAPE_TYPES + ("python",), "file_exported": SHAPE_TYPES}
 FILE_FORMATS = {
     "step": (".step", ".stp"),
     "iges": (".iges", ".igs"),
@@ -152,16 +155,17 @@ CHECK_SPECS: Dict[str, Tuple[Dict[str, str], Sequence[str], Sequence[str]]] = {
 _COMMON_KEYS = ("type", "label", "note")
 
 
-def validate_check(check: Any, where: str, nested: bool = False) -> List[str]:
-    """Problems with one check definition (empty list if it is fine)."""
+def validate_check(check: Any, where: str, nested: Optional[str] = None) -> List[str]:
+    """Problems with one check definition (empty list if it is fine). ``nested`` is the type of the check
+    this one is inside, if any."""
     if not isinstance(check, dict):
         return ["%s: a check must be an object" % where]
     kind = check.get("type")
     if kind not in CHECK_SPECS:
         return ["%s: unknown check type %r (known: %s)" % (where, kind, ", ".join(CHECK_SPECS))]
     where = "%s (%s)" % (where, kind)
-    if nested and kind not in SHAPE_TYPES:
-        return ["%s: only %s checks can be nested" % (where, ", ".join(SHAPE_TYPES))]
+    if nested and kind not in NESTED_TYPES[nested]:
+        return ["%s: only %s checks can be nested in %s" % (where, ", ".join(NESTED_TYPES[nested]), nested)]
     keys, required, one_of = CHECK_SPECS[kind]
     errors = []
     for key, value in check.items():
@@ -182,7 +186,7 @@ def validate_check(check: Any, where: str, nested: bool = False) -> List[str]:
         if kind == "expression_drives" and not check["checks"]:
             errors.append("%s: 'checks' must not be empty" % where)
         for i, sub in enumerate(check["checks"]):
-            errors += validate_check(sub, "%s.checks[%d]" % (where, i), nested=True)
+            errors += validate_check(sub, "%s.checks[%d]" % (where, i), nested=kind)
     return errors
 
 
@@ -217,7 +221,8 @@ def run_check(check: Dict[str, Any], desc: Dict[str, Any], text: str = "", key: 
 
 
 def _sub_checks(checks: Sequence[Dict[str, Any]], desc: Dict[str, Any]) -> CheckOutcome:
-    results = [run_check(c, desc) for c in checks]
+    # a nested python check reads its recorded result under its index in ``checks``
+    results = [run_check(c, desc, key=str(i)) for i, c in enumerate(checks)]
     failed = ["%s: %s" % (c.get("type"), d) for c, (ok, d) in zip(checks, results) if not ok]
     if failed:
         return False, "; ".join(failed)

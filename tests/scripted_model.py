@@ -81,6 +81,38 @@ SCRIPTS = {
               call("set_property", object="Cylinder", property="Height", value="20")]),
         ("The block is now 20 mm tall and the hole still goes through.", []),
     ]),
+    # The plate test (docs/plate-test.md): one sketch holds the outline and the holes, each hole dimensioned
+    # from its two nearest edges, and the outline's width follows the spreadsheet parameter.
+    "plate-widen": ("Make a flat plate 80 mm wide", [
+        ("", [call("set_parameters", parameters=[{"name": "width", "value": "80 mm"}]),
+              call("create_body", label="Plate")]),
+        ("", [call("create_sketch", plane="XY", label="PlateSketch", geometry=[
+            {"type": "rectangle", "corner": [0, 0], "width": 80, "height": 50}]
+            + [{"type": "circle", "center": [x, y], "radius": 2.5} for x, y in ((10, 10), (70, 10), (10, 40), (70, 40))],
+            constraints=[
+                {"type": "Coincident", "args": [0, 1, -1, 1]},
+                {"type": "DistanceX", "args": [0, 80], "name": "width"},
+                {"type": "DistanceY", "args": [1, 50], "name": "height"},
+                {"type": "Diameter", "args": [4, 5], "name": "hole_diameter"},
+                {"type": "Equal", "args": [4, 5]}, {"type": "Equal", "args": [4, 6]}, {"type": "Equal", "args": [4, 7]},
+                # geometry 0-3 are the bottom, right, top and left edges; 4-7 the holes (point 3 = centre)
+                {"type": "DistanceX", "args": [-1, 1, 4, 3, 10]}, {"type": "DistanceY", "args": [-1, 1, 4, 3, 10]},
+                {"type": "DistanceX", "args": [5, 3, 0, 2, 10]}, {"type": "DistanceY", "args": [-1, 1, 5, 3, 10]},
+                {"type": "DistanceX", "args": [-1, 1, 6, 3, 10]}, {"type": "DistanceY", "args": [6, 3, 2, 1, 10]},
+                {"type": "DistanceX", "args": [7, 3, 0, 2, 10]}, {"type": "DistanceY", "args": [7, 3, 2, 1, 10]},
+            ])]),
+        lambda r: ("", [call("set_expression", object=json.loads(r[0])["created"], property="Constraints.width",
+                             expression="Params.width"),
+                        call("extrude", profile=json.loads(r[0])["created"], length=6, label="Plate")]),
+        ("", [call("check_geometry", object="Body")]),
+        ("Made the 80 x 50 x 6 mm plate as a Part Design body. Its width follows Params.width, and each hole "
+         "is dimensioned 10 mm from its two nearest edges.", []),
+        # second turn
+        ("", [call("set_parameters", parameters=[{"name": "width", "value": "100 mm"}])]),
+        ("", [call("measure", a="Body")]),
+        lambda r: ("The plate is now %g mm wide. The hole centres are 80 mm apart along X (it was 60 mm), "
+                   "still 10 mm from the edges." % json.loads(r[0])["size"][0], []),
+    ]),
 }
 
 

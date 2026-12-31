@@ -312,8 +312,12 @@ def _set_cell(doc: Any, sheet: Any, cell: str, content: str) -> None:
     doc.recompute()
 
 
-def probe_parameter(ctx: Any, names: Any, value: Any) -> Dict[str, Any]:
-    """Set a spreadsheet alias, recompute, describe the result, then restore the old value."""
+def probe_parameter(ctx: Any, names: Any, value: Any, checks: Sequence[Dict[str, Any]] = (),
+                    checks_file: Optional[str] = None) -> Dict[str, Any]:
+    """Set a spreadsheet alias, recompute, describe the result, then restore the old value.
+
+    ``checks`` are the checks nested in the ``expression_drives`` check: its ``python`` checks run on the
+    changed model, and their results go into the description's ``python`` under their index."""
     doc = ctx.App.ActiveDocument
     if doc is None:
         return {"error": "no document"}
@@ -335,6 +339,7 @@ def probe_parameter(ctx: Any, names: Any, value: Any) -> Dict[str, Any]:
         if bad:
             desc["errors"] = list(desc["errors"]) + ["after the change: %s: %s" % kv for kv in sorted(bad.items())]
             desc["valid"] = False
+        run_python_checks(ctx, checks, desc, checks_file)
         return desc
     except Exception as exc:
         return {"error": "changing %s failed: %s" % (alias, exc), "parameter": alias}
@@ -430,6 +435,24 @@ def run_python_check(env: Any, checks_file: str, function: str, args: Dict[str, 
 # everything
 # ----------------------------------------------------------------------
 
+def run_python_checks(ctx: Any, checks: Sequence[Dict[str, Any]], desc: Dict[str, Any], checks_file: Optional[str],
+                      files_dir: Optional[str] = None, text: str = "") -> None:
+    """Run the ``python`` checks among ``checks`` on the document as it is now; their results go into
+    ``desc["python"]`` under each check's index."""
+    python_checks = [(i, c) for i, c in enumerate(checks) if c.get("type") == "python"]
+    if not python_checks:
+        return
+    objs = result_objects(ctx)
+    shapes = [global_shape(o) for o in objs]
+    env = SimpleNamespace(App=ctx.App, doc=ctx.App.ActiveDocument, objects=objs, shape=combine(shapes),
+                          text=text, workdir=files_dir, description=desc)
+    for i, check in python_checks:
+        if not checks_file or not os.path.isfile(checks_file):
+            desc["python"][str(i)] = {"ok": False, "detail": "no checks.py next to the tasks folder"}
+            continue
+        desc["python"][str(i)] = run_python_check(env, checks_file, check["function"], check.get("args") or {})
+
+
 def measure(ctx: Any, checks: Sequence[Dict[str, Any]], files_dir: Optional[str] = None, text: str = "",
             checks_file: Optional[str] = None) -> Dict[str, Any]:
     """The full description for a task's ``checks`` after a run (FreeCAD side)."""
@@ -452,16 +475,7 @@ def measure(ctx: Any, checks: Sequence[Dict[str, Any]], files_dir: Optional[str]
     desc["files"] = files
     for i, check in enumerate(checks):
         if check.get("type") == "expression_drives":
-            desc["probes"][str(i)] = probe_parameter(ctx, check["parameter"], check["value"])
-    python_checks = [(i, c) for i, c in enumerate(checks) if c.get("type") == "python"]
-    if python_checks:
-        objs = result_objects(ctx)
-        shapes = [global_shape(o) for o in objs]
-        env = SimpleNamespace(App=ctx.App, doc=ctx.App.ActiveDocument, objects=objs, shape=combine(shapes),
-                              text=text, workdir=files_dir, description=desc)
-        for i, check in python_checks:
-            if not checks_file or not os.path.isfile(checks_file):
-                desc["python"][str(i)] = {"ok": False, "detail": "no checks.py next to the tasks folder"}
-                continue
-            desc["python"][str(i)] = run_python_check(env, checks_file, check["function"], check.get("args") or {})
+            desc["probes"][str(i)] = probe_parameter(ctx, check["parameter"], check["value"],
+                                                     check.get("checks") or (), checks_file)
+    run_python_checks(ctx, checks, desc, checks_file, files_dir, text)
     return desc

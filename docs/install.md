@@ -266,5 +266,6 @@ requests an hour, which is plenty for this. To remove it again, see
 
 ## The benchmark
 
-`openfillet bench` needs the task files in `bench/`, which are not part of the package: run it from a
-clone of this repository (see [benchmark.md](benchmark.md)).
+The benchmark's tasks are part of the package, so `openfillet bench` works from an installed OpenFillet
+(see [benchmark.md](benchmark.md)). Only the recorded cassettes in `bench/cassettes` need a clone of this
+repository.
