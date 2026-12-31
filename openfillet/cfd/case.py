@@ -484,7 +484,21 @@ def fv_schemes(turbulent: bool) -> str:
 def fv_solution() -> str:
     """SIMPLE with consistent pressure-velocity coupling (SIMPLEC), which needs little relaxation.
     The residual limits are far below what the tool's own check of the forces and pressures stops
-    at, so the solver does not stop early by itself."""
+    at, so the solver does not stop early by itself.
+
+    ``cache { grad(U); }`` makes the solver keep the velocity gradient until the velocity changes,
+    instead of working it out again for each term that uses it. It is here for one build, the
+    openfoam 2412 package of conda-forge, which computes wrongly without it: the viscous term of
+    the momentum equation transposes the gradient, OpenFOAM transposes a temporary field in place,
+    and that build's code for doing so leaves one component of every other cell as it was (a quarter
+    too much viscous drag in a duct, a pipe's pressure drop 17 to 24 % too high). A kept gradient
+    is not a temporary, so its transpose goes into a new field, which the build gets right: its
+    results are then those of openfoam.com's own v2412 to the last digit. Builds that were right
+    without the entry (Ubuntu's v1912, openfoam.com's v2412) give the same numbers with it, digit
+    for digit; only in a turbulent passage does the first iteration differ, and the pressures and
+    flows end within 0.001 % of each other. The solver also takes about 15 % less time.
+    :mod:`selfcheck` tries every installation with these settings, so a build that they do not
+    put right is still refused."""
     smooth = {"solver": "smoothSolver", "smoother": "symGaussSeidel", "tolerance": 1e-9, "relTol": 0.1}
     multigrid = {"solver": "GAMG", "smoother": "GaussSeidel", "tolerance": 1e-8, "relTol": 0.05}
     return foam_file("dictionary", "fvSolution", {
@@ -492,6 +506,7 @@ def fv_solution() -> str:
         "SIMPLE": {"nNonOrthogonalCorrectors": 1, "consistent": True,
                    "residualControl": {"p": 1e-7, "U": 1e-8, '"(k|omega)"': 1e-8}},
         "relaxationFactors": {"equations": {"U": 0.9, '"(k|omega)"': 0.7}},
+        "cache": {"grad(U)": Raw("")},  # needed by conda-forge's openfoam 2412: see above
     }, "system")
 
 
