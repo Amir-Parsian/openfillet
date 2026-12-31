@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "openfillet"
-version = "0.5.0"
+version = "0.6.0"
 description = "AI CAD copilot for FreeCAD: text-to-CAD with the LLM of your choice, then analyses and manufacturing prep that run on your computer"
 dynamic = ["readme"]
 license = "MIT"

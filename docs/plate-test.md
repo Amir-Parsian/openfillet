@@ -68,8 +68,8 @@ parametric.
 
 ### With one command
 
-The benchmark checks a file you made against the same list. This command and the next one need a version
-newer than 0.5.0 (`openfillet --version`):
+The benchmark checks a file you made against the same list. This command and the next one need OpenFillet
+0.6.0 or newer (`openfillet --version`):
 
 ```bash
 openfillet bench --task plate-widen --check plate.FCStd
