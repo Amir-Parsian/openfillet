@@ -22,7 +22,7 @@ import os
 import shutil
 import tempfile
 import time
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from . import fem
 from . import fem_tools
@@ -234,17 +234,24 @@ def _moment(mesh: fem.Mesh, shapes: vib.Shapes, shares: Sequence[float], materia
     # nonlinear=True: no advice to run analyze_stress's large_deflection, which this tool does not have
     summary = fem.summarize(sol, material, clamp_faces, [0.0, 0.0, 0.0], size, diagonal, min_dim, nonlinear=True)
     if reversing:
-        # half a cycle later every stress has the other sign: tension and compression swap
-        for key in ("principal_at_max_mpa", "mostly"):
-            summary["stress"].pop(key, None)
-        if not material.yield_strength_mpa and material.tensile_strength_mpa:
-            flipped = fem.Solution(mesh, disp, {n: tuple(-x for x in s) for n, s in stress.items()},  # type: ignore
-                                   sol.von_mises, None)
-            other = fem.summarize(flipped, material, clamp_faces, [0.0, 0.0, 0.0], size, diagonal, min_dim,
-                                  nonlinear=True)["safety"]
-            if (other.get("safety_factor") or math.inf) < (summary["safety"].get("safety_factor") or math.inf):
-                summary["safety"] = other
+        _reversing(sol, summary, material, lambda flipped: fem.summarize(
+            flipped, material, clamp_faces, [0.0, 0.0, 0.0], size, diagonal, min_dim, nonlinear=True))
     return sol, summary
+
+
+def _reversing(sol: fem.Solution, summary: Dict[str, Any], material: fem.ElasticMaterial,
+               summarize: Callable[[fem.Solution], Dict[str, Any]]) -> None:
+    """Correct the ``summary`` of one instant of a sine: half a cycle later every stress has the other sign,
+    so tension and compression swap, and a brittle material is rated by the worse of the two."""
+    for key in ("principal_at_max_mpa", "mostly"):
+        summary["stress"].pop(key, None)
+    if material.yield_strength_mpa or not material.tensile_strength_mpa:
+        return
+    flipped = fem.Solution(sol.mesh, sol.displacement, {n: tuple(-x for x in s) for n, s in sol.stress.items()},  # type: ignore
+                           sol.von_mises, None)
+    other = summarize(flipped)["safety"]
+    if (other.get("safety_factor") or math.inf) < (summary["safety"].get("safety_factor") or math.inf):
+        summary["safety"] = other
 
 
 def _moved(mesh: fem.Mesh, shapes: vib.Shapes, peak: vib.Peak, sample: vib.Sample,

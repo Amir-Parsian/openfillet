@@ -386,11 +386,11 @@ def change_percent(coarse: float, fine: float) -> Optional[float]:
 
 
 def convergence(coarse_stress: float, fine_stress: float, coarse_disp: float, fine_disp: float,
-                ratio: float, away: bool) -> Dict[str, Any]:
+                ratio: float, away: bool, place: str = "the supports") -> Dict[str, Any]:
     """Compare a result with the same analysis on a mesh with elements ``ratio`` times smaller.
 
     ``away`` says the stresses compared are the peaks away from the supports (the peak itself sat on a
-    clamp's edge, which never converges)."""
+    clamp's edge, which never converges); ``place`` names what they are away from."""
     ds = change_percent(coarse_stress, fine_stress)
     dd = change_percent(coarse_disp, fine_disp)
     out: Dict[str, Any] = {}
@@ -398,7 +398,7 @@ def convergence(coarse_stress: float, fine_stress: float, coarse_disp: float, fi
         out["stress_change_percent"] = round(ds, 1) + 0.0  # + 0.0: never -0.0
     if dd is not None:
         out["displacement_change_percent"] = round(dd, 1) + 0.0
-    what = "peak stress away from the supports" if away else "peak stress"
+    what = "peak stress away from %s" % place if away else "peak stress"
     out["compared"] = what
     if ds is None:
         out["verdict"] = "not checked: no stress to compare"

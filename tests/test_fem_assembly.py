@@ -6,6 +6,7 @@ is written by hand in its format. tests/freecad/test_fem_assembly_freecad.py run
 
 from __future__ import annotations
 
+import dataclasses
 import math
 
 import pytest
@@ -355,6 +356,112 @@ def test_deck_for_a_contact_pair_iterates_with_friction_and_soft_springs():
     # without friction no friction card
     conn.friction = 0.0
     assert "*FRICTION" not in deck_of(asm, [conn])[0]
+
+
+def lines_after(deck, key):
+    """The lines under the first ``key`` card, up to the next card."""
+    lines = deck.splitlines()
+    i = next(k for k, line in enumerate(lines) if line.startswith(key)) + 1
+    out = []
+    while i < len(lines) and not lines[i].startswith("*"):
+        out.append(lines[i])
+        i += 1
+    return out
+
+
+def test_deck_with_a_temperature_change_heats_every_part_and_the_springs_nodes():
+    hot = dataclasses.replace(STEEL, expansion_per_k=12e-6), dataclasses.replace(ALU, expansion_per_k=23.6e-6)
+    asm = fa.combine([("Lower", "Lower", box_mesh((0, 0, 0), (10, 10, 10), (2, 2, 2)), hot[0], 5.0),
+                      ("Upper", "Upper", box_mesh((0, 0, 10), (10, 10, 10), (2, 2, 2)), hot[1], 5.0)])
+    conn = bonded(asm)
+    deck = fa.ccx_deck(asm, [conn], [], {}, temperature=(20.0, 70.0))
+    assert deck.count("*EXPANSION, ZERO=20\n") == 2 and "1.2e-05" in deck.lower() and "2.36e-05" in deck.lower()
+    assert lines_after(deck, "*INITIAL CONDITIONS, TYPE=TEMPERATURE") == ["Nall,20"]
+    assert lines_after(deck, "*TEMPERATURE") == ["Nall,70"]
+    spring = fa.stabiliser(asm.parts[1], max(asm.mesh.nodes) + 1, len(asm.mesh.tets) + 1)
+    deck = fa.ccx_deck(asm, [conn], [], {}, [spring], temperature=(20.0, 70.0))
+    assert lines_after(deck, "*INITIAL CONDITIONS, TYPE=TEMPERATURE") == ["Nall,20", "Ncopies,20", "Nground,20"]
+    with pytest.raises(ToolError, match="thermal expansion: Upper has none"):
+        fa.ccx_deck(fa.combine([("Lower", "Lower", box_mesh((0, 0, 0), (1, 1, 1), (1, 1, 1)), hot[0], 1.0),
+                                ("Upper", "Upper", box_mesh((0, 0, 1), (1, 1, 1), (1, 1, 1)),
+                                 dataclasses.replace(ALU, expansion_per_k=None), 1.0)]), [], [], {},
+                    temperature=(20.0, 70.0))
+    assert fa.thermal_scale(asm, -50) == approx(210000 * 12e-6 * 50 * 100, rel=0.35)
+
+
+def test_decks_of_a_frequency_and_a_buckling_step():
+    asm = stack()
+    conn = bonded(asm)
+    node = max(asm.mesh.nodes)
+    modal = fa.ccx_deck(asm, [conn], [], {node: [0.0, 0.0, -5.0]}, modes=4)
+    assert lines_after(modal, "*FREQUENCY") == ["4"] and "*TIE" in modal
+    assert modal.count("*DENSITY") == 2 and "*CLOAD" not in modal and "*STATIC" not in modal
+    assert modal.endswith("*NODE FILE\nU\n*END STEP\n")
+    assert fa.ccx_deck(asm, [conn], [], {}, modes=4, mode_stress=True).endswith("U\n*EL FILE\nS\n*END STEP\n")
+    buckle = fa.ccx_deck(asm, [conn], [], {node: [0.0, 0.0, -5.0]}, buckling=3)
+    assert lines_after(buckle, "*BUCKLE") == ["3"] and lines_after(buckle, "*CLOAD") == ["%d,3,-5" % node]
+    assert "*DENSITY" not in buckle
+    touching = fa.Connection(0, 1, fa.CONTACT, [6], [5], 100.0)
+    fa.prepare(asm, [touching], 0.01)
+    with pytest.raises(ToolError, match="contacts cannot open or slide"):
+        fa.ccx_deck(asm, [touching], [], {}, modes=4)
+
+
+def test_supports_that_leave_a_rigid_motion_free():
+    cube = {i: p for i, p in enumerate(((x, y, z) for x in (0.0, 10.0) for y in (0.0, 10.0) for z in (0.0, 5.0)), 1)}
+    floor = [n for n, p in cube.items() if p[2] == 0.0]
+    assert fa.free_motions(cube, {}) == 6
+    assert fa.free_motions(cube, {n: {3} for n in floor}) == 3  # slides both ways and turns on the floor
+    assert fa.free_motions(cube, {n: {1, 2, 3} for n in floor}) == 0
+    assert fa.free_motions(cube, {1: {1, 2, 3}}) == 3  # a ball joint
+    assert fa.free_motions(cube, {1: {1, 2, 3}, 2: {1, 2, 3}}) == 1  # a hinge
+    three = {n: {3} for n in floor}  # the 3-2-1 rule: a floor, a wall, a stop
+    for n, dof in ((1, 1), (3, 1), (1, 2)):
+        three[n] = three[n] | {dof}
+    assert fa.free_motions(cube, three) == 0
+    asm = stack()
+    conn = bonded(asm)
+    lower, upper = asm.parts
+    slides = {n: {3} for n in lower.mesh.face_nodes([5])}
+    with pytest.raises(ToolError, match="Lower and Upper block can still move without bending: the supports leave 3 of"):
+        fa.check_rigidly_held(asm, [conn], slides)
+    fixed = {n: {1, 2, 3} for n in lower.mesh.face_nodes([5])}
+    fa.check_rigidly_held(asm, [conn], fixed)
+    with pytest.raises(ToolError, match="^Upper block can still move"):  # not joined: each must be held
+        fa.check_rigidly_held(asm, [], fixed)
+
+
+def test_nodes_next_to_clamps_and_joints_are_left_out_of_the_mesh_check():
+    asm = stack(cells_top=(4, 4, 4))
+    conn = bonded(asm)
+    near = fa.near_edges(asm, {0: [5]}, fa.connection_nodes(asm, [conn]), [1.0, 1.0])
+    heights = {round(asm.mesh.nodes[n][2], 3) for n in near}
+    assert {0.0, 10.0} <= heights and 5.0 not in heights and 20.0 not in heights
+    assert fa.near_edges(asm, {}, {}, [1.0, 1.0]) == set()
+
+
+def test_combined_faces_become_the_parts_own():
+    from openfillet.tools import fem_assembly_modes as modes
+
+    asm = stack()
+    assert modes.own_faces(asm, ["Face5", "Face6"]) == ("Lower", ["Face5", "Face6"])
+    block = {"faces": ["Face7", "Face12"]}
+    modes.named_faces(asm, block)
+    assert block == {"object": "Upper", "faces": ["Face1", "Face6"]}
+    assert modes.own_faces(asm, []) == ("", [])
+
+
+@pytest.mark.parametrize("args, message", [
+    ({"analysis": "modal", "contacts": [{}]}, "contacts does not go with a modal analysis"),
+    ({"analysis": "buckling", "temperature_change": 5}, "temperature_change does not go with a buckling"),
+    ({"analysis": "harmonic", "gravity": True}, "steady load does not vibrate"),
+    ({"damping": 0.1}, "damping does not go with a static analysis: it belongs to a harmonic analysis"),
+    ({"analysis": "buckling", "excitation_hz": 5}, "it belongs to a modal analysis"),
+])
+def test_options_belong_to_their_analysis(args, message):
+    with pytest.raises(ToolError, match=message):
+        tools.check_options(args.get("analysis") or "static", args)
+    tools.check_options("static", {"gravity": True, "rotation": {"rpm": 1}, "check_convergence": True, "contacts": [{}]})
 
 
 def test_a_tie_whose_nodes_are_all_fixed_is_left_out_and_free_pairs_too():
@@ -710,11 +817,12 @@ def test_registry_entry_and_tool_group():
     props = tool.parameters["properties"]
     assert tool.parameters["required"] == ["objects"]
     for name in ("objects", "fixed_faces", "supports", "loads", "gravity", "contacts", "free", "materials",
-                 "tolerance", "mesh", "plot", "view"):
+                 "tolerance", "mesh", "plot", "view", "analysis", "temperature_change", "rotation", "check_convergence",
+                 "modes", "excitation_hz", "base_acceleration", "frequency_range_hz", "damping"):
         assert name in props, name
     assert props["fixed_faces"]["items"]["required"] == ["object", "faces"]
     assert props["contacts"]["items"]["properties"]["between"]["minItems"] == 2
     assert toolsets.GROUPS["assembly_stress"][1] == ("analyze_assembly_stress",)
     assert "assembly_stress" in toolsets.ON_REQUEST
-    for word in ("bonded", "contact", "friction", "analyze_stress", "not stored"):
+    for word in ("bonded", "contact", "friction", "analyze_stress", "stress_results", "modal", "harmonic"):
         assert word in tool.description

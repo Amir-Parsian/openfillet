@@ -384,10 +384,12 @@ FEATURES: Tuple[Feature, ...] = (
        "The bottom face takes 15 W from a chip and the rest cools in 25 °C air: how hot does it get?"),
     _f("stress-assembly", "Stress analysis of several parts", "Inspect",
        "Check parts together under a load, each with its own material: bonded where they touch, or in contact "
-       "(free to lift off and slide, with friction); the force every joint carries.",
+       "(free to lift off and slide, with friction); the force every joint carries. Heated, spinning, and for "
+       "bonded parts natural frequencies, buckling and vibration.",
        "fea fem finite element stress assembly several parts multiple bodies multi-body bonded glued welded "
        "tie contact friction sliding separate lift off gap bearing pressure joint force transmitted interface "
-       "bracket on plate shaft hub pin hole bolted clamp stack two materials bimetal calculix simulation",
+       "bracket on plate shaft hub pin hole bolted clamp stack two materials bimetal thermal expansion heated "
+       "spinning rotation natural frequency modal resonance vibration harmonic buckling calculix simulation",
        "analyze_assembly_stress",
        "Fix the base plate, pull the bracket with 500 N and show the stress in both parts."),
     _f("studies", "Simulation studies: rerun after a change", "Inspect",

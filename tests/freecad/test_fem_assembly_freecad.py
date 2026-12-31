@@ -560,3 +560,168 @@ def test_refusals_name_the_part_the_object_or_the_face(App, doc, run):
     doc.addObject("Part::Feature", "Flat").Shape = Part.makePlane(5, 5)
     doc.recompute()
     assert "Flat is not a solid" in refused(run, objects=["Lower", "Flat"], fixed_faces=fixed, loads=load)
+
+
+# ----------------------------------------------------------------------
+# temperature, spinning, the mesh check; bonded parts that ring, buckle or are shaken
+# ----------------------------------------------------------------------
+
+E_ALU = 68900.0
+
+
+def halves(doc, run, material="S235"):
+    """A 100 x 10 x 10 mm bar along x, cut in two over its height."""
+    import FreeCAD
+    import Part
+
+    return (part(doc, run, "Lower", Part.makeBox(100, 10, 5), material),
+            part(doc, run, "Upper", Part.makeBox(100, 10, 5, FreeCAD.Vector(0, 0, 5)), material))
+
+
+def clamped(*objects):
+    return [on(o, plane(o, "x", 0)) for o in objects]
+
+
+@needs_solver
+def test_bimetal_strip_curls_when_heated(run, doc):
+    import FreeCAD
+    import Part
+
+    steel = part(doc, run, "Steel", Part.makeBox(100, 10, 1))
+    alu = part(doc, run, "Alu", Part.makeBox(100, 10, 1, FreeCAD.Vector(0, 0, 1)), "aluminium 6061")
+    r = analyze(run, objects=["Steel", "Alu"], temperature_change=50, fixed_faces=clamped(steel, alu))
+    # Timoshenko (1925): curvature = 6 (a2 - a1) dT (1 + m)^2 / (h (3 (1 + m)^2 + (1 + m n)(m^2 + 1 / (m n))))
+    n, h = E / E_ALU, 2.0  # m, the ratio of the thicknesses, is 1
+    curvature = 6 * (23.6e-6 - 12e-6) * 50 * 4 / (h * (12 + (1 + n) * (1 + 1 / n)))
+    assert r["displacement"]["vector_mm"][2] == approx(-curvature * 100 ** 2 / 2, rel=0.06)  # towards the steel
+    assert "temperature change +50 K (all parts)" in r["loads"] and r["equilibrium_error_percent"] < 1
+
+
+@needs_solver
+def test_heated_bars_between_two_walls_press_on_each_other(run, doc):
+    import FreeCAD
+    import Part
+
+    low = part(doc, run, "Low", Part.makeBox(10, 10, 20))
+    high = part(doc, run, "High", Part.makeBox(10, 10, 20, FreeCAD.Vector(0, 0, 20)))
+    r = analyze(run, objects=["Low", "High"], temperature_change=50, contacts=[{"between": ["Low", "High"]}],
+                supports=[dict(on(low, plane(low, "z", 0)), fix=["z"]), dict(on(high, plane(high, "z", 40)), fix=["z"])])
+    # free to widen, held in length: stress = E a dT = 126 MPa in both, and that times the area in the joint
+    stress = E * 12e-6 * 50
+    joint = r["connections"][0]
+    assert joint["state"] == "closed" and joint["force_size_n"] == approx(100 * stress, rel=0.01)
+    assert [p["stress"]["max_von_mises_mpa"] for p in r["parts"]] == approx([stress, stress], rel=0.03)
+
+
+@needs_solver
+def test_spinning_bar_of_two_halves_pulls_on_its_joint(run, doc):
+    import FreeCAD
+    import Part
+
+    inner = part(doc, run, "Inner", Part.makeBox(50, 10, 10, FreeCAD.Vector(0, -5, -5)))
+    outer = part(doc, run, "Outer", Part.makeBox(50, 10, 10, FreeCAD.Vector(50, -5, -5)))
+    r = analyze(run, objects=["Inner", "Outer"], rotation={"rpm": 3000}, fixed_faces=clamped(inner))
+    omega = 3000 * 2 * math.pi / 60
+    half = 7850e-12 * 50 * 100  # t
+    joint = r["connections"][0]
+    pull = joint["force_n"][0] * (1 if joint["force_on"] == "Inner" else -1)
+    assert pull == approx(half * omega ** 2 * 75, rel=0.01)  # mass x omega^2 x the outer half's centre
+    assert r["reaction_force_n"][0] == approx(-half * omega ** 2 * 100, rel=0.01)  # 25 + 75
+    assert outer.Name == "Outer"
+
+
+@needs_solver
+def test_bonded_halves_ring_and_buckle_like_one_bar(run, doc):
+    lower, upper = halves(doc, run)
+    r = analyze(run, objects=["Lower", "Upper"], analysis="modal", modes=2, excitation_hz=800,
+                fixed_faces=clamped(lower, upper))
+    # Euler-Bernoulli: 1.875^2 / (2 pi) sqrt(E I / (rho A L^4)) = 835.5 Hz, both ways (a little less with shear)
+    assert r["frequencies_hz"] == approx([835.5, 835.5], rel=0.03)
+    assert r["summary"].startswith("Lower + Upper: natural frequencies") and r["excitation"]["nearest_mode"] in (1, 2)
+    assert r["modes"][0]["object"] in ("Lower", "Upper") and r["modes"][0]["moves_most_at"]
+    assert all(int(f[4:]) <= 6 for m in r["modes"] for f in m["moves_most_at"])  # the part's own face numbers
+    assert r["connections"][0]["touching_area_mm2"] == 1000 and "force_n" not in r["connections"][0]
+    r = analyze(run, objects=["Lower", "Upper"], analysis="buckling", modes=2, fixed_faces=clamped(lower, upper),
+                loads=[dict(on(o, plane(o, "x", 100)), force=5000, direction=[-1, 0, 0]) for o in (lower, upper)])
+    euler = math.pi ** 2 * E * (10 ** 4 / 12.0) / (4 * 100 ** 2)  # one end free
+    assert r["lowest_buckling_factor"] == approx(euler / 10000, rel=0.02)
+    assert r["moves_most"]["location_mm"][0] == approx(100, abs=0.01)
+
+
+@needs_solver
+def test_bonded_halves_shaken_at_the_clamp_and_by_a_load(run, doc):
+    lower, upper = halves(doc, run)
+    r = analyze(run, objects=["Lower", "Upper"], analysis="harmonic", damping=0.05, frequencies_hz=[50],
+                frequency_range_hz=[50, 1500], fixed_faces=clamped(lower, upper),
+                loads=[dict(on(o, plane(o, "x", 100)), force=50, direction=[0, 0, -1]) for o in (lower, upper)])
+    # at the first resonance the first mode's share of the deflection (0.971, beam theory) / (2 x damping)
+    assert r["frequency_hz"] == approx(835.5, rel=0.03) and r["mode"] in (1, 2)
+    assert r["static"]["max_displacement_mm"] == approx(0.1905, rel=0.02)  # F L^3 / (3 E I)
+    assert r["amplification"]["displacement"] == approx(0.971 / (2 * 0.05), rel=0.04)
+    assert r["at_frequencies"][0]["max_displacement_mm"] == approx(0.1905 / (1 - (50 / 835.5) ** 2), rel=0.02)
+    assert [p["object"] for p in r["parts"]] == ["Lower", "Upper"]
+    assert all(p["safety"]["safety_factor"] < 1 for p in r["parts"])  # about 60 MPa x 10 x 3.516 / 3 in both
+    assert r["resonances"][0]["object"] in ("Lower", "Upper")
+    r = analyze(run, objects=["Lower", "Upper"], analysis="harmonic", frequencies_hz=[20],
+                base_acceleration={"g": 2, "direction": [0, 0, 1]}, fixed_faces=clamped(lower, upper))
+    sag = 7850e-9 * 9.80665 * 100 * 100 ** 4 / (8 * E * 10 ** 4 / 12.0)  # w L^4 / (8 E I), its own weight
+    assert r["at_frequencies"][0]["max_displacement_mm"] == approx(2 * sag, rel=0.03)
+    assert r["loads"][0].startswith("supports shaken: base acceleration 2 g") and r["mass_captured_percent"] > 60
+
+
+@needs_solver
+def test_mesh_check_and_what_stress_results_remembers(run, doc):
+    import FreeCAD
+    import Part
+
+    lower, upper = halves(doc, run)
+    r = analyze(run, objects=["Lower", "Upper"], check_convergence=True, fixed_faces=clamped(lower, upper),
+                loads=[dict(on(upper, plane(upper, "x", 100)), force=100, direction=[0, 0, -1])])
+    c = r["convergence"]
+    assert c["compared"] == "peak stress away from the supports and joints" and c["converged"] is True, c
+    assert abs(c["displacement_change_percent"]) < 1 and r["mesh"]["nodes"] > c["coarser_mesh"]["nodes"]
+    assert "Mesh: converged." in r["summary"]
+    analyze(run, objects=["Lower", "Upper"], analysis="modal", modes=1, fixed_faces=clamped(lower, upper))
+    back = run("stress_results", object="Upper")  # from any of the parts
+    assert back["objects"] == ["Lower", "Upper"] and back["stale"] is False
+    assert back["connections"] == r["connections"] and back["convergence"] == c
+    assert back["assembly_modal"]["frequencies_hz"][0] == approx(835.5, rel=0.03)
+    # fatigue_check reads a part's own analysis, never an assembly's peak (it may be in another part)
+    res = run.raw("fatigue_check", object="Upper")
+    assert res.is_error and "has no stress" in res.text, res.text
+    upper.Shape = Part.makeBox(100, 10, 6, FreeCAD.Vector(0, 0, 5))  # one part changes: the other's result is old
+    doc.recompute()
+    back = run("stress_results", object="Lower")
+    assert back["stale"] is True and "has changed since" in back["note"] and back["assembly_modal"]["stale"] is True
+
+
+@needs_solver
+def test_parts_free_to_slide_do_not_get_a_meaningless_frequency_or_factor(run, doc):
+    lower, upper = halves(doc, run)
+    floor = [dict(on(lower, plane(lower, "z", 0)), fix=["z"])]
+    load = [dict(on(upper, plane(upper, "z", 10)), force=100)]
+    for kind in ("modal", "buckling", "harmonic"):
+        text = refused(run, objects=["Lower", "Upper"], supports=floor, analysis=kind, loads=load)
+        assert "Lower and Upper can still move without bending" in text and "3 of the 6" in text
+
+
+def test_options_that_do_not_go_together_are_refused(run, doc):
+    lower, upper = halves(doc, run)
+    base = dict(objects=["Lower", "Upper"], fixed_faces=clamped(lower, upper))
+    load = [dict(on(upper, plane(upper, "x", 100)), force=100, direction=[0, 0, -1])]
+    contacts = [{"between": ["Lower", "Upper"]}]
+    for kind in ("modal", "buckling", "harmonic"):
+        text = refused(run, analysis=kind, loads=load, contacts=contacts, **base)
+        assert "contacts does not go with a %s analysis" % kind in text
+        assert "belongs to a static analysis" in refused(run, analysis=kind, loads=load, temperature_change=9, **base)
+    assert "damping does not go with a static analysis" in refused(run, loads=load, damping=0.1, **base)
+    assert "steady load does not vibrate" in refused(run, analysis="harmonic", loads=load, gravity=True, **base)
+    assert "either loads" in refused(run, analysis="harmonic", **base)
+    assert "no loads" in refused(run, analysis="buckling", **base)
+    assert "rpm must be positive" in refused(run, loads=load, rotation={"rpm": 0}, **base)
+    bare = part(doc, run, "Bare", lower.Shape.copy(), material=None)  # stiff enough, but nothing else is known
+    stiff = [{"object": "Bare", "youngs_modulus_gpa": 100, "poisson_ratio": 0.3}]
+    base = dict(objects=["Bare", "Upper"], fixed_faces=clamped(bare), materials=stiff)
+    assert "thermal expansion: Bare has none" in refused(run, temperature_change=50, **base)
+    assert "rotation needs every part's density: Bare has none" in refused(run, rotation={"rpm": 100}, **base)
+    assert "a modal analysis needs every part's density: Bare has none" in refused(run, analysis="modal", **base)

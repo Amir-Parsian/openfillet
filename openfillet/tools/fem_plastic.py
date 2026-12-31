@@ -13,7 +13,9 @@ more than the real material. In a small-strain analysis the engineering values a
 with large deflections CalculiX works with true stress and logarithmic strain, and the end point
 becomes ``tensile x (1 + A)`` at ``ln(1 + A)``, which makes a bar's largest load ``tensile x area`` in
 both. Without a tensile strength or an elongation the curve is nearly flat: a nominal slope of E/10000
-(EN 1993-1-5 Annex C.6) that only keeps the equations solvable.
+(EN 1993-1-5 Annex C.6) that only keeps the equations solvable. Better data replace that line
+(:func:`hardening`): the points of a tensile test (:func:`given_curve`) or the slope after yield
+(:func:`tangent_curve`).
 
 CalculiX gives the equivalent plastic strain at the integration points (``.dat``, read by
 :func:`read_element_strains`: the share of the volume that has yielded) and extrapolated to the nodes
@@ -42,8 +44,13 @@ TIME_FACTOR = 3.0  # a plastic solution may take this many times the linear solv
 SPREAD_RATIO = 1.1  # deforming this many times the elastic amount: the yielding is no longer local
 GROSS_RATIO = 2.0  # twice the elastic amount: yielded through (the twice-elastic-slope limit of ASME VIII-2)
 LOCAL_SHARE = 0.1  # without that comparison: yielding in less than this share of the volume counts as local
+MAX_POINTS = 100  # points of a given hardening curve (CalculiX takes 200)
 UNJUDGED = ("the part is loaded by forces and moved faces together, so there is no single load to compare with an "
             "elastic part: how far the yielding has spread is judged by the yielded volume alone (below 10 %: local)")
+
+NO_YIELD_STRENGTH = ("plasticity needs a yield strength, and this material has none (brittle or unknown): a brittle "
+                     "material cracks instead of yielding, so leave plasticity out and use the safety factor against "
+                     "fracture; for a ductile material pass yield_strength_mpa")
 
 
 @dataclass
@@ -71,11 +78,9 @@ def curve(yield_mpa: Optional[float], tensile_mpa: Optional[float], elongation_p
     """The hardening curve of a ductile material from its yield strength, tensile strength and elongation at
     break (see the module text). ``large_strain``: true stress and logarithmic strain."""
     if not yield_mpa or yield_mpa <= 0:
-        raise ToolError("plasticity needs a yield strength, and this material has none (brittle or unknown): a "
-                        "brittle material cracks instead of yielding, so leave plasticity out and use the safety "
-                        "factor against fracture; for a ductile material pass yield_strength_mpa")
+        raise ToolError(NO_YIELD_STRENGTH)
     a = elongation_percent / 100.0 if elongation_percent and elongation_percent > 0 else None
-    brk = (math.log(1.0 + a) if large_strain else a) if a else None
+    brk = _break_strain(elongation_percent, large_strain)
     if tensile_mpa and a and tensile_mpa > yield_mpa:
         top = tensile_mpa * (1.0 + a) if large_strain else tensile_mpa
         strain = (math.log(1.0 + a) if large_strain else a) - top / youngs_mpa
@@ -95,6 +100,90 @@ def curve(yield_mpa: Optional[float], tensile_mpa: Optional[float], elongation_p
              % (" and ".join(missing), "are" if len(missing) > 1 else "is", " and ".join(missing))] if missing else []
     return Curve([(float(yield_mpa), 0.0), (float(yield_mpa) + slope, 1.0)], note, brk,
                  elongation_percent if a else None, notes)
+
+
+def given_curve(raw: Any, youngs_mpa: float, elongation_percent: Optional[float] = None,
+                large_strain: bool = False) -> Curve:
+    """The hardening curve from the points of a tensile test: [stress in MPa, plastic strain as a fraction]
+    pairs from the yield strength at no plastic strain on; flat beyond the last. They are used as given (a
+    flat piece gets the nominal slope that keeps the equations solvable)."""
+    try:
+        pts = [(float(p[0]), float(p[1])) for p in raw]
+        if any(len(p) != 2 for p in raw):
+            raise ValueError
+    except (TypeError, ValueError, IndexError, KeyError):
+        raise ToolError("hardening_curve is a list of [stress in MPa, plastic strain] pairs, e.g. [[235, 0], "
+                        "[360, 0.15]]")
+    if not 2 <= len(pts) <= MAX_POINTS:
+        raise ToolError("hardening_curve needs 2 to %d points, the first at the yield strength with a plastic strain "
+                        "of 0" % MAX_POINTS)
+    if not all(math.isfinite(v) for p in pts for v in p):
+        raise ToolError("hardening_curve: every stress and strain must be a number")
+    if abs(pts[0][1]) > 1e-12:
+        raise ToolError("hardening_curve: the first point is the yield strength at a plastic strain of 0 (plastic "
+                        "strain = total strain - stress / Young's modulus)")
+    if pts[0][0] <= 0:
+        raise ToolError("hardening_curve: the stresses must be positive")
+    for (s0, e0), (s1, e1) in zip(pts, pts[1:]):
+        if e1 <= e0:
+            raise ToolError("hardening_curve: the plastic strains must increase from point to point")
+        if s1 < s0:
+            raise ToolError("hardening_curve: the stress must not fall. Give true stress: the falling end of an "
+                            "engineering curve is the bar necking, not the material getting weaker")
+    if pts[-1][1] > 2.0:
+        raise ToolError("hardening_curve: plastic strains are fractions (0.15 for 15 %), not percent")
+    text = "the given curve: %d points from %g MPa to %g MPa at %g %% plastic strain, flat beyond" % (
+        len(pts), pts[0][0], pts[-1][0], fem.sig(100.0 * pts[-1][1]))
+    for k in range(1, len(pts)):
+        least = pts[k - 1][0] + FALLBACK_SLOPE * youngs_mpa * (pts[k][1] - pts[k - 1][1])
+        pts[k] = (max(pts[k][0], least), pts[k][1])
+    return Curve(pts, text, _break_strain(elongation_percent, large_strain), elongation_percent)
+
+
+def tangent_curve(tangent_mpa: float, yield_mpa: Optional[float], tensile_mpa: Optional[float],
+                  elongation_percent: Optional[float], youngs_mpa: float, large_strain: bool = False) -> Curve:
+    """Linear hardening: past the yield strength the stress rises with the tangent modulus, the slope of the
+    stress against the total strain, up to the tensile strength (when it is known) and is flat beyond."""
+    if not yield_mpa or yield_mpa <= 0:
+        raise ToolError(NO_YIELD_STRENGTH)
+    if not 0 <= tangent_mpa < youngs_mpa:
+        raise ToolError("tangent_modulus_gpa must be from 0 to below Young's modulus (%g GPa): it is the slope of "
+                        "the stress-strain curve after yield, about 1 %% of Young's modulus for structural steel"
+                        % fem.sig(youngs_mpa / 1000.0))
+    tangent = max(tangent_mpa, FALLBACK_SLOPE * youngs_mpa)
+    slope = youngs_mpa * tangent / (youngs_mpa - tangent)  # against the plastic strain
+    text = "rises from the yield strength (%g MPa) with a tangent modulus of %g GPa" % (
+        yield_mpa, fem.sig(tangent / 1000.0))
+    points = [(float(yield_mpa), 0.0)]
+    a = elongation_percent / 100.0 if elongation_percent and elongation_percent > 0 else 0.0
+    top = tensile_mpa * (1.0 + a) if tensile_mpa and large_strain else tensile_mpa
+    if tangent_mpa > 0 and top and top > yield_mpa and (top - yield_mpa) / slope < 1.0:
+        points.append((float(top), (top - yield_mpa) / slope))
+        text += " to the tensile strength (%g MPa%s), flat beyond" % (
+            tensile_mpa, ", %g MPa as true stress" % fem.sig(top) if top != tensile_mpa else "")
+    else:
+        points.append((float(yield_mpa) + slope, 1.0))
+    return Curve(points, text, _break_strain(elongation_percent, large_strain), elongation_percent)
+
+
+def hardening(a: Dict[str, Any], material: fem.ElasticMaterial, large_strain: bool = False) -> Curve:
+    """The hardening curve an analysis asked for: ``hardening_curve`` or ``tangent_modulus_gpa`` when one of
+    them is given, otherwise the straight line from the data sheet's strengths and elongation."""
+    points, tangent = a.get("hardening_curve"), a.get("tangent_modulus_gpa")
+    if points is not None and tangent is not None:
+        raise ToolError("give either hardening_curve or tangent_modulus_gpa, not both")
+    if points is not None:
+        return given_curve(points, material.youngs_modulus_mpa, material.elongation_percent, large_strain)
+    if tangent is not None:
+        return tangent_curve(float(tangent) * 1000.0, material.yield_strength_mpa, material.tensile_strength_mpa,
+                             material.elongation_percent, material.youngs_modulus_mpa, large_strain)
+    return curve(material.yield_strength_mpa, material.tensile_strength_mpa, material.elongation_percent,
+                 material.youngs_modulus_mpa, large_strain)
+
+
+def _break_strain(elongation_percent: Optional[float], large_strain: bool) -> Optional[float]:
+    a = elongation_percent / 100.0 if elongation_percent and elongation_percent > 0 else None
+    return (math.log(1.0 + a) if large_strain else a) if a else None
 
 
 # ----------------------------------------------------------------------

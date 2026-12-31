@@ -51,6 +51,11 @@ VIEW_STATES: Tuple[Tuple[str, str], ...] = (("fem_view", "results"), ("simulatio
 #: (``no_view``) and the app offers no Show for them.
 NO_VIEW_TOOLS: Tuple[str, ...] = ("analyze_assembly_stress",)
 
+#: Study tools whose whole result is kept with the study, because it belongs to no single part:
+#: stress_results reads it (:func:`last_results`). Only the newest run of each analysis of the same parts
+#: keeps it.
+RESULT_TOOLS: Tuple[str, ...] = ("analyze_assembly_stress",)
+
 #: Arguments that only say which files and pictures a run writes. A study is kept, compared and run
 #: again without them (a rerun writes no files), so an output path can neither make two studies of
 #: one setup nor fail a rerun because the file exists.
@@ -108,6 +113,9 @@ KEY_NUMBERS: Dict[str, Tuple[Tuple[str, str, str], ...]] = {
         ("max von Mises stress", "MPa", "stress.max_von_mises_mpa"),
         ("max displacement", "mm", "displacement.max_displacement_mm"),
         ("safety factor", "", "safety.safety_factor"),
+        ("worst frequency", "Hz", "frequency_hz"),
+        ("first natural frequency", "Hz", "frequencies_hz.0"),
+        ("lowest buckling factor", "", "lowest_buckling_factor"),
     ),
     "analyze_flow": (  # a flow around a part has the first three, a flow through one the next three
         ("drag", "N", "drag_n"),
@@ -652,9 +660,40 @@ def record(ctx: Any, tool: str, args: Dict[str, Any], result: Dict[str, Any]) ->
     store = load(ctx)
     entry, _previous = upsert(store, tool, arguments, target, label, summary_of(tool, result, numbers), numbers,
                               fingerprint(ctx, target), time.time())
+    if tool in RESULT_TOOLS:
+        for other in store["studies"]:
+            if other.get("tool") == tool and other.get("target") == target and _analysis(other) == _analysis(entry):
+                other.pop("result", None)
+        entry["result"] = {k: v for k, v in result.items() if k not in ("time_s", "plot")}
     save(ctx, store)
     _stamp_views(ctx, entry)
     return entry
+
+
+def _analysis(study: Dict[str, Any]) -> str:
+    return str((study.get("arguments") or {}).get("analysis") or "static")
+
+
+def last_results(ctx: Any, name: str) -> Dict[str, Dict[str, Any]]:
+    """The last whole results of the runs that had the object ``name`` among their parts, by analysis
+    ("static", "modal", ...), each with when it ran and whether one of its parts has changed since."""
+    out: Dict[str, Dict[str, Any]] = {}
+    for study in sorted(load(ctx)["studies"], key=_order, reverse=True):
+        result = study.get("result")
+        if study["tool"] not in RESULT_TOOLS or not isinstance(result, dict) or _analysis(study) in out:
+            continue
+        target = str(study.get("target") or "")
+        if name not in target.split(TARGET_SEPARATOR) and name not in [
+                row.get("object") for row in result.get("parts") or [] if isinstance(row, dict)]:
+            continue
+        shown = public(study, time.time(), fingerprint(ctx, target))
+        data = dict(result, tool=study["tool"], objects=target.split(TARGET_SEPARATOR), study=study["id"],
+                    analysed_at=shown["ran_at"], stale=shown["stale"])
+        if shown["stale"]:
+            data["note"] = "a part, its material or its place has changed since this analysis (%s); run %s again for " \
+                           "current results" % (shown["ran_at"], study["tool"])
+        out[_analysis(study)] = data
+    return out
 
 
 def record_run(ctx: Any, tool: Any, args: Dict[str, Any], result: Any) -> None:
