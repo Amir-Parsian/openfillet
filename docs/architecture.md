@@ -53,6 +53,7 @@ runs on the user's machine and needs no network:
 | Geometry, drawings, toolpaths | FreeCAD (OpenCascade, TechDraw, CAM) | `tools/`, `cam/` |
 | Stress, natural frequencies, buckling (FEM) | Gmsh and CalculiX, installed programs | `tools/fem.py` |
 | Rigid-body motion | the `dynamics` package, plain Python | `dynamics/` |
+| Hands-on mode in the 3D view | its own rigid-body engine, plain JavaScript in the page | `web/static/physics.js` |
 | Slicing | an installed slicer | `slicing/` |
 | Hand calculations, standard sizes, cost, manufacturability | plain Python on tables with their sources | `tools/` |
 
