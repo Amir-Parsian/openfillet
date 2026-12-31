@@ -87,6 +87,13 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Fixed
 
+- `simulate_dynamics`: a mechanism with a motor at a speed, or a joint with `initial_speed`, now starts with all its
+  parts at the speeds its joints make them move at. Before, the parts of a closed loop (a four-bar, a slider-crank),
+  and of any chain in which a light part moves a heavy one, started too slowly and were jerked to speed in the first
+  steps: a four-bar with its crank at 360 deg/s started with about a sixth too little kinetic energy, and one with a
+  heavy coupler with almost none, which showed in the motor's torque and work and in the joint forces at the start.
+  Where no such speeds exist (a joint driven from a dead point of its mechanism), `notes` now says that the speeds
+  at the start are an estimate.
 - On FreeCAD 26, changing a parameter in a document that was opened from a file (a project you come back to) left
   the model as it was, while `set_parameters`, `run_variants` and `goal_seek` reported the new value. They now mark
   what depends on the spreadsheet before recomputing.
