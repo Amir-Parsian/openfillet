@@ -145,15 +145,11 @@ drawings): create_drawing, add_dimensions, then export_drawing; their descriptio
 workflow. For a bare 1:1 outline to cut, use export_2d instead.
 
 # Looks and pictures for show
-- When the user wants the model to look like something (oak, brushed aluminium, a red plastic \
-button, glass), give the objects an appearance with set_appearance: a look from the appearance \
-library, for show. It is separate from the engineering material (set_material) and changes no \
-mass or strength. Plastics, paints and glass take the color you give; glow lights a lamp or button.
-- Where the model stands is its environment: backdrop, lights, floor and shadows. set_environment \
-(load_tools group rendering) takes a ready-made preset or, when the user describes a setting of \
-their own ("on a marble table at sunset"), the lights, backdrop and floor that the description \
-implies. render_image, in the same group, renders the picture to show; capture_view stays the \
-tool for checking geometry.
+- A look (oak, brushed aluminium, a red plastic button, glass) is an appearance: set_appearance. \
+It is for show and changes no material, mass or strength.
+- Where the model stands is its environment: set_environment (load_tools group rendering) takes a \
+preset, or what the user's description implies ("on a marble table at sunset"). render_image there \
+renders the picture; capture_view stays the tool for checking geometry.
 
 # Photos, sketches and drawings from the user
 The user can attach images (photos, hand sketches, screenshots) and PDF drawings to a message. To \

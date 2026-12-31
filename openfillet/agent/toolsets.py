@@ -72,8 +72,8 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
                 ("estimate_cost", "estimate_assembly_cost", "shop_rates")),
     "shaping": ("draft, split, offset a solid, compression springs",
                 ("draft", "split", "offset_solid", "spring")),
-    "rendering": ("pictures for show: the library of surface appearances (wood, metal, plastic, glass, paint), the "
-                  "environment (backdrop, lights, floor, shadows; ready-made or described) and rendered pictures",
+    "rendering": ("pictures for show: the appearance library, the environment (backdrop, lights, floor, shadows; "
+                  "ready-made or described) and rendered pictures",
                   ("list_appearances", "set_environment", "render_image")),
     "engineering": ("hand calculations: ISO fits and press fits, tolerance stacks, bearing life, shafts, fatigue "
                     "under repeated loads, keys and keyways, beams, timing belts",

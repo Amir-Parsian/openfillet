@@ -486,26 +486,21 @@ def register(reg: ToolRegistry) -> None:
         "set_appearance",
         """
         How objects look: show or hide them, their color or transparency, or an appearance for show
-        from the library (a look, not an engineering material: set_material is that). An appearance
-        brings its own colour, gloss and pattern: Oak, Walnut, Brushed aluminium, Chrome, Gold, Glass,
-        Carbon fibre, Concrete, ...; plastics, paints, rubber and glass ("Glossy plastic", "Matte paint")
-        take the color you give, so a red button is appearance "Glossy plastic" with a red color.
+        from the library (a look, not a material): Oak, Brushed aluminium, Chrome, Glass, Carbon fibre,
+        ... Plastics, paints, rubber and glass take the color you give: a red button is
+        "Glossy plastic" with a red color.
         """,
         {
             "objects": array({"type": "string"}, "Object names or labels."),
             "visible": boolean("Show or hide."),
             "color": array({"type": "number"}, "RGB color with components 0-1, e.g. [0.8, 0.2, 0.2].", minItems=3, maxItems=3),
             "transparency": integer("0 (opaque) to 100.", minimum=0, maximum=100),
-            "appearance": string("A look from the appearance library, e.g. Oak, Brushed aluminium, Glossy plastic, "
-                                 "Glass; near names are understood. Default removes it."),
-            "roughness": num("Change the appearance's gloss: 0 mirror-like to 1 matte.", minimum=0, maximum=1),
-            "metallic": num("Change how metallic it is: 0 or 1, rarely between.", minimum=0, maximum=1),
-            "pattern_scale": num("Size of the appearance's pattern (wood grain, weave, tiles): 2 is twice as coarse.",
-                                 minimum=0.05, maximum=50),
-            "grain": enum("Direction of the grain, brushing or layers; auto follows the part's longest side.",
-                          ["auto", "x", "y", "z"]),
-            "glow": num("How strongly the surface glows in its colour: 0 not, 1-2 a lit lamp or button.",
-                        minimum=0, maximum=4),
+            "appearance": string("Library name, e.g. Oak or Glossy plastic; near names work. Default removes it."),
+            "roughness": num("Gloss: 0 mirror to 1 matte.", minimum=0, maximum=1),
+            "metallic": num("0 or 1.", minimum=0, maximum=1),
+            "pattern_scale": num("Pattern size: 2 is twice as coarse.", minimum=0.05, maximum=50),
+            "grain": enum("Direction of grain, brushing or layers (auto: the longest side).", ["auto", "x", "y", "z"]),
+            "glow": num("Glow in its colour: 1-2 a lit lamp or button.", minimum=0, maximum=4),
         },
         required=["objects"],
         category="view",
