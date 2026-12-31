@@ -479,6 +479,12 @@ FEATURES: Tuple[Feature, ...] = (
        "motion study simulate simulation animate animation kinematics range of motion open close sweep "
        "travel collision gif frames", "motion_study",
        "Does the lid open to 110 degrees without hitting the hinge?"),
+    _f("dynamics", "Dynamic simulation", "Assemblies",
+       "Simulate an assembly over time: gravity, motors, springs, forces, joint stops and contact; joint forces, "
+       "motor torque and power, optional animation.",
+       "dynamics dynamic physics simulation simulate rigid body gravity fall drop swing pendulum motor torque "
+       "power spring damper friction contact collide bounce floor force reaction time animation gif",
+       "simulate_dynamics", "Let the arm fall from horizontal: how fast does it hit the stop?"),
     _f("explode", "Exploded view", "Assemblies",
        "Move an assembly's parts apart for screenshots and exploded drawings with balloons, and back.",
        "explode exploded view disassemble apart spread collapse assembly drawing balloons",

@@ -10,6 +10,17 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- **Dynamic simulation of assemblies** (`simulate_dynamics`, loaded with the new `dynamics` tool group): an
+  assembly simulated over time as rigid bodies. Masses come from the parts' materials; grounded parts stay
+  put, parts joined by fixed joints move as one, and revolute, slider, cylindrical and ball joints move
+  under gravity with their limits as stops. Joints take motors (a speed, or a move to a position), torques
+  and forces, springs, dampers and friction; parts take forces, point-to-point springs and struts, and
+  starting velocities. Parts land on a floor and, with `contacts`, on each other (as convex hulls; balls
+  and circular edges roll), with friction and restitution. The result gives each joint's travel and speed,
+  the force it carries, what a motor delivers (torque or force, power, work), contacts and events with
+  their times, energy and a time series; `csv` writes every sample, `frames` an image and `path` an
+  animated GIF. The document is left as it was. The simulation is a new pure-Python package,
+  `openfillet.dynamics`. See [docs/dynamics.md](docs/dynamics.md).
 - Fatigue: `fatigue_check` (engineering group) estimates whether a metal part survives a load that repeats, by the
   stress-life method: the endurance limit from the tensile strength, surface, size and reliability, the fatigue
   notch factor (shoulder fillets, keyways, retaining ring grooves, or a given Kt), the safety factor with the mean
