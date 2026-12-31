@@ -206,6 +206,12 @@ of an object that links to nothing. So on FreeCAD < 1.1, tools create such objec
 (prepare)") and continues in the tool's main transaction. `undo_turn` undoes both, the `undo` tool undoes
 the pair as one step, and if the tool fails, `invoke()` undoes the prepare step after aborting.
 
+`tool` is the name of the tool that is running, also in a helper that another tool calls: `make_exploded`
+takes it as an argument, because `create_drawing` makes an exploded copy too. The block comes before the
+tool changes anything, and what its transaction holds by then is rolled back. That is not always nothing:
+FreeCAD 1.0 adds a shape cache (the hidden property `_Part_ShapeCache`) to a container whose shape is read
+for the first time and records it, which would otherwise be a third undo step that nothing takes back.
+
 ### Assemblies
 `tools/assembly_tools.py` holds the assembly tools (`create_assembly`, `add_part`, `add_joint`,
 `check_interference`, `bill_of_materials`, `edit_joint`), and `tools/assembly_motion.py` the motion study

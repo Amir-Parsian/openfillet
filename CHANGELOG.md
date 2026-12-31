@@ -108,6 +108,13 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   showed only names that matched the text already in the field, so a profile whose model is not installed (a new
   Ollama profile, for example) offered nothing to pick. The note under the field says when the profile's model is not
   one of the fetched ones.
+- FreeCAD 1.0, in the add-on: **Undo turn** left an exploded drawing in place, and the `undo` tool took back only
+  part of it. `create_drawing` with `exploded` on an assembly that had no exploded view yet was recorded as three
+  undo steps, two of them under `explode_assembly`'s name. It is now two, "Copilot: create_drawing (prepare)" and
+  "Copilot: create_drawing", which the copilot's undo and redo and **Undo turn** / **Redo turn** treat as one.
+  `explode_assembly` and the other tools that create links also left a third step, which did nothing, when they
+  were the first to read an assembly's shape (a sub-assembly in a document that was just opened). Newer FreeCAD
+  versions record one step and were not affected.
 
 ## [0.5.0] - 2026-12-29
 
