@@ -140,6 +140,20 @@ def in_container(obj) -> bool:
     return False
 
 
+def recompute_from_sheet(doc, sheet) -> None:
+    """Recompute the document after cells of ``sheet`` changed.
+
+    FreeCAD 26 does not always recompute the objects whose expressions read a spreadsheet when one of its
+    cells changes: in a document opened from a file it never does, so a parameter change left the model as
+    it was. Marking the sheet's dependents first makes every version recompute them."""
+    for obj in getattr(sheet, "InListRecursive", None) or []:
+        try:
+            obj.touch()
+        except Exception:  # pragma: no cover
+            pass
+    doc.recompute()
+
+
 def is_link(obj) -> bool:
     return obj.TypeId in ("App::Link", "App::LinkElement")
 

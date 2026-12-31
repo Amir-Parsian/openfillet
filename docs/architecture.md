@@ -27,8 +27,9 @@
 |---|---|---|
 | `llm` | stdlib | Neutral `Message` model; one adapter per wire protocol; every request passes the consent gate for remote services (`consent.py`, see [addon-index.md](addon-index.md)) |
 | `drawing2d` | stdlib | 2D geometry, DXF and SVG readers and writers (no FreeCAD) |
-| `tools` | `llm.types`, `drawing2d`, `dynamics`; FreeCAD imported lazily | Registry, validation, FreeCAD tool modules |
+| `tools` | `llm.types`, `drawing2d`, `dynamics`, `cfd`; FreeCAD imported lazily | Registry, validation, FreeCAD tool modules |
 | `dynamics` | stdlib | Rigid-body simulation: bodies, joints, springs, contact, the time stepper; assemblies as plain data in, reports out (no FreeCAD) |
+| `cfd` | stdlib | Flow analysis: fluids, the OpenFOAM case, finding and running OpenFOAM, reading its mesh and fields, forces and flows (no FreeCAD) |
 | `agent` | `llm`, `tools` | UI-agnostic loop with event callbacks and an executor hook |
 | `scene` | `tools`; FreeCAD imported lazily | The model as named triangles, colours, software renderer, PNG; the page's design tree and properties |
 | `gui` | everything; Qt | Panel, settings, commands; projects, ribbon, properties and search in the panel ([addon-panel.md](addon-panel.md)) |
@@ -42,6 +43,36 @@ Only `gui` imports Qt, and nothing imports FreeCAD at module import time. So eve
 can be unit-tested with plain Python.
 
 ## Key design decisions
+
+### The model decides, engines compute
+OpenFillet is AI-powered, but the model does not do the arithmetic. It chooses an analysis, sets it up
+through a tool and explains the result. The numbers come from a conventional computational engine that
+runs on the user's machine and needs no network:
+
+| Work | Engine | Code |
+|---|---|---|
+| Geometry, drawings, toolpaths | FreeCAD (OpenCascade, TechDraw, CAM) | `tools/`, `cam/` |
+| Stress, natural frequencies, buckling (FEM) | Gmsh and CalculiX, installed programs | `tools/fem.py` |
+| Flow around and through parts (CFD) | OpenFOAM, an installed program | `cfd/` |
+| Rigid-body motion | the `dynamics` package, plain Python | `dynamics/` |
+| Slicing | an installed slicer | `slicing/` |
+| Hand calculations, standard sizes, cost, manufacturability | plain Python on tables with their sources | `tools/` |
+
+Only the conversation with the model needs a network, and with a local model not even that. An analysis
+OpenFillet does not have yet (heat transfer, ...) follows the same rules:
+
+- **A solver computes it, not the model.** Plain Python where that is enough (as `dynamics` is), otherwise
+  an established program the user installs (as CalculiX is), run by absolute path, without a shell and
+  with a time limit. A tool never asks the language model for a number.
+- **It works offline.** No analysis depends on a network service. The packages that compute (`tools`,
+  `dynamics`, `cfd`, `cam`, `slicing`, `drawing2d`, `scene`) import no network module and nothing of `llm` but its
+  message types; `tests/test_wiring.py` checks this.
+- **A missing program is said, with how to install it.** If a tool gives an estimate in its place (as
+  `slice_for_print` does without a slicer), the result calls it an estimate.
+- **Everything between the programs is plain Python**: input files, result readers and checks, unit-tested
+  without the programs.
+- **An installed program is not trusted blindly** where a wrong build would go unnoticed: the flow solver
+  must first get a flow with a known answer right (see [Flow analysis](#flow-analysis)).
 
 ### Zero dependencies
 FreeCAD ships its own interpreter (AppImage, Windows installer, macOS bundle), and installing packages
@@ -266,6 +297,12 @@ the web app, and the whole format layer is unit-tested without FreeCAD.
 - `slice_for_print` runs an installed slicer (`openfillet/slicing/`): only by absolute path, never from
   the projects or document folder, without a shell, with a fixed argument list and a time limit, and with
   every profile's `post_process` emptied. User text only picks a profile. See docs/printing.md.
+- `analyze_flow` runs an installed OpenFOAM (`openfillet/cfd/openfoam.py`): its programs by absolute path
+  or through the installation's own environment script, in a new temporary folder that is removed
+  afterwards, with a time limit and a fixed argument list. Where a shell has to source the environment
+  script, the program and its arguments are passed as positional parameters, never pasted into the command
+  text. User text reaches the case only as numbers and as names from fixed lists. `keep_case` keeps the
+  case in a new folder and never replaces one. See docs/cfd.md.
 - `generate_toolpaths` runs no program: FreeCAD's CAM workbench computes the toolpaths in a hidden scratch
   document that is closed afterwards, and `openfillet/cam/gcode.py` writes the G-code. The file goes
   through `resolve_path` and replaces a file only with `overwrite`. See docs/cam.md.
@@ -406,6 +443,38 @@ bands (`scene/fem_plot.py`) drawn by the software renderer, with the legend and 
 image. In the web app the tool also keeps the mesh boundary with a value per vertex in `ctx.state`
 (`fem_view`, with the object's `geometry_key`); `GET /results` serves it while the key still matches, and
 the viewer draws it with a banded shader in place of the part's surface, with a legend and a marker.
+
+### Flow analysis
+`tools/cfd_tools.py` registers `analyze_flow` and `flow_results`; the user guide is [cfd.md](cfd.md). Like
+the stress analysis it makes no workbench objects and drives the programs itself: OpenFOAM's `blockMesh`,
+`snappyHexMesh`, `checkMesh` and `simpleFoam`. The tool module only reads the part from FreeCAD (triangles
+per face, the frame of the stream, a point inside the fluid); everything else is the `cfd` package, plain
+Python that is unit-tested with a stand-in for the programs:
+- `case.py` plans the mesh (a wind tunnel around a part, a box around a fluid volume) and writes every
+  dictionary; `geometry.py` writes the surface as STL with one region per patch and the sharp edges to
+  snap to, and turns a stream in any direction into the solver's frame (x downstream, z up, metres).
+- `openfoam.py` finds an installation (on the PATH, a launcher, an environment script, programs with their
+  settings beside them, the Windows MSYS build) and runs one program with a time limit and cancellation.
+  Only the openfoam.com releases are driven; a Foundation release is recognised from its banner and refused
+  with the reason.
+- `selfcheck.py` does not take an installation's word for it: before the first analysis its `simpleFoam`
+  solves slow flow along a square duct of box cells, where every cell's balance of pressure gradient and
+  viscous forces is known exactly. A build that misses it by more than 5 % is refused (conda-forge's
+  openfoam 2412 is 22 % off, with a lopsided solution, though it runs without an error). Checked once per
+  installation and session; about a second.
+- `analysis.py` runs the solver in batches of 50 iterations. After each batch `results.py` reads the mesh
+  and the fields and works out the force on the part or the pressures and flows at the openings; the run
+  stops when the last three values agree within 1 %, at the iteration limit or at the time limit, and an
+  unsettled flow is reported as an average with its variation.
+- No OpenFOAM function objects are used: their dictionaries differ between releases, and one distribution's
+  build fails on them. Forces (pressure and wall shear with the turbulent viscosity), y+ and opening flows
+  are computed from `p`, `U`, `phi` and `nut`, which every release writes the same way. Readers keep
+  points, labels and fields in `array`s, so a mesh of a million cells fits in memory.
+
+The summary is stored as JSON in a hidden `CopilotFlow` property with the stress analysis's shape
+fingerprint. The pictures (`scene/flow_plot.py`) are a cut through the cells, drawn as filled polygons with
+direction arrows, or the wall faces as a `Scene` with colour bands; the web app's 3D view gets the wall
+pressure through the same `fem_view` state and `GET /results` as a stress result.
 
 ### Manufacturing cost
 `tools/costing.py` holds the prices, rates and arithmetic (no FreeCAD, unit-tested); `tools/cost_tools.py`
