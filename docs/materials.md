@@ -129,7 +129,7 @@ properties the analyses read, for solid material at room temperature:
 | yield strength | the safety factor of ductile materials; springback; the yield line of a fatigue check |
 | tensile strength | fracture of brittle materials, fatigue estimates, thread engagement, press brake force |
 | compressive strength (Compr.) | brittle materials, which are far stronger in compression |
-| elongation at break A | how ductile the material is: the stress analysis adds a note below 5 %, and with `plasticity` its hardening curve ends there ([fem.md](fem.md#beyond-yield-plasticity)) |
+| elongation at break A | how ductile the material is: the stress analysis adds a note below 5 %, and with `plasticity` its hardening curve ends there, unless you give a better one ([fem.md](fem.md#beyond-yield-plasticity)) |
 | fatigue strength | a measured, fully reversed strength of the alloy, used in place of an estimate from the tensile strength. `(limit)` is a fatigue limit; a number of cycles is where it was measured, for metals without a limit |
 | thermal expansion α | thermal stress, shrink fits |
 | thermal conductivity k, specific heat c | the heat transfer analysis ([heat.md](heat.md)): k for the temperatures a part settles at, c with the density for warming up and cooling down over time |

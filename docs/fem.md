@@ -491,6 +491,8 @@ Better data replace that straight line:
 - `tangent_modulus_gpa`: the slope of the stress-strain curve after yield, up to the tensile strength.
   About 1 % of Young's modulus is usual for structural steel; 0 means no hardening, the cautious choice.
 
+The elongation at break keeps its other job with both: a plastic strain beyond it gives the verdict `tears`.
+
 **When the part cannot carry the load** the solver stops finding equilibrium, and the tool reports
 "plastic collapse: the solution stopped converging at 90 % of the loads", with that share as the
 estimated collapse load. A bar pulled beyond its tensile strength does this exactly. A part in bending
