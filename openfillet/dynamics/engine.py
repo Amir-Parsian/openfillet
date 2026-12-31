@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import math
 import time as _time
+from operator import mul as _mul
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from . import collide
@@ -1417,9 +1418,10 @@ class World:
         for s in self.springs:
             s.prepare(explicit, h)
 
-    def start_moving(self, h: float) -> None:
+    def start_moving(self, h: float) -> bool:
         """Give the bodies the velocities that go with the joints' drives and initial speeds, so that
-        a mechanism driven at a speed starts at that speed instead of being jerked to it."""
+        a mechanism driven at a speed starts at that speed instead of being jerked to it. False when
+        the velocities had not settled after ``START_SWEEPS`` sweeps over the joints."""
         targets: Dict[Axis, float] = {}
         for ax in self.axes():
             if ax.initial_rate is not None:
@@ -1427,16 +1429,37 @@ class World:
             elif ax.drive is not None:
                 targets[ax] = ax.drive(self.time - h)
         if not targets:
-            return
+            return True
         # one step back in time, held by the joints: where the bodies came from gives their velocities
         self._begin(False, h)
-        for b in self.moving():
+        moving = self.moving()
+        for b in moving:
             b.x = sub(b.x, scale(b.v, h))
             b.turn(scale(b.w, -h))
-        for _ in range(40):
-            for unit_ in self._plan():
+        plan = self._plan()  # the joints, with those that couplings tie together as one group, and the mates
+
+        def sweep() -> None:
+            for unit_ in plan:
                 unit_.solve(self.time, h, targets, limits=False)
-        for b in self.moving():
+
+        back = [(b.x, b.q, b.R) for b in moving]
+        measured = self.axes() + [ax for gauge in self.gauges for ax in gauge.axes.values()]
+        axes = [(ax, ax.value, ax._raw) for ax in measured]
+        try:
+            settled = _settle(moving, sweep)
+        except (ArithmeticError, ValueError):  # the numbers ran away
+            settled = False
+        if not settled:
+            # usually there is nothing for the joints to agree on, as when a joint is driven into a dead
+            # point of its mechanism, and the sweeps wander off to wild speeds. A few plain sweeps from
+            # the beginning stay near where the bodies were: a start that is too slow, not one that flies
+            for b, pose in zip(moving, back):
+                b.x, b.q, b.R = pose
+            for ax, value, raw in axes:
+                ax.value, ax._raw = value, raw
+            for _ in range(START_PLAIN):
+                sweep()
+        for b in moving:
             b.v = scale(sub(b.xn, b.x), 1.0 / h)
             b.w = scale(q_rotvec(q_mul(b.qn, q_conj(b.q))), 1.0 / h)
             b.x, b.q, b.R = b.xn, b.qn, b.Rn
@@ -1446,6 +1469,7 @@ class World:
         for gauge in self.gauges:
             for ax in gauge.axes.values():
                 ax.restore()
+        return settled
 
     def step(self, h: float) -> None:
         """Advance the world by ``h``."""
@@ -1561,6 +1585,101 @@ def _spin(b: Body, w: Vec, h: float) -> Vec:
     return m_vec(b.R, wb)
 
 
+START_SWEEPS = 400  # the most sweeps over the joints to find the starting velocities
+START_PLAIN = 40  # the sweeps made instead when those do not settle
+START_TOLERANCE = 1e-9  # settled: a sweep changes the bodies' movement by less than this part of it
+START_MEMORY = 30  # how many earlier sweeps a new guess is mixed from
+
+
+def _settle(bodies: List[Body], sweep: Callable[[], None]) -> bool:
+    """Repeat ``sweep`` (one pass over the joints, each solved on its own) until it no longer moves the
+    bodies from where the last one left them; False when ``START_SWEEPS`` sweeps were not enough.
+
+    Sweeping alone is slow: a correction travels along a chain or round a loop of joints a little per
+    sweep, and hardly at all where a light part moves a heavy one, so a four-bar needs hundreds of
+    sweeps and one with a heavy coupler tens of thousands. So each new guess is mixed from the sweeps
+    before it, as the combination of them that a sweep would change least (Anderson acceleration). A
+    four-bar then takes a dozen sweeps whatever its masses, and an open chain fewer.
+
+    The movement of a body is its shift and its turn since the start of the step (``xn``, ``qn``), each
+    component times the square root of the mass or of the moment of inertia about that axis, so that
+    the square of a movement is about twice the kinetic energy of making it in one unit of time."""
+    def root(x: float) -> float:
+        return math.sqrt(x) if x > 0.0 else 1.0  # (an inertia that is none: any scale will do)
+
+    scales = []
+    for b in bodies:
+        inertia = rotate_inertia(b.Rn, b.I)
+        scales.append((root(b.mass), root(inertia[0]), root(inertia[4]), root(inertia[8])))
+
+    def movement() -> List[float]:
+        out: List[float] = []
+        for b, (m, i, j, k) in zip(bodies, scales):
+            x, turn = sub(b.x, b.xn), q_rotvec(q_mul(b.q, q_conj(b.qn)))
+            out += (m * x[0], m * x[1], m * x[2], i * turn[0], j * turn[1], k * turn[2])
+        return out
+
+    def times(a: List[float], b: List[float]) -> float:
+        return sum(map(_mul, a, b))
+
+    # a change below this is rounding: 1e-14 of the bodies' distances from the origin, and of a radian
+    noise = 1e-28 * sum(m * m * dot(b.xn, b.xn) + i * i + j * j + k * k for b, (m, i, j, k) in zip(bodies, scales))
+    guess = movement()
+    swept_before: List[float] = []
+    changed_before: List[float] = []
+    least = float("inf")
+    # from one sweep to the next: how what the sweep changed differed, how its result differed, and
+    # the products of the first with each other
+    d_changed: List[List[float]] = []
+    d_swept: List[List[float]] = []
+    products: List[List[float]] = []
+    for n in range(START_SWEEPS):
+        sweep()
+        swept = movement()
+        changed = [a - b for a, b in zip(swept, guess)]
+        size = times(changed, changed)
+        if size <= START_TOLERANCE ** 2 * times(swept, swept) + noise:
+            return True
+        if n + 1 == START_SWEEPS:
+            break
+        if size > 1e4 * least:
+            # a hundred times further off than it has been: the mix misled. Forget it, and sweep
+            # without one until the bodies are back
+            del d_changed[:], d_swept[:], products[:]
+        elif changed_before:
+            if len(d_changed) == START_MEMORY:
+                del d_changed[0], d_swept[0], products[0]
+                for row in products:
+                    del row[0]
+            d = [a - b for a, b in zip(changed, changed_before)]
+            column = [times(e, d) for e in d_changed]
+            for row, value in zip(products, column):
+                row.append(value)
+            products.append(column + [times(d, d)])
+            d_changed.append(d)
+            d_swept.append([a - b for a, b in zip(swept, swept_before)])
+        swept_before, changed_before, least = swept, changed, min(least, size)
+        guess = swept
+        if not d_changed:
+            continue
+        # least squares: the mix of the differences that takes away most of what this sweep changed. A
+        # little is added to the diagonal, as differences that say nearly the same would get huge shares
+        inverse = _invert([[value * (1.0 + 1e-10 * (i == k)) for k, value in enumerate(row)]
+                           for i, row in enumerate(products)])
+        if inverse is None:
+            del d_changed[:], d_swept[:], products[:]
+            continue
+        along = [times(e, changed) for e in d_changed]
+        for row, d in zip(inverse, d_swept):
+            share = times(row, along)
+            guess = [a - share * b for a, b in zip(guess, d)]
+        for b, (m, i, j, k), at in zip(bodies, scales, range(0, len(guess), 6)):
+            b.x = add(b.xn, (guess[at] / m, guess[at + 1] / m, guess[at + 2] / m))
+            b.q = q_normalize(q_mul(q_from_rotvec((guess[at + 3] / i, guess[at + 4] / j, guess[at + 5] / k)), b.qn))
+            b.R = q_matrix(b.q)
+    return False
+
+
 FRICTION_SWEEPS = 4
 
 
@@ -1635,6 +1754,7 @@ class Recording:
         self.potential: List[float] = []
         self.events: List[Dict[str, Any]] = []
         self.stopped: Optional[str] = None  # why the run ended before its time
+        self.start_settled = True  # the starting velocities agree with the joints (see World.start_moving)
         self.step = 0.0  # the time step used
         self.substeps = 0
 
@@ -1661,7 +1781,7 @@ def run(world: World, duration: float, samples: int, h: float,
     rec = Recording(world)
     rec.step = h
     began = _time.time()
-    world.start_moving(h)
+    rec.start_settled = world.start_moving(h)
     start = world.time
     at_stop: Dict[Axis, bool] = {}
     touching: Dict[Tuple[str, str], bool] = {}

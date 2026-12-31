@@ -307,12 +307,19 @@ With a spring too stiff for the step (possible when you set `time_step`, or for 
 spring is integrated implicitly: stable, but its oscillation is damped numerically. The result says
 so in `notes`.
 
+A mechanism with a motor at a speed, or a joint with `initial_speed`, starts with all its parts moving
+as its joints make them move, so nothing is jerked to speed in the first step. Where no such speeds
+exist, `notes` says that the speeds at the start are an estimate. The usual cause is a joint driven
+from a dead point of its mechanism (a rocker at the end of its swing cannot move the crank): start a
+little away from it, or drive another joint.
+
 A run that would take more than a minute of computing stops early and says so. Halving the time step
 shows how much a result depends on it.
 
 Checked against known answers (in `tests/test_dynamics.py`): the period of a pendulum to 0.01 %, the
 hinge force of a falling rod, energy of a double pendulum, spring-mass frequency, the torque that
-holds an arm, the work of lifting it, friction on a slope, rolling balls and cylinders, restitution.
+holds an arm, the work of lifting it, the kinetic energy a driven four-bar starts with, friction on a
+slope, rolling balls and cylinders, restitution.
 
 Couplings, distance and direction joints and part loads (in `tests/test_dynamics_couplings.py`, and
 on real assemblies in `tests/freecad/test_dynamics_couplings_freecad.py`): two geared wheels speeding

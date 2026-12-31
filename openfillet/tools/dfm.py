@@ -797,6 +797,9 @@ def group_cylinders(cylinders: Sequence[Dict[str, Any]], tol: float = 1e-3) -> L
 # ----------------------------------------------------------------------------------------------
 
 
+ANGLE_TOLERANCE = 0.05  # degrees: a face modelled at the limit (a 45° chamfer) is within it
+
+
 def overhang_angle(n: Sequence[float], u: Sequence[float]) -> float:
     """Degrees from vertical of a down-facing surface (0: a wall, 90: a ceiling); 0 if it faces up."""
     c = dot(n, u)
@@ -863,7 +866,7 @@ def orientation_stats(model: Model, u: Sequence[float], params: Dict[str, Any],
     hts = m.heights(u)
     zmin, zmax = (min(hts), max(hts)) if hts else (0.0, 0.0)
     tol = bed_tolerance(model)
-    max_angle = float(params["max_overhang_angle"])
+    max_angle = float(params["max_overhang_angle"]) + ANGLE_TOLERANCE
     fdm = params.get("process") == "FDM"
     excluded: Dict[int, str] = {}
     bridge_info = bridges(model, u, params) if fdm else []
@@ -1053,9 +1056,12 @@ def rank_orientations(model: Model, params: Dict[str, Any]) -> List[Dict[str, An
     return rows
 
 
-def check_printability(model: Model, params: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]],
-                                                                        Dict[str, Any]]:
-    """Run the printing checks. Returns (issues, checks, extra report fields)."""
+def check_printability(model: Model, params: Dict[str, Any],
+                       ranked: Optional[List[Dict[str, Any]]] = None) -> Tuple[List[Dict[str, Any]],
+                                                                               List[Dict[str, Any]], Dict[str, Any]]:
+    """Run the printing checks. Returns (issues, checks, extra report fields). ``build_direction`` is an
+    axis name, 'auto' or the up direction as a vector; ``ranked`` are the orientations when the caller has
+    ranked them already (:func:`rank_orientations`)."""
     process = params["process"]
     fdm = process == "FDM"
     issues: List[Dict[str, Any]] = []
@@ -1099,13 +1105,16 @@ def check_printability(model: Model, params: Dict[str, Any]) -> Tuple[List[Dict[
 
     # -- orientation
     direction = params["build_direction"]
-    ranked = rank_orientations(model, params)
+    if ranked is None:
+        ranked = rank_orientations(model, params)
     if direction == "auto":
         best = ranked[0]
         u = tuple(best["up"])
         extra["auto_orientation"] = best["build_direction"]
-    else:
+    elif isinstance(direction, str):
         u = AXES[direction]
+    else:
+        u = unit(direction)
     st = orientation_stats(model, u, params)
     w, d, turn = footprint(model, u)
     cur_name = axis_name(u) or next((r["build_direction"] for r in ranked if tuple(r["up"]) == tuple(rvec(u, 4))),

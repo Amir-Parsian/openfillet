@@ -9,7 +9,8 @@ from openfillet.dynamics import Body, Coupling, Joint, Load, Mate, SimulationErr
 from openfillet.dynamics.scenario import Scenario
 from openfillet.dynamics.vec import add, cross, m_vec, norm, q_rotvec, scale, sub, unit
 
-from test_dynamics import G, box_inertia, crossings, part, swing_arm
+from test_dynamics import G, box_inertia, crossings, four_bar_energy, part, swing_arm
+from test_dynamics import four_bar as four_bar_world
 
 R1, R2 = 0.010, 0.020  # pitch radii of the two wheels (m)
 M1, M2 = 0.2, 1.5
@@ -143,6 +144,29 @@ def test_a_train_of_three_gears():
     assert rec.axes[("j2", "angle")]["rate"][-1] == pytest.approx(speed * radii[0] / radii[2], rel=1e-9)
     # what the second mesh carries is what turns the last wheel
     assert rec.couplings["second"][-1] == pytest.approx(inertia[2] * speed / 0.3 * radii[0] / radii[2], rel=1e-9)
+
+
+def test_a_motor_geared_to_the_crank_of_a_four_bar_starts_everything_at_speed():
+    # the starting velocities have to agree over the gear mesh and round the loop of the four-bar at once:
+    # the motor turns a pinion at 720 deg/s, the wheel on the crank turns half as fast the other way
+    masses, speed = (0.05, 0.15, 0.10), 4 * math.pi
+    world, angles = four_bar_world(masses)
+    crank = world.joints[0]
+    pinion = disc(world, "pinion", 0.3, 0.02, (-0.06, 0, 0), axis="y")
+    motor = world.add_joint(Joint("motor", "revolute", world.ground, pinion, (-0.06, 0, 0), (0, -1, 0)))
+    world.add_coupling(Coupling("mesh", [(motor.axis(), 0.5), (crank.axis(), 1.0)]))
+    motor.axis().drive = lambda t: speed * t
+    rec = run(world, 1.0, 1000, 1e-3)  # one turn of the crank
+    assert rec.start_settled
+    assert rec.axes[("A", "angle")]["rate"][0] == pytest.approx(-speed / 2, rel=1e-6)
+    turning = 0.5 * (0.5 * 0.3 * 0.02 ** 2) * speed ** 2
+    assert rec.kinetic[0] == pytest.approx(four_bar_energy(masses, angles, speed / 2) + turning, rel=0.005)
+    # so the motor does not have to jerk the linkage to speed: its torque is from the first step what the
+    # links take to speed up and slow down, and after a full turn everything moves as at the start
+    torque = rec.axes[("motor", "angle")]["drive"]
+    assert torque[1] == pytest.approx(torque[3], rel=0.05) and abs(torque[1]) < 0.25 * max(abs(t) for t in torque)
+    assert torque[1] * speed * 1e-3 == pytest.approx(rec.kinetic[1] - rec.kinetic[0], rel=0.05)
+    assert rec.kinetic[-1] == pytest.approx(rec.kinetic[0], rel=0.005)
 
 
 @pytest.mark.parametrize("mesh", [False, True])
