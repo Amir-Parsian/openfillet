@@ -2,8 +2,9 @@
 
 The commands, their parameters and their checks come from :mod:`openfillet.scene.ribbon` (shared with
 the web page): Fillet and Chamfer for edges, Hole and Shell for faces, Extrude and Pocket for sketches,
-Material, Colour, Mass and Delete for the parts, Measure, and requests for the copilot about the
-selection. A command with parameters opens a small dialog that stays open while you pick more edges;
+Material, Colour, Mass and Delete for the parts, Explode, Board and Assemble for an assembly, Measure, and
+requests for the copilot about the selection. A command with parameters opens a small dialog that stays
+open while you pick more edges;
 every change is one undo step ("Copilot: fillet", FreeCAD's Undo reverts it, and so does "Undo turn"),
 and the copilot hears of it in its next turn.
 """
@@ -13,7 +14,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from ..scene import ribbon as rb
 from ..tools.registry import ToolError
@@ -98,6 +99,23 @@ def _active_object(name: str) -> Any:
 
     doc = FreeCAD.ActiveDocument
     return doc.getObject(name) if doc is not None else None
+
+
+def _active_objects() -> Sequence[Any]:
+    import FreeCAD  # type: ignore
+
+    doc = FreeCAD.ActiveDocument
+    return doc.Objects if doc is not None else []
+
+
+def _fit_view() -> None:
+    """Fit FreeCAD's 3D view to what is shown (after an assembly was exploded, laid out or put back)."""
+    try:
+        import FreeCADGui  # type: ignore
+
+        FreeCADGui.SendMsgToActiveView("ViewFit")
+    except Exception:
+        pass
 
 
 class SelectionObserver:
@@ -428,16 +446,19 @@ class ResultDialog(QtWidgets.QDialog):
 class RibbonBar(QtWidgets.QWidget):
     """The commands for FreeCAD's selection, under the panel's project line.
 
-    ``selection()`` gives the selected items and ``lookup(name)`` the FreeCAD object (both default to
-    FreeCAD's active document; tests pass their own); ``on_change(note)`` is told about every change."""
+    ``selection()`` gives the selected items, ``lookup(name)`` the FreeCAD object and ``objects()`` the
+    document's objects (they default to FreeCAD's active document; tests pass their own);
+    ``on_change(note)`` is told about every change."""
 
     def __init__(self, panel: Any, selection: Optional[Callable[[], List[Dict[str, Any]]]] = None,
                  lookup: Optional[Callable[[str], Any]] = None,
-                 on_change: Optional[Callable[[Optional[str]], None]] = None, parent=None) -> None:
+                 on_change: Optional[Callable[[Optional[str]], None]] = None, parent=None,
+                 objects: Optional[Callable[[], Sequence[Any]]] = None) -> None:
         super().__init__(parent)
         self.panel = panel
         self.selection = selection or freecad_selection
         self.lookup = lookup or _active_object
+        self.objects = objects or _active_objects
         self.on_change = on_change
         self.remembered: Dict[str, Dict[str, Any]] = load_params("RibbonValues", {})
         if not isinstance(self.remembered, dict):
@@ -481,6 +502,13 @@ class RibbonBar(QtWidgets.QWidget):
         except Exception:
             return None
 
+    def _assembly(self) -> Optional[rb.AssemblyInfo]:
+        """The assembly the selection belongs to, or the document's only one (for the Assembly commands)."""
+        try:
+            return rb.assembly_of(list(self.objects()), [it["object"] for it in self.analysis.items])
+        except Exception:
+            return None
+
     def set_busy(self, busy: bool) -> None:
         if busy != self._busy:
             self._busy = busy
@@ -500,7 +528,7 @@ class RibbonBar(QtWidgets.QWidget):
         key = json.dumps([[it["object"], it["elements"]] for it in self.analysis.items])
         changed = key != self._key
         self._key = key
-        self.groups = rb.command_groups(self.analysis, self._face_info, self.remembered)
+        self.groups = rb.command_groups(self.analysis, self._face_info, self.remembered, self._assembly())
         self._draw()
         d = self.dialog
         if d is not None:
@@ -537,6 +565,9 @@ class RibbonBar(QtWidgets.QWidget):
                 b.setAutoRaise(True)
                 b.setToolTip("%s. %s." % (cmd.title, why) if why else cmd.title)
                 b.setEnabled(not why)
+                if cmd.active:  # what it shows is what is shown now
+                    b.setCheckable(True)
+                    b.setChecked(True)
                 b.setProperty("groupStart", i == 0)
                 b.setProperty("group", g.name)
                 b.clicked.connect(lambda _=False, c=cmd, w=b: self.activate(c, w))
@@ -619,8 +650,22 @@ class RibbonBar(QtWidgets.QWidget):
             self.dialog.raise_()
         elif cmd.kind == "result":
             self._result(cmd)
+        elif cmd.kind == "run":
+            self.run_now(cmd)
         elif cmd.kind == "delete":
             self.delete()
+
+    def run_now(self, cmd: rb.Command) -> str:
+        """Run a command that has no parameters (Explode, Board, Assemble). Returns what it tells the user."""
+        try:
+            result = self.run_tool(cmd.tool, dict(cmd.args or {}))
+            message = rb.done_message(cmd, result, [o.label for o in self.analysis.objects])
+            if cmd.tool == "explode_assembly":
+                _fit_view()  # what is shown changed size
+        except Exception as exc:
+            message = str(exc) if isinstance(exc, ToolError) else "%s: %s" % (type(exc).__name__, exc)
+        self.notify(message)
+        return message
 
     def _result(self, cmd: rb.Command) -> Optional[ResultDialog]:
         a = self.analysis

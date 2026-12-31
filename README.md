@@ -81,7 +81,8 @@ installing anything else.
 - **A command ribbon for what you pick.** Click an edge and the ribbon above the chat offers Fillet and
   Chamfer; click a face and it offers Hole and Shell; click a sketch in the design tree and it offers
   Extrude and Pocket. Material, colour, appearance, mass, measure, delete and view commands are always
-  there, and **Ask copilot** suggests requests about the selection.
+  there, and **Ask copilot** suggests requests about the selection. For an assembly, **Explode**,
+  **Board** and **Assemble** show its parts moved apart, lying side by side on a board, or assembled again.
 - **Looks for showing a design.** Give parts an appearance from a library of 64 (oak, brushed aluminium,
   glossy red plastic, glass, carbon fibre, marble) and put the model in an environment: ten are ready-made
   (studio, product white, dark showroom, daylight, sunset, night, workshop, gallery, neon, blueprint), or
@@ -152,8 +153,8 @@ installing anything else.
   - assemblies: add parts as links, mate them with joints (FreeCAD's Assembly workbench) with limits,
     screw, gear, belt and rack-and-pinion couplings, edit joints in place, check for collisions and
     clearances, motion studies that find the first colliding step (with an animated GIF), exploded
-    views and drawings, bill of materials, mass, centre of gravity and inertia, removing, replacing and
-    patterning parts, holes in mating parts that don't line up
+    views and drawings, the parts separated on a board, bill of materials, mass, centre of gravity and
+    inertia, removing, replacing and patterning parts, holes in mating parts that don't line up
   - dynamic simulation: an assembly over time as rigid bodies under gravity, motors, springs, dampers
     and forces, with joint limits and friction, a floor and contact between parts; joint forces, motor
     torque, power and work, events with their times, a CSV of every sample and an animated GIF
@@ -186,6 +187,10 @@ installing anything else.
     profile for your printer, with print time, filament and cost, and a bed-size check for common printers;
     a rough estimate when no slicer is installed. 3MF exports keep names, colours, materials and
     assemblies as multi-part objects. See [docs/printing.md](docs/printing.md).
+  - efficient 3D printing: a print plan for a part (the orientation, the slicer settings for a fast,
+    strong or fine print, supports and brim, and the design changes that save support, filament and time,
+    with what each saves), and the design rules of printing for your material and nozzle (walls, holes,
+    fits, overhangs, warping, strength). See [docs/print-design.md](docs/print-design.md).
   - manufacturing cost estimates: a rough price per part and per batch (1, 10, 100) for 3D printing in
     plastic or metal, CNC milling (with drilling and tapping), CNC turning from bar (round parts found
     from their faces), laser-cut sheet metal or plate, and injection moulding with the mould's cost
@@ -240,7 +245,8 @@ installing anything else.
 - **Long conversations keep working.** When a conversation nears the model's context window, the copilot
   trims old screenshots and tool results and then summarizes older turns, for the model only. The
   transcript keeps everything. See [Long conversations](#long-conversations).
-- **Headless CLI** for scripting and batch generation: `openfillet chat`, `serve`, `bench` and `mcp`.
+- **Headless CLI** for scripting and batch generation: `openfillet chat`, `explode`, `serve`, `bench`
+  and `mcp`.
 - **Projects.** Create a project, upload STEP, IGES, STL, OBJ, FreeCAD, DXF or SVG files, ask the
   copilot to change them, and download the changed model as STEP, STL, FCStd and more. The 3D view
   follows every change, and you can pick faces and edges there to tell the copilot what "these edges"
@@ -502,6 +508,8 @@ Some examples:
 - *"Let the arm fall onto its stop: how fast does it hit, and what torque would a motor need to lift it
   back in half a second?"* (see [dynamic simulation](docs/dynamics.md))
 - *"Check the bracket for FDM printing and fix what would fail."* (see [manufacturing checks](docs/dfm.md))
+- *"Make the bracket efficient to 3D print in PETG, then slice it for my Prusa MK4."* (see
+  [designing for 3D printing](docs/print-design.md))
 - *"Fix the two bolt holes and hang 200 N from the end of the arm: will it hold in PLA? Thicken it until the
   safety factor is 2."* (see [stress analysis](docs/fem.md))
 - *"The underside takes 15 W from an LED and the rest cools in 25 °C air: how hot does it get? Add fins
@@ -676,6 +684,10 @@ How you work in the app:
      sketch, with an offset).
    - **Part:** Material (from the materials table), Colour, Mass (with the material's density) and
      Delete (asks first, and again if other features use the object).
+   - **Assembly:** Explode (the parts moved apart along their joints), Board (the parts separated,
+     lying side by side on a board) and Assemble (back to the assembly). They are there when a part
+     of an assembly is selected, and with nothing selected when the model has one assembly
+     ([docs/assemblies.md](docs/assemblies.md#exploded-views-and-parts-on-a-board)).
    - **Inspect:** Measure one face or edge (area, length, radius), or the distance and angle between
      two. **View:** Zoom to, Hide, Isolate and Show all change the 3D view only.
    - **Ask copilot:** suggested requests for the selection (for example *"Add four M4 clearance holes
@@ -918,8 +930,8 @@ FreeCAD's own output and the server's log go to stderr.
 ## Headless / CLI
 
 Besides the app (`openfillet` without a command), the core runs from the command line, which is handy for
-scripting, batch generation and CI. Commands that need FreeCAD (`chat`, `serve`, `bench`, `mcp`) find it
-like the app does and run inside it, with the app's settings:
+scripting, batch generation and CI. Commands that need FreeCAD (`chat`, `explode`, `serve`, `bench`,
+`mcp`) find it like the app does and run inside it, with the app's settings:
 
 ```bash
 openfillet profiles        # the model profiles
@@ -930,11 +942,17 @@ openfillet chat --prompt "a 30 mm cube with a 10 mm through hole on top" --save 
 
 # interactive session
 openfillet chat --profile Ollama
+
+# an assembly's parts moved apart, or lying side by side on a board (no model needed)
+openfillet explode gearbox.FCStd --image exploded.png
+openfillet explode gearbox.FCStd --board --image parts.png --save gearbox-parts.FCStd
 ```
 
 Interactive commands: `/new`, `/undo`, `/compact` (summarize the conversation so far for the model), `/usage`
 (tokens used, estimated cost and the size of the conversation), `/image file` (attach an image or PDF to
-the next message), `/save file.FCStd`, `/export file.md|file.json`, `/quit`.
+the next message), `/explode`, `/board` and `/assemble` (show the assembly exploded, on a board or
+assembled again), `/save file.FCStd`, `/export file.md|file.json`, `/quit`.
+`openfillet explode` is described in [docs/assemblies.md](docs/assemblies.md#exploded-views-and-parts-on-a-board).
 `--image drawing.pdf` (repeatable) attaches images or PDF drawings to the first request.
 `--yes` auto-approves `run_python`; `--max-steps N` and `--budget USD` limit each request. `--resume conversation.json` continues a saved chat.
 Without the GUI, `capture_view` renders the model in software, so vision models can check their work

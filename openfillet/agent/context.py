@@ -171,7 +171,11 @@ def document_context(ctx: Any, max_objects: int = 40) -> str:
                 if feats:
                     desc += " features: " + ", ".join(feats[:25]) + (" ..." if len(feats) > 25 else "")
             elif getattr(o, "ExplodedFrom", ""):
-                desc += " exploded view of %s (explode_assembly collapse=true removes it)" % clean(o.ExplodedFrom)
+                what = "the parts of %s laid out on a board" if getattr(o, "ExplodedLayout", "") == "board" else (
+                    "exploded view of %s")
+                desc += " " + what % clean(o.ExplodedFrom) + " (explode_assembly collapse=true removes it)"
+            elif getattr(o, "BoardFor", ""):
+                desc += " the plate under %s (not part of the model)" % clean(o.BoardFor)
             elif o.TypeId in ("Assembly::AssemblyObject", "App::Part"):
                 try:
                     desc += assembly_summary(o)

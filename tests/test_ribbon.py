@@ -48,6 +48,98 @@ def test_nothing_selected():
     assert gs == [] and rb.summary(a) == "Nothing"
 
 
+class Doc:
+    """Document objects as scene/tree.py and assembly_of read them."""
+
+    def __init__(self, name, type_id, group=None, **props):
+        self.Name, self.Label, self.TypeId, self.InList = name, props.pop("label", name), type_id, []
+        if group is not None:
+            self.Group = list(group)
+        self.Visibility = props.pop("visible", True)
+        self.__dict__.update(props)
+
+
+def assembly_doc(layout="assembled"):
+    """A gearbox assembly (a housing link and a sub-assembly with a gear link), a loose bracket, and
+    with ``layout`` "exploded" or "board" the copy that shows it that way (a board with its plate)."""
+    gear = Doc("Gear_1", "App::Link")
+    sub = Doc("Stage", "Assembly::AssemblyObject", [gear])
+    housing = Doc("Housing_1", "App::Link")
+    asm = Doc("Assembly", "Assembly::AssemblyObject", [housing, sub, Doc("Joints", "Assembly::JointGroup", [])],
+              label="Gearbox", visible=layout == "assembled")
+    objs = [asm, housing, sub, gear, Doc("Bracket", "Part::Feature", Shape=object())]
+    if layout != "assembled":
+        part = Doc("Shown_Housing_1", "App::Link")
+        copy = Doc("Shown", "App::Part", [part], ExplodedFrom="Assembly",
+                   **({"ExplodedLayout": "board"} if layout == "board" else {}))
+        objs += [copy, part]
+        if layout == "board":
+            objs.append(Doc("BoardPlate", "Part::Feature", Shape=object(), BoardFor="Shown"))
+    return objs
+
+
+def test_assembly_commands():
+    objs = assembly_doc()
+    asm = rb.assembly_of(objs)
+    assert asm == rb.AssemblyInfo("Assembly", "Gearbox", "assembled")
+    # offered with nothing selected: the model's only assembly (the sub-assembly is a part of it)
+    a = rb.analyse([], describe)
+    gs = rb.command_groups(a, faces, None, asm)
+    assert ids(gs) == {"Assembly": ["explode", "board", "assemble"]}
+    explode, board, assemble = gs[0].commands
+    assert (explode.tool, explode.kind, explode.args) == ("explode_assembly", "run",
+                                                         {"assembly": "Assembly", "layout": "exploded"})
+    assert board.args == {"assembly": "Assembly", "layout": "board"} and board.why is None
+    assert assemble.args == {"assembly": "Assembly", "collapse": True} and assemble.why == "It is shown assembled"
+    assert explode.title == "Show Gearbox exploded: its parts moved apart along their joints"
+    # with a selection, next to the part's commands
+    a = rb.analyse([{"object": "Housing_1", "elements": []}], describe)
+    assert list(ids(rb.command_groups(a, faces, None, asm))) == ["Part", "Assembly", "Inspect", "Copilot"]
+    # a part, a part of the sub-assembly and the assembly itself all mean the whole assembly
+    for name in ("Housing_1", "Gear_1", "Stage", "Assembly"):
+        assert rb.assembly_of(objs, [name]).name == "Assembly", name
+    assert rb.assembly_of(objs, ["Bracket"]).name == "Assembly"  # not a part of it: the model's only one
+    # shown exploded or on a board: Assemble puts it back; the copy, its parts and the plate stand for it
+    for layout, names in (("exploded", ("Shown", "Shown_Housing_1")), ("board", ("Shown", "Shown_Housing_1",
+                                                                                 "BoardPlate"))):
+        objs = assembly_doc(layout)
+        assert rb.assembly_of(objs) == rb.AssemblyInfo("Assembly", "Gearbox", layout)
+        for name in names:
+            assert rb.assembly_of(objs, [name]) == rb.AssemblyInfo("Assembly", "Gearbox", layout), name
+        gs = rb.command_groups(rb.analyse([], describe), faces, None, rb.assembly_of(objs))
+        assert why(gs, "assemble") is None and why(gs, "explode") is None and why(gs, "board") is None
+    # a hidden copy (kept for a drawing) is not what is shown
+    objs = assembly_doc("exploded")
+    objs[0].Visibility, objs[-2].Visibility = True, False
+    assert rb.assembly_of(objs).layout == "assembled"
+
+
+def test_assembly_commands_need_one_assembly():
+    assert rb.assembly_of([Doc("Box", "Part::Box", Shape=object())]) is None
+    assert rb.assembly_of([]) is None
+    # two assemblies: the one the selection belongs to, and none without a selection
+    one, two = assembly_doc(), assembly_doc()
+    for o in two:
+        o.Name = "Other_" + o.Name
+    objs = one + two
+    assert rb.assembly_of(objs) is None and rb.assembly_of(objs, ["Bracket"]) is None
+    assert rb.assembly_of(objs, ["Other_Gear_1"]).name == "Other_Assembly"
+    # a container of links made without the Assembly workbench counts; one that holds a solid does not
+    links = Doc("Group", "App::Part", [Doc("L1", "App::Link"), Doc("Origin", "App::Origin")], label="Rack")
+    assert rb.assembly_of([links] + links.Group) == rb.AssemblyInfo("Group", "Rack", "assembled")
+    solid = Doc("Part", "App::Part", [Doc("Body", "PartDesign::Body", [])])
+    assert rb.assembly_of([solid] + solid.Group) is None
+
+
+def test_assembly_done_messages():
+    gs = rb.command_groups(rb.analyse([], describe), faces, None, rb.AssemblyInfo("Assembly", "Gearbox", "board"))
+    explode, board, assemble = gs[0].commands
+    assert rb.done_message(explode, {"exploded": "Exploded"}, []) == "Exploded view shown. Assemble puts the parts back."
+    assert rb.done_message(board, {"board": "Board", "count": 12}, []) == \
+        "12 parts laid out on a board. Assemble puts them back."
+    assert rb.done_message(assemble, {"collapsed": "Assembly"}, []) == "Shown assembled again."
+
+
 def test_edges():
     a, gs = groups([{"object": "Box", "elements": ["Edge1", "Edge3"]}])
     assert ids(gs) == {"Edges": ["fillet", "chamfer"], "Part": ["material", "colour", "appearance", "mass", "delete"],
@@ -292,9 +384,12 @@ def test_every_ribbon_tool_is_a_real_tool():
 
     reg = build_registry()
     assert all(reg.get(t) is not None for t in rb.COMMAND_TOOLS)
-    for g in rb.command_groups(rb.analyse([{"object": "Box", "elements": []}], describe), faces):
+    asm = rb.AssemblyInfo("Assembly", "Gearbox", "board")
+    for g in rb.command_groups(rb.analyse([{"object": "Box", "elements": []}], describe), faces, None, asm):
         for c in g.commands:
             assert c.kind == "menu" or c.tool in rb.COMMAND_TOOLS, c
+            if c.kind == "run":  # its arguments are a valid call of its tool
+                assert rb.prepare_command(reg, c.tool, c.args)[1]["assembly"] == "Assembly"
 
 
 # ----------------------------------------------------------------------
@@ -313,6 +408,8 @@ def _all_commands():
         for g in groups(items)[1]:
             for c in g.commands:
                 seen[c.id] = (g.name, c)
+    for c in rb.assembly_group(rb.AssemblyInfo("Assembly", "Gearbox")).commands:
+        seen[c.id] = ("Assembly", c)
     return seen
 
 
@@ -325,8 +422,13 @@ def test_page_ribbon_has_the_same_commands():
         tool, label, icon = page[cid]
         assert (label, icon) == (c.label, c.icon), cid
         assert tool == c.tool or (cid == "delete" and c.tool == "delete_objects" and 'exec("delete_objects"' in js), cid
-    for group in ("Edges", "Faces", "Sketch", "Part", "Inspect", "Copilot"):
+    for group in ("Edges", "Faces", "Sketch", "Part", "Assembly", "Inspect", "Copilot"):
         assert 'name: "%s"' % group in js
+    # the Assembly commands run explode_assembly with the same arguments
+    for c in rb.assembly_group(rb.AssemblyInfo("Assembly", "Gearbox")).commands:
+        args = ", ".join('%s: %s' % (k, "asm.name" if k == "assembly" else _js_literal(v)) for k, v in c.args.items())
+        assert 'showAssembly("%s", { %s }' % (c.id, args) in js, c.id
+        assert "`%s`" % c.title.replace("Gearbox", "${asm.label}") in js, c.id
 
 
 # Fields of commands only the page's ribbon has so far: the Feature group (suppress, move, re-attach;

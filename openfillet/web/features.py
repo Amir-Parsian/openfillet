@@ -300,6 +300,20 @@ FEATURES: Tuple[Feature, ...] = (
        "3d print printing printable printability fdm sla resin overhang support orientation wall thickness "
        "bridge slicer dfm", "check_printability",
        "Check the part for FDM printing and fix what would fail."),
+    _f("print-plan", "Make a part efficient to 3D print", "Inspect",
+       "The best way up, the slicer settings for a fast, strong or fine print, and the design changes that save "
+       "support, filament and time, with what each saves.",
+       "3d print printing efficient efficiency optimise optimize optimization faster cheaper stronger less "
+       "filament material support orientation layer height walls infill brim warping plan ready prepare "
+       "teardrop chamfer", "plan_print",
+       "Make this part efficient to 3D print in PETG: best orientation, settings and design changes."),
+    _f("print-guidelines", "Design rules for 3D printing", "Inspect",
+       "Wall thickness, hole sizes, fits and clearances, overhangs, bridges, warping and strength for your "
+       "process, material and nozzle.",
+       "3d print printing design rules guidelines best practice practices dfam wall thickness clearance "
+       "tolerance fit hole overhang bridge warping strength layer pla petg abs asa tpu nylon resin sla fdm",
+       "print_guidelines",
+       "What are the design rules for a part printed in PETG with a 0.4 mm nozzle?"),
     _f("machinability", "Check for CNC, sheet metal or moulding", "Inspect",
        "Find sharp internal corners, deep pockets, odd hole sizes, undercuts, missing draft and tight bends.",
        "cnc mill milling machining machinable machinability manufacturability dfm undercut corner radius drill "
@@ -528,9 +542,16 @@ FEATURES: Tuple[Feature, ...] = (
        "power spring damper friction contact collide bounce floor force reaction time animation gif",
        "simulate_dynamics", "Let the arm fall from horizontal: how fast does it hit the stop?"),
     _f("explode", "Exploded view", "Assemblies",
-       "Move an assembly's parts apart for screenshots and exploded drawings with balloons, and back.",
-       "explode exploded view disassemble apart spread collapse assembly drawing balloons",
+       "Move an assembly's parts apart for screenshots and exploded drawings with balloons, and back. "
+       "The ribbon's Explode and Assemble buttons do the same.",
+       "explode exploded view disassemble apart spread collapse assemble assembly drawing balloons",
        "explode_assembly", "Show the assembly exploded and make an exploded drawing with balloons."),
+    _f("parts-board", "Parts on a board", "Assemblies",
+       "Show an assembly's parts separated, lying flat side by side on a board: a parts overview for "
+       "screenshots and drawings. The ribbon's Board button does the same.",
+       "board parts board lay out layout laid out flat separate separated side by side parts overview knolling "
+       "kit tray plate table spread assembly",
+       "explode_assembly", "Lay the parts of the assembly out on a board."),
     _f("step-assembly", "Assembly from a STEP file", "Assemblies",
        "Turn a multi-body STEP (IGES, BREP) file into an assembly, one part per solid; identical solids are "
        "counted together.",

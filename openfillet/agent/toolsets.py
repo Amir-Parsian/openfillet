@@ -26,7 +26,7 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
                  ("create_drawing", "add_dimensions", "add_section_view", "add_detail_view", "set_tolerance",
                   "update_drawing", "export_drawing", "get_drawing_info", "add_gdt", "break_view")),
     "assemblies": ("assemblies: parts, joints and limits, interference, bill of materials, motion studies, exploded "
-                   "views, multi-body STEP, mass properties, editing and patterning parts",
+                   "views, parts laid out on a board, multi-body STEP, mass properties, editing and patterning parts",
                    ("create_assembly", "add_part", "add_joint", "check_interference", "bill_of_materials",
                     "edit_joint", "motion_study", "explode_assembly", "import_assembly", "assembly_properties",
                     "edit_part", "pattern_part")),
@@ -51,8 +51,9 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
                     "pockets, slots, bosses, walls, part kind, turned profile, bends, draft; recording holes for "
                     "fasten and drawings",
                     ("recognize_features", "record_recognized_holes")),
-    "printing": ("3D printer slicing with the installed slicer: G-code, print time, filament, cost",
-                 ("slice_for_print",)),
+    "printing": ("3D printing: design rules, an efficient print plan (orientation, settings, design changes "
+                 "with their savings), slicing with the installed slicer: G-code, print time, filament, cost",
+                 ("print_guidelines", "plan_print", "slice_for_print")),
     "cam": ("CNC milling and routing toolpaths and G-code (grbl, LinuxCNC, Mach3/4, Marlin) with machining time",
             ("generate_toolpaths",)),
     "simulation": ("FEA: will a part hold (stress, deflection, safety factor, fatigue), vibration, buckling, "
@@ -72,8 +73,7 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
                 ("estimate_cost", "estimate_assembly_cost", "shop_rates")),
     "shaping": ("draft, split, offset a solid, compression springs",
                 ("draft", "split", "offset_solid", "spring")),
-    "rendering": ("pictures for show: the appearance library, the environment (backdrop, lights, floor, shadows) "
-                  "and rendered pictures",
+    "rendering": ("pictures for show: the appearance library, environments, rendering",
                   ("list_appearances", "set_environment", "render_image")),
     "engineering": ("hand calculations: ISO fits and press fits, tolerance stacks, bearing life, shafts, fatigue "
                     "under repeated loads, keys and keyways, beams, timing belts",

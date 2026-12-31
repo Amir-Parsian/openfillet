@@ -8,6 +8,10 @@ installed, it still writes a print-ready 3MF and gives a rough estimate, marked 
 Run `check_printability` first and fix what it finds. It checks overhangs, thin walls and the build
 volume, and it suggests a print orientation that slicing can reuse. See [docs/dfm.md](dfm.md).
 
+To print a part efficiently, plan it first with `plan_print`: it picks the orientation and the settings
+below for a fast, strong or fine print, and lists the design changes that save support, filament and
+time. Its `slice_arguments` are this tool's arguments. See [docs/print-design.md](print-design.md).
+
 ## Using it
 
 In chat, ask in your own words:
@@ -31,6 +35,8 @@ where you download them like any other export.
 | `material` | `PLA`, `PETG`, `ABS`, `ASA`, `TPU`, `PA` (nylon), `PC`, or the name of a filament profile. Without it: the material assigned to the parts (`set_material`) if it is a filament, else the printer's default filament. |
 | `layer_height` | mm. The print profile with the closest layer height is used, and the layer height is set exactly. |
 | `infill` | percent. |
+| `walls` | number of perimeters. Two is the usual; three or four make a part stronger than more infill does. Without it: the profile's choice. |
+| `brim` | width in mm of a brim around the first layer, for parts with little bed contact or materials that warp; `0` turns the profile's brim off. Without it: the profile's choice. |
 | `supports` | `auto` (where needed), `build_plate` (only standing on the bed) or `none`. Without it: the profile's choice. |
 | `orientation` | `as_modelled`; `auto`, the orientation `check_printability` suggests; or the direction of the part that points up (`+X`, `-Z`, ...). |
 | `copies` | copies of each part on the plate, laid out in a grid. |
@@ -55,10 +61,11 @@ where you download them like any other export.
 
 ### Without a slicer
 
-The tool still writes the 3MF and estimates the filament from the part's volume and surface: two
-perimeters and top and bottom layers, plus the infill share of the inside, plus support under overhangs
-(from `check_printability`'s overhang area). Time comes from typical flow rates for walls, infill and
-support. For a 20 mm cube this lands within about 15 % of PrusaSlicer, but it doesn't know your printer's
+The tool still writes the 3MF and estimates the filament from the part's volume and surface: the
+perimeters (two unless `walls` says otherwise) and top and bottom layers, plus the infill share of the
+inside, plus support under overhangs (from `check_printability`'s overhang area). Time comes from typical
+flow rates for walls, infill and support, which grow with the layer height and the nozzle, so thicker
+layers print faster. For a 20 mm cube this lands within about 15 % of PrusaSlicer, but it doesn't know your printer's
 speeds, so the result is marked `"rough": true`. It also says where to get a slicer.
 
 ## Supported slicers
@@ -156,5 +163,5 @@ only read the model and write G-code. MCP clients see the tool as reaching outsi
   rest; PrusaSlicer slices the plate as laid out.
 - Multi-material printing (one filament per part on an AMS, MMU or tool changer) is not set up: the 3MF
   carries each part's material, and you assign filaments in the slicer.
-- The rough estimate assumes a 0.4 mm nozzle's line widths and typical speeds. It doesn't model travel,
-  cooling pauses, or acceleration.
+- The rough estimate assumes typical speeds for the layer height and nozzle (at most 12 mm³/s through the
+  hot end). It doesn't model travel, cooling pauses, or acceleration.

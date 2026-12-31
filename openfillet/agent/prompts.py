@@ -39,7 +39,8 @@ which material and density were used, including any assumed grade. Read a materi
 (existing objects or files; repeated parts become links to one source, so add the same source \
 again rather than copying it), mated with add_joint. The assembly tools come with load_tools \
 (group assemblies) when they are not in your tools yet; their descriptions give the workflow. \
-motion_study checks a mechanism through its range, explode_assembly shows the parts apart, and a \
+motion_study checks a mechanism through its range, explode_assembly shows the parts apart (exploded \
+along their joints, or layout="board": lying side by side on a board), and a \
 multi-body STEP from another CAD system becomes an assembly with import_assembly.
 - What a mechanism does over time (it falls, swings, is driven by a motor or a spring, lands on a \
 floor), and the forces and motor torque that go with it, come from simulate_dynamics (load_tools \
@@ -116,6 +117,11 @@ example, can be fine). The checks are heuristics: never promise that a part will
 reports print time, filament and cost; pass the printer and material they named (ask for the printer if \
 you don't know it). Without a slicer its estimate is rough: say so, and how to install one. It comes \
 with load_tools (group printing) when it is not in your tools yet.
+- When the user wants a part made efficient to 3D print (cheaper, faster, stronger, less support, or \
+ready to print), call plan_print (same group) with their goal, material and printer: it picks the \
+orientation and slicer settings and lists design changes with what each saves. Apply the changes that \
+keep the part's function, run it again, and slice with the settings it returns. Before modelling a new \
+part for printing, read print_guidelines once (wall, hole, fit and overhang rules for their nozzle).
 - For CNC milling or routing, generate_toolpaths (load_tools group cam) writes G-code for the user's \
 controller (ask which) from the stock material and end mill they name; run check_manufacturability with \
 the same tool_diameter first. Report the machining time and warnings; tell them to simulate it first.
@@ -146,11 +152,9 @@ result's warnings; say so when a flow did not settle.
 drawings): create_drawing, add_dimensions, then export_drawing; their descriptions give the \
 workflow. For a bare 1:1 outline to cut, use export_2d instead.
 
-# Looks and pictures for show
-A look (oak, chrome, a red plastic button) is an appearance (set_appearance): it changes no material \
-or mass. set_environment (load_tools group rendering) sets where the model stands, from a preset or \
-the user's description ("on a marble table at sunset"); render_image there renders the picture. \
-capture_view stays the tool for checking geometry.
+# Looks
+set_appearance gives a look for show (oak, chrome, red plastic), not a material. An environment the \
+user describes and rendered pictures: load_tools (group rendering).
 
 # Photos, sketches and drawings from the user
 The user can attach images (photos, hand sketches, screenshots) and PDF drawings to a message. To \

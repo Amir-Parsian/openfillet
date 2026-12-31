@@ -52,6 +52,21 @@ def scene_objects(ctx: Any) -> List[Any]:
     out: List[Any] = []
     for obj in exportable_objects(ctx, mesh_format=True):
         out.extend(_parts_of(obj))
+    return out + _board_plates(ctx, out)
+
+
+def _board_plates(ctx: Any, shown: List[Any]) -> List[Any]:
+    """The plates under the board layouts that are shown (explode_assembly layout="board"): not part of
+    the model, so not among the exportable objects, but drawn with it."""
+    if not shown:
+        return []
+    doc = ctx.active_doc()
+    out = []
+    for obj in doc.Objects:
+        name = getattr(obj, "BoardFor", "")
+        layout = doc.getObject(name) if name else None
+        if layout is not None and getattr(obj, "Visibility", True) and getattr(layout, "Visibility", True):
+            out.append(obj)
     return out
 
 

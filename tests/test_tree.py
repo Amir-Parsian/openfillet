@@ -164,6 +164,32 @@ def test_assemblies_links_and_joints():
     assert a["children"][1]["children"][0]["icon"] == "joint"
 
 
+def test_assemblies_and_the_copies_that_show_them_are_marked():
+    """What the page's Explode, Board and Assemble buttons read: which nodes are assemblies, and which
+    copy shows one exploded or on a board (explode_assembly), with the plate under a board."""
+    doc = Doc()
+    part = doc.add("Housing", "Part::Feature", Shape=object(), Visibility=False)
+    link = doc.add("Link", "App::Link", LinkedObject=part)
+    asm = doc.add("Assembly", "Assembly::AssemblyObject", Group=[link], Visibility=False)
+    shown = doc.add("Exploded_Link", "App::Link", LinkedObject=part, ExplodedPart="Link")
+    doc.add("Exploded", "App::Part", Group=[shown], ExplodedFrom="Assembly", Visibility=False)
+    laid = doc.add("Board_Link", "App::Link", LinkedObject=part, ExplodedPart="Link")
+    doc.add("Board", "App::Part", Group=[laid], ExplodedFrom="Assembly", ExplodedLayout="board")
+    doc.add("BoardPlate", "Part::Feature", Shape=object(), BoardFor="Board")
+    loose = doc.add("Rack", "App::Part", Group=[doc.add("L2", "App::Link", LinkedObject=part)])  # no workbench
+    doc.add("Folder", "App::Part", Group=[doc.add("Box", "Part::Box", Shape=object())])  # a container of solids
+    doc.add("Empty", "App::Part", Group=[])
+    nodes = {n["name"]: n for n in design_tree(doc.link())["objects"]}
+    assert [n for n, x in nodes.items() if x.get("assembly")] == [asm.Name, loose.Name]
+    assert (nodes["Exploded"]["shows"], nodes["Exploded"]["layout"], nodes["Exploded"]["visible"]) == (
+        "Assembly", "exploded", False)
+    assert (nodes["Board"]["shows"], nodes["Board"]["layout"], nodes["Board"]["visible"]) == ("Assembly", "board", True)
+    assert nodes["BoardPlate"]["board_for"] == "Board"
+    assert [c["name"] for c in nodes["Board"]["children"]] == ["Board_Link"]
+    for name in ("Housing", "Folder", "Empty"):
+        assert not {"assembly", "shows", "layout", "board_for"} & set(nodes[name]), name
+
+
 def test_every_object_appears_once_even_in_loops_and_long_chains():
     doc = Doc()
     shared = doc.add("Sketch", "Sketcher::SketchObject")

@@ -484,23 +484,20 @@ def register(reg: ToolRegistry) -> None:
     # ------------------------------------------------------------------
     @reg.tool(
         "set_appearance",
-        """
-        Show or hide objects, set their color or transparency, or give them an appearance for show
-        from the library (a look, not a material): Oak, Brushed aluminium, Chrome, Glass, ...
-        Plastics, paints and glass take the color you give: a red button is "Glossy plastic" in red.
-        """,
+        "Show or hide objects, or set their color, transparency or appearance (a look for show, not a material).",
         {
             "objects": array({"type": "string"}, "Object names or labels."),
             "visible": boolean("Show or hide."),
             "color": array({"type": "number"}, "RGB color with components 0-1, e.g. [0.8, 0.2, 0.2].", minItems=3, maxItems=3),
             "transparency": integer("0 (opaque) to 100.", minimum=0, maximum=100),
-            "appearance": string("Library name, e.g. Oak or Glossy plastic; near names work. Default removes it."),
-            # the library checks the ranges of these (make_spec); the schema stays short for small context windows
-            "roughness": num("0 mirror to 1 matte."),
+            # every model reads these with each request, small context windows too: they stay short, and the
+            # library checks the values (find_appearance, make_spec)
+            "appearance": string("Library look, e.g. Oak, Chrome, Glossy plastic (takes the color). Default removes it."),
+            "roughness": num("0 mirror, 1 matte."),
             "metallic": num("0 or 1."),
             "pattern_scale": num("2: twice as coarse."),
-            "grain": enum("Direction of grain or layers.", ["auto", "x", "y", "z"]),
-            "glow": num("1-2: a lit lamp or button."),
+            "grain": string("auto, x, y or z."),
+            "glow": num("1-2: a lit lamp."),
         },
         required=["objects"],
         category="view",

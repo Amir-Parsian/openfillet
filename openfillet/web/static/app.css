@@ -268,7 +268,7 @@ a.btn { text-decoration: none; display: inline-block; }
   background: transparent; color: var(--text); cursor: pointer; font-size: 11.5px; line-height: 1.1; white-space: nowrap;
 }
 .rbtn:hover:not([aria-disabled="true"]) { background: var(--sunken); border-color: var(--border); }
-.rbtn[aria-expanded="true"] { background: var(--accent-soft); border-color: var(--accent-soft); }
+.rbtn[aria-expanded="true"], .rbtn[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent-soft); }
 .rbtn[aria-disabled="true"] { opacity: 0.42; cursor: default; }
 .rbtn .ricon { color: var(--accent); }
 .rbtn.danger .ricon { color: var(--danger); }
