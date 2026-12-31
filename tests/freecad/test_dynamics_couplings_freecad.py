@@ -56,6 +56,8 @@ def wheels(App, doc, run, kind, apart):
 
 @pytest.mark.parametrize("kind, apart", [("gears", 30), ("gears", 80), ("belt", 80)])
 def test_a_torque_on_one_wheel_turns_both(App, doc, run, solver, kind, apart):
+    if tuple(int(v) for v in App.Version()[:2]) < (1, 1):
+        pytest.skip("FreeCAD 1.0 has no working gear or belt joints")
     plate, small, large = wheels(App, doc, run, kind, apart)
     i1, i2 = disc(10)[1], disc(20)[1]
     torque, t = 1e-3, 0.1
@@ -95,6 +97,8 @@ def test_a_torque_on_one_wheel_turns_both(App, doc, run, solver, kind, apart):
 
 
 def test_a_motor_through_gears_and_two_motors_on_one_train(App, doc, run, solver):
+    if tuple(int(v) for v in App.Version()[:2]) < (1, 1):
+        pytest.skip("FreeCAD 1.0 has no working gear or belt joints")
     wheels(App, doc, run, "gears", 30)
     i1, i2 = disc(10)[1], disc(20)[1]
     # the motor speeds up to 360 deg/s in 0.1 s against both wheels, then against nothing; a load on the
@@ -146,6 +150,8 @@ def planetary(App, doc, run):
 
 
 def test_a_planetary_train_turns_its_carrier_a_third_as_fast(App, doc, run, solver):
+    if tuple(int(v) for v in App.Version()[:2]) < (1, 1):
+        pytest.skip("FreeCAD 1.0 has no working gear or belt joints")
     names = planetary(App, doc, run)
     torque, t = 2e-4, 0.1
     out = run("simulate_dynamics", density=STEEL, duration=t, steps=20, time_step=0.25,

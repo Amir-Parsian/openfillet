@@ -372,7 +372,16 @@ def test_refusals_that_need_no_solver(run, doc):
 
 @needs_solver
 def test_refusals_after_meshing_leave_the_document_alone(run, doc):
+    import Part
+
+    # Every part is made before the first call: FreeCAD 1.0 records what a test adds to the document after
+    # a refused call as an undo step of its own, under that call's name.
     box(doc, "Block", 100, 50, 20)
+    box(doc, "Rod", 200, 3, 3)
+    box(doc, "Sheet", 200, 100, 3)
+    wedge = doc.addObject("Part::Feature", "Wedge")
+    wedge.Shape = Part.makeBox(100, 50, 20).cut(Part.makeBox(60, 30, 20))  # an L: a corner is missing
+    doc.recompute()
     load = {"faces": ["Face2"], "force": 1000, "direction": [0, 0, -1]}
     before = (list(doc.UndoNames), [o.Name for o in doc.Objects])
 
@@ -385,23 +394,16 @@ def test_refusals_after_meshing_leave_the_document_alone(run, doc):
     assert "leaves nothing to place" in text and "keep_depth" in text
 
     # a bar a few elements across has no room to move material
-    box(doc, "Rod", 200, 3, 3)
     text = refusal(run, object="Rod", fixed_faces=["Face1"],
                    loads=[{"faces": ["Face2"], "force": 10, "direction": [0, 0, -1]}])
     assert "is a bar" in text and "one element thick" in text and "mesh='fine'" in text
 
     # a sheet one element thick that the load bends: elements that coarse are far too stiff for it
-    box(doc, "Sheet", 200, 100, 3)
     sheet_load = {"faces": ["Face2"], "force": 10, "direction": [0, 0, -1]}
     text = refusal(run, object="Sheet", fixed_faces=["Face1"], loads=[sheet_load])
     assert "too coarse to optimise" in text and "element(s) thick" in text and "thicker design space" in text
 
     # a design space that is not its own mirror image cannot give a mirrored result
-    import Part
-
-    wedge = doc.addObject("Part::Feature", "Wedge")
-    wedge.Shape = Part.makeBox(100, 50, 20).cut(Part.makeBox(60, 30, 20))  # an L: a corner is missing
-    doc.recompute()
     faces = wedge.Shape.Faces
     low = ["Face%d" % (i + 1) for i, f in enumerate(faces) if abs(f.CenterOfMass.x - 100) < 1e-6]
     top = ["Face%d" % (i + 1) for i, f in enumerate(faces) if abs(f.CenterOfMass.y - 50) < 1e-6]
@@ -409,8 +411,7 @@ def test_refusals_after_meshing_leave_the_document_alone(run, doc):
                    loads=[{"faces": top, "force": 100, "direction": [0, -1, 0]}])
     assert "not mirror symmetric about the y plane" in text
 
-    assert list(doc.UndoNames) == before[0]
-    assert [o.Name for o in doc.Objects] == before[1] + ["Rod", "Sheet", "Wedge"]
+    assert (list(doc.UndoNames), [o.Name for o in doc.Objects]) == before
     assert all(o.Visibility for o in doc.Objects)
 
 
