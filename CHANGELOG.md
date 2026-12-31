@@ -25,6 +25,17 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 - `slice_for_print` takes `walls` (perimeters) and `brim` (width in mm) and passes them to PrusaSlicer, the
   OrcaSlicer family and CuraEngine. Its rough estimate without a slicer now follows the layer height and
   the nozzle (thicker layers print faster) and the wall count.
+- **Hands-on mode** in the app's 3D view (the **Hands-on** button, or H): the parts get their weight and
+  lie on a floor under gravity, and you handle them with the mouse. Drag a part to lift it, carry it, push
+  another with it or let it drop; a part on a joint moves as the joint lets it, as far as its limits (press
+  a handle, pull out a slide). The view shows what is in your hand, what it weighs and how hard the hand
+  pulls, as a force and as the weight that pulls as hard. In the panel, each joint can move freely, spring
+  back or stay where it is put, softer or firmer; the hand can be two fingers, one hand, both hands or a
+  crane (a part that is too heavy for it stays down); the grounded base can be let go of, to handle the
+  whole product; and **Put back** starts over. Weights come from the parts' materials (1 g/cm³ without
+  one). The simulation runs in the browser (`physics.js`, no libraries) on what the new
+  `GET /api/projects/<id>/physics` describes, and the model is never changed: Esc puts every part back.
+  See [docs/hands-on.md](docs/hands-on.md).
 - **Flow analysis (CFD)** (`analyze_flow` and `flow_results`, loaded with the new `flow` tool group): the
   steady flow of air, water or another fluid **around a part** (drag, lift and side force, the force and
   moment in document axes, drag and lift coefficients on the measured frontal area, drag power; a free
@@ -114,6 +125,16 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   showed only names that matched the text already in the field, so a profile whose model is not installed (a new
   Ollama profile, for example) offered nothing to pick. The note under the field says when the profile's model is not
   one of the fetched ones.
+- Drawings follow later changes of the model on FreeCAD 1.0 (and in the FreeCAD window on later versions). Before,
+  a view could stay one change behind, or stop at the first of two changes made in a row; the dimensions were
+  measured before TechDraw had finished, so `get_drawing_info` showed the size before the change beside a hole
+  position after it; and the positions of holes that a change hid behind material read 0, because FreeCAD 1.0 gives
+  hidden edges no centre point. The drawing tools now wait for TechDraw's background work, project a view again if
+  it shows an older model, and put the dimensions that `add_dimensions` placed back on their landmarks: overall
+  sizes, hole positions, and hole callouts with the text the holes call for now. A dimension whose edge or vertex is
+  gone is reported with a `problem` instead of the value 0, and `add_dimensions` places it anew (`replaced`).
+- A change of the model is no longer rolled back with "the operation produced invalid features (Dimension…: 2d
+  reference is a Line)" when it renumbers the view edge a hole callout points at.
 
 ## [0.5.0] - 2026-12-29
 
