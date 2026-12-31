@@ -134,6 +134,13 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Fixed
 
+- `simulate_dynamics`: a mechanism with a motor at a speed, or a joint with `initial_speed`, now starts with all its
+  parts at the speeds its joints make them move at. Before, the parts of a closed loop (a four-bar, a slider-crank),
+  and of any chain in which a light part moves a heavy one, started too slowly and were jerked to speed in the first
+  steps: a four-bar with its crank at 360 deg/s started with about a sixth too little kinetic energy, and one with a
+  heavy coupler with almost none, which showed in the motor's torque and work and in the joint forces at the start.
+  Where no such speeds exist (a joint driven from a dead point of its mechanism), `notes` now says that the speeds
+  at the start are an estimate.
 - FreeCAD 1.0: redoing the removal of linked objects left the document broken, and FreeCAD crashed when the
   document was closed. In the add-on it happened after collapsing an exploded view (`explode_assembly` with
   `collapse`), then **Undo**, then **Redo** or **Redo turn**; `edit_part` with `remove`, `explode_assembly` run
