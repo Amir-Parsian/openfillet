@@ -532,7 +532,9 @@ materials are stored on FreeCAD 0.21 and 1.0+.
 
 How you work in the app:
 
-1. **Create a project.** Each project holds one model, its files and its conversation.
+1. **Create a project.** Each project holds one model, its files and its conversation. To rename one,
+   double-click its name in the project list (or press F2 on it); **⋯ → Rename / edit…** also changes the
+   description.
 2. **Upload CAD files.** Use the button, or drag files onto the page. STEP, IGES, BREP, STL, OBJ, 3MF,
    PLY and FreeCAD `.FCStd` files are added to the project's model straight away, so you can ask about
    them ("what is the wall thickness?") or change them ("add four M5 holes 8 mm from the corners").

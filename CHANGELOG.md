@@ -8,6 +8,11 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ## [Unreleased]
 
+### Added
+
+- Rename a project in the project list: double-click its name, or press F2 on it. Enter or clicking elsewhere
+  saves and Esc cancels; it works for any project, not only the open one. **⋯ → Rename / edit…** is unchanged.
+
 ### Changed
 
 - The package's description and keywords (PyPI, the FreeCAD Addon Manager) and the README's opening say

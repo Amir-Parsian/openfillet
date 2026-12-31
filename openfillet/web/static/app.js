@@ -26,6 +26,7 @@
     profiles: { default: "", profiles: [] },
     projects: [],
     project: null,
+    rename: null,  // the project being renamed in the list: {id, input, moving}
     busy: false,
     es: null,
     // what the chat shows: the project it shows (or is switching to) and a count bumped on every switch
@@ -930,11 +931,17 @@
   function renderProjects() {
     // the tree moves into the new list as it is; keep the keyboard focus in it
     const focused = els.tree.contains(document.activeElement) ? document.activeElement : null;
+    // so does the field of a project being renamed, with what is typed in it
+    const rn = state.rename;
+    const typing = rn && document.activeElement === rn.input;
+    if (rn) rn.moving = true;
     els.projectList.textContent = "";
     for (const p of state.projects) {
       const current = state.project && state.project.id === p.id;
       const li = h("li", { class: current ? "current" : null },
-        h("a", { href: `#/p/${p.id}`, "aria-current": current ? "page" : null, title: p.description || p.name },
+        rn && rn.id === p.id ? rn.input
+          : h("a", { href: `#/p/${p.id}`, "data-pid": p.id, "aria-current": current ? "page" : null,
+            title: `${p.description || p.name} (double-click to rename)`, "aria-keyshortcuts": "F2" },
           document.createTextNode(p.name),
           p.busy ? h("span", { class: "busy-dot", title: "The copilot is working", text: "●" }) : null));
       if (current) {
@@ -946,7 +953,52 @@
       }
       els.projectList.append(li);
     }
+    if (rn) {
+      rn.moving = false;
+      if (!rn.input.isConnected) state.rename = null;  // the project is gone
+      else if (typing) rn.input.focus({ preventScroll: true });
+    }
     if (focused && els.tree.isConnected) focused.focus({ preventScroll: true });
+  }
+
+  /** Rename a project where it stands in the list (double-click, or F2 on its name): Enter or clicking
+   *  elsewhere saves, Esc cancels. The list is drawn again while the field is open (the first click of a
+   *  double-click opens the project), so renderProjects() keeps the field. */
+  function renameProject(pid) {
+    const p = state.projects.find((x) => x.id === pid);
+    if (!p || state.rename) return;
+    const input = h("input", { class: "project-rename", value: p.name, maxlength: 120, autocomplete: "off",
+      "aria-label": "Project name" });
+    const rn = state.rename = { id: pid, input, moving: false };
+    const finish = async (save, refocus) => {
+      if (state.rename !== rn) return;
+      state.rename = null;
+      const name = input.value.trim().replace(/\s+/g, " ");
+      if (save && name && name !== p.name) {
+        try {
+          const res = await api("PATCH", projectUrl(pid), { name });
+          p.name = res.name;
+          if (state.project && state.project.id === pid) { state.project.name = res.name; renderHeader(); }
+          await loadProjects();  // a changed project moves to the top
+        } catch (err) {
+          toast(`Could not rename ${p.name}: ${err.message}`, "error");
+          renderProjects();
+        }
+      } else {
+        renderProjects();
+      }
+      const link = refocus && els.projectList.querySelector(`a[data-pid="${pid}"]`);
+      if (link) link.focus({ preventScroll: true });
+    };
+    input.addEventListener("keydown", (e) => {
+      if (e.isComposing) return;
+      if (e.key === "Enter") { e.preventDefault(); finish(true, true); }
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); finish(false, true); }
+    });
+    input.addEventListener("blur", () => { if (!rn.moving) finish(true, false); });
+    renderProjects();
+    input.focus({ preventScroll: true });
+    input.select();
   }
 
   async function loadProjects() {
@@ -1061,7 +1113,7 @@
     renderProjects();
     if (p.turn) listen(pid, p.turn.id);
     refreshModel(switched ? "open" : "reload");
-    els.input.focus({ preventScroll: true });
+    if (!state.rename) els.input.focus({ preventScroll: true });  // not away from a name being typed
   }
 
   function openDialog(mode) {
@@ -2304,6 +2356,17 @@
       document.body.classList.remove("dragging");
       if (state.project) uploadFiles([...e.dataTransfer.files]);
       else toast("Create or open a project first, then drop your files.", "error");
+    });
+
+    // rename a project in the list: double-click its name, or F2 with the keyboard on it
+    const listed = (e) => { const a = e.target.closest && e.target.closest("a[data-pid]"); return a && a.dataset.pid; };
+    els.projectList.addEventListener("dblclick", (e) => {
+      const pid = listed(e);
+      if (pid) { e.preventDefault(); renameProject(pid); }
+    });
+    els.projectList.addEventListener("keydown", (e) => {
+      const pid = e.key === "F2" && listed(e);
+      if (pid) { e.preventDefault(); renameProject(pid); }
     });
 
     window.addEventListener("hashchange", () => {

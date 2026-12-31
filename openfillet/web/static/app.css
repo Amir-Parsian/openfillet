@@ -97,6 +97,12 @@ a.btn { text-decoration: none; display: inline-block; }
 .project-list .busy-dot { color: var(--accent); margin-left: 4px; }
 .project-list li.current { position: relative; }
 .project-list li.current > a { padding-right: 34px; }
+/* a project's name while it is renamed (double-click or F2): the field takes the name's place */
+.project-rename {
+  display: block; width: 100%; padding: 6px 9px; border-radius: 6px; border: 1px solid var(--accent);
+  background: var(--bg); color: var(--text); outline: none;
+}
+.project-list li.current > .project-rename { width: calc(100% - 34px); font-weight: 600; }
 
 /* design tree of the open project, under its name ---------------------- */
 .tree-toggle {
