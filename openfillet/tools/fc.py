@@ -580,6 +580,9 @@ class FreeCADContext(ToolContext):
             target.recompute()
             after_bad = self.invalid_objects(target)
             new_bad = {k: v for k, v in after_bad.items() if k not in before_bad}
+            if new_bad and self._drawings_follow(target, new_bad):
+                after_bad = self.invalid_objects(target)
+                new_bad = {k: v for k, v in after_bad.items() if k not in before_bad}
             if new_bad:
                 details = "; ".join("%s: %s" % kv for kv in new_bad.items())
                 raise ToolError(
@@ -607,6 +610,20 @@ class FreeCADContext(ToolContext):
             self.turn_transactions.append((doc.Name, name))
             self.redo_turns = []  # FreeCAD drops its redo steps when a new one is committed
         return result
+
+    def _drawings_follow(self, doc, bad: Dict[str, str]) -> bool:
+        """A change of the model can renumber the view edge a drawing dimension measures, and TechDraw
+        then calls the dimension invalid (a diameter of what is now a line). That says nothing against
+        the change: point the drawings' dimensions at the changed model before it is judged. True if a
+        drawing was changed."""
+        if not any(getattr(doc.getObject(name), "TypeId", "") == "TechDraw::DrawViewDimension" for name in bad):
+            return False
+        try:
+            from .drawing_pages import follow_model
+
+            return follow_model(self, doc)
+        except Exception:
+            return False
 
     @contextlib.contextmanager
     def link_creation_step(self, doc, tool: str) -> Iterator[None]:

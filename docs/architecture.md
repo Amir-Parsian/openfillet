@@ -758,11 +758,35 @@ Design decisions, and the TechDraw behaviour behind them (checked on FreeCAD 1.0
   FreeCAD that lacks one, pumps events (without user input), and waits until each view's drawn
   size matches the size predicted from the model (or, if it cannot be predicted, until its edges
   stop changing). FreeCAD 26.x computes views synchronously when there is no Qt application.
+  Two more things make a drawing follow a change of the model. A view that is still waiting for its
+  result does nothing when it is recomputed, so a second change made before the first result was
+  handed over is never projected: `settle()` remembers, per view, the model (`model_signature()`),
+  direction and section plane it last showed, and touches and recomputes a view that shows something
+  else. And TechDraw measures a view's dimensions only once its second thread, which finds the faces,
+  has ended, so `settle()` returns only when Qt's thread pool is idle and the results are handed over
+  (`finish_background()`); before, a dimension could read one change behind its view.
 - **Managed dimensions.** Dimensions reference view edges and vertices (`References2D`), so
   TechDraw, the GUI and the DXF writer all use them. Dimensions the copilot places carry the side
   of the view they belong to (`CopilotPlace`) and what they measure (`CopilotRole`, used to avoid
   duplicates). Each `add_dimensions` call stacks them again by size, recomputes the margins and
   lays the page out again.
+- **Dimensions that follow the model.** The references are numbers, and a change of the model can
+  renumber a view's edges and vertices or take them away: FreeCAD 1.0 gives only visible edges
+  their vertices, so a hole that ends up behind material loses its centre point, and its position
+  dimension measures 0. `refresh_dimensions()` therefore re-derives the references of the landmark
+  dimensions (`overall:`, `holes:`, `holepos:`) whenever the model differs from the one noted in the
+  page's settings (`landmarks.model`). It runs in `arrange()`, `get_drawing_info`, `export_drawing`,
+  `add_dimensions` and `set_tolerance`. An overall size goes between the view's outermost vertices
+  again. A hole dimension carries `CopilotLandmark`: the hole's cylindrical face (solid, face
+  number, the solid's face count, a point on the axis, the radius). The hole is found again by the
+  reference TechDraw kept, if that still sits on a hole; otherwise by its record: the face number
+  while the solid has the faces it had (or when holes have moved and every recorded number is still
+  a hole's), else the axis and radius. The callout's text and the
+  roles are written anew from the holes as they are. Where a view has no vertex at a hole's centre,
+  `centre_vertex()` makes a cosmetic vertex (their tags are kept in `landmarks.points` and renewed on
+  the next change). `FreeCADContext.invoke` calls the same refresh (`follow_model()`) when a tool's
+  recompute leaves a dimension invalid, a diameter whose edge number now belongs to a line, for
+  example, so that a change of the model is not rolled back because of its drawing.
 - **Exports.** `render_page()` draws the page onto a `Canvas` (sheet, projected edges, centre lines,
   sections, details, dimensions, balloons, parts list, notes), each item on a layer and each
   dimension in a group with its DXF geometry; `to_svg()`, `to_pdf()` and `to_dxf()` write it, so the
