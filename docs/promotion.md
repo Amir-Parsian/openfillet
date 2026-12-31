@@ -86,16 +86,16 @@ Done in the repository (31 December 2026):
 - Checked: PyPI has 0.5.0 with the registry marker in its README, `server.json` matches it, and the MCP
   registry lists `io.github.Amir-Parsian/openfillet-freecad` at 0.5.0.
 - The label `plate-test` exists, so the form's reports can be listed.
+- Found while preparing the test and fixed since: on FreeCAD 1.0 a drawing made before a model change
+  could show the old dimensions afterwards; drawings now follow later changes there too. On FreeCAD 26.3,
+  `python tests/scripted_model.py --record` and the test `test_panel_shows_screenshots` failed; both run
+  there now. The test page still asks for the drawing last, because it is the request that saves time.
 
 Not done, and not checked:
 
 - **No run with a real model.** The task passes with the reference solution and with the scripted
   conversation, on FreeCAD 1.0 and 26.3. Whether a model passes it is what the owner's runs in step 3 find
   out.
-- **Found and left open.** On FreeCAD 1.0 a drawing that was made before a model change can show the old
-  dimensions afterwards; FreeCAD 26.3 is fine. The test page asks for the drawing last for that reason.
-  On FreeCAD 26.3, `python tests/scripted_model.py --record` and the test `test_panel_shows_screenshots`
-  fail on `main` as well.
 
 For the owner, in this order:
 

@@ -368,7 +368,8 @@ def test_guidance_texts():
     assert "FreeCAD 1.0.2" in text and "freecad://context" in text and "/work/cad" in text
     # what tool search shows first: when to use the server, in the words a request would use
     assert text.startswith("OpenFillet: CAD tools for FreeCAD. Use them when the user wants to design")
-    assert all(word in text for word in ("STEP", "STL", "3D printing", "drawings", "sheet metal", "assembly"))
+    assert all(word in text for word in ("STEP", "STL", "3D printing", "drawings", "sheet metal", "assembly",
+                                         "FEM", "CFD"))
     prompt = copilot_prompt("1.0.2", "Always use PartDesign.", gui=True)
     assert "You are OpenFillet" in prompt and "freecad://context" in prompt
     assert prompt.rstrip().endswith("Always use PartDesign.")  # the user's instructions come last

@@ -22,15 +22,16 @@ The description and topics were set on 2026-12-16, and the website is the PyPI p
 first description ("AI copilot for mechanical CAD: describe a part in plain language ...") and the topic
 `step`. Run the commands at the end of this section, or change both under **About** on the repository's page.
 
-**Description** (GitHub allows up to 350 characters; this is 227):
+**Description** (GitHub allows up to 350 characters; this is 313):
 
 > AI CAD copilot for FreeCAD: text-to-CAD with any LLM. Describe a part in plain language and it builds
-> real, editable geometry. Desktop app, FreeCAD add-on, MCP server and CLI. Bring your own model: Claude,
-> GPT, Gemini or local.
+> real, editable geometry, then checks it with stress, heat, flow and motion analyses that run on your
+> computer. Desktop app, FreeCAD add-on, MCP server and CLI. Bring your own model: Claude, GPT, Gemini or
+> local.
 
-It names the searches people type: "AI CAD copilot", "FreeCAD", "LLM" and "text-to-CAD". GitHub's repository
-search matches the name, description, topics and README; without them the project doesn't appear at all
-for "text-to-cad FreeCAD".
+It names the searches people type: "AI CAD copilot", "FreeCAD", "LLM" and "text-to-CAD", and says that it
+also checks a design, not only models it. GitHub's repository search matches the name, description, topics
+and README; without them the project doesn't appear at all for "text-to-cad FreeCAD".
 
 **Website**: the PyPI page, `https://pypi.org/project/openfillet/`, which shows the install command and the
 version. (If the project gets a documentation site or its own domain later, point it there.)
@@ -45,7 +46,7 @@ The commands, to set them again or change them (they change the live repository)
 
 ```bash
 gh api -X PATCH repos/Amir-Parsian/openfillet \
-  -f description='AI CAD copilot for FreeCAD: text-to-CAD with any LLM. Describe a part in plain language and it builds real, editable geometry. Desktop app, FreeCAD add-on, MCP server and CLI. Bring your own model: Claude, GPT, Gemini or local.'
+  -f description='AI CAD copilot for FreeCAD: text-to-CAD with any LLM. Describe a part in plain language and it builds real, editable geometry, then checks it with stress, heat, flow and motion analyses that run on your computer. Desktop app, FreeCAD add-on, MCP server and CLI. Bring your own model: Claude, GPT, Gemini or local.'
 
 # the website (already set):
 gh api -X PATCH repos/Amir-Parsian/openfillet -f homepage='https://pypi.org/project/openfillet/'
