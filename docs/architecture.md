@@ -398,6 +398,27 @@ image. In the web app the tool also keeps the mesh boundary with a value per ver
 (`fem_view`, with the object's `geometry_key`); `GET /results` serves it while the key still matches, and
 the viewer draws it with a banded shader in place of the part's surface, with a legend and a marker.
 
+### Saved studies and playback
+`tools/studies.py` keeps a record of every successful run of a study tool (`STUDY_TOOLS`) as JSON in the
+document's hidden `CopilotStudies` property: tool, arguments without their output paths, the result's
+summary and key numbers, and a fingerprint of what it ran on (a solid's shape fingerprint and material; an
+assembly's parts, placements, materials and joints), which is how the list says `stale`. Runs are recorded
+where tools are invoked (`FreeCADContext.invoke`), so chat, ribbon commands and MCP all count.
+`simulation_studies` lists, reruns (through the registry's normal validation and `ctx.invoke`, reporting
+old and new key numbers), renames and deletes; it is one of the ribbon's `COMMAND_TOOLS`, so the page's
+Simulations panel uses `POST /command` without a model service and each action is one version. The user
+guide is [simulation-app.md](simulation-app.md).
+
+For playback, `simulate_dynamics` ends in the web app with `simulation_view.keep_for_view`: per moving part
+its centre of gravity and, per sample, where that point is and the part's rotation as a quaternion (at most
+300 samples, fewer for many parts), the tool's CSV columns thinned to about 400 points for the chart, and
+the events. It is kept in `ctx.state` with the assembly's fingerprint; `GET /simulation` serves it while
+the fingerprint still matches (`ETag`, gzip) and `GET /simulation.csv` the full series. In the page,
+`static/simmath.js` holds the arithmetic (slerp, pose matrices, chart scales and thinning; unit-tested with
+node) and `static/simulation.js` the timeline, chart and panel. The viewer draws an object moved with a
+`u_model` matrix per object (`setPoses`) in all its shaders, the picking pass included, and transforms
+pick rays into the object's frame, so selection keeps naming faces of the model.
+
 ### Manufacturing cost
 `tools/costing.py` holds the prices, rates and arithmetic (no FreeCAD, unit-tested); `tools/cost_tools.py`
 registers `estimate_cost` and measures the part: volume, area and tight bounding box; for milling the setups

@@ -47,6 +47,19 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   [table](docs/materials.md)).
 - Rename a project in the project list: double-click its name, or press F2 on it. Enter or clicking elsewhere
   saves and Esc cancels; it works for any project, not only the open one. **⋯ → Rename / edit…** is unchanged.
+- **Simulation in the app** ([guide](docs/simulation-app.md)). A dynamics run can be played in the 3D view: a
+  timeline under the view (play and pause, scrubber, 1× to 0.1×, loop, Space to play) moves the parts through
+  the run without changing the model, with the run's events (a stop reached, first contact) as marks on the
+  bar. Selecting, hiding, the section plane and the design tree keep working meanwhile. A chart under the
+  timeline draws up to four of the run's quantities (joint positions and speeds, joint forces, motor torque
+  and power, spring forces, energy) with a scale per unit and a cursor that follows the timeline and can be
+  dragged; **Download CSV** gives every sample.
+- **Saved studies** (`simulation_studies`, in the `simulation` tool group, and **Simulations** in the app's
+  sidebar): every successful `analyze_stress` and `simulate_dynamics` run is kept in the model's file with its
+  setup, summary and key numbers, and marked stale when what it ran on has changed. A study can be shown
+  again in the 3D view, renamed, deleted and run again, one or all stale ones, with the old and new numbers
+  side by side ("safety factor 2.1 → 1.6"). The sidebar's buttons work without a model service, and each is
+  one undo step.
 
 ### Changed
 

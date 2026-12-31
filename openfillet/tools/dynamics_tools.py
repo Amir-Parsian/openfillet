@@ -335,6 +335,10 @@ def register(reg: ToolRegistry) -> None:
                 out["frames"]["gif"] = gif_path
         out["restored"] = all(p.Placement.isSame(original[name], 1e-9) for name, p in parts.items())
         out["seconds"] = round(time.time() - started, 2)
+        if ctx.state.get("browser_view"):  # the web app plays the run in its 3D view
+            from .simulation_view import keep_for_view
+
+            keep_for_view(ctx, asm, scenario, rec, out)
         if images:
             return ToolOutput(out, images)
         return out

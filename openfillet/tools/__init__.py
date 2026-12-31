@@ -41,6 +41,7 @@ _MODULES = (
     "modeling_extra",
     "engineering_calc",
     "fatigue",
+    "studies",
 )
 
 
