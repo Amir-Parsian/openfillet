@@ -122,6 +122,13 @@ The values are the low end of those ranges, for light machines: hobby routers an
 rigid machine can go faster. Override any of them with `rpm`, `feed`, `plunge_feed` and
 `depth_per_pass`.
 
+A part's assigned material picks its group by category: every aluminium alloy the aluminium group, steels
+the steel group, bronzes the brass group, plastics the plastic group, and so on. Materials of the
+[library](materials.md) without cutting data here (nickel alloys, magnesium, zinc, lead, tungsten alloy,
+rubber, laminates, glass, ceramics, concrete, magnets) are not guessed: the tool asks for `material`, to
+name the nearest group, with your own `rpm` and `feed`. Magnesium is deliberately not cut with aluminium's
+values: its chips burn.
+
 ## The program
 
 | `post` | Controller | File | Notes |

@@ -8,9 +8,11 @@ parsing) are unit-tested with plain Python.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
+import struct
 import time
 from collections import Counter
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
@@ -298,6 +300,40 @@ def pump_events(QtCore: Any) -> None:
         QtCore.QCoreApplication.processEvents()
 
 
+BACKGROUND_WAIT = 30.0  # seconds; the pool is FreeCAD's, and may be busy with work that is not TechDraw's
+
+
+def finish_background(QtCore: Any, timeout: float = BACKGROUND_WAIT) -> None:
+    """Take over what TechDraw computes in the background, waiting for what is still running.
+
+    Where Qt runs, TechDraw projects a view in a thread of Qt's global pool and takes the result over when
+    the event loop delivers the thread's end. It then finds the view's faces in a second thread, and only
+    when that one has ended too does it measure the view's dimensions again. Without this wait a tool can
+    read new edges next to dimensions that still show the values of the model before the change.
+    """
+    if QtCore is None or QtCore.QCoreApplication.instance() is None:
+        return
+    try:
+        pool = QtCore.QThreadPool.globalInstance()
+    except Exception:  # pragma: no cover - a Qt binding without the pool
+        pump_events(QtCore)
+        return
+    end = time.time() + max(0.0, timeout)
+    quiet = 0
+    while quiet < 2:  # twice: a result taken over may have started (and ended) the next thread
+        pump_events(QtCore)
+        if not pool.activeThreadCount():
+            quiet += 1
+            continue
+        quiet = 0
+        if time.time() >= end:
+            return
+        try:
+            pool.waitForDone(10)
+        except Exception:  # pragma: no cover
+            time.sleep(0.01)
+
+
 def _has_geometry(view: Any) -> bool:
     try:
         return bool(view.getVisibleEdges())
@@ -319,13 +355,36 @@ def _geometry_signature(view: Any) -> Tuple[float, ...]:
         return ()
 
 
-def _expected_size(ctx: FreeCADContext, view: Any) -> Optional[P2]:
+def model_signature(shape: Any) -> str:
+    """Changes when the shape does, also when only something inside it moves (a hole, say): from the
+    numbers of faces and edges, the bounding box, the area and every vertex position."""
+    h = hashlib.sha1()
+    for v in shape.Vertexes:
+        h.update(struct.pack("<3d", round(v.X, 6) + 0.0, round(v.Y, 6) + 0.0, round(v.Z, 6) + 0.0))
+    bb = shape.BoundBox
+    box = [round(c, 6) + 0.0 for c in (bb.XMin, bb.YMin, bb.ZMin, bb.XMax, bb.YMax, bb.ZMax)]
+    h.update(repr((len(shape.Faces), len(shape.Edges), round(shape.Area, 4), box)).encode("ascii"))
+    return h.hexdigest()[:16]
+
+
+def _view_shape(ctx: FreeCADContext, view: Any, shapes: Optional[Dict[Any, Any]] = None) -> Any:
+    """The shape a view projects; ``shapes`` keeps it for the other views of the same objects."""
+    key = tuple(o.Name for o in view.Source)
+    if shapes is None or key not in shapes:
+        shape = source_shape(ctx, list(view.Source))
+        if shapes is None:
+            return shape
+        shapes[key] = shape
+    return shapes[key]
+
+
+def _expected_size(ctx: FreeCADContext, view: Any, shapes: Optional[Dict[Any, Any]] = None) -> Optional[P2]:
     """The size (model mm) the view should have, from its source shape; None if it cannot be predicted
     (a detail view shows only what lies inside its circle)."""
     if view.TypeId == "TechDraw::DrawViewDetail":
         return None
     try:
-        shape = source_shape(ctx, list(view.Source))
+        shape = _view_shape(ctx, view, shapes)
         if view.TypeId == "TechDraw::DrawViewSection":
             shape = kept_piece(ctx, shape, as_vec(view.SectionOrigin), normalized(as_vec(view.SectionNormal)))
         x0, x1, y0, y1 = projected_bounds(ctx, shape, view_axes(as_vec(view.Direction), as_vec(view.XDirection)))
@@ -335,6 +394,31 @@ def _expected_size(ctx: FreeCADContext, view: Any) -> Optional[P2]:
 
 
 _SETTLED: Dict[Tuple[str, str], Tuple[Any, ...]] = {}
+_PROJECTED: Dict[Tuple[Any, Any], Tuple[Any, ...]] = {}  # what each view showed when settle last left it
+
+
+def _view_key(view: Any) -> Tuple[Any, Any]:
+    doc = view.Document
+    return (getattr(doc, "Uid", None) or doc.Name, getattr(view, "ID", None) or view.Name)
+
+
+def _projected_from(ctx: FreeCADContext, view: Any, shapes: Dict[Any, Any],
+                    signatures: Dict[Any, str]) -> Optional[Tuple[Any, ...]]:
+    """What a view's projection depends on in the model: the shape of its objects, where it looks from
+    and, for a section or a detail, what it cuts out. None if it cannot be told."""
+    try:
+        key = tuple(o.Name for o in view.Source)
+        if key not in signatures:
+            signatures[key] = model_signature(_view_shape(ctx, view, shapes))
+        out: Tuple[Any, ...] = (signatures[key],) + tuple(round(c, 9) for c in as_vec(view.Direction)) \
+            + tuple(round(c, 9) for c in as_vec(view.XDirection))
+        if view.TypeId == "TechDraw::DrawViewSection":
+            out += tuple(round(c, 6) for c in as_vec(view.SectionOrigin) + as_vec(view.SectionNormal))
+        elif view.TypeId == "TechDraw::DrawViewDetail":
+            out += tuple(round(c, 6) for c in as_vec(view.AnchorPoint)) + (round(as_float(view.Radius), 6),)
+        return out
+    except Exception:
+        return None
 
 
 def _detail_inputs(view: Any) -> Optional[Tuple[Any, ...]]:
@@ -365,6 +449,12 @@ def settle(ctx: FreeCADContext, views: Iterable[Any], timeout: float = 120.0) ->
     its drawn size matches the size predicted from the model, or, if that cannot be predicted, once
     its edges have not changed for a second. A detail view whose inputs and edges are those it had
     when it last settled is done at once.
+
+    A view that is waiting for a result to be handed back does nothing when it is recomputed. Between
+    two tool calls nothing pumps the event loop of a headless FreeCAD, so after a second change of the
+    model (or a second recompute inside one tool) the view would end up showing the model as it was
+    after the first, and stay "up to date" like that. Views whose model is not the one they showed when
+    they last settled are therefore projected again here, once the pending results are in.
     """
     views = list(views)
     if not views:
@@ -376,8 +466,22 @@ def settle(ctx: FreeCADContext, views: Iterable[Any], timeout: float = 120.0) ->
         for v in views:
             v.touch()
         doc.recompute()
-    expected = {v.Name: _expected_size(ctx, v) for v in views}
     start = time.time()
+    shapes: Dict[Any, Any] = {}
+    shown: Dict[str, Optional[Tuple[Any, ...]]] = {}
+    # TechDraw works in the background where a Qt application runs (FreeCAD 1.0: any; later: the GUI's)
+    background = QtCore is not None and QtCore.QCoreApplication.instance() is not None
+    if background:
+        finish_background(QtCore, min(timeout, BACKGROUND_WAIT))
+        signatures: Dict[Any, str] = {}
+        shown = {v.Name: _projected_from(ctx, v, shapes, signatures) for v in views}
+        behind = [v for v in views if shown[v.Name] is not None
+                  and _PROJECTED.get(_view_key(v)) not in (None, shown[v.Name])]
+        if behind:
+            for v in behind:
+                v.touch()
+            doc.recompute()
+    expected = {v.Name: _expected_size(ctx, v, shapes) for v in views}
     seen: Dict[str, Tuple[float, ...]] = {}
     since: Dict[str, float] = {}
     while True:
@@ -404,6 +508,13 @@ def settle(ctx: FreeCADContext, views: Iterable[Any], timeout: float = 120.0) ->
                 continue  # stable, though not the size we predicted (e.g. a rotated view)
             waiting.append(v)
         if not waiting:
+            if background:
+                # a view of the right size may still be the old one (a hole moved inside the outline), and
+                # its dimensions are measured only after its faces are found: wait for both
+                finish_background(QtCore, min(timeout - (time.time() - start), BACKGROUND_WAIT))
+                for v in views:
+                    if shown.get(v.Name) is not None:
+                        _PROJECTED[_view_key(v)] = shown[v.Name]  # type: ignore[assignment]
             for v in views:
                 key = _detail_inputs(v)
                 if key is not None:
@@ -699,9 +810,10 @@ def is_circle(edge: Any) -> bool:
 
 
 def find_holes(shape: Any) -> List[Dict[str, Any]]:
-    """Cylindrical holes of a solid: axis, diameter, through or depth, counterbore / countersink head."""
+    """Cylindrical holes of a solid: axis, diameter, through or depth, counterbore / countersink head,
+    and 'face', the number of its (first) cylindrical face among the solid's faces."""
     groups: Dict[Tuple[Any, ...], Dict[str, Any]] = {}
-    for face in shape.Faces:
+    for index, face in enumerate(shape.Faces):
         surf = face.Surface
         if type(surf).__name__ != "Cylinder":
             continue
@@ -717,7 +829,8 @@ def find_holes(shape: Any) -> List[Dict[str, Any]]:
             continue
         foot = sub(c, scaled(axis, dot(c, axis)))
         key = tuple(round(x, 4) for x in axis) + tuple(round(x, 3) for x in foot) + (round(surf.Radius, 4),)
-        g = groups.setdefault(key, {"axis": axis, "foot": foot, "radius": surf.Radius, "faces": [], "span": 0.0})
+        g = groups.setdefault(key, {"axis": axis, "foot": foot, "radius": surf.Radius, "faces": [], "span": 0.0,
+                                    "face": index})
         g["faces"].append(face)
         g["span"] += abs(u1 - u0)
     cylinders = []
@@ -837,6 +950,7 @@ def find_holes(shape: Any) -> List[Dict[str, Any]]:
             "through": through,
             "depth": None if through else g["t1"] - g["t0"],
             "head": head,
+            "face": g["face"],
         })
     return holes
 

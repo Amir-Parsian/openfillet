@@ -100,8 +100,9 @@ installing anything else.
     drill") and patterns, its fillets, chamfers, pockets, slots and bosses, the part's kind and stock (a
     turned profile with grooves, sheet metal bends), draft and undercuts, and holes that line up with a
     mating part; recorded holes work with `fasten` and drawing callouts ([guide](docs/feature-recognition.md))
-  - materials: a built-in table of common metals, plastics and woods, plus FreeCAD's own material
-    library on FreeCAD 1.0+, saved in the document
+  - materials: a library of about 100 engineering materials (metals, plastics, rubbers, composites,
+    ceramics, woods) with the properties the analyses read and their sources, plus FreeCAD's own
+    material library on FreeCAD 1.0+, saved in the document
   - create: primitives, sketches with constraints, extrude/pad (tapered, two-sided, up to a face),
     pocket, revolve/groove, loft, sweep, PartDesign bodies, helical compression springs with their rate
     and stresses
@@ -179,6 +180,10 @@ installing anything else.
     profile for your printer, with print time, filament and cost, and a bed-size check for common printers;
     a rough estimate when no slicer is installed. 3MF exports keep names, colours, materials and
     assemblies as multi-part objects. See [docs/printing.md](docs/printing.md).
+  - efficient 3D printing: a print plan for a part (the orientation, the slicer settings for a fast,
+    strong or fine print, supports and brim, and the design changes that save support, filament and time,
+    with what each saves), and the design rules of printing for your material and nozzle (walls, holes,
+    fits, overhangs, warping, strength). See [docs/print-design.md](docs/print-design.md).
   - manufacturing cost estimates: a rough price per part and per batch (1, 10, 100) for 3D printing in
     plastic or metal, CNC milling (with drilling and tapping), CNC turning from bar (round parts found
     from their faces), laser-cut sheet metal or plate, and injection moulding with the mould's cost
@@ -199,6 +204,13 @@ installing anything else.
     life), a fracture check for brittle materials such as cast iron, a mesh-convergence check with a
     warning when the peak sits in a sharp inside corner, and large deflections for thin parts that bend
     a lot. See [docs/fem.md](docs/fem.md).
+  - heat transfer (FEA): how hot does the part get? Heat sources (power or flux on faces, or generated
+    inside the part), cooling by air or liquid (convection), radiation and faces held at a temperature;
+    the steady state, or warming up and cooling down over time; the hottest and coldest points, the heat
+    through every condition with its balance, the thermal resistance of a heat sink, a check against a
+    temperature limit, the time to reach a temperature, and a colour temperature plot (also on the part
+    in the web app's 3D view); the thermal stress of the result with the stress analysis. See
+    [docs/heat.md](docs/heat.md).
   - flow analysis (CFD): the flow of air, water or another fluid around a part (drag, lift, the wind's
     force and moment, with a fixed or moving ground) or through one (pressure drop, loss coefficient, how
     the flow divides between outlets), laminar or turbulent, with a colour picture of speed or pressure
@@ -303,6 +315,9 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
 - Stress analysis: one solid at a time, elastic material: no contact or plasticity; fatigue is a
   stress-life estimate for one load that repeats; buckling is linear (buckling factors, no
   post-buckling); modal analysis without damping or amplitudes ([stress analysis](docs/fem.md#limits)).
+- Heat transfer: one solid of one material with constant properties; the convection coefficient is
+  your estimate (the flow analysis does not compute it), radiation goes to the surroundings only, and
+  joints have no contact resistance ([heat transfer](docs/heat.md#limits)).
 - Flow analysis: steady, incompressible flow of one fluid only: no heat, free surfaces, moving parts or
   supersonic flow; the drag of smooth rounded shapes at high Reynolds numbers comes out too low; a flow
   through a part needs the fluid's volume as a solid; run on Linux only so far
@@ -321,7 +336,8 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
 don't promise that a part will print or machine ([docs/dfm.md](docs/dfm.md)). Mass assumes a uniform, solid
 material. The stress analysis assumes an elastic material and its fatigue check is an estimate from typical
 values: a design check rather than a certification. It needs Gmsh and CalculiX
-([docs/fem.md](docs/fem.md)). The flow analysis is an estimate on a coarse mesh with a turbulence model, good
+([docs/fem.md](docs/fem.md)). The heat transfer analysis uses the same two programs and depends on the
+convection coefficient you assume ([docs/heat.md](docs/heat.md)). The flow analysis is an estimate on a coarse mesh with a turbulence model, good
 for comparing shapes; it needs OpenFOAM ([docs/cfd.md](docs/cfd.md)). Check dimensions yourself.
 
 **Still changing.** Settings, tool names and the MCP surface may change before 1.0; the
@@ -481,8 +497,12 @@ Some examples:
 - *"Let the arm fall onto its stop: how fast does it hit, and what torque would a motor need to lift it
   back in half a second?"* (see [dynamic simulation](docs/dynamics.md))
 - *"Check the bracket for FDM printing and fix what would fail."* (see [manufacturing checks](docs/dfm.md))
+- *"Make the bracket efficient to 3D print in PETG, then slice it for my Prusa MK4."* (see
+  [designing for 3D printing](docs/print-design.md))
 - *"Fix the two bolt holes and hang 200 N from the end of the arm: will it hold in PLA? Thicken it until the
   safety factor is 2."* (see [stress analysis](docs/fem.md))
+- *"The underside takes 15 W from an LED and the rest cools in 25 °C air: how hot does it get? Add fins
+  until it stays under 70 °C."* (see [heat transfer](docs/heat.md))
 - *"How much drag does the housing have in air at 60 km/h?"* / *"12 L/min of water goes in at the big port:
   what is the pressure drop, and how much comes out of each outlet?"* (see [flow analysis](docs/cfd.md))
 - *"Export the body as STEP and STL to ~/exports."*
@@ -564,7 +584,7 @@ With an MCP client, the client decides what it sends to its own model: the tool 
 reads them, the document summary and the copilot's prompt.
 
 **The computing happens on your computer.** The model decides what to do and explains the results, but it
-does not work them out: geometry, drawings, stress and flow analysis, dynamic simulation, slicing, toolpaths and the
+does not work them out: geometry, drawings, stress, heat and flow analysis, dynamic simulation, slicing, toolpaths and the
 calculations are computed by FreeCAD and the programs their guides name (Gmsh and CalculiX, OpenFOAM, your
 slicer),
 on your machine and without a network. Only the conversation with the model goes out, and with a local
@@ -576,9 +596,19 @@ Ask the copilot to set a material ("make it 6061 aluminium", "PETG", "7850 kg/m�
 the FCStd file. `mass_properties` then reports volume, mass, centre of mass, the inertia tensor about
 the centre of mass, principal moments and axes, and radii of gyration, with units in every key. It
 applies global placements and counts every link instance in an assembly. Generic names such as
-"aluminium" or "stainless steel" pick a typical grade, and the copilot says which. See
-[docs/materials.md](docs/materials.md) for the material table, its sources, name matching and how
-materials are stored on FreeCAD 0.21 and 1.0+.
+"aluminium" or "stainless steel" pick a typical grade, and the copilot says which.
+
+The material library has 104 materials in 17 categories: wrought and cast aluminium, carbon, alloy and
+stainless steels, cast irons, copper alloys, titanium, nickel alloys, magnesium, zinc, engineering and
+printing plastics, rubbers, laminates, glass, ceramics, concrete and woods. Each has the properties the
+analyses read (density, Young's modulus, Poisson's ratio, yield, tensile and compressive strength,
+elongation, measured fatigue strength where one is published, thermal expansion, conductivity and
+specific heat), the condition they belong to, and its sources. The stress analysis, fatigue and bolt
+checks, sheet metal, CAM and cost estimates read from it, and `list_materials` looks a material up,
+lists a family or ranks materials by a property ("which plastic is stiffest?"). The values are typical
+or standard minimums for first-pass analysis, not certified design values. See
+[docs/materials.md](docs/materials.md) for the tables, their sources, name matching and how materials
+are stored on FreeCAD 0.21 and 1.0+.
 
 ## The app: projects, uploads, 3D view and downloads
 

@@ -43,9 +43,10 @@ from .drawing_geometry import (
 )
 from .drawing_pages import (
     ROLE_PROP, SECTION_MARGIN, add_dimension, arrange, attach_break, default_projection, describe_dimension,
-    describe_view, find_view, foreign_objects, get_page, gui_export, layout_problems, load_meta, make_break,
-    managed_balloons, model_size, page_dimensions, page_summary, pages_in, part_views, plan_auto, refresh_break,
-    refresh_sections, relayout, render_page, save_meta, sync_sheet_objects, template_file, title_defaults,
+    describe_view, find_view, foreign_objects, get_page, gui_export, layout_problems, load_meta, lost_dimensions,
+    make_break, managed_balloons, model_size, page_dimensions, page_summary, pages_in, part_views, plan_auto,
+    refresh_break, refresh_dimensions, refresh_sections, relayout, render_page, save_meta, sync_sheet_objects,
+    template_file, title_defaults,
 )
 from .fc import FreeCADContext
 from .io_tools import exportable_objects, resolve_path
@@ -565,6 +566,12 @@ def register(reg: ToolRegistry) -> None:
         if not views:
             raise ToolError("%s has no views" % page.Label)
         settle(ctx, views)
+        refresh_dimensions(ctx, page, meta)
+        replaced: List[str] = []
+        if a["mode"] == "auto":  # a landmark dimension whose edge or vertex is gone is placed anew
+            for d in lost_dimensions(page):
+                replaced.append(d.Name)
+                ctx.active_doc().removeObject(d.Name)
         existing = {getattr(d, ROLE_PROP, "") for d in page_dimensions(page)} - {""}
         created = []
         if a["mode"] == "explicit":
@@ -617,7 +624,7 @@ def register(reg: ToolRegistry) -> None:
                     continue
                 existing.add(p["role"])
                 created.append(add_dimension(ctx, page, p["view"], p["type"], p["refs"], p.get("text"), p["role"],
-                                             p["place"]))
+                                             p["place"], p.get("landmark")))
         ctx.active_doc().recompute()
         res = arrange(ctx, page, meta)
         save_meta(page, meta)
@@ -640,6 +647,8 @@ def register(reg: ToolRegistry) -> None:
             out["layout_problems"] = problems
         if a["mode"] == "auto" and not created:
             out["note"] = "nothing new to add: the drawing already has these dimensions"
+        if replaced:
+            out["replaced"] = replaced
         return budget.report(out)
 
     # ------------------------------------------------------------------
@@ -858,6 +867,7 @@ def register(reg: ToolRegistry) -> None:
         page = get_page(ctx, a.get("page"))
         meta = load_meta(page)
         settle(ctx, part_views(page))
+        refresh_dimensions(ctx, page, meta)
         dims = page_dimensions(page)
         chosen = []
         for ref in a["dimensions"]:
@@ -1006,6 +1016,8 @@ def register(reg: ToolRegistry) -> None:
             sync_sheet_objects(ctx, page, meta)
         ctx.active_doc().recompute()
         settle(ctx, views)
+        if refresh_dimensions(ctx, page, meta):
+            save_meta(page, meta)
         folder = os.path.dirname(path)
         if folder:
             os.makedirs(folder, exist_ok=True)
@@ -1083,6 +1095,8 @@ def register(reg: ToolRegistry) -> None:
         meta = load_meta(page)
         views = part_views(page)
         settle(ctx, views)
+        if refresh_dimensions(ctx, page, meta):  # the model changed since the dimensions were placed
+            save_meta(page, meta)
         out = page_summary(ctx, page, meta)
         out["title_block"] = {k: v for k, v in dict(page.Template.EditableTexts).items() if v} \
             if page.Template is not None else {}

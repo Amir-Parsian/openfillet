@@ -119,11 +119,16 @@ Notches on a shaft:
 For any other notch give `kt` (and `kts` for torsion) from a chart, with `notch_radius` for the notch
 sensitivity; without a radius the full Kt counts.
 
-Materials come from the material table. For a grade that is not in it, name the kind of metal (`steel`,
-`stainless steel`, `cast iron`, `aluminium`, `titanium`, `brass`, `copper`) and give `tensile_strength_mpa` and
-`yield_mpa`. A measured endurance limit goes in `endurance_limit_mpa`. Steels, cast irons and titanium have an
-endurance limit; aluminium and copper alloys do not: their strength keeps falling with the number of cycles,
-so the check is for 5e8 cycles and every load has a finite life.
+Materials come from the [material library](materials.md). Where it has a measured fatigue strength for the
+alloy (several aluminium alloys, Ti-6Al-4V, ductile irons, some copper alloys, AZ91D), that value is used
+in place of the estimate from the tensile strength, and the result says where it is from. For a grade that
+is not in the library, name the kind of metal (`steel`, `stainless steel`, `cast iron`, `aluminium`,
+`titanium`, `brass`, `copper`) and give `tensile_strength_mpa` and `yield_mpa`. A measured endurance limit
+goes in `endurance_limit_mpa`; nickel alloys, magnesium, zinc and plastics have no estimate here and need
+one. Steels, cast irons and titanium have an endurance limit; aluminium and copper alloys do not: their
+strength keeps falling with the number of cycles, so the check is for 5e8 cycles and every load has a
+finite life. Grey cast iron is hardly notch-sensitive (q = 0.2); ductile iron, which has a yield strength,
+takes the full notch factor.
 
 For a part that only has to last a known number of cycles, give `cycles`: the safety factor is then against
 the fatigue strength at that life. For loads of several sizes give `blocks`, each with a `factor` on the

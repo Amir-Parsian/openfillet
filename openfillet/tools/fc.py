@@ -26,12 +26,18 @@ from .registry import Tool, ToolContext, ToolError
 
 TRANSACTION_PREFIX = "Copilot: "
 MAX_UNDO_TURNS = 50  # earlier turns undo_turn can go back through (FreeCAD keeps its own limit too)
-# FreeCAD 1.0 corrupts a document when it undoes the creation of an object whose link properties are
-# set (App::Link, assembly joints): the freed object stays in the document's object list and the next
-# recompute crashes. Undoing a change of a link, and undoing the creation of an object that links to
-# nothing, are both safe. So on those versions such objects are created in an undo step of their own,
-# "Copilot: <tool> (prepare)", and linked in the tool's main step (see link_creation_step).
+# FreeCAD 1.0 corrupts a document when an undo or redo step removes an object whose link properties
+# are set (App::Link, assembly joints), which is what undoing its creation and redoing its removal do:
+# the step stops half way ("invalid container"), the freed object stays in the document's object list
+# and the next recompute or close crashes. A step that changes a link is safe, and so is one that
+# creates or removes an object that links to nothing. So on those versions a tool that creates or
+# removes such objects takes two undo steps. "Copilot: <tool> (prepare)" creates them unlinked, or
+# unlinks the ones to remove; the tool's main step links them, or removes them (see
+# link_creation_step and link_removal_step).
 PREPARE_SUFFIX = " (prepare)"
+# The property types this is about: one link that may point into another document. Lists of them
+# (App::PropertyXLinkSubList, ...) and the plain links (App::PropertyLink, ...) are safe.
+XLINK_TYPES = ("App::PropertyXLink", "App::PropertyXLinkSub", "App::PropertyXLinkSubHidden")
 
 
 def _freecad():
@@ -156,6 +162,29 @@ def recompute_from_sheet(doc, sheet) -> None:
 
 def is_link(obj) -> bool:
     return obj.TypeId in ("App::Link", "App::LinkElement")
+
+
+def linked_properties(obj) -> List[str]:
+    """The names of ``obj``'s properties of XLINK_TYPES that point at an object."""
+    names = []
+    for name in getattr(obj, "PropertiesList", None) or []:
+        try:
+            if obj.getTypeIdOfProperty(name) in XLINK_TYPES and getattr(obj, name) is not None:
+                names.append(name)
+        except Exception:  # pragma: no cover - a property that cannot be read
+            pass
+    return names
+
+
+def clear_links(objs: Iterable[Any]) -> None:
+    """Empty the properties :func:`linked_properties` finds on ``objs``. One that cannot be set is
+    left as it is: the elements of a link array are read-only and follow their link."""
+    for obj in objs:
+        for name in linked_properties(obj):
+            try:
+                setattr(obj, name, None)
+            except Exception:
+                pass
 
 
 def frame_placement(frame):
@@ -312,7 +341,7 @@ class FreeCADContext(ToolContext):
         self.python_namespace: Optional[Dict[str, Any]] = None
         # When set, file tools only read and write inside this folder (the web app's project files).
         self.file_root: Optional[str] = None
-        # Create linked objects in a separate undo step (FreeCAD < 1.1; see PREPARE_SUFFIX).
+        # Create and remove linked objects in two undo steps (FreeCAD < 1.1; see PREPARE_SUFFIX).
         self.split_link_steps = version_tuple(self.App) < (1, 1)
         self._prepared: List[Tuple[str, str]] = []
 
@@ -594,6 +623,9 @@ class FreeCADContext(ToolContext):
             target.recompute()
             after_bad = self.invalid_objects(target)
             new_bad = {k: v for k, v in after_bad.items() if k not in before_bad}
+            if new_bad and self._drawings_follow(target, new_bad):
+                after_bad = self.invalid_objects(target)
+                new_bad = {k: v for k, v in after_bad.items() if k not in before_bad}
             if new_bad:
                 details = "; ".join("%s: %s" % kv for kv in new_bad.items())
                 raise ToolError(
@@ -622,14 +654,28 @@ class FreeCADContext(ToolContext):
             self.redo_turns = []  # FreeCAD drops its redo steps when a new one is committed
         return result
 
+    def _drawings_follow(self, doc, bad: Dict[str, str]) -> bool:
+        """A change of the model can renumber the view edge a drawing dimension measures, and TechDraw
+        then calls the dimension invalid (a diameter of what is now a line). That says nothing against
+        the change: point the drawings' dimensions at the changed model before it is judged. True if a
+        drawing was changed."""
+        if not any(getattr(doc.getObject(name), "TypeId", "") == "TechDraw::DrawViewDimension" for name in bad):
+            return False
+        try:
+            from .drawing_pages import follow_model
+
+            return follow_model(self, doc)
+        except Exception:
+            return False
+
     @contextlib.contextmanager
     def link_creation_step(self, doc, tool: str) -> Iterator[None]:
         """Create objects with link properties inside this block, and set their links after it.
 
         On FreeCAD versions that cannot safely undo the creation of linked objects (see
         PREPARE_SUFFIX), the block becomes an undo step of its own, "Copilot: <tool> (prepare)",
-        and the tool continues in its main transaction. Undo, undo_turn and a failing tool treat the
-        two steps as one.
+        and the tool continues in its main transaction. Undo, undo_turn, redo_turn and a failing tool
+        treat the two steps as one.
 
         ``tool`` is the name of the running tool, also when a helper of another tool is used. Call
         it before the tool changes anything: what its transaction holds so far is rolled back.
@@ -651,6 +697,28 @@ class FreeCADContext(ToolContext):
             self.turn_transactions.append((doc.Name, prepare))
             self._prepared.append((doc.Name, prepare))
             self.redo_turns = []
+
+    def link_removal_step(self, doc, tool: str, objs: Iterable[Any]) -> None:
+        """Call before the tool removes ``objs``, and before it changes anything else.
+
+        On FreeCAD versions that cannot safely redo the removal of linked objects (see
+        PREPARE_SUFFIX), this empties their link properties in an undo step of its own, "Copilot:
+        <tool> (prepare)", and the tool removes them in its main transaction; undoing both steps
+        brings the objects back with their links. Undo, undo_turn, redo_turn and a failing tool
+        treat the two steps as one. On other versions, and when none of the objects links to
+        anything, it does nothing.
+        """
+        objs = list(objs)
+        if not self.split_link_steps or not any(linked_properties(o) for o in objs):
+            return
+        with self.link_creation_step(doc, tool):  # the "(prepare)" step
+            clear_links(objs)
+
+    def unlink(self, objs: Iterable[Any]) -> None:
+        """Inside a link_creation_step block: empty the links of objects that the tool's main step
+        removes, for a tool that both creates and removes linked objects (see link_removal_step)."""
+        if self.split_link_steps:
+            clear_links(objs)
 
     def _undo_prepared(self, doc) -> None:
         """After a failed tool: undo the prepare steps it committed."""
