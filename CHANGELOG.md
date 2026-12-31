@@ -33,9 +33,13 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   from a density and viscosity. The result says whether the flow settled and warns about what limits it;
   `keep_case` keeps the case for ParaView. It runs **OpenFOAM** (the openfoam.com releases, v1912 or newer),
   which is installed separately and found on its own (`OPENFILLET_OPENFOAM` points at another place); tested
-  on Linux with v1912. Before its first analysis an installation's solver must get a flow with a known answer
-  right: a build that computes wrongly, as conda-forge's openfoam 2412 package does, is refused. The case writer, the readers and the force and flow calculations are a new pure-Python package,
-  `openfillet.cfd`. See [docs/cfd.md](docs/cfd.md).
+  on Linux with v1912 (Ubuntu 24.04's package) and v2412 (openfoam.com's package and conda-forge's). Before
+  its first analysis an installation's solver must get a flow with a known answer right: a build that
+  computes wrongly is refused. conda-forge's openfoam 2412 package does so with ordinary solver settings (it
+  transposes a temporary field wrongly, which puts a quarter too much viscous drag on a flow); the solver
+  settings keep the velocity gradient (`cache { grad(U); }`), which avoids the fault, so that package passes
+  the check and can be used. The case writer, the readers and the force and flow calculations are a new
+  pure-Python package, `openfillet.cfd`. See [docs/cfd.md](docs/cfd.md).
 - **Material library**: the built-in material table grows from 24 to 104 materials in 17 categories (wrought
   and cast aluminium, carbon, alloy and stainless steels, grey and ductile cast irons, copper alloys, titanium,
   nickel alloys, magnesium, zinc, lead, tungsten alloy, engineering and printing plastics, rubbers, G-10 and

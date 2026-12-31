@@ -1,9 +1,11 @@
 """A check that an OpenFOAM installation's flow solver computes correctly, before its numbers are used.
 
-OpenFOAM comes in many builds, and a build can mesh and run like any other and still be wrong: the
-openfoam 2412 package of conda-forge puts about a fifth too much viscous drag on a flow and returns a
-lopsided solution in a symmetric duct, while the same release's source and its other solvers are
-right. Every pressure drop and friction force then comes out wrong, and nothing says so.
+OpenFOAM comes in many builds, and a build can mesh and run like any other and still be wrong. The
+openfoam 2412 package of conda-forge was, with the solver settings this tool had at first: it put
+about a quarter too much viscous drag on a flow and returned a lopsided solution in a symmetric duct,
+while the same release as openfoam.com builds it was right. Every pressure drop and friction force
+came out wrong, and nothing said so. The settings now avoid that build's fault (see
+:func:`case.fv_solution`) and it passes; the check is what tells when another build has one.
 
 So the solver is first given a flow whose answer is known exactly: a liquid moving slowly along a
 square duct of box cells. Where the flow no longer changes along the duct, every cell is in balance
@@ -131,8 +133,8 @@ def judge(u: Grid, p: Grid) -> Optional[str]:
 
 FAILED = ("this OpenFOAM build (%s, %s) fails a check of its flow solver: in slow flow along a square duct, where "
           "the answer is known exactly, %s. Its pressure drops and forces cannot be trusted, so the analysis was "
-          "not run. The openfoam package of conda-forge (release 2412) is known to do this. Install the "
-          "distribution's own package or one from openfoam.com, or point %s at another installation")
+          "not run. Install another build (the distribution's own package, or one from openfoam.com), or point "
+          "%s at another installation")
 
 
 def verify(install: openfoam.Install, folder: str, cancelled: Optional[Callable[[], bool]] = None,
