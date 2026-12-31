@@ -16,13 +16,17 @@ do: the social preview, the release itself, and after it the website link.
 
 ## Repository metadata
 
-The description and topics were set on 2026-12-16; the website is still empty.
+The description and topics were set on 2026-12-16 and changed on 2026-12-30; the website is still empty.
 
-**Description** (GitHub allows up to 350 characters; this is 215):
+**Description** (GitHub allows up to 350 characters; this is 227):
 
-> AI copilot for mechanical CAD: describe a part in plain language and it builds real, editable geometry
-> in FreeCAD. Desktop app, FreeCAD add-on, MCP server and CLI. Bring your own model: Claude, GPT, Gemini or
-> local.
+> AI CAD copilot for FreeCAD: text-to-CAD with any LLM. Describe a part in plain language and it builds
+> real, editable geometry. Desktop app, FreeCAD add-on, MCP server and CLI. Bring your own model: Claude,
+> GPT, Gemini or local.
+
+It names the searches people type: "AI CAD copilot", "FreeCAD", "LLM" and "text-to-CAD". GitHub's repository
+search matches the name, description, topics and README; before this change the project didn't appear at all
+for "text-to-cad FreeCAD".
 
 **Website**: none until there is something better than the README. After the first PyPI release, use the
 PyPI page, `https://pypi.org/project/openfillet/`, which shows the install command and the version. (If
@@ -30,21 +34,22 @@ the project gets a documentation site or its own domain later, point it there.)
 
 **Topics** (20, GitHub's maximum): `freecad`, `cad`, `ai`, `llm`, `copilot`, `ai-agent`,
 `mechanical-engineering`, `3d-modeling`, `parametric-design`, `cad-automation`, `engineering-drawings`,
-`techdraw`, `step`, `mcp`, `model-context-protocol`, `claude`, `openai`, `gemini`, `ollama`, `mcp-server`.
-`mcp-server` replaced `python` on 2026-12-29, because MCP directories crawl that topic.
+`techdraw`, `text-to-cad`, `mcp`, `model-context-protocol`, `claude`, `openai`, `gemini`, `ollama`,
+`mcp-server`. `mcp-server` replaced `python` on 2026-12-29, because MCP directories crawl that topic;
+`text-to-cad` replaced `step` on 2026-12-30, because people search for it and the STEP format is in the README.
 
 The commands, to set them again or change them (they change the live repository):
 
 ```bash
 gh api -X PATCH repos/Amir-Parsian/openfillet \
-  -f description='AI copilot for mechanical CAD: describe a part in plain language and it builds real, editable geometry in FreeCAD. Desktop app, FreeCAD add-on, MCP server and CLI. Bring your own model: Claude, GPT, Gemini or local.'
+  -f description='AI CAD copilot for FreeCAD: text-to-CAD with any LLM. Describe a part in plain language and it builds real, editable geometry. Desktop app, FreeCAD add-on, MCP server and CLI. Bring your own model: Claude, GPT, Gemini or local.'
 
 # after the package is on PyPI:
 gh api -X PATCH repos/Amir-Parsian/openfillet -f homepage='https://pypi.org/project/openfillet/'
 
 gh api -X PUT repos/Amir-Parsian/openfillet/topics --input - <<'EOF'
 {"names": ["freecad", "cad", "ai", "llm", "copilot", "ai-agent", "mechanical-engineering", "3d-modeling",
-           "parametric-design", "cad-automation", "engineering-drawings", "techdraw", "step", "mcp",
+           "parametric-design", "cad-automation", "engineering-drawings", "techdraw", "text-to-cad", "mcp",
            "model-context-protocol", "claude", "openai", "gemini", "ollama", "mcp-server"]}
 EOF
 

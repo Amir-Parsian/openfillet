@@ -266,8 +266,14 @@
           <label>Base URL <input id="st-url" type="url" maxlength="500" autocomplete="off" spellcheck="false"></label>
           <label for="st-model">Model</label>
           <div class="st-row">
-            <input id="st-model" list="st-model-list" maxlength="200" autocomplete="off" spellcheck="false">
-            <datalist id="st-model-list"></datalist>
+            <div class="st-combo">
+              <input id="st-model" role="combobox" aria-autocomplete="list" aria-expanded="false"
+                     aria-controls="st-model-list" maxlength="200" autocomplete="off" spellcheck="false">
+              <button type="button" id="st-model-toggle" class="st-combo-toggle" tabindex="-1"
+                      aria-label="Show the models this endpoint offers" hidden>▾</button>
+              <ul id="st-model-list" class="menu st-model-list" role="listbox"
+                  aria-label="Models this endpoint offers" hidden></ul>
+            </div>
             <button type="button" id="st-fetch" class="btn" title="List the models this endpoint offers">Fetch models</button>
           </div>
           <label for="st-key">API key</label>

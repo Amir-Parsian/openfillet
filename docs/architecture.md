@@ -382,6 +382,8 @@ the code that reads and writes an object's material. `tools/material_tools.py` r
 
 ### Stress analysis
 `tools/fem_tools.py` registers `analyze_stress` and `stress_results`; the user guide is [fem.md](fem.md).
+The checks on top of a static result (fatigue, fracture of brittle materials, mesh convergence) are in
+`tools/fem_checks.py`, plain Python like the rest.
 No FEM workbench objects are made: their API changed between FreeCAD 0.21, 1.0 and 1.1, and they would
 show in the design tree, exports and mass properties. Instead the solid is exported as BREP, Gmsh (`.geo`
 script, one physical surface per `FaceN`) writes a second-order tetrahedral mesh and CalculiX solves an

@@ -32,9 +32,9 @@ project** on the first screen plays a recorded demo without an API key. More: [I
 start](#install-and-start), [Set up a model](#set-up-a-model), [Use from an MCP client](#use-from-an-mcp-client),
 [What works and what doesn't yet](#what-works-and-what-doesnt-yet).
 
-An AI CAD copilot with its own interface and [FreeCAD](https://www.freecad.org) as the engine in the
-background. Describe a part in plain language, and the copilot builds or changes it through FreeCAD
-tools. It sketches, extrudes, pockets, fillets, applies booleans, assigns materials, measures mass and
+An AI CAD copilot for [FreeCAD](https://www.freecad.org): text-to-CAD with the LLM of your choice, in its
+own interface, with FreeCAD as the engine in the background. Describe a part in plain language, and the
+copilot builds or changes it through FreeCAD tools. It sketches, extrudes, pockets, fillets, applies booleans, assigns materials, measures mass and
 exports, and it makes dimensioned 2D drawings (PDF, SVG, DXF). Every step is one undo step, and it can
 check its own work by measuring the geometry and looking at the 3D view.
 
@@ -187,10 +187,15 @@ installing anything else.
     peak von Mises stress and deflection with where they are, the safety factor against yield and a
     colour stress plot (also on the part in the web app's 3D view), solved with Gmsh and CalculiX like
     FreeCAD's FEM workbench; natural frequencies and mode shapes with a resonance check against a motor's
-    speed; linear buckling factors. See [docs/fem.md](docs/fem.md).
+    speed; linear buckling factors; a fatigue check for loads that repeat (safety factor and estimated
+    life), a fracture check for brittle materials such as cast iron, a mesh-convergence check with a
+    warning when the peak sits in a sharp inside corner, and large deflections for thin parts that bend
+    a lot. See [docs/fem.md](docs/fem.md).
   - hand calculations: ISO 286 fits and press fits (holding torque, shrink temperature), tolerance
-    stack-ups (worst case and RSS), bearing life (ISO 281), shaft strength, DIN 6885 keys with the keyway
-    cut into the shaft or hub, beams and timing belt drives. See [docs/engineering.md](docs/engineering.md).
+    stack-ups (worst case and RSS), bearing life (ISO 281), shaft strength, fatigue under repeated loads
+    (endurance limit, notch factors, safety factor and life in cycles, also from a stress analysis), DIN 6885
+    keys with the keyway cut into the shaft or hub, beams and timing belt drives. See
+    [docs/engineering.md](docs/engineering.md).
   - view: screenshots for vision models (rendered on the server when FreeCAD runs without its GUI)
   - escape hatch: `run_python` (asks for your approval) and `inspect_api` for FreeCAD API lookup
 - **Works with both FreeCAD workflows.** Tools detect Part (CSG) versus PartDesign (Body and feature
@@ -272,11 +277,12 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
   ([variants](docs/variants.md#limits)).
 - Standard parts: threads on screws and nuts (plain shanks and bores), inch set screws and lock nuts,
   bevel and worm gears; bearings and T-slot profiles are simplified inside ([standard parts](docs/standard-parts.md#limits)).
-- Stress analysis: one solid at a time, linear elastic: no contact, plasticity or fatigue; buckling is
-  linear (buckling factors, no post-buckling); modal analysis without damping or amplitudes
-  ([stress analysis](docs/fem.md#limits)).
-- Hand calculations: fatigue, shaft deflection between bearings, angular contact and tapered bearings,
-  V-belts and chains ([engineering calculations](docs/engineering.md#limits)).
+- Stress analysis: one solid at a time, elastic material: no contact or plasticity; fatigue is a
+  stress-life estimate for one load that repeats; buckling is linear (buckling factors, no
+  post-buckling); modal analysis without damping or amplitudes ([stress analysis](docs/fem.md#limits)).
+- Hand calculations: fatigue of welds, plastics and printed parts, shaft deflection between bearings,
+  angular contact and tapered bearings, V-belts and chains
+  ([engineering calculations](docs/engineering.md#limits)).
 - CNC: setups on the part's sides (only top and bottom), countersinks and chamfers other than 45 degrees, 3D
   surfaces (only flat floors and vertical walls), more than one end mill per program
   ([CAM](docs/cam.md#limits)).
@@ -286,8 +292,9 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
 
 **Check before you make a part.** The manufacturing checks are heuristics that catch common mistakes; they
 don't promise that a part will print or machine ([docs/dfm.md](docs/dfm.md)). Mass assumes a uniform, solid
-material. The stress analysis is linear and elastic, a design check rather than a certification, and needs
-Gmsh and CalculiX ([docs/fem.md](docs/fem.md)). Check dimensions yourself.
+material. The stress analysis assumes an elastic material and its fatigue check is an estimate from typical
+values: a design check rather than a certification. It needs Gmsh and CalculiX
+([docs/fem.md](docs/fem.md)). Check dimensions yourself.
 
 **Still changing.** Settings, tool names and the MCP surface may change before 1.0; the
 [changelog](CHANGELOG.md) will say when they do.
