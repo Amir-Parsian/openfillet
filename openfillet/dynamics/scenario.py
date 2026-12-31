@@ -707,8 +707,14 @@ class Scenario:
                            "potential_change": r(rec.potential[-1] - rec.potential[0]),
                            "total_change": r(total[-1] - total[0])}
         out["series"] = self.series(rec, rows)
-        if self.notes:
-            out["notes"] = self.notes[:12]
+        notes = list(self.notes)
+        if not rec.start_settled:
+            notes.append("no starting speeds of the parts were found that agree with the driven joints and starting "
+                         "speeds, so the speeds at the start are an estimate and the mechanism may be jerked in the "
+                         "first steps. The usual cause is a joint driven from a position where it cannot move the "
+                         "mechanism (a dead point): start a little away from it, or drive another joint")
+        if notes:
+            out["notes"] = notes[:12]
         return out
 
     def _label_of_joint(self, name: str) -> str:

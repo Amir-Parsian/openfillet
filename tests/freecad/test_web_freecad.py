@@ -519,6 +519,85 @@ def test_drawings_are_exported_into_the_project(web, plate_step):
     assert svc.export_model(pid, "step")[1] == "plate.step"
 
 
+def test_assembly_buttons_explode_board_and_assemble(web, plate_step, tmp_path, App):
+    """The ribbon's Explode, Board and Assemble: what the page learns from the design tree, what the 3D
+    view shows, and that a download holds the parts without the board's plate."""
+    import Import
+    import Part
+
+    from openfillet.tools.fc import global_shape
+
+    svc, worker, provider, _ = web
+    pin_step = str(tmp_path / "pin.step")
+    Part.makeCylinder(3, 20).exportStep(pin_step)
+    pid = svc.create_project("Fixture")["id"]
+    plate = upload(svc, pid, plate_step)["imported"]["objects"][0]
+    pin = upload(svc, pid, pin_step)["imported"]["objects"][0]
+    provider.script = [
+        [ToolCall("a", "create_assembly", {"label": "Fixture"})],
+        [ToolCall("b", "add_part", {"source": plate}),
+         ToolCall("c", "add_part", {"source": pin, "position": [10, 15, 10]}),
+         ToolCall("d", "add_part", {"source": pin, "position": [30, 15, 10]})],
+        "Two pins on the plate.",
+    ]
+    chat(svc, worker, pid, "Put two pins on the plate")
+    rt = svc._runtimes[pid]
+
+    def nodes():
+        out = {}
+        stack = list(svc.tree(pid)["objects"])
+        while stack:
+            n = stack.pop()
+            out[n["name"]] = n
+            stack.extend(n.get("children", []))
+        return out
+
+    def shown():
+        return sorted(o.name for o in svc.in_project(rt, lambda: svc.backend.scene(rt.ctx)).objects)
+
+    def view_of(name):  # how the page finds what is shown: a visible copy that shows the assembly
+        return sorted(n["layout"] for n in nodes().values() if n.get("shows") == name and n["visible"])
+
+    tree = nodes()
+    asm = [n["name"] for n in tree.values() if n.get("assembly")]
+    assert len(asm) == 1 and tree[asm[0]]["label"] == "Fixture" and view_of(asm[0]) == []
+    assert "explode_assembly" in svc.info()["commands"]["tools"]
+    parts = shown()
+    assert len(parts) == 3
+
+    # Board: every part on its own, lying on the plate; the plate is drawn but not downloaded
+    res = svc.run_command(pid, "explode_assembly", {"assembly": asm[0], "layout": "board"})
+    assert res["changed"] is True and res["result"]["count"] == 3, res
+    board = res["result"]["board"]
+    tree = nodes()
+    assert tree[board]["shows"] == asm[0] and tree[board]["layout"] == "board" and not tree[asm[0]]["visible"]
+    assert view_of(asm[0]) == ["board"]
+    plate_name = res["result"]["plate"]["name"]
+    assert tree[plate_name]["board_for"] == board
+    assert shown() == sorted([p["link"] for p in res["result"]["parts"]] + [plate_name])
+    other = App.newDocument("Download")
+    try:
+        Import.insert(svc.export_model(pid, "step")[0], other.Name)
+        other.recompute()
+        boxes = [global_shape(o).BoundBox for o in other.Objects if o.TypeId == "Part::Feature"]
+        assert len(boxes) == 3 and len({round(b.ZMin, 6) for b in boxes}) == 1  # side by side, no plate
+        assert sorted(round(b.ZLength, 3) for b in boxes) == [6, 6, 10]  # the pins lie on their sides
+    finally:
+        App.closeDocument(other.Name)
+
+    # Explode replaces the board in the view; Assemble removes both
+    res = svc.run_command(pid, "explode_assembly", {"assembly": asm[0], "layout": "exploded"})
+    assert res["changed"] is True and view_of(asm[0]) == ["exploded"]
+    exploded = res["result"]["exploded"]
+    assert plate_name not in shown() and len(shown()) == 3
+    res = svc.run_command(pid, "explode_assembly", {"assembly": asm[0], "collapse": True})
+    assert sorted(res["result"]["removed"]) == sorted([board, exploded])
+    assert shown() == parts and view_of(asm[0]) == []
+    assert not [n for n in nodes().values() if n.get("shows") or n.get("board_for")]
+    # Undo brings the exploded view back
+    assert svc.undo_turn(pid) >= 1 and view_of(asm[0]) == ["exploded"]
+
+
 def test_toolbar_commands(web, plate_step):
     """The command ribbon's commands run on the real model: each change is a version of its own and the
     copilot hears of it in its next turn."""

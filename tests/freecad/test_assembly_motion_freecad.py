@@ -442,6 +442,8 @@ def test_exploded_drawing_with_balloons(App, doc, run, spindle):
     kept = run("explode_assembly", collapse=True)
     assert kept["kept_hidden"] and doc.getObject(out["exploded"]) is not None
     assert not doc.getObject(out["exploded"]).Visibility and doc.getObject(spindle["asm"]).Visibility
+    run("undo")  # nothing was removed, and still Undo shows the exploded view again
+    assert doc.getObject(out["exploded"]).Visibility and not doc.getObject(spindle["asm"]).Visibility
 
 
 def test_explode_nested_sub_assembly(App, doc, run, spindle):
@@ -458,6 +460,211 @@ def test_explode_nested_sub_assembly(App, doc, run, spindle):
     rows = run("bill_of_materials", assembly=out["exploded"])["rows"]
     assert sorted((r["label"], r["quantity"]) for r in rows) == [("Base", 1), ("Bearing", 1), ("Housing", 1),
                                                                  ("Shaft", 1)]
+
+
+# ----------------------------------------------------------------------
+# the parts separated on a board
+# ----------------------------------------------------------------------
+
+def overlap(a, b, tol=1e-6):
+    """True when two bounding boxes share some of the board (seen from above)."""
+    return a.XMin < b.XMax - tol and b.XMin < a.XMax - tol and a.YMin < b.YMax - tol and b.YMin < a.YMax - tol
+
+
+def test_board_lays_the_parts_flat_and_apart(App, doc, run, spindle):
+    from openfillet.scene.tessellate import scene_objects
+    from openfillet.tools.io_tools import exportable_objects
+
+    names = [spindle["housing"], spindle["bearing"], spindle["shaft"]]
+    before = placements(doc, names)
+    asm = doc.getObject(spindle["asm"])
+    out = run("explode_assembly", layout="board")
+    board = doc.getObject(out["board"])
+    assert board is not None and board.Visibility and not asm.Visibility
+    assert out["layout"] == "board" and out["count"] == 3 and out["rows"] == 2
+    labels = [doc.getObject(n).Label for n in names]
+    assert [p["part"] for p in out["parts"]] == labels  # the deepest first
+    links = {o.ExplodedPart: o for o in board.Group}
+    assert set(links) == set(names)
+    boxes = {n: bbox(links[n]) for n in names}
+    # every part stands on the board, whose top is where the assembly's lowest point was (z -30)
+    assert all(abs(b.ZMin + 30) < 1e-6 for b in boxes.values())
+    # the shaft (r 5, 50 long along Z) lies on its side along X; the others stay as they were modelled
+    shaft = boxes[spindle["shaft"]]
+    assert close([shaft.XLength, shaft.YLength, shaft.ZLength], [50, 10, 10])
+    assert close([boxes[spindle["housing"]].XLength, boxes[spindle["housing"]].ZLength], [60, 20])
+    assert [p["lies"] for p in out["parts"]] == ["as modelled", "as modelled", "on its side"]
+    # apart: no two share a place on the board, with the gap between neighbours
+    gap = out["gap"]
+    assert gap > 1
+    for i, a in enumerate(names):
+        for b in names[i + 1:]:
+            assert not overlap(boxes[a], boxes[b])
+    assert abs(boxes[spindle["bearing"]].XMin - boxes[spindle["housing"]].XMax - gap) < 1e-3
+    clash = run("check_interference", objects=[board.Name])
+    assert clash["interferences"] == 0 and clash["contacts"] == 0 and clash["parts"] == 3
+    # the plate lies under them, with a margin, centred under the assembly
+    plate = doc.getObject(out["plate"]["name"])
+    pb = plate.Shape.BoundBox
+    assert abs(pb.ZMax + 30) < 1e-6 and abs(pb.ZLength - out["plate"]["thickness"]) < 1e-6
+    assert close([pb.XLength, pb.YLength], out["size"][:2], 1e-3)
+    for b in boxes.values():
+        assert pb.XMin + gap <= b.XMin + 1e-3 and b.XMax <= pb.XMax - gap + 1e-3
+        assert pb.YMin + gap <= b.YMin + 1e-3 and b.YMax <= pb.YMax - gap + 1e-3
+    total = bbox(asm)
+    assert close([pb.Center.x, pb.Center.y], [total.Center.x, total.Center.y], 1e-3)
+    # the plate is drawn with the model but is no part of it: not exported, not in the parts list
+    assert [o.Name for o in exportable_objects(ctx_of(run))] == [board.Name]
+    assert plate.Name in [o.Name for o in scene_objects(ctx_of(run))]
+    bom = run("bill_of_materials", assembly=spindle["asm"])
+    bom_board = run("bill_of_materials", assembly=board.Name)
+    assert [(r["label"], r["quantity"]) for r in bom_board["rows"]] == [(r["label"], r["quantity"]) for r in bom["rows"]]
+    # the assembly, its parts and joints are untouched
+    assert placements(doc, names) == before
+    # again with more space: the same board, larger
+    wider = run("explode_assembly", layout="board", spacing=3)
+    assert wider["board"] == board.Name and wider["gap"] > 2.9 * gap and wider["size"][0] > out["size"][0]
+    assert len(board.Group) == 3 and len([o for o in doc.Objects if getattr(o, "BoardFor", "")]) == 1
+    # without the plate
+    plate_name = plate.Name
+    bare = run("explode_assembly", layout="board", board=False)
+    assert "plate" not in bare and doc.getObject(plate_name) is None
+    board_name = board.Name
+    gone = run("explode_assembly", collapse=True)
+    assert gone["removed"] == [board_name] and doc.getObject(board_name) is None and asm.Visibility
+    assert placements(doc, names) == before
+
+
+def ctx_of(run):
+    return run.ctx
+
+
+def test_board_and_exploded_view_take_turns(App, doc, run, spindle):
+    from openfillet.scene.tessellate import scene_objects
+
+    asm = doc.getObject(spindle["asm"])
+    board = doc.getObject(run("explode_assembly", layout="board")["board"])
+    plate = [o for o in doc.Objects if getattr(o, "BoardFor", "") == board.Name][0]
+    exploded = doc.getObject(run("explode_assembly")["exploded"])
+    # one at a time: the exploded view replaces the board in the view, and the board is kept
+    assert exploded.Visibility and not board.Visibility and not plate.Visibility and not asm.Visibility
+    assert plate.Name not in [o.Name for o in scene_objects(run.ctx)]
+    assert exploded.Name != board.Name and len(exploded.Group) == 3
+    again = run("explode_assembly", layout="board")
+    assert again["board"] == board.Name
+    assert board.Visibility and plate.Visibility and not exploded.Visibility and not asm.Visibility
+    # naming either copy (or the plate) stands for the assembly
+    assert run("explode_assembly", assembly=plate.Name, layout="board")["board"] == board.Name
+    # an exploded drawing uses the exploded view, not the board
+    page = run("create_drawing", objects=[board.Name], views=["iso"], exploded=True, centerlines=False)
+    assert page["exploded"]["copy"] == exploded.Name
+    board_name, plate_name = board.Name, plate.Name
+    gone = run("explode_assembly", collapse=True)
+    assert gone["removed"] == [board_name] and gone["kept_hidden"]  # the drawing still shows the exploded view
+    assert doc.getObject(plate_name) is None and asm.Visibility and not exploded.Visibility
+
+
+def test_exploded_view_keeps_its_moves_when_shown_again(App, doc, run, spindle):
+    """Explode, Board, Explode: the exploded view comes back with the steps it was given."""
+    step = {"parts": [spindle["shaft"]], "direction": [0, 0, -1], "distance": 60}
+    made = run("explode_assembly", steps=[step], auto=False)
+    run("explode_assembly", layout="board")
+    again = run("explode_assembly")
+    assert again["exploded"] == made["exploded"]
+    moves = {m["part"]: m["distance"] for m in again["moves"]}
+    assert moves == {spindle["housing"]: 0, spindle["bearing"]: 0, spindle["shaft"]: 60}
+    # more space keeps them too; auto=true replaces them with the automatic view
+    assert {m["part"]: m["distance"] for m in run("explode_assembly", spacing=2)["moves"]} == moves
+    auto = {m["part"]: m for m in run("explode_assembly", auto=True)["moves"]}
+    assert auto[spindle["bearing"]]["distance"] > 8 and auto[spindle["shaft"]]["distance"] != 60
+    assert {m["part"]: m["distance"] for m in run("explode_assembly")["moves"]} == {
+        k: v["distance"] for k, v in auto.items()}
+
+
+def test_views_shown_again_keep_their_spacing_and_plate(App, doc, run, spindle):
+    """The Board and Explode buttons name only the layout: what the copilot set up stays."""
+    wide = run("explode_assembly", layout="board", spacing=3, board=False)
+    assert "plate" not in wide and doc.getObject("BoardPlate") is None
+    far = run("explode_assembly", spacing=2)
+    near = {m["part"]: m["distance"] for m in run("explode_assembly", spacing=1)["moves"]}
+    run("explode_assembly", spacing=2)
+    again = run("explode_assembly", layout="board")
+    assert (again["gap"], again["size"]) == (wide["gap"], wide["size"]) and "plate" not in again
+    assert doc.getObject("BoardPlate") is None
+    moves = {m["part"]: m["distance"] for m in run("explode_assembly")["moves"]}
+    assert moves == {m["part"]: m["distance"] for m in far["moves"]} and moves != near
+    # asked for, they change
+    back = run("explode_assembly", layout="board", spacing=1, board=True)
+    assert back["gap"] == pytest.approx(wide["gap"] / 3, abs=1e-3) and doc.getObject(back["plate"]["name"]) is not None
+    assert run("explode_assembly", layout="board")["plate"]["name"] == back["plate"]["name"]
+
+
+def test_board_is_one_undo_step(App, doc, run, spindle):
+    asm = doc.getObject(spindle["asm"])
+    out = run("explode_assembly", layout="board")
+    plate = out["plate"]["name"]
+    assert doc.getObject(out["board"]) is not None and doc.getObject(plate) is not None
+    # undoing each step shows what was shown before it: the board, then the exploded view, ...
+    exploded = run("explode_assembly")["exploded"]
+    run("explode_assembly", collapse=True)
+    assert asm.Visibility and doc.getObject(exploded) is None
+    run("undo")  # Assemble
+    assert doc.getObject(exploded).Visibility and not asm.Visibility
+    assert not doc.getObject(out["board"]).Visibility and not doc.getObject(plate).Visibility
+    run("undo")  # Explode
+    assert doc.getObject(exploded) is None and not asm.Visibility
+    assert doc.getObject(out["board"]).Visibility and doc.getObject(plate).Visibility
+    run("undo")  # Board
+    assert doc.getObject(out["board"]) is None and doc.getObject(plate) is None and asm.Visibility
+    bad = run.raw("explode_assembly", layout="board",
+                  steps=[{"parts": [spindle["shaft"]], "direction": [0, 0, 1], "distance": 5}])
+    assert bad.is_error and "layout='exploded'" in bad.text
+    assert not [o for o in doc.Objects if getattr(o, "ExplodedFrom", "")]
+
+
+def test_board_opens_up_sub_assemblies(App, doc, run, spindle):
+    """On the board every part lies on its own, those of a sub-assembly too, and identical parts lie
+    next to each other."""
+    import Part
+
+    feature(doc, "Base", Part.makeBox(100, 100, 10, App.Vector(-50, -50, -40)))
+    feature(doc, "Pin", Part.makeCylinder(2, 30))
+    doc.recompute()
+    machine = run("create_assembly", label="Machine")["created"]
+    run("add_part", source="Base", assembly=machine)
+    run("add_part", source=spindle["asm"], assembly=machine, grounded=False)
+    pins = [run("add_part", source="Pin", assembly=machine, position=[40 * k, 70, 0])["added"]["name"]
+            for k in range(2)]
+    out = run("explode_assembly", assembly=machine, layout="board")
+    assert out["count"] == 6
+    board = doc.getObject(out["board"])
+    boxes = [bbox(o) for o in board.Group]
+    for i, a in enumerate(boxes):
+        for b in boxes[i + 1:]:
+            assert not overlap(a, b)
+    assert max(abs(b.ZMin - boxes[0].ZMin) for b in boxes) < 1e-6
+    # the two pins follow each other, lying on their sides in one row
+    listed = [p["part"] for p in out["parts"]]
+    first = min(i for i, label in enumerate(listed) if label.startswith("Pin"))
+    assert all(label.startswith("Pin") for label in listed[first:first + 2])
+    pin_links = [o for o in board.Group if o.ExplodedPart in pins]
+    assert len(pin_links) == 2 and len({round(bbox(o).Center.y, 6) for o in pin_links}) == 1
+    assert all(close([bbox(o).XLength, bbox(o).ZLength], [30, 4]) for o in pin_links)
+    # the sub-assembly's parts are named by their path in the assembly
+    assert sum(1 for o in board.Group if "." in o.ExplodedPart) == 3
+    rows = run("bill_of_materials", assembly=board.Name)["rows"]
+    assert sorted((r["label"], r["quantity"]) for r in rows) == [("Base", 1), ("Bearing", 1), ("Housing", 1),
+                                                                 ("Pin", 2), ("Shaft", 1)]
+
+
+def test_board_drawing_has_a_parts_list_and_balloons(App, doc, run, spindle):
+    out = run("explode_assembly", layout="board")
+    page = run("create_drawing", views=["top"], centerlines=False)  # the visible model is the board
+    assert sorted((r["label"], r["quantity"]) for r in page["parts_list"]) == [("Bearing", "1"), ("Housing", "1"),
+                                                                              ("Shaft", "1")]
+    assert sorted(b["item"] for b in page["balloons"]) == ["1", "2", "3"] and "balloons_missing" not in page
+    view = [v for v in doc.Objects if v.isDerivedFrom("TechDraw::DrawViewPart")][0]
+    assert [o.Name for o in view.Source] == [out["board"]]  # (without the plate)
 
 
 # ----------------------------------------------------------------------

@@ -183,6 +183,22 @@ def test_builtin_tools_list_matches_the_agent():
     assert "run_python" in [t.name for t in with_python.tools()]
 
 
+def test_exploded_and_board_views_are_offered():
+    """An MCP client shows an assembly exploded, on a board or assembled again with the tool that the
+    ribbon's Explode, Board and Assemble buttons run."""
+    server = McpServer(build_registry(), FakeCtx(), log=lambda t: None)
+    listed = {t["name"]: t for t in run_stdio(server, req(1, "tools/list"))[0]["result"]["tools"]}
+    tool = listed["explode_assembly"]
+    props = tool["inputSchema"]["properties"]
+    assert props["layout"]["enum"] == ["exploded", "board"] and props["layout"]["default"] == "exploded"
+    assert props["board"]["type"] == "boolean" and props["collapse"]["type"] == "boolean"
+    assert "board" in tool["description"] and "collapse=true" in tool["description"]
+    assert tool["annotations"]["readOnlyHint"] is False and tool["annotations"]["destructiveHint"] is False
+    # a layout it does not have is refused with the choices, before FreeCAD is asked
+    out = run_stdio(server, call(2, "explode_assembly", {"layout": "tray"}))[0]["result"]
+    assert out["isError"] and "exploded" in out["content"][0]["text"] and "board" in out["content"][0]["text"]
+
+
 def test_tool_calls():
     server = make_server(gui=True)
     out = run_stdio(

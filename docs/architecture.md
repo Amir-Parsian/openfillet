@@ -53,14 +53,15 @@ runs on the user's machine and needs no network:
 |---|---|---|
 | Geometry, drawings, toolpaths | FreeCAD (OpenCascade, TechDraw, CAM) | `tools/`, `cam/` |
 | Stress, natural frequencies, buckling (FEM) | Gmsh and CalculiX, installed programs | `tools/fem.py` |
+| Heat transfer (FEM) | Gmsh and CalculiX, installed programs | `tools/heat.py` |
 | Flow around and through parts (CFD) | OpenFOAM, an installed program | `cfd/` |
 | Rigid-body motion | the `dynamics` package, plain Python | `dynamics/` |
 | Hands-on mode in the 3D view | its own rigid-body engine, plain JavaScript in the page | `web/static/physics.js` |
 | Slicing | an installed slicer | `slicing/` |
-| Hand calculations, standard sizes, cost, manufacturability | plain Python on tables with their sources | `tools/` |
+| Hand calculations, standard sizes, cost, manufacturability, print plans | plain Python on tables with their sources | `tools/` |
 
 Only the conversation with the model needs a network, and with a local model not even that. An analysis
-OpenFillet does not have yet (heat transfer, ...) follows the same rules:
+OpenFillet does not have yet follows the same rules:
 
 - **A solver computes it, not the model.** Plain Python where that is enough (as `dynamics` is), otherwise
   an established program the user installs (as CalculiX is), run by absolute path, without a shell and
@@ -240,7 +241,16 @@ joint and all part placements afterwards. FreeCAD's simulation object needs the 
 an `App::Part` of links with the exploded placements, marked by an `ExplodedFrom` property, which the
 assembly tools skip and drawings and screenshots use like any other object. `create_drawing` with
 `exploded` draws the copy in its isometric view and keeps the trails (in view coordinates) in the
-page's drawing settings for the built-in export.
+page's drawing settings for the built-in export. With `layout="board"` it makes a second copy of the
+same kind (`ExplodedLayout = "board"`) with every leaf part, sub-assemblies opened up, turned flat and
+placed in rows by the plain-Python planner (`flat_turn`, `board_plan`), on a plate marked `BoardFor`.
+The plate is presentation only: `io_tools.exportable_objects` skips it, so exports, downloads and
+checks never see it, and `scene.tessellate` adds it back for the 3D view and screenshots while its
+layout is shown. The two copies and the assembly take turns being visible (`_show_copy`), and
+`collapse` removes the copies. FreeCAD starts an undo step at the first change that is not a
+`Visibility`, so the tools change what is shown last; then Undo also restores what was shown.
+`openfillet explode` (`cli.cmd_explode`) and the chat's `/explode`, `/board` and `/assemble` run the
+same tool through the ribbon's `prepare_command` and `execute_command`.
 
 `simulate_dynamics` (`tools/dynamics_tools.py`, user guide [dynamics.md](dynamics.md)) reads the assembly
 into plain data (each part's mass, centre of gravity and inertia, the points of each solid's surface, each
@@ -413,6 +423,15 @@ without a slicer), runs it with a timeout and the web app's Stop, and `slicing/r
 filament and cost from the output. Without a slicer, `slicing/printers.py` gives the bed sizes and a rough
 estimate. The user guide is [printing.md](printing.md).
 
+The same module registers `plan_print` and `print_guidelines`, both read-only and both without FreeCAD
+below the tool function. `tools/print_guide.py` holds the design rules of 3D printing: how each filament
+prints, the design numbers for a process and nozzle, the slicer settings for a goal, and the rules as
+sentences by topic. `tools/print_plan.py` plans a print on the model the manufacturing checks use
+(`dfm.Model`): it estimates time and filament of every candidate orientation with
+`slicing/results.rough_estimate`, picks one for the goal, decides supports and brim from the part, and
+turns each underside that needs support into a design change with its saving. The numbers of the two
+modules are the same ones, so a rule is written once. The user guide is [print-design.md](print-design.md).
+
 ### Materials and mass
 `tools/material_library.py` is the data: the `Material` rows with their properties, notes and sources,
 the categories, and the generator of the tables in materials.md (no FreeCAD, no other imports).
@@ -440,6 +459,20 @@ it. See [materials.md](materials.md) for the user-facing behaviour.
 - **Maths:** per solid, `MatrixOfInertia` (unit density, mm^5, about the solid's centre of mass on the
   global axes) is scaled by density to kg*mm^2; tensors are combined with the parallel-axis theorem
   and diagonalised with a Jacobi solver in plain Python, so all of it is unit-tested without FreeCAD.
+
+### Heat transfer
+`tools/heat_tools.py` registers `analyze_heat` (user guide: [heat.md](heat.md)) and `tools/heat.py` holds
+everything that needs no FreeCAD: the conditions, the CalculiX heat transfer deck (steady, or transient
+with automatic time increments and results at 20 time points), and the heat accounting. It reuses the
+stress analysis's mesh, program runner, plot and stored results (below). Heat loads, convection and
+radiation are written as loads on element faces, which CalculiX integrates over curved faces; areas and
+heat totals use the same three-point rule on the 6-node triangles, so a power in W is applied exactly
+on curved faces too. The heat through a held face is CalculiX's reaction (`RFL`), which leaves out loads
+applied to the held nodes themselves, so those are added back; heat in and out of a steady result must
+agree within 1 % or the direct solver repeats the solve and the result is then refused. The summary is
+stored in a hidden `CopilotHeat` property together with the conditions, which is what
+`analyze_stress(heat_analysis=true)` reads: it writes the same conditions into its coupled
+temperature-displacement step (`heat.Coupled`), so the stress mesh need not match the heat mesh.
 
 ### Stress analysis
 `tools/fem_tools.py` registers `analyze_stress` and `stress_results`; the user guide is [fem.md](fem.md).
@@ -755,7 +788,8 @@ is the same page the web app serves, so there is one UI to maintain.
   whole objects from the tree) and the object types in the mesh and tree: each command says whether it
   suits the selection and, if not, why. Its commands are tool calls the page makes itself:
   `POST /api/projects/<id>/command {tool, args}` runs one of `COMMAND_TOOLS` (fillet, chamfer, shell,
-  hole, extrude, pocket, measure, mass_properties, set_material, set_appearance, delete_objects) with
+  hole, extrude, pocket, measure, mass_properties, set_material, set_appearance, delete_objects,
+  explode_assembly, ...) with
   the registry's validation and the agent's tool context, on the FreeCAD thread, refused (409) while a
   turn runs. `ToolContext.run_command` invokes it; in FreeCAD a mutating command keeps only its own
   transaction in `turn_transactions`, so **Undo turn** reverts that command alone, and a failed one is
@@ -766,7 +800,11 @@ is the same page the web app serves, so there is one UI to maintain.
   `set_appearance` has no undo step of its own (colours are document properties set outside a
   transaction) but is saved and noted. Hole positions come from the clicked point: the viewer casts a
   ray through the click into the picked face's triangles (Möller-Trumbore) and keeps the hit with the
-  face.
+  face. The Assembly group (Explode, Board, Assemble) needs to know the model's assemblies and what is
+  shown of them, which the mesh does not say: the design tree's nodes carry `assembly`, `shows` and
+  `layout` (a copy that shows an assembly exploded or on a board) and `board_for` (a board's plate),
+  and `assemblyOf` (`scene.ribbon.assembly_of` in the add-on) reads them. These commands run at once,
+  without a form, and the view is fitted afterwards because what is shown changed size.
 - **Views without a GUI.** `capture_view` no longer requires the GUI: without one it renders the cached
   scene with the pure-Python z-buffer renderer in `scene/raster.py` (flat shading, visible edges, about
   0.3 s for 70,000 triangles at 1024 x 768) and encodes the PNG with `zlib`. `set_view` still needs a

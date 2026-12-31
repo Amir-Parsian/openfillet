@@ -1,5 +1,5 @@
-"""Undo and redo of tools that remove linked objects (an exploded view's links, an assembly part and
-its joints, a link deleted with delete_objects).
+"""Undo and redo of tools that remove linked objects (the links of an exploded view and of a board
+layout, an assembly part and its joints, a link deleted with delete_objects).
 
 FreeCAD 1.0 cannot redo the removal of an object whose link properties are set: the redo stopped half
 way, a freed object stayed in the document and closing the document crashed. Those tools therefore
@@ -16,7 +16,7 @@ import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-SCENARIOS = ["collapse", "explode_again", "edit_part", "delete_objects"]
+SCENARIOS = ["collapse", "explode_again", "collapse_board", "board_again", "edit_part", "delete_objects"]
 WAYS = ["steps", "tool", "turn"]  # FreeCAD's own undo and redo, the undo tool, undo_turn and redo_turn
 
 SCRIPT = r'''
@@ -72,6 +72,14 @@ def case(scenario, way):
         run("explode_assembly")
         run("edit_part", part=pin, remove=True)
         change = lambda: run("explode_assembly")
+    elif scenario == "collapse_board":  # the parts on a board: its links and the plate under them
+        run("explode_assembly", layout="board")
+        run("explode_assembly")
+        change = lambda: run("explode_assembly", collapse=True)
+    elif scenario == "board_again":  # the board loses the link of a part that left the assembly
+        run("explode_assembly", layout="board")
+        run("edit_part", part=pin, remove=True)
+        change = lambda: run("explode_assembly", layout="board")
     elif scenario == "edit_part":
         change = lambda: run("edit_part", part=pin, remove=True)
     else:  # a link the user made, as Std_LinkMake does
@@ -139,7 +147,7 @@ def cases():
 @pytest.mark.parametrize("scenario", SCENARIOS)
 def test_removing_linked_objects_can_be_undone_and_redone(cases, scenario, way):
     out = cases[(scenario, way)]
-    tool = {"collapse": "explode_assembly", "explode_again": "explode_assembly"}.get(scenario, scenario)
+    tool = scenario if scenario in ("edit_part", "delete_objects") else "explode_assembly"
     main = "Copilot: " + tool
     assert out["steps"] == ([main + " (prepare)", main] if out["split"] else [main])
     before, after = out["before"], out["after"]
@@ -158,3 +166,9 @@ def test_collapse_redone_shows_the_assembly(cases):
         assert out["before"]["Exploded_Pin_1"] == {"LinkedObject": "Pin"}
         assert not [name for name in out["redone"][-1] if name.startswith("Exploded")]
         assert out["assembly"] in out["shown"]
+        # the same with the parts on a board: the exploded view, the board and its plate are gone
+        out = cases[("collapse_board", way)]
+        assert out["before"]["Board_Pin_1"] == {"LinkedObject": "Pin"} and "BoardPlate" in out["before"]
+        assert not [name for name in out["redone"][-1] if name.startswith(("Exploded", "Board"))]
+        assert out["assembly"] in out["shown"]
+        assert not [name for name in out["undone"][-1] if name.startswith("Board") and name in out["shown"]]

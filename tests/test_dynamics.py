@@ -6,7 +6,7 @@ import math
 
 import pytest
 
-from openfillet.dynamics import Body, Joint, Load, SimulationError, Spring, World, run, step_count
+from openfillet.dynamics import Body, Joint, Load, SimulationError, Spring, World, engine, run, step_count
 from openfillet.dynamics.collide import Hull, Rim, Sphere, outermost, pair_contacts
 from openfillet.dynamics.scenario import Scenario, move_profile, speed_profile
 from openfillet.dynamics.vec import IDENTITY_M, m_vec, mt_vec, norm, q_from_rotvec, q_matrix, q_rotvec, sub
@@ -35,6 +35,55 @@ def rod(world, m=1.0, length=0.5, axis=(0, 1, 0)):
     body = world.add_body(Body("rod", m, [[1e-6 * m, 0, 0], [0, i, 0], [0, 0, i]], (length / 2, 0, 0)))
     joint = world.add_joint(Joint("hinge", "revolute", world.ground, body, (0, 0, 0), axis))
     return body, joint
+
+
+def link(world, name, m, p, q):
+    """A slender bar from p to q, both (x, z) in the plane Y = 0."""
+    length = math.hypot(q[0] - p[0], q[1] - p[1])
+    c, s = (q[0] - p[0]) / length, (q[1] - p[1]) / length
+    along, across = 1e-6 * m, m * length * length / 12
+    inertia = [[along * c * c + across * s * s, 0, (along - across) * c * s], [0, across, 0],
+               [(along - across) * c * s, 0, along * s * s + across * c * c]]
+    return world.add_body(Body(name, m, inertia, ((p[0] + q[0]) / 2, 0, (p[1] + q[1]) / 2)))
+
+
+FOUR_BAR = (0.04, 0.12, 0.08, 0.10)  # crank AB, coupler BC, rocker DC, and from A to D on the ground (m)
+
+
+def four_bar(masses=(0.05, 0.15, 0.10), theta=math.radians(60)):
+    """A four-bar linkage in the XZ plane without gravity, its crank at ``theta`` from the ground link:
+    the world (joints A, B, C and D, angles counter-clockwise seen with X to the right and Z up) and the
+    angles of the crank, the coupler and the rocker."""
+    a, b, c, d = FOUR_BAR
+    world = World(gravity=(0, 0, 0))
+    pa, pd, pb = (0.0, 0.0), (d, 0.0), (a * math.cos(theta), a * math.sin(theta))
+    # C is b from B and c from D, on the upper side
+    ex, ez = pd[0] - pb[0], pd[1] - pb[1]
+    e = math.hypot(ex, ez)
+    along = (b * b - c * c + e * e) / (2 * e)
+    up = math.sqrt(b * b - along * along)
+    pc = (pb[0] + (along * ex - up * ez) / e, pb[1] + (along * ez + up * ex) / e)
+    crank, coupler, rocker = (link(world, name, m, p, q) for name, m, p, q in (
+        ("crank", masses[0], pa, pb), ("coupler", masses[1], pb, pc), ("rocker", masses[2], pd, pc)))
+    for name, first, second, at in (("A", world.ground, crank, pa), ("B", crank, coupler, pb),
+                                    ("C", coupler, rocker, pc), ("D", world.ground, rocker, pd)):
+        world.add_joint(Joint(name, "revolute", first, second, (at[0], 0, at[1]), (0, -1, 0)))
+    return world, (theta, math.atan2(pc[1] - pb[1], pc[0] - pb[0]), math.atan2(pc[1] - pd[1], pc[0] - pd[0]))
+
+
+def four_bar_energy(masses, angles, crank_speed):
+    """The kinetic energy of the four-bar by hand: B moves with the crank, and C with the coupler about B
+    as well as with the rocker about D, which gives the angular velocities of those two."""
+    a, b, c, _d = FOUR_BAR
+    t2, t3, t4 = angles
+    w3 = a * crank_speed * math.sin(t4 - t2) / (b * math.sin(t3 - t4))
+    w4 = a * crank_speed * math.sin(t2 - t3) / (c * math.sin(t4 - t3))
+    # the middle of the coupler: the velocity of B, and half the coupler's length about B
+    vx = -a * crank_speed * math.sin(t2) - w3 * b / 2 * math.sin(t3)
+    vz = a * crank_speed * math.cos(t2) + w3 * b / 2 * math.cos(t3)
+    m2, m3, m4 = masses
+    return (0.5 * m2 * a * a / 3 * crank_speed ** 2 + 0.5 * m3 * (vx * vx + vz * vz) + 0.5 * m3 * b * b / 12 * w3 ** 2
+            + 0.5 * m4 * c * c / 3 * w4 ** 2)
 
 
 def crossings(times, values, level):
@@ -211,6 +260,90 @@ def test_a_joint_given_a_starting_speed_keeps_spinning():
     assert rate[0] == pytest.approx(20.0, rel=1e-6) and rate[-1] == pytest.approx(20.0, rel=1e-6)
     assert rec.axes[("hinge", "angle")]["value"][-1] == pytest.approx(20.0, rel=1e-6)  # angles are not wrapped
     assert rec.kinetic[-1] == pytest.approx(rec.kinetic[0], rel=1e-6)
+
+
+def test_a_driven_four_bar_starts_at_the_speeds_of_its_velocity_analysis():
+    speed = 2 * math.pi  # 360 deg/s
+    world, angles = four_bar()
+    world.joints[0].axis().drive = lambda t: speed * t
+    rec = run(world, 1.0, 1000, 1e-3)  # one turn of the crank
+    assert rec.kinetic[0] == pytest.approx(four_bar_energy((0.05, 0.15, 0.10), angles, speed), rel=0.005)
+    assert rec.start_settled
+    # so the motor does not have to jerk it to speed in the first step
+    row = rec.axes[("A", "angle")]
+    assert abs(row["drive"][1]) < 0.02 * max(abs(torque) for torque in row["drive"])
+    # and after a full turn without gravity everything moves as at the start: the motor did no work on balance
+    # (it used to supply the energy missing at the start, a sixth of it)
+    work = sum(row["drive"][i] * (row["value"][i] - row["value"][i - 1]) for i in range(1, len(rec.times)))
+    assert rec.kinetic[-1] == pytest.approx(rec.kinetic[0], rel=0.005) and abs(work) < 0.005 * rec.kinetic[0]
+
+
+@pytest.mark.parametrize("masses", [(0.01, 5.0, 0.01), (1.0, 0.001, 1.0), (0.01, 0.01, 5.0), (0.0005, 1.0, 1.0)])
+def test_parts_of_very_different_mass_start_at_the_right_speeds_too(masses):
+    # a light part that moves a heavy one: sweeping over the joints alone would take thousands of sweeps
+    world, angles = four_bar(masses)
+    world.joints[0].axis().drive = lambda t: 10.0 * t
+    settled = world.start_moving(1e-4)
+    assert world.kinetic_energy() == pytest.approx(four_bar_energy(masses, angles, 10.0), rel=0.002)
+    assert settled is True
+
+
+def sweeps_to_start(world, h=1e-3):
+    """How many times the first joint is solved to find the starting velocities."""
+    joint, calls = world.joints[0], []
+    solve = joint.solve
+    joint.solve = lambda *args, **more: calls.append(1) or solve(*args, **more)
+    world.start_moving(h)
+    return len(calls)
+
+
+def test_starting_velocities_of_open_chains_take_few_sweeps():
+    def chain(links, **drive):
+        world = World()
+        inertia = [[1e-6, 0, 0], [0, 0.3 ** 2 / 12, 0], [0, 0, 0.3 ** 2 / 12]]
+        last = world.ground
+        for k in range(links):
+            body = world.add_body(Body("b%d" % k, 1.0, inertia, (0.3 * k + 0.15, 0, 0)))
+            world.add_joint(Joint("j%d" % k, "revolute", last, body, (0.3 * k, 0, 0), (0, 1, 0)))
+            last = body
+        for key, value in drive.items():
+            setattr(world.joints[0].axis(), key, value)
+        return world
+
+    # fewer than the 40 that used to be made whatever the mechanism
+    assert sweeps_to_start(chain(1, drive=lambda t: 5.0 * t)) <= 6
+    assert sweeps_to_start(chain(2, drive=lambda t: 5.0 * t)) <= 16
+    assert sweeps_to_start(chain(5, initial_rate=5.0)) <= 24
+    # a motor that holds the chain where it is has nothing to find
+    assert sweeps_to_start(chain(5, drive=lambda t: 0.0)) <= 2
+    # with the other hinges starting at no speed, the five links turn as one bar about the first: I = m L^2 / 3
+    world = chain(5, drive=lambda t: 5.0 * t)
+    for joint in world.joints[1:]:
+        joint.axis().initial_rate = 0.0
+    assert world.start_moving(1e-3) is True
+    assert world.kinetic_energy() == pytest.approx(0.5 * 5.0 * 1.5 ** 2 / 3 * 5.0 ** 2, rel=1e-3)
+
+
+def test_a_joint_driven_into_a_dead_point_gets_an_estimate_and_the_result_says_so(monkeypatch):
+    a, b, c, d = FOUR_BAR
+    # crank and coupler in one line: the rocker is as far out as it gets, and cannot be driven further
+    dead = math.acos(((a + b) ** 2 + d * d - c * c) / (2 * (a + b) * d))
+    world, _angles = four_bar(theta=dead + 0.01)
+    world.joints[3].axis().drive = lambda t: 3.0 * t  # one step earlier it would have been beyond
+    assert world.start_moving(1e-3) is False
+    assert world.kinetic_energy() < 0.01  # not thrown about: sweeping on gets to hundreds of joules
+    # the other way there are speeds to find (high ones: near the dead point the crank whips round)
+    world, _angles = four_bar(theta=dead + 0.01)
+    world.joints[3].axis().drive = lambda t: -3.0 * t
+    assert world.start_moving(1e-3) is True and world.kinetic_energy() == pytest.approx(0.2, rel=0.1)
+
+    scenario = Scenario(swing_arm(), {"duration": 0.1, "steps": 10, "joints": [{"joint": "Hinge", "speed": -90}]})
+    assert "notes" not in scenario.report(scenario.run())
+    monkeypatch.setattr(engine, "START_SWEEPS", 1)  # too few even for one hinge
+    scenario = Scenario(swing_arm(), {"duration": 0.1, "steps": 10, "joints": [{"joint": "Hinge", "speed": -90}]})
+    out = scenario.report(scenario.run())
+    assert len(out["notes"]) == 1 and "the speeds at the start are an estimate" in out["notes"][0]
+    assert out["joints"][0]["angle"]["end_speed"] == -90.0
 
 
 def test_a_joint_limit_stops_the_arm_and_then_carries_it():
