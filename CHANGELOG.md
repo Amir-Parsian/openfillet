@@ -47,6 +47,13 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   [table](docs/materials.md)).
 - Rename a project in the project list: double-click its name, or press F2 on it. Enter or clicking elsewhere
   saves and Esc cancels; it works for any project, not only the open one. **⋯ → Rename / edit…** is unchanged.
+- `analyze_vibration`: how much a part moves and how high its stress gets when it is shaken, hit or dropped,
+  by modal superposition with damping on the same mesher and solver as `analyze_stress`. A frequency sweep
+  under vibrating loads or a shaken base (resonance peaks, amplification, the worst frequency, the force on
+  the supports), a shock pulse (half sine, rectangular, sawtooth, or a load applied suddenly) and a drop onto a
+  rigid floor, each with the peak stress and where it is, the safety factor, a colour plot and the response
+  curve or time history (optionally as CSV). `stress_results` returns the last result under `vibration`. See
+  [docs/vibration.md](docs/vibration.md).
 
 ### Changed
 

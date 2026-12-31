@@ -67,7 +67,7 @@ CHANGES_STATE = frozenset({"manage_document", "set_appearance", "set_view", "und
 DESTRUCTIVE = frozenset({"delete_objects", "run_python", "manage_document", "run_variants"})
 # Tools that run a program outside FreeCAD (an installed slicer; Gmsh and CalculiX for analyze_stress),
 # beyond the document and local files.
-RUNS_PROGRAMS = frozenset({"slice_for_print", "analyze_stress"})
+RUNS_PROGRAMS = frozenset({"slice_for_print", "analyze_stress", "analyze_vibration"})
 _TITLE_WORDS = {"api": "API", "python": "Python", "gdt": "GD&T"}
 
 

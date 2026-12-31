@@ -41,6 +41,7 @@ from .registry import (
 PROP_RESULT = "CopilotStress"
 PROP_MODAL = "CopilotModes"
 PROP_BUCKLING = "CopilotBuckling"
+PROP_VIBRATION = "CopilotVibration"  # the last analyze_vibration result (vibration_tools.py)
 VIEWS = ["iso", "front", "back", "top", "bottom", "left", "right"]
 PLOT_SIZE = (960, 640)
 PLOT_TIME_LIMIT = 90.0
@@ -1155,6 +1156,15 @@ def stored_result(ctx: FreeCADContext, obj: Any) -> Dict[str, Any]:
         now = None
     static, modal = _stored(obj, PROP_RESULT, now), _stored(obj, PROP_MODAL, now)
     buckle = _stored(obj, PROP_BUCKLING, now)
+    vibration = _stored(obj, PROP_VIBRATION, now)
+    if vibration is not None:  # analyze_vibration's result: under "vibration", or alone when it is the only one
+        for key in ("note", "error"):
+            if key in vibration:
+                vibration[key] = vibration[key].replace("analyze_stress", "analyze_vibration")
+        others = [r for r in (static, modal, buckle) if r is not None]
+        if not others or (len(others) == 1 and "error" in others[0]):
+            return vibration
+        others[0]["vibration"] = vibration
     if static is None and modal is None and buckle is None:
         raise ToolError("%s has no stress, modal or buckling analysis yet; run analyze_stress" % obj.Label)
     if static is None:
@@ -1333,7 +1343,8 @@ def register(reg: ToolRegistry) -> None:
         The last analyze_stress result stored on an object (saved in the document): stresses,
         displacement, safety factor, fatigue and convergence checks, supports, loads, material and mesh
         (and the last modal and buckling analyses under "modal" and "buckling"), with stale=true when the
-        part has changed since. Use it to answer follow-up questions without solving again.
+        part has changed since. Use it to answer follow-up questions without solving again. The last
+        analyze_vibration result is returned under "vibration".
         """,
         {"object": string("Object name or label.")},
         required=["object"],
