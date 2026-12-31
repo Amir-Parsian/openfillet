@@ -55,12 +55,20 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
                  ("slice_for_print",)),
     "cam": ("CNC milling and routing toolpaths and G-code (grbl, LinuxCNC, Mach3/4, Marlin) with machining time",
             ("generate_toolpaths",)),
-    "simulation": ("FEA: will a part hold (stress, deflection, safety factor, fatigue), vibration, buckling, "
-                   "thermal stress; the response to shaking, shock and a drop; heat transfer (temperatures, "
-                   "cooling, warm-up time); several parts together, bonded or in contact; topology optimisation "
-                   "(where to remove material); saved studies to rerun",
-                   ("analyze_stress", "stress_results", "analyze_vibration", "analyze_heat", "heat_results",
-                    "analyze_assembly_stress", "optimize_topology", "simulation_studies")),
+    # The analyses are groups of their own: together their definitions would not fit a 32k context window
+    # next to two or three other groups (tests/freecad/test_tool_groups_freecad.py).
+    "simulation": ("FEA of one part: will it hold (stress, deflection, safety factor, fatigue), natural "
+                   "frequencies, buckling, thermal stress, yielding, a moving part under its joint forces; saved "
+                   "studies of all analyses to rerun",
+                   ("analyze_stress", "stress_results", "simulation_studies")),
+    "assembly_stress": ("FEA of several parts together, each with its material, bonded or in contact",
+                        ("analyze_assembly_stress",)),
+    "vibration": ("how much a part moves and whether it holds when it is shaken over a frequency range, hit by a "
+                  "shock or dropped", ("analyze_vibration",)),
+    "thermal": ("heat transfer: how hot a part gets, where and how fast (temperatures, cooling, warm-up time)",
+                ("analyze_heat", "heat_results")),
+    "topology": ("topology optimisation: where material can be removed from a part while it stays stiff",
+                 ("optimize_topology",)),
     "dynamics": ("simulating an assembly over time as rigid bodies: gravity, motors, springs, dampers, forces, "
                  "joint limits and friction, gears, belts and screws, a floor and contact; joint forces, motor "
                  "torque and power, the loads on one part for a stress analysis",
@@ -82,7 +90,8 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
 
 # Groups that wait for ``load_tools`` with every tool set (see the module's docstring).
 ON_REQUEST: Tuple[str, ...] = ("drawings", "assemblies", "standard_parts", "sheet_metal", "printing", "simulation",
-                               "threads", "variants", "cam", "costing", "recognition", "engineering", "dynamics")
+                               "threads", "variants", "cam", "costing", "recognition", "engineering", "dynamics",
+                               "assembly_stress", "vibration", "thermal", "topology")
 
 
 def group_of(tool: str) -> str:

@@ -714,6 +714,7 @@ def test_registry_entry_and_tool_group():
         assert name in props, name
     assert props["fixed_faces"]["items"]["required"] == ["object", "faces"]
     assert props["contacts"]["items"]["properties"]["between"]["minItems"] == 2
-    assert "analyze_assembly_stress" in toolsets.GROUPS["simulation"][1]
+    assert toolsets.GROUPS["assembly_stress"][1] == ("analyze_assembly_stress",)
+    assert "assembly_stress" in toolsets.ON_REQUEST
     for word in ("bonded", "contact", "friction", "analyze_stress", "not stored"):
         assert word in tool.description

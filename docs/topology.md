@@ -25,7 +25,7 @@ The work goes in four steps:
 1. **Design space.** Model the block the part may fill, not the part you have in mind: the outer
    envelope, with the mounting faces, bolt holes and bores where they must be, and without the pockets
    and ribs you expect. The more room, the more the optimiser can do.
-2. **Optimise.** The copilot loads the tool (`load_tools`, group `simulation`), looks up the faces with
+2. **Optimise.** The copilot loads the tool (`load_tools`, group `topology`), looks up the faces with
    `get_topology`, assigns or asks for a material and runs `optimize_topology`. It reads the numbers and
    looks at the picture. If the kept material is not in one piece, or the stress is too high, it keeps
    more and runs again; a coarse mesh is enough while it tries things.

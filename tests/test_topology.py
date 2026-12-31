@@ -498,4 +498,4 @@ def test_tool_is_registered_in_the_simulation_group():
     # loads that depend on the layout are not offered
     assert not {"gravity", "rotation", "temperature_change", "displacements", "springs"} & set(props)
     assert props["mesh"]["enum"] == list(topology_tools.MESHES) and props["plot"]["enum"] == topology_tools.PLOTS
-    assert group_of("optimize_topology") == "simulation" and "topology" in GROUPS["simulation"][0]
+    assert group_of("optimize_topology") == "topology" and "topology" in GROUPS["topology"][0]

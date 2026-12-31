@@ -669,8 +669,8 @@ def test_registry_entries():
 
     from openfillet.agent.toolsets import GROUPS, ON_REQUEST, group_of
 
-    assert group_of("analyze_heat") == group_of("heat_results") == "simulation"
-    assert "heat transfer" in GROUPS["simulation"][0] and "simulation" in ON_REQUEST
+    assert group_of("analyze_heat") == group_of("heat_results") == "thermal"
+    assert "heat transfer" in GROUPS["thermal"][0] and "thermal" in ON_REQUEST
 
 
 def test_heat_results_without_an_analysis():

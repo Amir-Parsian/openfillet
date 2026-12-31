@@ -28,9 +28,10 @@ In chat, ask in your own words:
 - *"The clamp sits on the tube with friction 0.2. Is 300 N sideways too much?"*
 - *"Analyse the whole assembly under its own weight with the base fixed."*
 
-The copilot loads the `simulation` tools, looks up the faces of each part with `get_topology`, runs the
-analysis and reads the list of connections that was found, because that list is the model: two parts
-that should be joined and are not in it do not touch in the CAD model.
+The copilot loads the tool on request (`load_tools`, group `assembly_stress`), looks up the faces of
+each part with `get_topology`, runs the analysis and reads the list of connections that was found,
+because that list is the model: two parts that should be joined and are not in it do not touch in
+the CAD model.
 
 Ctrl+K "several parts", "contact" or "bonded" writes a starter request.
 

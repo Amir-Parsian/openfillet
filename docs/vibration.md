@@ -25,7 +25,7 @@ In chat, ask in your own words:
 - *"The load comes on suddenly instead of slowly. How much worse is that?"*
 - *"Drop the clip from 1 m onto its foot. Does it yield?"*
 
-The copilot loads the tool on request (`load_tools`, group `simulation`), looks up the faces with
+The copilot loads the tool on request (`load_tools`, group `vibration`), looks up the faces with
 `get_topology`, assigns or asks for a material (it needs a density), runs the analysis, looks at the
 plot and reports the numbers, with the damping it assumed. Ctrl+K "vibration", "shock" or "harmonic"
 writes a starter request.

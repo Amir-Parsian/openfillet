@@ -545,7 +545,7 @@ def test_registry_entry():
 
     from openfillet.agent.toolsets import group_of
 
-    assert group_of("analyze_vibration") == "simulation"
+    assert group_of("analyze_vibration") == "vibration"
 
 
 def test_stress_results_returns_the_vibration_result():

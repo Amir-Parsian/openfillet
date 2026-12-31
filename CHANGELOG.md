@@ -54,7 +54,7 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   rigid floor, each with the peak stress and where it is, the safety factor, a colour plot and the response
   curve or time history (optionally as CSV). `stress_results` returns the last result under `vibration`. See
   [docs/vibration.md](docs/vibration.md).
-- **Heat transfer analysis** (`analyze_heat`, `heat_results`, in the `simulation` tool group): the temperatures
+- **Heat transfer analysis** (`analyze_heat`, `heat_results`, in the new `thermal` tool group): the temperatures
   of one solid in the steady state or over time, meshed with Gmsh and solved with CalculiX like `analyze_stress`.
   Faces can be held at a temperature, cooled or heated by convection (a coefficient and an ambient temperature),
   take a heat flux (a power in W or W/m²) or radiate to their surroundings, and heat can be generated in the
@@ -67,7 +67,7 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   built-in material now has a thermal conductivity and a specific heat (`thermal_conductivity_w_m_k`,
   `specific_heat_j_kg_k` in `set_material`'s properties and the [table](docs/materials.md)). See
   [docs/thermal.md](docs/thermal.md).
-- **Stress analysis of several parts** (`analyze_assembly_stress`, in the `simulation` tool group): a linear
+- **Stress analysis of several parts** (`analyze_assembly_stress`, in the new `assembly_stress` tool group): a linear
   static analysis of several solids together, each with its own material. Parts are joined where their faces
   touch, which is found from the geometry (flat and curved faces, with the touching area): **bonded** by
   default, in **contact** for the pairs you name (they can separate and slide, with optional friction), or not
@@ -125,7 +125,7 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   `hull_shapes` name parts either way. The result says what each part collided as and why (`contact_shapes`) and
   what resolution the real shapes had. Overlap at the start (`not_colliding`) is judged on the shapes that
   collide. See [Floor and contact](docs/dynamics.md#floor-and-contact).
-- **Topology optimisation** (`optimize_topology`, in the `simulation` tool group): "where can I remove material
+- **Topology optimisation** (`optimize_topology`, in the new `topology` tool group): "where can I remove material
   and keep the part stiff?". Given a solid as the design space, supports and loads as for `analyze_stress`
   (forces, pressures, torques, moments, remote and bearing loads; symmetry faces) and the share of the material
   to keep (`keep_percent`), it finds the stiffest layout of that much material with Gmsh and CalculiX (SIMP
