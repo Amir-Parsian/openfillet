@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from typing import Any, Dict, List
 
 from .drawing_pages import drawing_summary
-from .fc import PREPARE_SUFFIX, FreeCADContext, center_of, global_placement, r, rv
+from .fc import PREPARE_SUFFIX, FreeCADContext, center_of, global_placement, r, recompute_from_sheet, rv
 from .io_tools import resolve_in_root
 from .registry import ToolError, ToolRegistry, array, boolean, enum, integer, string, vec3
 from .units import quantity_text
@@ -55,6 +56,18 @@ def _fmt(ctx: FreeCADContext, value: Any, depth: int = 0) -> Any:
         return getattr(value, "Name", "") or "<material>"
     text = str(value)
     return text if len(text) < 300 else text[:300] + "..."
+
+
+def _used_cells(sheet: Any) -> List[str]:
+    """The addresses of a spreadsheet's cells that hold something (content or an alias)."""
+    for name in ("getUsedCells", "getNonEmptyCells"):
+        fn = getattr(sheet, name, None)
+        if fn is not None:
+            try:
+                return list(fn())
+            except Exception:
+                continue
+    return ["%s%d" % (col, row) for row in range(1, 500) for col in "ABCDEFGH"]  # pragma: no cover
 
 
 def register(reg: ToolRegistry) -> None:
@@ -423,35 +436,39 @@ def register(reg: ToolRegistry) -> None:
             sheet.set("C1", "Description")
         elif sheet.TypeId != "Spreadsheet::Sheet":
             raise ToolError("%s is not a spreadsheet" % label)
-        # existing aliases -> rows
-        rows: Dict[str, int] = {}
-        for row in range(2, 500):
-            alias = sheet.getAlias("B%d" % row) if hasattr(sheet, "getAlias") else None
+        # Existing aliases -> their cells, wherever they are: a sheet the user made by hand need not have
+        # this tool's layout (a header row, names in column A, aliased values in column B).
+        cells: Dict[str, str] = {}
+        last_row = 1
+        for cell in _used_cells(sheet):
+            m = re.match(r"[A-Z]+(\d+)$", cell)
+            if not m:
+                continue
+            last_row = max(last_row, int(m.group(1)))
+            alias = sheet.getAlias(cell)
             if alias:
-                rows[alias] = row
-            elif not sheet.getContents("A%d" % row):
-                break
-        next_row = max(list(rows.values()) + [1]) + 1
+                cells[alias] = cell
         written = []
         for p in a["parameters"]:
             name = p["name"].strip()
             if not name.isidentifier():
                 raise ToolError("parameter name %r must be a valid identifier" % name)
-            row = rows.get(name)
-            if row is None:
-                row = next_row
-                next_row += 1
             value = str(p["value"]).strip()
             if not value.startswith(("=", "'")):
                 value = "=" + value  # numbers, quantities and expressions all evaluate
-            sheet.set("A%d" % row, name)
-            sheet.set("B%d" % row, value)
-            if p.get("description"):
-                sheet.set("C%d" % row, p["description"])
-            if rows.get(name) is None:
-                sheet.setAlias("B%d" % row, name)
+            cell = cells.get(name)
+            if cell is None:  # a new parameter: a row of its own under everything that is there
+                last_row += 1
+                cell = cells[name] = "B%d" % last_row
+                sheet.set("A%d" % last_row, name)
+                sheet.set(cell, value)
+                sheet.setAlias(cell, name)
+            else:
+                sheet.set(cell, value)
+            if p.get("description") and cell.startswith("B") and cell[1:].isdigit():
+                sheet.set("C%s" % cell[1:], p["description"])
             written.append(name)
-        doc.recompute()
+        recompute_from_sheet(doc, sheet)
         values = {}
         for name in written:
             try:

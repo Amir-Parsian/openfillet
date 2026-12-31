@@ -1,0 +1,73 @@
+name: Plate test report
+description: You tried the four-hole plate test (docs/plate-test.md). Passes and failures are both useful
+title: "Plate test: "
+labels: [plate-test]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for trying [the plate test](https://github.com/Amir-Parsian/openfillet/blob/main/docs/plate-test.md).
+        A report of where it broke is as useful as a pass. Please remove API keys and anything private
+        before you post: issues are public.
+  - type: dropdown
+    id: reached
+    attributes:
+      label: How far did you get?
+      options:
+        - Installing OpenFillet or finding FreeCAD failed
+        - The app runs, but I could not connect a model
+        - The first request (make the plate) failed
+        - The second request (widen it) failed
+        - Both requests ran, and the checks failed
+        - Both requests ran, and the checks passed
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What you measured, or the first thing that went wrong
+      description: >
+        The output of `openfillet bench --task plate-widen --check plate.FCStd`, or what you measured in
+        FreeCAD (size, hole positions, what happened when you set width to 120). For a failure: the step,
+        and the error or the wrong dimension.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Model and provider
+      description: For a local model, also the quantization and the context size.
+      placeholder: for example Claude through Anthropic, or qwen3:14b through Ollama
+    validations:
+      required: true
+  - type: input
+    id: attempts
+    attributes:
+      label: How many attempts did it take?
+      placeholder: for example passed on the first try, or 3 attempts and none passed
+  - type: textarea
+    id: versions
+    attributes:
+      label: Versions
+      description: What `openfillet --version` and `openfillet --check` print, and your operating system. Shorten paths that show your name.
+      render: text
+    validations:
+      required: true
+  - type: dropdown
+    id: help
+    attributes:
+      label: Did anyone help you while you tried it?
+      options:
+        - "No, I only used the documentation"
+        - "Yes, the maintainer or someone else helped"
+  - type: input
+    id: source
+    attributes:
+      label: Where did you hear about OpenFillet?
+      placeholder: for example the FreeCAD forum, a video, a search, a colleague
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: What was unclear in the instructions, what you would try next, or a part of your own you would want it to do.
