@@ -9,8 +9,11 @@ one CalculiX model. Everything between the programs lives in :mod:`openfillet.to
 without FreeCAD; this module reads the parts, finds the touching faces with FreeCAD's geometry
 (:func:`touching_faces`) and runs the programs.
 
+Temperature, spinning and a check on a finer mesh belong to the static analysis; bonded parts can also be
+analysed for natural frequencies, buckling and vibration (:mod:`openfillet.tools.fem_assembly_modes`).
+
 The model is not changed and the result is not stored on an object (it belongs to no single one); the
-run is kept as a simulation study, like the runs of the other analyses (studies.py).
+run is kept with its result as a simulation study (studies.py), where stress_results finds it.
 See docs/fem-assembly.md.
 """
 
@@ -25,9 +28,12 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from . import fem
 from . import fem_assembly as fa
+from . import fem_checks
 from . import fem_tools
+from . import vibration as vib
 from .fc import FreeCADContext, document_shape, is_link
-from .registry import ToolError, ToolOutput, ToolRegistry, array, boolean, enum, num, object_schema, string, vec3
+from .registry import (ToolError, ToolOutput, ToolRegistry, array, boolean, enum, integer, num, object_schema, string,
+                       vec3)
 
 DEFAULT_TOLERANCE = 0.01  # mm: faces closer than this touch
 MAX_TOLERANCE = 1.0
@@ -424,14 +430,14 @@ def _solve(ccx: str, workdir: str, deck: str, timeout: float, threads: int, cont
 
 
 def _mesh_parts(gmsh: str, workdir: str, items: Sequence[Item], fineness: fem.Fineness,
-                deadline: float) -> Tuple[List[fem.Mesh], List[float], float]:
-    """Mesh every part on its own; (meshes, element sizes, seconds). All parts are meshed coarser when
-    together they exceed the node limit."""
-    sizes = []
-    for item in items:
-        box = item.shape.BoundBox
-        sizes.append(fem.element_size(fineness, float(box.DiagonalLength), abs(float(item.shape.Volume)),
-                                      float(item.shape.Area)))
+                deadline: float, sizes: Optional[Sequence[float]] = None
+                ) -> Tuple[List[fem.Mesh], List[float], float]:
+    """Mesh every part on its own; (meshes, element sizes, seconds). ``sizes`` are the element sizes to
+    start from (default: those of ``fineness``). All parts are meshed coarser when together they exceed
+    the node limit."""
+    sizes = list(sizes) if sizes is not None else [
+        fem.element_size(fineness, float(item.shape.BoundBox.DiagonalLength), abs(float(item.shape.Volume)),
+                         float(item.shape.Area)) for item in items]
     took = 0.0
     for attempt in range(fem_tools.MAX_MESH_ATTEMPTS):
         meshes: List[fem.Mesh] = []
@@ -463,23 +469,269 @@ def _mesh_parts(gmsh: str, workdir: str, items: Sequence[Item], fineness: fem.Fi
 
 
 def _plot(asm: fa.Assembly, values: Dict[int, float], kind: str, view: str, peak: float, top: Dict[str, Any],
-          connections: Sequence[fa.Connection]) -> Tuple[Optional[str], Optional[str]]:
-    """(base64 PNG, note): all parts in one picture, coloured by stress or displacement."""
+          connections: Sequence[fa.Connection], when: str = "") -> Tuple[Optional[str], Optional[str]]:
+    """(base64 PNG, note): all parts in one picture, coloured by stress or displacement; ``when`` ends the
+    title."""
     title, unit = ("DISPLACEMENT", "mm") if kind == "displacement" else ("VON MISES STRESS", "MPa")
     labels = {p.name: p.label for p in asm.parts}
-    lines = ["PARTS: %s" % " ".join(p.label for p in asm.parts)[:62],
+    lines = ["PARTS: %s" % " ".join(p.label for p in asm.parts)[:62].upper(),
              "BONDED %d  CONTACT %d" % (sum(1 for c in connections if c.kind == fa.BONDED),
                                         sum(1 for c in connections if c.kind == fa.CONTACT))]
     safety = top.get("safety") or {}
     if safety.get("safety_factor") is not None and kind != "displacement":
         lines.append(("LOWEST SAFETY FACTOR %s IN %s" % (fem_tools.fem_label(safety["safety_factor"]),
-                                                         labels[safety["object"]]))[:70])
-    return fem_tools._render(asm.mesh, values, view, title, unit,
+                                                         labels[safety["object"]].upper()))[:70])
+    return fem_tools._render(asm.mesh, values, view, title + when, unit,
                              "MAX %s %s" % (fem_tools.fem_label(peak), unit), lines)
 
 
-def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
+STATIC, MODAL, BUCKLING, HARMONIC = "static", "modal", "buckling", "harmonic"
+ANALYSES = [STATIC, MODAL, BUCKLING, HARMONIC]
+KIND_NAMES = {STATIC: "a static analysis", MODAL: "a modal analysis", BUCKLING: "a buckling analysis",
+              HARMONIC: "a harmonic analysis"}
+OPTIONS = {  # which analyses take an option that not all of them have
+    "temperature_change": (STATIC,), "check_convergence": (STATIC,), "contacts": (STATIC,),
+    "gravity": (STATIC, BUCKLING, MODAL), "rotation": (STATIC, BUCKLING),
+    "excitation_hz": (MODAL,), "frequency_range_hz": (HARMONIC,), "frequencies_hz": (HARMONIC,),
+    "damping": (HARMONIC,), "base_acceleration": (HARMONIC,),
+}
+WHY_NOT = {
+    "contacts": "contacts open, close and slide, which a linear analysis cannot follow. Leave them out (the parts are "
+                "then bonded where they touch), or list the pair in free",
+    "gravity": "a steady load does not vibrate. Leave it out, and add its stress from a static analysis",
+    "rotation": "a steady load does not vibrate, and the stiffening by spinning is not modelled. Leave it out",
+}
+
+
+def check_options(kind: str, a: Dict[str, Any]) -> None:
+    for option, kinds in OPTIONS.items():
+        if kind not in kinds and a.get(option):
+            raise ToolError("%s does not go with %s: %s" % (
+                option, KIND_NAMES[kind], WHY_NOT.get(option) or "it belongs to %s" % " or ".join(
+                    KIND_NAMES[k] for k in kinds)))
+
+
+@dataclass
+class Model:
+    """The parts meshed and joined, with what acts on them."""
+
+    asm: fa.Assembly
+    sizes: List[float]
+    boundary: List[Tuple[str, int, float, List[int]]]
+    held: Dict[int, Set[int]]
+    forces: Dict[int, List[float]]
+    applied: List[float]
+    mesh_time: float
+
+
+@dataclass
+class StaticRun:
+    """A model's static solution."""
+
+    model: Model
+    frd: Dict[str, Dict[int, List[float]]]
+    reaction: List[float]
+    scale: float
+    stabilisers: List[fa.Stabiliser]
+    shares: Dict[int, float]
+    contact_print: Dict[Tuple[str, str], Dict[str, Any]]
+    solve_time: float
+
+
+@dataclass
+class Job:
+    """What was asked of one analysis, and the programs that do it."""
+
+    kind: str
+    items: List[Item]
+    skipped: List[str]
+    materials: List[Tuple[fem.ElasticMaterial, Dict[str, Any]]]
+    supports: Dict[int, List[fem.Support]]
+    loads: Dict[int, List[fem.Load]]
+    gravity: Optional[Tuple[float, float, float]]
+    rotation: Optional[Tuple[float, Tuple[float, float, float], Tuple[float, float, float]]]
+    temperature: Optional[Tuple[float, float]]
+    connections: List[fa.Connection]
+    soft: List[int]  # parts that contact or sliding supports hold: they get soft springs (static only)
+    tolerance: float
+    fineness: fem.Fineness
+    find_time: float
+    started: float
+    gmsh: str = ""
+    ccx: str = ""
+    workdir: str = ""
+    threads: int = 1
+    deadline: float = 0.0
+
+    @property
+    def active(self) -> List[fa.Connection]:
+        return [c for c in self.connections if c.kind != fa.FREE]
+
+    @property
+    def contact(self) -> bool:
+        return any(c.kind == fa.CONTACT for c in self.connections)
+
+    def clamps(self) -> Dict[int, List[int]]:
+        """Each part's fixed faces."""
+        return {i: [f for sup in sups if sup.kind == "fixed" for f in sup.faces] for i, sups in self.supports.items()}
+
+    def load_texts(self) -> List[str]:
+        out = ["%s: %s" % (self.items[i].label, ld.describe()) for i in sorted(self.loads) for ld in self.loads[i]]
+        if self.gravity is not None:
+            out.append("gravity (self-weight of every part), -Z")
+        if self.rotation is not None:
+            out.append("rotation of all parts at %g rpm about [%s] through [%s]" % (
+                self.rotation[0], ", ".join("%g" % c for c in self.rotation[1]),
+                ", ".join("%g" % c for c in self.rotation[2])))
+        if self.temperature is not None:
+            out.append("temperature change %+g K (all parts)" % (self.temperature[1] - self.temperature[0]))
+        return out
+
+    # -- the solver runs
+
+    def mesh(self, sizes: Optional[Sequence[float]] = None, fineness: Optional[fem.Fineness] = None,
+             deadline: Optional[float] = None) -> Model:
+        """Mesh every part (``sizes``: element sizes other than the fineness's own) and join the meshes."""
+        supports, loads, active = self.supports, self.loads, self.active
+        meshes, sizes, mesh_time = _mesh_parts(self.gmsh, self.workdir, self.items, fineness or self.fineness,
+                                               deadline or self.deadline, sizes)
+        asm = fa.combine([(item.name, item.label, mesh, material, size)
+                          for item, mesh, (material, _info), size in zip(self.items, meshes, self.materials, sizes)])
+        for part in asm.parts:  # every face used must have elements
+            used = [f for sup in supports.get(part.index, []) for f in sup.faces] + \
+                [f for ld in loads.get(part.index, []) for f in ld.faces] + \
+                [f for c in active for f in (c.faces_of(part.index) if part.index in (c.a, c.b) else [])]
+            missing = [f for f in used if f not in set(part.mesh.tri_face)]
+            if missing:
+                raise ToolError("the mesh of %s has no elements on Face%d (a face too small for the mesh?). Pick a "
+                                "larger face, or use a finer mesh" % (part.label, missing[0]))
+        held: Dict[int, Set[int]] = {}
+        boundary: List[Tuple[str, int, float, List[int]]] = []
+        for part in asm.parts:
+            for name, dof, value, nodes in fem.support_sets(part.mesh, supports.get(part.index, []), held):
+                boundary.append(("P%d%s" % (part.index + 1, name), dof, value, nodes))
+        forces: Dict[int, List[float]] = {}
+        applied = [0.0, 0.0, 0.0]
+        for part in asm.parts:
+            density = part.material.density_kg_m3 or 0.0
+            if loads.get(part.index):
+                try:
+                    own, total = fem.nodal_loads(part.mesh, loads[part.index])
+                except ToolError as exc:
+                    raise _named(exc, part.label)
+                for n, f in own.items():
+                    acc = forces.setdefault(n, [0.0, 0.0, 0.0])
+                    for k in range(3):
+                        acc[k] += f[k]
+                applied = [applied[k] + total[k] for k in range(3)]
+            if self.gravity is not None:
+                forces, weight = fem.body_loads(part.mesh, density, self.gravity, forces)
+                applied = [applied[k] + weight[k] for k in range(3)]
+            if self.rotation is not None:
+                rpm, axis, point = self.rotation
+                forces, spin = fem.centrifugal_loads(part.mesh, density, rpm, axis, point, forces)
+                applied = [applied[k] + spin[k] for k in range(3)]
+        fa.prepare(asm, active, self.tolerance, held)
+        return Model(asm, list(sizes), boundary, held, forces, applied, mesh_time)
+
+    def solve(self, deck: str, fineness: Optional[fem.Fineness] = None,
+              deadline: Optional[float] = None) -> float:
+        """Run CalculiX; its seconds."""
+        limit = (fineness or self.fineness).solve_timeout * (CONTACT_TIME_FACTOR if self.contact else 1.0)
+        timeout = max(10.0, min(limit, (deadline or self.deadline) - time.monotonic() + 30.0))
+        return _solve(self.ccx, self.workdir, deck, timeout, self.threads, self.contact)[1]
+
+    def read(self, name: str) -> str:
+        return fem_tools._read(self.workdir, name)
+
+    def static(self, model: Model, fineness: Optional[fem.Fineness] = None,
+               deadline: Optional[float] = None) -> StaticRun:
+        """The static solution, checked: the parts are held and the supports balance the loads."""
+        asm, active, forces, applied = model.asm, self.active, model.forces, model.applied
+        scale = fem.load_scale(forces, applied)
+        if self.temperature is not None:
+            scale = max(scale, fa.thermal_scale(asm, self.temperature[1] - self.temperature[0]))
+        solve_time = 0.0
+        spring_share = fa.STABILISER_SHARE
+        for attempt in range(2):
+            stabilisers: List[fa.Stabiliser] = []
+            next_node, next_element = max(asm.mesh.nodes) + 1, len(asm.mesh.tets) + 1
+            for index in self.soft:
+                st = fa.stabiliser(asm.parts[index], next_node, next_element,
+                                   fa.stabiliser_stiffness(asm.parts[index], spring_share))
+                stabilisers.append(st)
+                next_node, next_element = max(st.ground) + 1, st.elements[-1][0] + 1
+            solve_time += self.solve(fa.ccx_deck(asm, active, model.boundary, forces, stabilisers, self.temperature),
+                                     fineness, deadline)
+            frd = fem.read_frd(self.read("job.frd"))
+            if not frd.get("DISP") or not frd.get("STRESS") or not frd.get("FORC"):
+                raise ToolError("CalculiX wrote no displacement, stress or force results")
+            shares = fa.spring_share(stabilisers, frd, scale)
+            if attempt or not fa.softer_springs_may_help(asm, shares, frd):
+                break
+            # the springs carry a little: a slender part that bends far, or a part that is not held. Softer
+            # springs tell the two apart (what a bending part puts on them shrinks with their stiffness)
+            spring_share *= fa.STABILISER_SOFTER
+        fa.check_stabilisers(asm, active, shares)
+        reaction, _springs = fa.equilibrium(asm, active, stabilisers, frd, forces, model.held)
+        if not fem.balanced(reaction, applied, fa.EQUILIBRIUM_TOLERANCE, scale=scale):
+            raise ToolError("the solver's result does not balance the loads (the supports take %s N for loads of "
+                            "%s N), so it cannot be trusted. Try mesh='coarse' or 'fine' (another mesh), and check "
+                            "that every part is one valid solid (check_geometry)"
+                            % ([fem.sig(c) for c in reaction], [fem.sig(c) for c in applied]))
+        printed = fa.read_contact_print(self.read("job.dat")) if self.contact else {}
+        return StaticRun(model, frd, reaction, scale, stabilisers, shares, printed, solve_time)
+
+
+def _peaks(job: Job, run: StaticRun, sizes: Sequence[float]) -> Dict[str, Any]:
+    """What a convergence check compares, over all parts: ``near a support`` includes the joints. ``sizes``
+    are the coarser mesh's elements, so the same regions are left out on both meshes."""
+    asm = run.model.asm
+    near = fa.near_edges(asm, job.clamps(), fa.connection_nodes(asm, job.active), sizes)
+    stress = {n: fem.von_mises(s) for n, s in run.frd["STRESS"].items() if n in asm.mesh.nodes}
+    moved = {n: u[:3] for n, u in run.frd["DISP"].items() if n in asm.mesh.nodes}
+    return fem_checks.peaks(stress, moved, near.__contains__)
+
+
+def check_convergence(job: Job, first: StaticRun) -> Tuple[StaticRun, Dict[str, Any]]:
+    """Solve again with smaller elements; (the run to report, how much the numbers changed)."""
+    limits = fem_tools.check_limits(job.fineness)
+    factor = CONTACT_TIME_FACTOR if job.contact else 1.0
+    deadline = time.monotonic() + limits.mesh_timeout + factor * limits.solve_timeout
+    sizes = [p.edge for p in first.model.asm.parts]
+    before = _peaks(job, first, sizes)
+    try:
+        model = job.mesh([s / fem_checks.CONVERGENCE_RATIO for s in first.model.sizes], limits, deadline)
+        run = job.static(model, limits, deadline)
+    except ToolError as exc:
+        return first, {"verdict": "not checked: the finer mesh could not be solved (%s)" % str(exc).split(". ")[0]}
+    run.model.mesh_time += first.model.mesh_time
+    run.solve_time += first.solve_time
+    ratio = min(a / b for a, b in zip(first.model.sizes, model.sizes))
+    if ratio < 1.15:  # the node limit made the second mesh no finer than the first
+        return run, {"verdict": "not checked: a finer mesh would need more than %d nodes for all parts together. "
+                                "Analyse fewer parts at once" % limits.max_nodes}
+    after = _peaks(job, run, sizes)
+    away = bool((before["at_support"] or after["at_support"]) and before["stress_away"] is not None
+                and after["stress_away"] is not None)
+    key = "stress_away" if away else "stress"
+    out = fem_checks.convergence(before[key], after[key], before["displacement"], after["displacement"],
+                                 fem.sig(ratio, 2), away, "the supports and joints")
+    if "verdict" in out:  # this tool has no refine_faces
+        out["verdict"] = out["verdict"].replace(
+            "Refine the mesh where the stress peaks (refine_faces)", "Use a finer mesh").replace(
+            "refine the mesh there (refine_faces)", "use a finer mesh")
+    out["compared_stress_mpa"] = fem.sig(after[key])
+    out["coarser_mesh"] = {"nodes": len(first.model.asm.mesh.nodes), "compared_stress_mpa": fem.sig(before[key]),
+                           "max_displacement_mm": fem.sig(before["displacement"])}
+    return run, out
+
+
+def read_job(ctx: FreeCADContext, a: Dict[str, Any]) -> Job:
+    """Read and check everything that was asked for, before a program runs."""
     started = time.monotonic()
+    kind = a.get("analysis") or STATIC
+    check_options(kind, a)
     refs = list(a.get("objects") or [])
     if not refs:
         raise ToolError("objects: name the solids to analyse together (or an assembly)")
@@ -496,15 +748,27 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
     supports = parse_supports(items, a)
     loads = parse_loads(items, a, supports)
     gravity = (0.0, 0.0, -fem.GRAVITY_MM_S2) if a.get("gravity") else None
-    if not loads and gravity is None:
+    rotation = fem_tools.parse_rotation(a["rotation"]) if a.get("rotation") else None
+    change = float(a.get("temperature_change") or 0.0)
+    temperature = (fem.REFERENCE_TEMPERATURE, fem.REFERENCE_TEMPERATURE + change) if change else None
+    if kind == HARMONIC:
+        if bool(loads) == bool(a.get("base_acceleration")):
+            raise ToolError("give what shakes the parts: either loads (forces, pressures or torques on faces) or "
+                            "base_acceleration (the supports are shaken), not both")
+    elif kind != MODAL and not loads and gravity is None and rotation is None and temperature is None:
         raise ToolError("no loads: give loads (force in N, pressure in MPa, torque or moment in N*m on faces of "
-                        "an object) or gravity=true")
-    if gravity is not None:
-        for item, (material, _info) in zip(items, materials):
-            if not material.density_kg_m3:
-                raise ToolError("gravity needs every part's density: %s has none. Assign a material with "
-                                "set_material, or give one in materials" % item.label)
-    fineness = fem.FINENESS[a.get("mesh") or fem.DEFAULT_FINENESS]
+                        "an object), gravity=true, rotation%s"
+                        % (" or temperature_change" if kind == STATIC else ""))
+    needs_mass = "gravity" if gravity is not None and kind != MODAL else "rotation" if rotation is not None else \
+        KIND_NAMES[kind] if kind in (MODAL, HARMONIC) else ""
+    for item, (material, _info) in zip(items, materials):
+        if needs_mass and not material.density_kg_m3:
+            raise ToolError("%s needs every part's density: %s has none. Assign a material with "
+                            "set_material, or give one in materials" % (needs_mass, item.label))
+        if temperature is not None and not material.expansion_per_k:
+            raise ToolError("a temperature change needs every part's thermal expansion: %s has none. Assign a material "
+                            "that has one, or give expansion_um_m_k in materials (e.g. 23 for aluminium, 12 for "
+                            "steel)" % item.label)
 
     t0 = time.monotonic()
     touching: Dict[Tuple[int, int], List[Tuple[int, int, float]]] = {}
@@ -523,175 +787,191 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
         hint = overlap_hint(items, [i for group in fa.loose_groups(len(items), connections, supported)
                                     for i in group])
         raise ToolError("%s. %s" % (str(exc), hint) if hint else str(exc))
-    active = [c for c in connections if c.kind != fa.FREE]
-    contact = any(c.kind == fa.CONTACT for c in active)
+    return Job(kind, items, skipped, materials, supports, loads, gravity, rotation, temperature, connections, soft,
+               tolerance, fem.FINENESS[a.get("mesh") or fem.DEFAULT_FINENESS], find_time, started)
 
-    gmsh, ccx = fem_tools.find_programs(ctx.App)  # after the checks of what was asked: those need no solver
-    threads = fem.default_threads()
-    solve_limit = fineness.solve_timeout * (CONTACT_TIME_FACTOR if contact else 1.0)
-    deadline = started + fineness.mesh_timeout + solve_limit
-    workdir = tempfile.mkdtemp(prefix="openfillet_fem_")
-    keep = bool(os.environ.get("OPENFILLET_FEM_KEEP"))
+
+def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
+    from . import fem_assembly_modes as modes
+
+    job = read_job(ctx, a)
+    if job.kind == HARMONIC:
+        modes.check_harmonic(a)
+    job.gmsh, job.ccx = fem_tools.find_programs(ctx.App)  # after the checks of what was asked: those need no solver
+    job.threads = fem.default_threads()
+    solves = CONTACT_TIME_FACTOR if job.contact else 2.0 if job.kind == HARMONIC else 1.0
+    job.deadline = job.started + job.fineness.mesh_timeout + solves * job.fineness.solve_timeout
+    job.workdir = tempfile.mkdtemp(prefix="openfillet_fem_")
     try:
-        meshes, sizes, mesh_time = _mesh_parts(gmsh, workdir, items, fineness, deadline)
-        asm = fa.combine([(item.name, item.label, mesh, material, size)
-                          for item, mesh, (material, _info), size in zip(items, meshes, materials, sizes)])
-        for part in asm.parts:  # every face used must have elements
-            used = [f for sup in supports.get(part.index, []) for f in sup.faces] + \
-                [f for ld in loads.get(part.index, []) for f in ld.faces] + \
-                [f for c in active for f in (c.faces_of(part.index) if part.index in (c.a, c.b) else [])]
-            missing = [f for f in used if f not in set(part.mesh.tri_face)]
-            if missing:
-                raise ToolError("the mesh of %s has no elements on Face%d (a face too small for the mesh?). Pick a "
-                                "larger face, or use a finer mesh" % (part.label, missing[0]))
-        held: Dict[int, Set[int]] = {}
-        boundary: List[Tuple[str, int, float, List[int]]] = []
-        for part in asm.parts:
-            for name, dof, value, nodes in fem.support_sets(part.mesh, supports.get(part.index, []), held):
-                boundary.append(("P%d%s" % (part.index + 1, name), dof, value, nodes))
-        forces: Dict[int, List[float]] = {}
-        applied = [0.0, 0.0, 0.0]
-        for part in asm.parts:
-            if loads.get(part.index):
-                try:
-                    own, total = fem.nodal_loads(part.mesh, loads[part.index])
-                except ToolError as exc:
-                    raise _named(exc, part.label)
-                for n, f in own.items():
-                    acc = forces.setdefault(n, [0.0, 0.0, 0.0])
-                    for k in range(3):
-                        acc[k] += f[k]
-                applied = [applied[k] + total[k] for k in range(3)]
-            if gravity is not None:
-                forces, weight = fem.body_loads(part.mesh, part.material.density_kg_m3 or 0.0, gravity, forces)
-                applied = [applied[k] + weight[k] for k in range(3)]
-        scale = fem.load_scale(forces, applied)
-        fa.prepare(asm, active, tolerance, held)
-        solve_time = 0.0
-        spring_share = fa.STABILISER_SHARE
-        for attempt in range(2):
-            stabilisers: List[fa.Stabiliser] = []
-            next_node, next_element = max(asm.mesh.nodes) + 1, len(asm.mesh.tets) + 1
-            for index in soft:
-                st = fa.stabiliser(asm.parts[index], next_node, next_element,
-                                   fa.stabiliser_stiffness(asm.parts[index], spring_share))
-                stabilisers.append(st)
-                next_node, next_element = max(st.ground) + 1, st.elements[-1][0] + 1
-            deck = fa.ccx_deck(asm, active, boundary, forces, stabilisers)
-            timeout = max(10.0, min(solve_limit, deadline - time.monotonic() + 30.0))
-            _out, took = _solve(ccx, workdir, deck, timeout, threads, contact)
-            solve_time += took
-            frd = fem.read_frd(fem_tools._read(workdir, "job.frd"))
-            if not frd.get("DISP") or not frd.get("STRESS") or not frd.get("FORC"):
-                raise ToolError("CalculiX wrote no displacement, stress or force results")
-            shares = fa.spring_share(stabilisers, frd, scale)
-            if attempt or not fa.softer_springs_may_help(asm, shares, frd):
-                break
-            # the springs carry a little: a slender part that bends far, or a part that is not held. Softer
-            # springs tell the two apart (what a bending part puts on them shrinks with their stiffness)
-            spring_share *= fa.STABILISER_SOFTER
-        fa.check_stabilisers(asm, active, shares)
-        reaction, _springs = fa.equilibrium(asm, active, stabilisers, frd, forces, held)
-        if not fem.balanced(reaction, applied, fa.EQUILIBRIUM_TOLERANCE, scale=scale):
-            raise ToolError("the solver's result does not balance the loads (the supports take %s N for loads of "
-                            "%s N), so it cannot be trusted. Try mesh='coarse' or 'fine' (another mesh), and check "
-                            "that every part is one valid solid (check_geometry)"
-                            % ([fem.sig(c) for c in reaction], [fem.sig(c) for c in applied]))
-        contact_print = fa.read_contact_print(fem_tools._read(workdir, "job.dat")) if contact else {}
+        run = {MODAL: modes.modal, BUCKLING: modes.buckling, HARMONIC: modes.harmonic}.get(job.kind, static_result)
+        result, images = run(job, a)
     finally:
-        if not keep:
-            shutil.rmtree(workdir, ignore_errors=True)
+        if not os.environ.get("OPENFILLET_FEM_KEEP"):
+            shutil.rmtree(job.workdir, ignore_errors=True)
+    result["time_s"]["total"] = round(time.monotonic() - job.started, 2)
+    return ToolOutput(result, images)
 
-    at_connection = fa.connection_nodes(asm, active)
-    part_results: List[Dict[str, Any]] = []
-    values: Dict[int, float] = {}
-    plot = a.get("plot") or "stress"
-    kind = "displacement" if plot == "displacement" else "stress"
+
+# ----------------------------------------------------------------------
+# the result
+# ----------------------------------------------------------------------
+
+def part_rows(job: Job, asm: fa.Assembly, frd: Dict[str, Dict[int, List[float]]], reversing: bool = False
+              ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[str], Dict[int, fem.Solution]]:
+    """(each part's summary, the rows of the result, the parts' warnings, each part's solution) of a
+    displacement and stress field. ``reversing``: an instant of a sine, whose stresses change sign."""
+    from .vibration_tools import _reversing
+
+    at_connection = fa.connection_nodes(asm, job.active)
+    clamps = job.clamps()
+    summaries: List[Dict[str, Any]] = []
+    solutions: Dict[int, fem.Solution] = {}
+    for part in asm.parts:
+        sol = solutions[part.index] = fa.part_solution(part, frd)
+
+        def summarize(of: fem.Solution, part: fa.PartMesh = part) -> Dict[str, Any]:
+            return fa.summarize_part(part, of, clamps.get(part.index) or [], at_connection[part.index])
+
+        summary = summarize(sol)
+        if reversing:
+            _reversing(sol, summary, part.material, summarize)
+        summaries.append(summary)
+    fa.mark_unloaded(summaries)
     warnings: List[str] = []
     rows: List[Dict[str, Any]] = []
-    for part in asm.parts:
-        sol = fa.part_solution(part, frd)
-        clamp = [f for sup in supports.get(part.index, []) if sup.kind == "fixed" for f in sup.faces]
-        part_results.append(fa.summarize_part(part, sol, clamp, at_connection[part.index]))
-        values.update(fem_tools._plot_values(sol, kind)[0])
-    fa.mark_unloaded(part_results)
-    for part, summary, (_material, info) in zip(asm.parts, part_results, materials):
+    for part, summary, row in zip(asm.parts, summaries, material_rows(job)):
         for text in summary.pop("warnings", []):
             warnings.append("%s: %s%s" % (part.label, text[:1].lower(), text[1:]))
-        row: Dict[str, Any] = {"object": part.name}
-        if part.label != part.name:
-            row["label"] = part.label
-        row["material"] = info
         row.update(summary)
         rows.append(row)
-    top = fa.overall(asm.parts, part_results)
-    conn_rows = [fa.connection_result(asm, conn, frd, contact_print, forces, held) for conn in active]
+    return summaries, rows, warnings, solutions
 
-    result: Dict[str, Any] = {"summary": fa.summary_line(asm.parts, part_results, top, conn_rows)}
+
+def material_rows(job: Job) -> List[Dict[str, Any]]:
+    """One row a part: its name and material."""
+    rows = []
+    for item, (_material, info) in zip(job.items, job.materials):
+        row: Dict[str, Any] = {"object": item.name}
+        if item.label != item.name:
+            row["label"] = item.label
+        row["material"] = info
+        rows.append(row)
+    return rows
+
+
+def add_setup(job: Job, result: Dict[str, Any], model: Model, loads: bool = True) -> None:
+    """What was analysed, for every kind of analysis: pairs left free, supports, loads."""
+    free = [c for c in job.connections if c.kind == fa.FREE]
+    if free:
+        result["not_connected"] = [[job.items[c.a].name, job.items[c.b].name] for c in free]
+    result["supports"] = [describe_support(job.items[i].label, sup) for i in sorted(job.supports)
+                          for sup in job.supports[i]]
+    if loads:
+        result["loads"] = job.load_texts()
+
+
+def finish(job: Job, result: Dict[str, Any], model: Model, solve_time: float, warnings: List[str],
+           notes: List[str]) -> None:
+    """The end of every kind of result: warnings, notes, the mesh, the times."""
+    if job.skipped:
+        notes.append("left out (not solids): %s" % ", ".join(job.skipped[:10]))
+    if warnings:
+        result["warnings"] = warnings
+    if notes:
+        result["notes"] = notes
+    asm = model.asm
+    result["mesh"] = {"fineness": job.fineness.name, "nodes": len(asm.mesh.nodes), "elements": len(asm.mesh.tets),
+                      "element_type": "10-node tetrahedra (C3D10)",
+                      "parts": [{"object": p.name, "element_size_mm": fem.sig(p.size, 3), "nodes": len(p.mesh.nodes),
+                                 "elements": len(p.mesh.tets)} for p in asm.parts]}
+    result["time_s"] = {"connections": round(job.find_time, 2), "mesh": round(model.mesh_time, 2),
+                        "solve": round(solve_time, 2)}
+
+
+def add_picture(result: Dict[str, Any], images: List[Any], started: float, data: Optional[str], note: Optional[str],
+                what: str) -> None:
+    result["time_s"]["plot"] = round(time.monotonic() - started, 2)
+    if data:
+        from ..llm.types import ImageBlock
+
+        images.append(ImageBlock(data, "image/png"))
+        result["plot"] = what + ", in the attached image"
+    elif note:
+        result["plot"] = note
+
+
+def moves_a_lot(asm: fa.Assembly, biggest: float, warnings: List[str]) -> None:
+    if biggest > 0.05 * max(p.diagonal for p in asm.parts):
+        warnings.append("The parts move a lot (%.3g mm): this small-deformation analysis is only approximate here."
+                        % biggest)
+
+
+IDEAL_BONDS = ("bonded connections are ideal: the touching faces cannot slide or separate anywhere, as if glued or "
+               "welded over the whole touching area. Bolts, spot welds and press fits hold less")
+
+
+def static_result(job: Job, a: Dict[str, Any]) -> Tuple[Dict[str, Any], List[Any]]:
+    run = job.static(job.mesh())
+    convergence: Optional[Dict[str, Any]] = None
+    if a.get("check_convergence"):
+        run, convergence = check_convergence(job, run)
+    model, asm, active, frd, scale = run.model, run.model.asm, job.active, run.frd, run.scale
+    reaction, applied = run.reaction, model.applied
+    summaries, rows, warnings, solutions = part_rows(job, asm, frd)
+    top = fa.overall(asm.parts, summaries)
+    conn_rows = [fa.connection_result(asm, conn, frd, run.contact_print, model.forces, model.held) for conn in active]
+
+    result: Dict[str, Any] = {"summary": fa.summary_line(asm.parts, summaries, top, conn_rows)}
+    if convergence is not None:
+        stress = top["stress"]
+        corner = stress.get("at_sharp_corner") or (stress.get("away_from_supports") or {}).get("at_sharp_corner")
+        if corner and "converged" in convergence:
+            convergence = fem_checks.at_sharp_corner(convergence, corner)
+        result["summary"] += " Mesh: %s." % convergence["verdict"].split(":")[0]
     result["parts"] = rows
     result.update(top)
+    if convergence is not None:
+        result["convergence"] = convergence
     result["connections"] = conn_rows
-    free = [c for c in connections if c.kind == fa.FREE]
-    if free:
-        result["not_connected"] = [[asm.parts[c.a].name, asm.parts[c.b].name] for c in free]
-    result["supports"] = [describe_support(asm.parts[i].label, sup) for i in sorted(supports)
-                          for sup in supports[i]]
-    result["loads"] = ["%s: %s" % (asm.parts[i].label, ld.describe()) for i in sorted(loads) for ld in loads[i]]
-    if gravity is not None:
-        result["loads"].append("gravity (self-weight of every part), -Z")
+    add_setup(job, result, model)
     result["reaction_force_n"] = [fem.sig(c) for c in reaction]
     result["applied_force_n"] = [fem.sig(c) for c in applied]
     if scale > 0:
         error = fem.norm([reaction[k] + applied[k] for k in range(3)]) / scale * 100.0
         result["equilibrium_error_percent"] = fem.sig(error, 2)
     notes: List[str] = []
-    if stabilisers:
+    if run.stabilisers:
         result["stabilised"] = [{"object": asm.parts[st.part].name, "spring_stiffness_n_mm": fem.sig(st.stiffness, 3),
-                                 "springs_carry_percent": fem.sig(100.0 * shares[st.part], 2)}
-                                for st in stabilisers]
+                                 "springs_carry_percent": fem.sig(100.0 * run.shares[st.part], 2)}
+                                for st in run.stabilisers]
         notes.append("%s %s held by contact or sliding supports only, which may leave a direction free: soft springs "
                      "to ground (far softer than the part) keep the analysis solvable. They carry next to nothing "
                      "here (springs_carry_percent), so stresses and forces are those of the parts as held. A part "
                      "the contact leaves free to turn or slide (a pin in a hole without friction) can show a small "
                      "rigid movement in its displacement"
-                     % (", ".join(asm.parts[st.part].label for st in stabilisers),
-                        "is" if len(stabilisers) == 1 else "are"))
+                     % (", ".join(asm.parts[st.part].label for st in run.stabilisers),
+                        "is" if len(run.stabilisers) == 1 else "are"))
+    if job.temperature is not None:
+        notes.append("every part is stress-free at the starting temperature and warms (or cools) as a whole")
     biggest = top["displacement"]["max_displacement_mm"]
-    whole = max(p.diagonal for p in asm.parts)
-    if biggest > 0.05 * whole:
-        warnings.append("The parts move a lot (%.3g mm): this small-deformation analysis is only approximate here."
-                        % biggest)
+    moves_a_lot(asm, biggest, warnings)
     if any(c.kind == fa.BONDED for c in active):
-        notes.append("bonded connections are ideal: the touching faces cannot slide or separate anywhere, as if "
-                     "glued or welded over the whole touching area. Bolts, spot welds and press fits hold less; "
-                     "use contacts (with friction) to see what the faces do on their own")
-    if skipped:
-        notes.append("left out (not solids): %s" % ", ".join(skipped[:10]))
-    if warnings:
-        result["warnings"] = warnings
-    if notes:
-        result["notes"] = notes
-    result["mesh"] = {"fineness": fineness.name, "nodes": len(asm.mesh.nodes), "elements": len(asm.mesh.tets),
-                      "element_type": "10-node tetrahedra (C3D10)",
-                      "parts": [{"object": p.name, "element_size_mm": fem.sig(p.size, 3), "nodes": len(p.mesh.nodes),
-                                 "elements": len(p.mesh.tets)} for p in asm.parts]}
-    result["time_s"] = {"connections": round(find_time, 2), "mesh": round(mesh_time, 2), "solve": round(solve_time, 2)}
+        notes.append(IDEAL_BONDS + "; use contacts (with friction) to see what the faces do on their own")
+    finish(job, result, model, run.solve_time, warnings, notes)
 
-    images = []
+    images: List[Any] = []
+    plot = a.get("plot") or "stress"
     if plot != "none":
         t0 = time.monotonic()
+        kind = "displacement" if plot == "displacement" else "stress"
+        values: Dict[int, float] = {}
+        for sol in solutions.values():
+            values.update(fem_tools._plot_values(sol, kind)[0])
         peak = biggest if kind == "displacement" else top["stress"]["max_von_mises_mpa"]
-        data, note = _plot(asm, values, kind, a.get("view") or "iso", peak, top, active)
-        result["time_s"]["plot"] = round(time.monotonic() - t0, 2)
-        if data:
-            from ..llm.types import ImageBlock
-
-            images.append(ImageBlock(data, "image/png"))
-            result["plot"] = "%s plot of all parts, %s view, in the attached image" % (kind, a.get("view") or "iso")
-        elif note:
-            result["plot"] = note
-    result["time_s"]["total"] = round(time.monotonic() - started, 2)
-    return ToolOutput(result, images)
+        view = a.get("view") or "iso"
+        data, note = _plot(asm, values, kind, view, peak, top, active)
+        add_picture(result, images, t0, data, note, "%s plot of all parts, %s view" % (kind, view))
+    return result, images
 
 
 def register(reg: ToolRegistry) -> None:
@@ -734,6 +1014,7 @@ def register(reg: ToolRegistry) -> None:
         "object": string("The object."),
         "material": string("A material for this analysis instead of the assigned one, e.g. 'S355'."),
         "youngs_modulus_gpa": num("Young's modulus in GPa.", minimum=0.0001),
+        "expansion_um_m_k": num("Thermal expansion in um/(m K).", minimum=0.001),
         "poisson_ratio": num("Poisson's ratio.", minimum=-0.99, maximum=0.499),
         "yield_strength_mpa": num("Yield strength in MPa, for the safety factor.", minimum=0.001),
         "tensile_strength_mpa": num("Tensile strength in MPa: the safety factor of a brittle material (no yield "
@@ -744,7 +1025,7 @@ def register(reg: ToolRegistry) -> None:
     @reg.tool(
         "analyze_assembly_stress",
         """
-        Linear static stress analysis (FEA) of several solids together, each with its own material: a
+        Stress analysis (FEA) of several solids together, each with its own material: a
         bracket on a plate, a shaft in a hub, a beam resting on supports, a clamp on a tube. Parts are
         joined where their faces touch: bonded by default (glued or welded: no sliding, no
         separation), or in contact for the pairs in contacts (free to separate and slide, with
@@ -759,19 +1040,47 @@ def register(reg: ToolRegistry) -> None:
         applied loads; warnings; a colour plot of all parts. Every part needs a support or a connection
         to a held part: a part that nothing holds is refused by name, and a part held only by contact
         must be pressed on, not pulled off or pushed along a frictionless face. A stress peak where two
-        parts meet depends on the mesh. Use analyze_stress for one solid (and for modal, buckling,
-        fatigue, temperatures). Linear elastic, small deformation, ideal bonds: a design check, not a
-        certification. The result is not stored on a part; the model is not changed.
+        parts meet depends on the mesh: check_convergence solves again on a finer one.
+        temperature_change heats all parts (a bimetal strip curls), rotation spins them.
+        For bonded parts also analysis='modal' (natural frequencies; no loads), 'buckling' (the factor
+        on the loads at which they buckle) and 'harmonic' (loads that swing as sines, or shaken
+        supports: the worst frequency of a sweep with each part's stress). Use analyze_stress for one
+        solid (and for fatigue, plasticity). Linear elastic, small deformation, ideal bonds: a design
+        check, not a certification. stress_results reads the last results again; the model is not
+        changed.
         """,
         {
             "objects": array({"type": "string"}, "The solids to analyse together: object names or labels (Part "
                              "features, Bodies, parts of an assembly), or an assembly for all its solid parts."),
+            "analysis": enum("static (default), modal, buckling or harmonic; the last three for bonded parts.",
+                             ANALYSES, default=STATIC),
             "fixed_faces": array(faces_item, "Faces held fixed (no movement at all): bolted, clamped or welded to "
                                  "the surroundings."),
             "supports": array(support_item, "Faces held in some directions only, free to slide in the others."),
             "loads": array(load_item, "Loads on faces of an object: force (N, with an optional direction), "
                            "pressure (MPa), torque or moment (N*m)."),
             "gravity": boolean("Add every part's own weight (gravity along -Z; needs densities).", default=False),
+            "rotation": object_schema({
+                "rpm": num("Speed in rev/min.", minimum=0),
+                "axis": vec3("Axis direction (default [0, 0, 1])"),
+                "point": vec3("A point on the axis (default the origin)"),
+            }, required=["rpm"]),
+            "temperature_change": num("Static: all parts warm (or cool) by this many K from stress-free."),
+            "check_convergence": boolean("Static: solve again with elements %g times smaller and report how much the "
+                                         "peak stress changes." % fem_checks.CONVERGENCE_RATIO, default=False),
+            "modes": integer("Modal, buckling: how many modes. Harmonic: modes in the response (default: enough).",
+                             minimum=1, maximum=vib.MAX_MODES),
+            "excitation_hz": num("Modal: a frequency to keep away from (motor speed: rpm / 60).", minimum=0.001),
+            "base_acceleration": object_schema({
+                "g": num("Harmonic: amplitude in g, instead of loads.", minimum=0),
+                "m_s2": num("Or in m/s^2.", minimum=0),
+                "direction": vec3("Direction the supports are shaken in"),
+            }, required=["direction"]),
+            "frequency_range_hz": array({"type": "number"}, "Harmonic: sweep [from, to] in Hz (default: over the "
+                                        "resonances).", minItems=2, maxItems=2),
+            "frequencies_hz": array({"type": "number"}, "Harmonic: frequencies to report on their own."),
+            "damping": num("Harmonic: share of critical damping (default %g)." % vib.DEFAULT_DAMPING, minimum=0.001,
+                           maximum=0.5),
             "contacts": array(contact_item, "Pairs of parts in contact instead of bonded: they can separate and "
                               "slide."),
             "free": array(object_schema({"between": pair}, required=["between"]),
@@ -781,7 +1090,8 @@ def register(reg: ToolRegistry) -> None:
                              minimum=1e-6, maximum=MAX_TOLERANCE),
             "mesh": enum("Mesh fineness: coarse (fast check), medium (default), fine.", list(fem.FINENESS),
                          default=fem.DEFAULT_FINENESS),
-            "plot": enum("Picture to return: von Mises stress (default), displacement, or none.",
+            "plot": enum("Picture to return: von Mises stress (default), displacement, or none (modal and "
+                         "buckling show the mode's shape).",
                          ["stress", "displacement", "none"], default="stress"),
             "view": enum("Camera direction of the plot.", fem_tools.VIEWS, default="iso"),
         },

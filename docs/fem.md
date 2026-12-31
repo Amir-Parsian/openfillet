@@ -87,6 +87,7 @@ Ctrl+K "stress", "fea" or "safety factor" writes a starter request.
 | `large_deflection` | `true` includes large deflections (geometric nonlinearity; see [Large deflections](#large-deflections)). Static only; slower. |
 | `plasticity` | `true` lets the material yield (see [Beyond yield](#beyond-yield-plasticity)). Static only; needs a yield strength; much slower. |
 | `unload` | With `plasticity`: `true` takes the loads away again and reports what stays (`plasticity.permanent`). |
+| `hardening_curve`, `tangent_modulus_gpa` | With `plasticity`, optional: better data on what the material does past its yield strength than the straight line to its tensile strength (see [Beyond yield](#beyond-yield-plasticity)). One of the two. |
 | `elongation_percent` | Optional elongation at break in percent, for the hardening curve of `plasticity` (materials without one in the [library](materials.md#the-material-library)). |
 | `mesh` | `coarse` (seconds), `medium` (default) or `fine` (closer stresses at fillets and holes; up to a few minutes). |
 | `plot` | `stress` (default), `displacement`, `temperature` (with `temperatures` or `heat_analysis`), `plastic_strain` (with `plasticity`) or `none`. |
@@ -480,6 +481,18 @@ taken as not hardening at all, with a nominal slope of E/10000 that keeps the eq
 the result says so. With `large_deflection` the curve is converted to true stress and logarithmic
 strain, as CalculiX then expects: its end point becomes tensile strength × (1 + A) at ln(1 + A).
 
+Better data replace that straight line:
+
+- `hardening_curve`: the points of a tensile test, `[true stress in MPa, plastic strain as a fraction]`,
+  from the yield strength at a plastic strain of 0 on, e.g. `[[235, 0], [335, 0.05], [400, 0.2]]`. The
+  plastic strain is the total strain minus stress / Young's modulus. The curve is used as given and is
+  flat beyond its last point; its first point is the yield strength of the analysis, also when the
+  material's own differs (the result says so).
+- `tangent_modulus_gpa`: the slope of the stress-strain curve after yield, up to the tensile strength.
+  About 1 % of Young's modulus is usual for structural steel; 0 means no hardening, the cautious choice.
+
+The elongation at break keeps its other job with both: a plastic strain beyond it gives the verdict `tears`.
+
 **When the part cannot carry the load** the solver stops finding equilibrium, and the tool reports
 "plastic collapse: the solution stopped converging at 90 % of the loads", with that share as the
 estimated collapse load. A bar pulled beyond its tensile strength does this exactly. A part in bending
@@ -724,6 +737,23 @@ both there), then `PATH`. Without them it stops with instructions:
 - Debian and Ubuntu: `sudo apt install calculix-ccx gmsh`; Fedora: `sudo dnf install calculix-ccx gmsh`;
   Homebrew: `brew install calculix-ccx gmsh`.
 
+### Programs and licences
+
+OpenFillet is MIT-licensed. The analysis runs two programs that are installed separately. OpenFillet
+starts them as programs and exchanges files with them; it does not link to them, import them or ship them.
+
+| Program | What for | Licence |
+|---------|----------|---------|
+| [CalculiX](https://www.dhondt.de) (`ccx`) | The solver: static, plastic, frequency, buckling and heat transfer steps | GNU GPL, version 2 |
+| [Gmsh](https://gmsh.info) | Meshing the part with tetrahedra | GNU GPL, version 2 or later, with an exception for combining it with Netgen, METIS, OpenCASCADE and ParaView |
+| SPOOLES, ARPACK (used by `ccx`) | Equation and eigenvalue solvers | Public domain; BSD 3-Clause |
+
+If you redistribute these programs yourself (in an installer or a container image), their licences apply to
+that copy. This describes how the pieces fit together and is not legal advice.
+
+The reading of the results, the verdicts, the response to vibration, the fatigue check and the plots are
+OpenFillet's own code, in plain Python.
+
 ## Accuracy
 
 The integration tests compare results with textbook solutions:
@@ -750,6 +780,8 @@ The integration tests compare results with textbook solutions:
 | Same bar asked for 400 MPa: collapse at tensile strength / stress | coarse | 90 % of the load | "stopped converging at 90 % of the loads" |
 | Same bar stretched 1 % by a moved face: plastic strain (ε − Re / E) / (1 + H / E), stress Re + H ε_p, force = stress × area | coarse | 0.886 %, 239.3 MPa, 23 929 N | 0.886 %, 239.3 MPa, 23 930 N; "yields through a section", 11.4 % of the elastic force |
 | Same at 300 MPa with `large_deflection` (true-stress curve): stretch 1.110 | coarse | 5.50 mm, plastic strain 10.29 % | 5.37 mm, 10.2 % (load steps of 5 %) |
+| The same bar with `tangent_modulus_gpa` 2.1: plastic strain (σ − Re) (E − Et) / (E Et) | coarse | 3.06 % | within 1 % |
+| The same bar at 285 MPa with `hardening_curve` [[235, 0], [335, 0.05], [400, 0.2]]: half way up its first piece | coarse | 2.5 % | within 1 % |
 | Beam in pure bending at 1.4 M_y, no hardening (M_y = Re b h² / 6): curvature κ_y / √(3 − 2 M / M_y), elastic core √(3 − 2 M / M_y) of the depth | medium | deflection 2.315 mm, 30.8 % of the volume yielded, 0.806 mm stays after unloading | 2.296 mm, 30.6 %, 0.777 mm |
 | Same at 0.85 M_y and at 1.6 M_y (plastic moment 1.5 M_y) | coarse / medium | no yielding; folds | "no yielding"; "tears" with 934 mm of deflection |
 | Plate 100 x 40 x 5 mm with a 10 mm hole, 30 kN (200 MPa in the net section, 474 MPa linear peak): plastic strain at the hole between Glinka's and Neuber's notch estimates | coarse | 0.18 % to 0.36 % | 0.275 % on the hole's face; 1.15 % of the volume yielded; "local yielding" |

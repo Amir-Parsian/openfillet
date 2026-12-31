@@ -57,6 +57,44 @@ def test_hardening_curve_for_large_deflections_uses_true_stress_and_logarithmic_
     assert slope > top
 
 
+def test_a_tangent_modulus_hardens_up_to_the_tensile_strength():
+    slope = 210000.0 * 2100.0 / (210000.0 - 2100.0)  # E Et / (E - Et): stress against plastic strain
+    c = fem_plastic.hardening({"tangent_modulus_gpa": 2.1}, STEEL)
+    assert c.points == [(235.0, 0.0), (360.0, approx(125.0 / slope))] and c.flow_stress(0.9) == 360.0
+    assert c.flow_stress(0.03) == approx(235.0 + 0.03 * slope) and c.break_strain == approx(0.26)
+    assert "tangent modulus of 2.1 GPa" in c.hardening and "tensile strength (360 MPa)" in c.hardening
+    true = fem_plastic.hardening({"tangent_modulus_gpa": 2.1}, STEEL, large_strain=True)
+    assert true.points[1][0] == approx(360.0 * 1.26) and "true stress" in true.hardening
+    unknown = fem_plastic.tangent_curve(2100.0, 235.0, None, None, 210000.0)
+    assert unknown.points[1] == (approx(235.0 + slope), 1.0) and unknown.break_strain is None
+    flat = fem_plastic.hardening({"tangent_modulus_gpa": 0}, STEEL)  # none: the nominal slope only
+    assert flat.points[1] == (approx(235.0 + 21.0, rel=1e-3), 1.0)
+    for bad in (-1, 210, 500):
+        with pytest.raises(ToolError, match="tangent_modulus_gpa must be"):
+            fem_plastic.hardening({"tangent_modulus_gpa": bad}, STEEL)
+    with pytest.raises(ToolError, match="needs a yield strength"):
+        fem_plastic.tangent_curve(2100.0, None, 250.0, None, 210000.0)
+
+
+def test_a_given_hardening_curve_is_used_as_it_is_and_checked():
+    c = fem_plastic.hardening({"hardening_curve": [[235, 0], [335, 0.05], [400, 0.2]]}, STEEL)
+    assert c.points == [(235.0, 0.0), (335.0, 0.05), (400.0, 0.2)] and c.break_strain == approx(0.26)
+    assert c.flow_stress(0.025) == approx(285.0) and c.flow_stress(0.9) == 400.0
+    assert "3 points from 235 MPa to 400 MPa at 20 %" in c.hardening
+    # without a yield strength of the material: the curve has one
+    assert fem_plastic.given_curve([[90, 0], [140, 0.1]], 70000.0).points[0] == (90.0, 0.0)
+    flat = fem_plastic.given_curve([[235, 0], [300, 0.1], [300, 0.3]], 210000.0)
+    assert flat.points[2] == (approx(300.0 + 21.0 * 0.2), 0.3)  # a flat piece keeps a nominal slope
+    for points, message in (([[235, 0]], "2 to 100 points"), ([[235, 0.002], [300, 0.1]], "plastic strain of 0"),
+                            ([[235, 0], [300, 0]], "must increase"), ([[235, 0], [200, 0.1]], "must not fall"),
+                            ([[235, 0], [300, 12]], "fractions"), ("x", "is a list of"), ([[235, 0, 1]], "is a list of"),
+                            ([[-5, 0], [10, 0.1]], "positive"), ([[235, 0], [float("nan"), 0.1]], "must be a number")):
+        with pytest.raises(ToolError, match=message):
+            fem_plastic.hardening({"hardening_curve": points}, STEEL)
+    with pytest.raises(ToolError, match="not both"):
+        fem_plastic.hardening({"hardening_curve": [[235, 0], [300, 0.1]], "tangent_modulus_gpa": 2}, STEEL)
+
+
 def test_hardening_curve_without_tensile_strength_or_elongation_is_nearly_flat():
     for tensile, elongation, missing in ((None, 26.0, "tensile_strength_mpa"), (360.0, None, "elongation_percent"),
                                          (None, None, "tensile_strength_mpa and elongation_percent"),

@@ -6,7 +6,8 @@ frequencies are. This tool adds damping and the size of the excitation, and give
 stress and displacement at every frequency of a sweep, the peak during a shock pulse, the peak after a
 drop onto a rigid floor, each with its place on the part and a safety factor.
 
-It works on one solid, with the same mesher and solver as [`analyze_stress`](fem.md) (Gmsh and
+It works on one solid (for a frequency sweep of several bonded parts see
+[`analyze_assembly_stress`](fem-assembly.md#frequencies-buckling-and-vibration)), with the same mesher and solver as [`analyze_stress`](fem.md) (Gmsh and
 CalculiX) and the same faces, supports, loads and materials. The response is put together from the
 part's natural modes (modal superposition), so it is **linear**: elastic material, small deflections,
 no contact.

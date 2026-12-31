@@ -13,7 +13,10 @@ It reports each part's highest stress, displacement and safety factor, the force
 carries, and for a contact whether it is closed, open or partly open. A colour plot shows all parts in
 one picture.
 
-It is a **linear static** analysis with the same programs as `analyze_stress`: Gmsh meshes each part and
+The parts can also be [heated or spun](#temperature-and-spinning), and bonded parts analysed for
+[natural frequencies, buckling and vibration](#frequencies-buckling-and-vibration).
+
+It is a **linear** analysis with the same programs as `analyze_stress`: Gmsh meshes each part and
 CalculiX solves. Nothing in the document changes. It is a design check, not a certification. Read
 [Limits](#limits) before you rely on a number.
 
@@ -27,6 +30,8 @@ In chat, ask in your own words:
 - *"The beam only rests on the two blocks. Press on its middle with 2 kN: what do the blocks carry?"*
 - *"The clamp sits on the tube with friction 0.2. Is 300 N sideways too much?"*
 - *"Analyse the whole assembly under its own weight with the base fixed."*
+- *"A steel strip bonded to an aluminium one warms up by 50 K. How far does it curl?"*
+- *"At which frequencies does the frame with the motor plate ring? The motor turns at 3000 rpm."*
 
 The copilot loads the tool on request (`load_tools`, group `assembly_stress`), looks up the faces of
 each part with `get_topology`, runs the analysis and reads the list of connections that was found,
@@ -44,9 +49,13 @@ Ctrl+K "several parts", "contact" or "bonded" writes a starter request.
 | `supports` | Faces held in some directions and free to slide in the others: `[{"object": "Beam", "faces": ["Face1"], "fix": ["z"]}]`. |
 | `loads` | Loads on faces of an object, as in `analyze_stress`: `force` (N) with an optional `direction`, `pressure` (MPa), `torque` (N m) about `axis`, `moment` (N m), a force at a `point` (remote load), `bearing`. Each entry names its `object`. |
 | `gravity` | `true` adds every part's own weight along -Z (needs densities). |
+| `analysis` | `static` (default), or for bonded parts `modal`, `buckling` or `harmonic`: see [below](#frequencies-buckling-and-vibration). |
+| `temperature_change` | Static: all parts warm (or cool, when negative) by this many K from the temperature at which they are stress-free. Needs every part's thermal expansion. |
+| `rotation` | Static and buckling: all parts spin at `rpm` about `axis` through `point`. Needs densities. |
+| `check_convergence` | Static: solve again with elements 1.5 times smaller and report how much the numbers change. |
 | `contacts` | Pairs in contact instead of bonded: `[{"between": ["Pin", "Hub"], "friction": 0.2}]`. Friction 0 (the default) is frictionless. `faces_a` and `faces_b` name the faces of the first and second part that may touch; without them the faces that touch now are used. |
 | `free` | Pairs that are not connected although they touch: `[{"between": ["Cover", "Housing"]}]`. |
-| `materials` | A material for this analysis instead of the assigned one: `[{"object": "Hub", "material": "aluminium 6061"}]`, or `youngs_modulus_gpa`, `poisson_ratio`, `yield_strength_mpa`, `tensile_strength_mpa`, `compressive_strength_mpa`. |
+| `materials` | A material for this analysis instead of the assigned one: `[{"object": "Hub", "material": "aluminium 6061"}]`, or `youngs_modulus_gpa`, `poisson_ratio`, `yield_strength_mpa`, `tensile_strength_mpa`, `compressive_strength_mpa`, `expansion_um_m_k`. |
 | `tolerance` | Faces closer than this count as touching (mm, default 0.01). |
 | `mesh` | `coarse`, `medium` (default) or `fine`. The node limit of `analyze_stress` holds for all parts together. |
 | `plot`, `view` | The picture: `stress` (default), `displacement` or `none`; the camera direction. |
@@ -145,10 +154,47 @@ unlimited in theory, as at any sharp inside corner, and the two meshes do not ma
 which leaves a ripple of some percent in the stress right at the joint. `away_from_connections` is the
 better estimate of the part itself; the real joint (weld seam, glue, bolts) needs its own check.
 
-The result is not stored on an object and is not shown in the web app's 3D view: it belongs to no
-single part. The plot image shows all parts. The run is kept as a
-[study](simulation-app.md#simulations-the-saved-studies), which runs it again with the same setup after a
-part changed and shows the old and new numbers side by side.
+The result is not shown in the web app's 3D view: it belongs to no single part. The plot image shows all
+parts. The run is kept as a [study](simulation-app.md#simulations-the-saved-studies), which runs it again
+with the same setup after a part changed and shows the old and new numbers side by side. `stress_results`
+reads the last result of each analysis again from any of its parts (under `assembly`, `assembly_modal`,
+`assembly_buckling` and `assembly_harmonic`, next to the part's own analyses), with `stale: true` when one
+of the parts, its material or its place has changed since.
+
+## Temperature and spinning
+
+`temperature_change` warms or cools all parts together. Bonded parts of materials that expand differently
+pull on each other: a bimetal strip curls, a steel insert strains the aluminium around it. Parts held
+between walls press on them. It goes with loads and with contacts.
+
+`rotation` puts the centrifugal load of its own mass on every part. The joints' `force_n` says what a rim
+pulls on its hub with. The axis is that of the machine, not of a part.
+
+`check_convergence` compares the peak stress away from the supports **and the joints** on two meshes: the
+peaks right there belong to the ideal clamp or bond and never settle. The result (`convergence`) is as in
+[`analyze_stress`](fem.md#mesh-convergence), and the finer mesh's numbers are the ones reported.
+
+## Frequencies, buckling and vibration
+
+These three are linear, so they take **bonded parts only**: a contact opens, closes and slides, which none
+of them can follow. Leave `contacts` out, or list a pair that is not joined under `free`. Every group of
+bonded parts must be held against all six rigid motions; when the supports leave one free the analysis is
+refused, because its numbers would mean nothing.
+
+- **`modal`**: the natural frequencies, with the part and faces that move most in each mode and the share of
+  the mass it moves. `modes` says how many (6), `excitation_hz` compares them with a frequency to keep away
+  from (`excitation`). No loads.
+- **`buckling`**: the factor on the loads at which the parts buckle (`lowest_buckling_factor`), and where they
+  give way (`moves_most`). A linear factor is an upper bound: aim for at least 3.
+- **`harmonic`**: loads that swing as sines of the given size, or supports that are shaken
+  (`base_acceleration`: `g` or `m_s2`, and a `direction`), over `frequency_range_hz`. The result is the worst
+  frequency with each part's stress, displacement and safety factor there, the resonances, the amplification
+  over the same load applied slowly, and the same at `frequencies_hz` you name. `damping` is the share of
+  critical damping (0.02 unless given): at a resonance the response is in inverse proportion to it. All as in
+  [`analyze_vibration`](vibration.md), which does this for one part, and also shocks and drops.
+
+Real joints (bolts, spot welds, glue) are softer than an ideal bond. Expect lower frequencies and lower
+buckling loads than these results, and more damping.
 
 ## How it works
 
@@ -181,6 +227,13 @@ With real Gmsh 4.15 and CalculiX 2.24 (`tests/freecad/test_fem_assembly_freecad.
 | A cube 0.05 mm above the other, pressed down | travel = gap + F (2L) / (A E) | within 0.1 %; 999.4 N through the contact |
 | Block pressed with 1000 N and pushed sideways with 200 N, friction 0.3 | sticks below 300 N: shear 200 N | 200.0 N, 66.7 % of the friction used; 400 N and friction 0: refused |
 | Pin bonded in a hub, 10 N m on the pin | torque through the joint; √3 T r / J = 88.2 MPa in the pin | 10.08 N m; 91.3 MPa (coarse mesh) |
+| Bimetal strip 100 x 10 mm, 1 mm steel on 1 mm aluminium, clamped, warmed by 50 K | Timoshenko's curvature; tip deflection 2.00 mm towards the steel | 2.07 mm |
+| Two steel bars end to end between two walls, in contact, warmed by 50 K | σ = E α ΔT = 126 MPa, times the area in the joint | force within 1 %, stress within 3 % |
+| Bar of two halves spinning at 3000 rpm about its end | the joint carries m ω² r of the outer half | within 1 % |
+| The two bonded beams, clamped: first natural frequency | Euler-Bernoulli: 835.5 Hz | 833.4 Hz |
+| The same pushed along its length | Euler: π² E I / (4 L²) = 43.2 kN | 43.1 kN |
+| The same with a tip load at its first natural frequency, damping 0.05 | the first mode's share 0.971 / (2 x damping) = 9.7 times the static deflection | within 4 % |
+| The same shaken at 2 g, 20 Hz (far below resonance) | twice the sag under its own weight | within 3 % |
 | Pressure on the element faces named for a cube's top | the base takes p A | exact: the solver's face numbers are right |
 
 The touching areas of coincident flat and cylindrical faces are exact (a pin in a hole, a bolt head
@@ -188,9 +241,11 @@ and its shank in a plate).
 
 ## Limits
 
-- **Linear elastic, small deformation.** No yielding, no large deflections. Natural frequencies,
-  buckling, fatigue, temperatures, springs, given displacements and symmetry planes are in
-  `analyze_stress` only, for one solid.
+- **Linear elastic, small deformation.** No yielding, no large deflections. Fatigue, faces held at
+  temperatures, springs, given displacements and symmetry planes are in `analyze_stress` only, for one
+  solid; shocks and drops in `analyze_vibration`. A temperature change is the same for all parts.
+- **Steady loads do not stiffen.** Natural frequencies are those of the unloaded, standing assembly; spinning
+  and preload change them.
 - **Bonds are ideal.** A bonded connection holds over the whole touching area and never fails. It says
   what a perfect joint would carry (`force_n`, `moment_n_m`), not whether a weld, a glue line or a
   bolt pattern takes it. Bolt preload and press fits are not modelled.
@@ -217,8 +272,7 @@ and its shank in a plate).
   together (the parts are meshed coarser when they exceed it).
 - **Torque loads** are a little too large on a coarse mesh, as in `analyze_stress` (0.8 % for the pin
   in the table above, 0.1 % with the medium mesh).
-- **Not stored on a part, no 3D view.** `stress_results` and the coloured 3D view of the web app show
-  `analyze_stress` results only. The saved study has the summary and the key numbers.
+- **No 3D view.** The coloured 3D view of the web app shows results of single parts only.
 - **Time.** Finding the touching faces stops after 120 s; meshing and solving have the time limits of
   `analyze_stress`, three times as long for the solver with contact. A stopped analysis says which step
   ran out of time.
@@ -229,4 +283,6 @@ and its shank in a plate).
   the parts, finding touching faces, running the programs).
 - `openfillet/tools/fem_assembly.py`: joining the meshes, ties and contact pairs, soft springs, the
   CalculiX input, reading contact forces, the per-part summaries (plain Python).
+- `openfillet/tools/fem_assembly_modes.py`: the modal, buckling and harmonic analyses, on the code that
+  `analyze_stress` and `analyze_vibration` use for one part.
 - Tests: `tests/test_fem_assembly.py` and `tests/freecad/test_fem_assembly_freecad.py`.

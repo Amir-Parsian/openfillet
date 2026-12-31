@@ -63,6 +63,29 @@ def test_bar_pulled_beyond_yield_and_unloaded(run, doc):
     assert back["plasticity"]["state"] == "through" and back["stale"] is False
 
 
+def test_bar_with_a_given_tangent_modulus_or_hardening_curve(run, doc):
+    args, end = quarter_bar(doc)
+    # E / 100 after yield (EN 1993-1-5 C.6 c): at 300 MPa the plastic strain is (300 - Re) (E - Et) / (E Et)
+    r, _ = analyze(run, plasticity=True, unload=True, tangent_modulus_gpa=2.1,
+                   loads=[{"faces": [end], "force": 30000, "direction": [1, 0, 0]}], **args)
+    strain = (300.0 - YIELD) * (E - 2100.0) / (E * 2100.0)  # 3.06 %
+    p = r["plasticity"]
+    assert p["max_plastic_strain_percent"] == approx(100 * strain, rel=0.01)
+    assert r["displacement"]["vector_mm"][0] == approx(50 * (300.0 / E + strain), rel=0.01)
+    assert p["permanent"]["vector_mm"][0] == approx(50 * strain, rel=0.01)
+    assert "tangent modulus of 2.1 GPa" in p["hardening"]
+    # a tensile test's points: 285 MPa is half way up the piece from 235 MPa to 335 MPa at 5 %
+    r, _ = analyze(run, plasticity=True, hardening_curve=[[235, 0], [335, 0.05], [400, 0.2]],
+                   loads=[{"faces": [end], "force": 28500, "direction": [1, 0, 0]}], **args)
+    assert r["plasticity"]["max_plastic_strain_percent"] == approx(2.5, rel=0.01)
+    assert "3 points" in r["plasticity"]["hardening"] and r["material"]["yield_strength_mpa"] == 235
+    # the curve's own yield strength counts, also when nothing yields
+    r, _ = analyze(run, plasticity=True, hardening_curve=[[310, 0], [400, 0.2]],
+                   loads=[{"faces": [end], "force": 28500, "direction": [1, 0, 0]}], **args)
+    assert r["plasticity"]["yielded"] is False and r["safety"]["safety_factor"] == approx(310 / 285.0, rel=0.01)
+    assert any("first point (310 MPa), not the material's 235 MPa" in n for n in r["material"]["notes"])
+
+
 def test_bar_below_yield_does_not_yield_and_the_linear_result_stands(run, doc):
     args, end = quarter_bar(doc)
     r, _ = analyze(run, plasticity=True, unload=True,

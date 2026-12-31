@@ -65,7 +65,7 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
                    "frequencies, buckling, thermal stress; heat transfer (how hot a part gets, heat sinks, warming "
                    "up and cooling down); saved studies to rerun",
                    ("analyze_stress", "analyze_heat", "stress_results", "simulation_studies")),
-    "assembly_stress": ("FEA of several parts, bonded or in contact",
+    "assembly_stress": ("FEA of several parts, bonded or in contact; bonded ones also frequencies, buckling, shaking",
                         ("analyze_assembly_stress",)),
     "vibration": ("a part shaken, hit by a shock or dropped", ("analyze_vibration",)),
     "topology": ("topology optimisation: where a part can lose material",

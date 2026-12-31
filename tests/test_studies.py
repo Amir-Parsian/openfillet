@@ -172,6 +172,9 @@ def test_key_numbers_of_known_and_unknown_tools():
         "max von Mises stress", "safety factor", "worst frequency"]
     joined = {"stress": {"max_von_mises_mpa": 61.8}, "displacement": {"max_displacement_mm": 0.191}}
     assert [n["value"] for n in studies.key_numbers("analyze_assembly_stress", joined)] == [61.8, 0.191]
+    ringing = {"frequencies_hz": [833.4, 4998.0], "analysis": "modal"}
+    assert [(n["name"], n["value"]) for n in studies.key_numbers("analyze_assembly_stress", ringing)] == [
+        ("first natural frequency", 833.4)]
     around = {"drag_n": 1.92, "lift_n": -0.04, "drag_coefficient": 0.47, "max_speed_m_s": 21.3, "iterations": 300}
     assert [(n["name"], n["unit"], n["value"]) for n in studies.key_numbers("analyze_flow", around)] == [
         ("drag", "N", 1.92), ("lift", "N", -0.04), ("drag coefficient", "", 0.47), ("max speed", "m/s", 21.3)]
@@ -440,7 +443,22 @@ def test_a_study_of_several_objects_is_stale_when_any_of_them_changes(monkeypatc
     assert entry["name"] == "Assembly stress: Bracket, Plate"
     first = studies.fingerprint(ctx, entry["target"])
     assert first not in (None, studies.MISSING) and first == entry["fingerprint"]
+    # the whole result is kept for stress_results, which finds it from any of the parts
+    whole = studies.last_results(ctx, "Box001")
+    assert list(whole) == ["static"] and whole["static"]["stress"] == result["stress"]
+    assert whole["static"]["objects"] == ["Box", "Box001"] and whole["static"]["stale"] is False
+    assert studies.last_results(ctx, "Other") == {}
+    again = studies.record(ctx, "analyze_assembly_stress", {"objects": ["Box", "Box001"], "gravity": True},
+                           {"summary": "again", "stress": {"max_von_mises_mpa": 70.0}, "time_s": {"total": 1}})
+    kept = [s for s in studies.load(ctx)["studies"] if "result" in s]  # only the newest run keeps it
+    assert [s["id"] for s in kept] == [again["id"]] and "time_s" not in kept[0]["result"]
+    assert "result" not in studies.public(kept[0], 0.0)
+    studies.record(ctx, "analyze_assembly_stress", {"objects": ["Box", "Box001"], "analysis": "modal"},
+                   {"summary": "rings", "frequencies_hz": [833.4]})
+    assert set(studies.last_results(ctx, "Box")) == {"static", "modal"}
     sizes["Box001"] = 3.0  # one of the parts changed
+    old = studies.last_results(ctx, "Box")["static"]
+    assert old["stale"] is True and "has changed since" in old["note"]
     assert studies.fingerprint(ctx, entry["target"]) not in (first, studies.MISSING)
     del objects["Box001"]  # ... or is gone
     assert studies.fingerprint(ctx, entry["target"]) == studies.MISSING

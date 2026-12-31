@@ -684,12 +684,14 @@ def mode_values(shape: Dict[int, List[float]]) -> Dict[int, float]:
 
 
 def _plot_mode(mesh: fem.Mesh, shape: Dict[int, List[float]], mode: int, freq: float, view: str,
-               diagonal: float, fixed: List[int], kind: str = "modal") -> Tuple[Optional[str], Optional[str]]:
-    """(base64 PNG, note): a mode shape, drawn deformed (largest motion 8 % of the part's size)."""
+               diagonal: float, fixed: List[int], kind: str = "modal",
+               caption: str = "") -> Tuple[Optional[str], Optional[str]]:
+    """(base64 PNG, note): a mode shape, drawn deformed (largest motion 8 % of the part's size).
+    ``caption`` replaces the line that lists the fixed faces."""
     values = mode_values(shape)
     top = max((fem.norm(u[:3]) for u in shape.values()), default=0.0)
     scale = 0.08 * diagonal / top if top > 0 else 0.0
-    lines = ["FIXED: %s" % " ".join("FACE%d" % f for f in fixed)[:70],
+    lines = [caption or "FIXED: %s" % " ".join("FACE%d" % f for f in fixed)[:70],
              "SHAPE EXAGGERATED; NO REAL AMPLITUDE"]
     title = ("BUCKLING MODE %d  FACTOR %s" if kind == "buckling" else "MODE %d  %s HZ") % (mode, fem_label(freq))
     return _render(mesh, values, view, title, "OF MAX", "MOVES MOST", lines, shape, scale)
@@ -871,6 +873,10 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
     if unload and not plastic:
         raise ToolError("unload belongs to a plastic analysis (an elastic part springs back completely): set "
                         "plasticity=true with it, or leave it out")
+    for option in ("hardening_curve", "tangent_modulus_gpa"):
+        if a.get(option) is not None and not plastic:
+            raise ToolError("%s says how the material goes on past its yield strength: set plasticity=true with it, "
+                            "or leave it out" % option)
     if a.get("plot") == "plastic_strain" and not plastic:
         raise ToolError("plot='plastic_strain' needs plasticity=true")
     if plastic:
@@ -904,9 +910,16 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
         raise ToolError("%s needs a density: assign a material with set_material or pass material"
                         % ("a modal analysis" if modal else "inertia relief (the part's mass balances the loads)"
                            if relief else "gravity" if gravity else "rotation"))
-    hardening = fem_plastic.curve(material.yield_strength_mpa, material.tensile_strength_mpa,
-                                  material.elongation_percent, material.youngs_modulus_mpa,
-                                  large_strain=nonlinear) if plastic else None
+    hardening = fem_plastic.hardening(a, material, large_strain=nonlinear) if plastic else None
+    if hardening is not None and a.get("hardening_curve") is not None:
+        # the test's own yield strength counts, for the safety factor too
+        start = hardening.points[0][0]
+        if material.yield_strength_mpa and abs(start / material.yield_strength_mpa - 1.0) > 0.001:
+            mat_info.setdefault("notes", []).append(
+                "the yield strength is the hardening curve's first point (%g MPa), not the material's %g MPa"
+                % (fem.sig(start), fem.sig(material.yield_strength_mpa)))
+        material = dataclasses.replace(material, yield_strength_mpa=start)
+        mat_info["yield_strength_mpa"] = fem.sig(start)
     if (dtemp is not None or face_temps or heat_case is not None) and not material.expansion_per_k:
         raise ToolError("a temperature change needs the material's thermal expansion: assign a material that has "
                         "one, or pass expansion_um_m_k (e.g. 23 for aluminium, 12 for steel)")
@@ -1405,9 +1418,13 @@ def _stored(obj: Any, prop: str, now: Optional[List[float]], tool: str = "analyz
     return data
 
 
-def stored_result(ctx: FreeCADContext, obj: Any) -> Dict[str, Any]:
+def stored_result(ctx: FreeCADContext, obj: Any, several: bool = False) -> Dict[str, Any]:
     """The last static analysis, with the last modal, buckling, vibration and heat ones under "modal",
-    "buckling", "vibration" and "heat" (or the first of those there is, with the others under their names)."""
+    "buckling", "vibration" and "heat" (or the first of those there is, with the others under their names).
+    With ``several`` also the last analyses of several parts that had this one among them, under "assembly",
+    "assembly_modal", ...: their peak may be in another part, so only a caller that shows them asks."""
+    from . import studies
+
     try:
         now: Optional[List[float]] = fingerprint(document_shape(obj))
     except Exception:
@@ -1418,10 +1435,13 @@ def stored_result(ctx: FreeCADContext, obj: Any) -> Dict[str, Any]:
     found = [("", _stored(obj, PROP_RESULT, now)), ("modal", _stored(obj, PROP_MODAL, now)),
              ("buckling", _stored(obj, PROP_BUCKLING, now)),
              ("vibration", _stored(obj, PROP_VIBRATION, now, "analyze_vibration")), ("heat", heat_result)]
+    joint = studies.last_results(ctx, obj.Name) if several else {}
+    found += [("assembly" if kind == "static" else "assembly_" + kind, joint[kind])
+              for kind in sorted(joint, key=lambda k: (k != "static", k))]
     present = [(key, data) for key, data in found if data is not None]
     if not present:
         raise ToolError("%s has no stress, modal, buckling, vibration or heat analysis yet; run analyze_stress, "
-                        "analyze_vibration or analyze_heat" % obj.Label)
+                        "analyze_vibration or analyze_heat (analyze_assembly_stress for several parts)" % obj.Label)
     first, result = present[0]
     if "error" in result and len(present) == 1:
         raise ToolError("the stored %s analysis of %s cannot be read; run %s again"
@@ -1595,6 +1615,12 @@ def register(reg: ToolRegistry) -> None:
                                   "refine_faces.", default=False),
             "unload": boolean("With plasticity: take the loads away again and report the permanent deformation "
                               "and residual stress.", default=False),
+            "hardening_curve": array(array({"type": "number"}, "[MPa, strain]", minItems=2, maxItems=2),
+                                     "With plasticity: a tensile test's points [true stress in MPa, plastic strain "
+                                     "as a fraction] from [yield, 0] on, instead of the line to the tensile "
+                                     "strength, e.g. [[235, 0], [400, 0.15]]."),
+            "tangent_modulus_gpa": num("With plasticity: or the slope after yield in GPa (0: no hardening, the "
+                                       "cautious choice).", minimum=0),
             "elongation_percent": num("Optional elongation at break in percent, for plasticity.", minimum=0.01),
             "material": string("Optional material for this analysis instead of the assigned one, e.g. 'S355'."),
             "youngs_modulus_gpa": num("Optional Young's modulus in GPa (for materials without one).", minimum=0.0001),
@@ -1637,8 +1663,9 @@ def register(reg: ToolRegistry) -> None:
         The last analyze_stress result stored on an object (saved in the document): stresses,
         displacement, safety factor, fatigue, convergence, plasticity and inertia-relief results, supports,
         loads, material and mesh (and the last modal, buckling, analyze_vibration and analyze_heat results
-        under "modal", "buckling", "vibration" and "heat"; one of those alone when there is no stress
-        analysis), with stale=true when the part has changed since. Use it to answer follow-up questions
+        under "modal", "buckling", "vibration" and "heat", analyze_assembly_stress ones with this part under
+        "assembly", "assembly_modal"...; one of those alone when there is no stress analysis), with
+        stale=true when the part (or another of its assembly) has changed since. Use it to answer follow-up questions
         without solving again.
         """,
         {"object": string("Object name or label.")},
@@ -1646,4 +1673,4 @@ def register(reg: ToolRegistry) -> None:
         category="inspect",
     )
     def stress_results(ctx: FreeCADContext, a: Dict[str, Any]):
-        return stored_result(ctx, ctx.get(a["object"]))
+        return stored_result(ctx, ctx.get(a["object"]), several=True)

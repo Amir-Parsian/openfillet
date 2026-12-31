@@ -134,6 +134,18 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   halves bend like the fused solid, a steel and aluminium bar stretches by the sum of its parts, two stacked
   beams deflect four times as much in frictionless contact as bonded, a pressed contact carries the force and
   a pulled one opens, friction holds a block below μN. See [docs/fem-assembly.md](docs/fem-assembly.md).
+- **More analyses of several parts**: `analyze_assembly_stress` takes a `temperature_change` (a bimetal strip
+  curls), `rotation` (every part's centrifugal load) and `check_convergence` (the same on a finer mesh, compared
+  away from supports and joints), and for bonded parts `analysis` = `modal` (natural frequencies), `buckling` (the
+  factor on the loads) or `harmonic` (swinging loads or shaken supports: the worst frequency of a sweep with each
+  part's stress). Supports that leave a rigid motion free are refused there. `stress_results` reads the last
+  results again from any of the parts and says when one of them has changed since. Checked with CalculiX against
+  Timoshenko's bimetal strip, m ω² r, and the frequency, buckling load and resonance of a cantilever. See
+  [docs/fem-assembly.md](docs/fem-assembly.md#frequencies-buckling-and-vibration).
+- **Hardening data for plasticity**: `analyze_stress` with `plasticity` takes the points of a tensile test
+  (`hardening_curve`) or the slope after yield (`tangent_modulus_gpa`) in place of the straight line from the yield
+  strength to the tensile strength.
+- [docs/fem.md](docs/fem.md#programs-and-licences) lists the programs behind the stress analysis and their licences.
 - **Simulation in the app** ([guide](docs/simulation-app.md)). A dynamics run can be played in the 3D view: a
   timeline under the view (play and pause, scrubber, 1× to 0.1×, loop, Space to play) moves the parts through
   the run without changing the model, with the run's events (a stop reached, first contact) as marks on the

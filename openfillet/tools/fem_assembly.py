@@ -433,6 +433,50 @@ def check_held(labels: Sequence[str], connections: Sequence[Connection], support
     return sorted(out)
 
 
+def free_motions(points: Dict[int, Vec], held: Dict[int, Set[int]]) -> int:
+    """How many of the six rigid motions (three shifts, three turns) of a body the held nodes leave free:
+    six minus the rank of the constraints, each a node (``points``) held in a direction (``held``: 1 to 3)."""
+    nodes = [n for n in held if n in points and held[n]]
+    if not nodes:
+        return 6
+    centre = [sum(points[n][k] for n in nodes) / len(nodes) for k in range(3)]
+    reach = max(math.sqrt(fem._dist2(points[n], centre)) for n in nodes) or 1.0
+    gram = [[0.0] * 6 for _ in range(6)]
+    for n in nodes:
+        r = [(points[n][k] - centre[k]) / reach for k in range(3)]
+        for dof in held[n]:
+            axis = [1.0 if k == dof - 1 else 0.0 for k in range(3)]
+            row = axis + list(fem._cross(r, axis))  # how each rigid motion moves this node that way
+            for i in range(6):
+                for j in range(6):
+                    gram[i][j] += row[i] * row[j] / len(nodes)
+    rank = 0
+    for _step in range(6):  # elimination with the largest pivot left on the diagonal
+        k = max(range(6), key=lambda i: gram[i][i])
+        pivot = gram[k][k]
+        if pivot < 1.0e-6:
+            break
+        rank += 1
+        row = list(gram[k])
+        for i in range(6):
+            factor = row[i] / pivot
+            for j in range(6):
+                gram[i][j] -= factor * row[j]
+    return 6 - rank
+
+
+def check_rigidly_held(asm: Assembly, connections: Sequence[Connection], held: Dict[int, Set[int]]) -> None:
+    """Refuse parts that their supports leave free to move as a rigid body. A static analysis can bridge such
+    a freedom with soft springs; a frequency or buckling step gives meaningless numbers."""
+    for group in groups(len(asm.parts), [(c.a, c.b) for c in connections if c.kind == BONDED]):
+        points = {n: p for i in group for n, p in asm.parts[i].mesh.nodes.items() if n in held}
+        free = free_motions(points, held)
+        if free:
+            raise ToolError("%s can still move without bending: the supports leave %d of the 6 rigid motions (3 shifts, "
+                            "3 turns) free. Hold a face completely (fixed_faces), or add supports in the free directions"
+                            % (" and ".join(asm.parts[i].label for i in group), free))
+
+
 # ----------------------------------------------------------------------
 # soft springs for parts that nothing holds rigidly
 # ----------------------------------------------------------------------
@@ -514,12 +558,16 @@ def _surface(out: List[str], name: str, part: PartMesh, faces: Iterable[int],
 
 def ccx_deck(asm: Assembly, connections: Sequence[Connection],
              boundary: Sequence[Tuple[str, int, float, List[int]]], forces: Dict[int, List[float]],
-             stabilisers: Sequence[Stabiliser] = ()) -> str:
+             stabilisers: Sequence[Stabiliser] = (), temperature: Optional[Tuple[float, float]] = None,
+             modes: int = 0, buckling: int = 0, mode_stress: bool = False) -> str:
     """The CalculiX input deck of the assembly: every part's elements with its own material, the bonded
     connections as ``*TIE``, the contacts as surface-to-surface ``*CONTACT PAIR``, the supports
     (``boundary``: (set name, direction, value, nodes) as :func:`fem.support_sets` gives them), the
     loads as nodal forces and the soft springs. One static step: linear without contact, otherwise
-    iterated (the whole load in the first increment; CalculiX cuts it when that does not converge)."""
+    iterated (the whole load in the first increment; CalculiX cuts it when that does not converge).
+    ``temperature`` = (stress-free, loaded) in degrees C heats every part. ``modes`` writes a frequency
+    step instead (with each mode's stresses when ``mode_stress``), ``buckling`` a buckling step; both are
+    linear, so they take no contact."""
     out: List[str] = ["** written by OpenFillet (analyze_assembly_stress); units mm, N, MPa, t/mm^3", "*NODE, NSET=Nall"]
     for part in asm.parts:
         for nid in sorted(part.mesh.nodes):
@@ -575,9 +623,28 @@ def ccx_deck(asm: Assembly, connections: Sequence[Connection],
     for part in asm.parts:
         m = part.material
         out += ["*MATERIAL, NAME=MAT%d" % (part.index + 1), "*ELASTIC",
-                "%s,%s" % (fem._fmt(m.youngs_modulus_mpa), fem._fmt(m.poisson_ratio)),
-                "*SOLID SECTION, ELSET=P%d, MATERIAL=MAT%d" % (part.index + 1, part.index + 1)]
-    if contact:
+                "%s,%s" % (fem._fmt(m.youngs_modulus_mpa), fem._fmt(m.poisson_ratio))]
+        if temperature is not None:
+            if not m.expansion_per_k:
+                raise ToolError("a temperature change needs every part's thermal expansion: %s has none" % part.label)
+            out += ["*EXPANSION, ZERO=%s" % fem._fmt(temperature[0]), fem._fmt(m.expansion_per_k)]
+        if modes > 0:
+            if not m.density_kg_m3:
+                raise ToolError("natural frequencies need every part's density: %s has none" % part.label)
+            out += ["*DENSITY", fem._fmt(m.density_kg_m3 * fem.KG_M3_TO_T_MM3)]
+        out.append("*SOLID SECTION, ELSET=P%d, MATERIAL=MAT%d" % (part.index + 1, part.index + 1))
+    if temperature is not None:
+        # the soft springs' nodes too: CalculiX wants a temperature for every node
+        out += ["*INITIAL CONDITIONS, TYPE=TEMPERATURE"] + [
+            "%s,%s" % (name, fem._fmt(temperature[0])) for name in ["Nall"] + (["Ncopies", "Nground"] if extra else [])]
+    if (modes > 0 or buckling) and contact:
+        raise ToolError("natural frequencies and buckling factors are linear analyses: contacts cannot open or slide "
+                        "in them")
+    if modes > 0:
+        out += ["*STEP", "*FREQUENCY", "%d" % modes]
+    elif buckling:
+        out += ["*STEP", "*BUCKLE", "%d" % buckling]
+    elif contact:
         # CalculiX also wants the number of contact points to settle (to 0.1 %) before it accepts a round. Where
         # two faces lie on each other without pressing (two beams bending together), points that carry nothing
         # keep opening and closing and that never happens, although forces and displacements have long stopped
@@ -592,13 +659,18 @@ def ccx_deck(asm: Assembly, connections: Sequence[Connection],
         lines.append("Nground,1,3,0.")
     if lines:
         out += ["*BOUNDARY"] + lines
-    loaded = [(n, f) for n, f in sorted(forces.items()) if any(abs(c) > 0 for c in f)]
+    loaded = [(n, f) for n, f in sorted(forces.items()) if any(abs(c) > 0 for c in f)] if modes <= 0 else []
     if loaded:
         out.append("*CLOAD")
         for n, f in loaded:
             for k in range(3):
                 if f[k] != 0:
                     out.append("%d,%d,%s" % (n, k + 1, fem._fmt(f[k])))
+    if modes > 0 or buckling:
+        out += ["*NODE FILE", "U"] + (["*EL FILE", "S"] if mode_stress else []) + ["*END STEP"]
+        return "\n".join(out) + "\n"
+    if temperature is not None:
+        out += ["*TEMPERATURE", "Nall,%s" % fem._fmt(temperature[1])]
     out += ["*NODE FILE", "U,RF", "*EL FILE", "S"]
     if contact:
         out += ["*CONTACT FILE", "CDIS,CSTR"]
@@ -730,6 +802,17 @@ def part_solution(part: PartMesh, frd: Dict[str, Dict[int, List[float]]]) -> fem
     return fem.Solution(part.mesh, disp, stress, {n: fem.von_mises(s) for n, s in stress.items()}, None)
 
 
+def connection_info(asm: Assembly, conn: Connection) -> Dict[str, Any]:
+    """Which parts a connection joins, how, at which faces and over which area."""
+    a, b = asm.parts[conn.a], asm.parts[conn.b]
+    out: Dict[str, Any] = {"between": [a.name, b.name], "kind": conn.kind,
+                           "faces": {a.name: ["Face%d" % f for f in conn.faces_a],
+                                     b.name: ["Face%d" % f for f in conn.faces_b]}}
+    if conn.area is not None:
+        out["touching_area_mm2"] = fem.sig(conn.area)
+    return out
+
+
 def connection_result(asm: Assembly, conn: Connection, frd: Dict[str, Dict[int, List[float]]],
                       contact_print: Dict[Tuple[str, str], Dict[str, Any]], forces: Dict[int, List[float]],
                       held: Dict[int, Set[int]]) -> Dict[str, Any]:
@@ -737,13 +820,9 @@ def connection_result(asm: Assembly, conn: Connection, frd: Dict[str, Dict[int, 
     second, as they are listed); ``normal_force_n`` (pressing together positive) and ``shear_force_n``
     are given when the interface is flat. A contact also gets its state, the area under pressure and
     the peak pressure."""
-    a, b = asm.parts[conn.a], asm.parts[conn.b]
+    b = asm.parts[conn.b]
     slave = asm.parts[conn.slave]
-    out: Dict[str, Any] = {"between": [a.name, b.name], "kind": conn.kind,
-                           "faces": {a.name: ["Face%d" % f for f in conn.faces_a],
-                                     b.name: ["Face%d" % f for f in conn.faces_b]}}
-    if conn.area is not None:
-        out["touching_area_mm2"] = fem.sig(conn.area)
+    out = connection_info(asm, conn)
     on_slave: Optional[List[float]]
     centre: Optional[List[float]] = None
     moment: Optional[List[float]] = None
@@ -895,6 +974,30 @@ def connection_nodes(asm: Assembly, connections: Sequence[Connection]) -> Dict[i
             for n in found:
                 out[mine].setdefault(n, (asm.parts[other].label, conn.kind))
     return out
+
+
+def near_edges(asm: Assembly, clamp_faces: Dict[int, Sequence[int]],
+               at_connection: Dict[int, Dict[int, Tuple[str, str]]], sizes: Sequence[float]) -> Set[int]:
+    """The nodes on or next to a fixed face or a joint (within one and a half elements of ``sizes``, one a
+    part): the stress peaks there belong to the ideal clamp or bond and do not settle with the mesh."""
+    out: Set[int] = set()
+    for part in asm.parts:
+        nodes = part.mesh.nodes
+        special = set(part.mesh.face_nodes(clamp_faces.get(part.index) or [])) | set(at_connection.get(part.index) or ())
+        if not special:
+            continue
+        reach = 1.5 * max(sizes[part.index], 1e-9)
+        grid = fem.NodeGrid({n: nodes[n] for n in special}, max(reach, part.diagonal / 200.0))
+        out |= special
+        out.update(n for n in nodes if n not in special and grid.within(nodes[n], reach))
+    return out
+
+
+def thermal_scale(asm: Assembly, change: float) -> float:
+    """The force (N) a temperature change can put through a part, for judging forces that should be next to
+    nothing: the largest E x expansion x change x thickness^2 of the parts."""
+    return max(p.material.youngs_modulus_mpa * (p.material.expansion_per_k or 0.0) * abs(change)
+               * (p.min_dimension or p.diagonal) ** 2 for p in asm.parts)
 
 
 def summarize_part(part: PartMesh, sol: fem.Solution, clamp_faces: Sequence[int],
