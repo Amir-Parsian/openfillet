@@ -138,12 +138,18 @@ parallel.
   the conductivity: the steady field between fixed temperatures depends on the shape alone.
 
 **Material.** `analyze_stress` takes Young's modulus, Poisson's ratio and yield strength from the
-material assigned with `set_material` (see [Materials](materials.md)): the built-in table, or FreeCAD's
-material library on FreeCAD 1.0+. When a material has no Poisson's ratio, a typical value is assumed and
-the result says so (0.38 for plastics, 0.35 for wood, 0.3 otherwise). A material without a yield
-strength but with a tensile strength (grey cast iron, or any material you pass `tensile_strength_mpa`
-for) is treated as brittle (see [Brittle materials](#brittle-materials)); one with neither (woods, MDF,
-magnets) gets no safety factor.
+material assigned with `set_material` (see [Materials](materials.md)): the built-in material library, or
+FreeCAD's material library on FreeCAD 1.0+. When a material has no Poisson's ratio, a typical value is
+assumed and the result says so (0.38 for plastics, 0.35 for wood, 0.49 for rubber, 0.3 otherwise). A
+material without a yield strength but with a tensile strength (grey cast iron, glass, ceramics, concrete,
+magnets, or any material you pass `tensile_strength_mpa` for) is treated as brittle (see
+[Brittle materials](#brittle-materials)); one with neither (woods) gets no safety factor. Two kinds of
+material get no safety factor from their table strengths, with a note that says why: rubber, which
+stretches far beyond what a linear analysis describes (the result shows its small-strain stiffness), and
+laminates (G-10, carbon fibre), which are far weaker across the plies than in their plane; pass
+`tensile_strength_mpa` to check a laminate against one value. A material with a yield strength that
+breaks at less than 5 % elongation (die castings, cast tooling plate) is checked against yield as usual,
+with a note that it has little reserve beyond it.
 
 ## The result
 
@@ -249,7 +255,7 @@ How it is worked out:
    [`fatigue_check`](engineering.md#fatigue-fatigue_check), so both give the same strength for a
    material: half the tensile strength for steels (at most 700 MPa) and titanium alloys, 0.4 for cast
    iron (at most 160 MPa), aluminium alloys (at most 130 MPa) and copper alloys (at most 100 MPa), and
-   measured values for the aluminium and titanium alloys of the built-in table. It is then reduced for
+   measured values for the alloys of the [material library](materials.md) that have one. It is then reduced for
    the surface finish (Shigley's factors, which fall with the tensile strength: 0.88 for a machined
    surface of S355, 0.69 hot-rolled), for the `reliability` (0.897 at 90 %) and by `factor`. Aluminium
    and copper alloys have no true endurance limit: their fatigue strength keeps falling, so "unlimited"
@@ -257,7 +263,8 @@ How it is worked out:
 3. **The mean stress** counts with the Goodman line: amplitude / fatigue strength + tensile mean stress /
    tensile strength = 1 / safety factor. A compressive mean stress is ignored (neither help nor harm).
    Without a tensile strength the yield strength bounds the mean stress instead (Soderberg, more
-   cautious).
+   cautious). Plastics that yield are treated this way, with the endurance limit you give: the
+   library's tensile strength of a plastic is not used, because the S-N line of step 4 is the metals'.
 4. **A finite life** comes from the straight line in the log-log S-N diagram between 90 % of the tensile
    strength at 1000 cycles (less for steels above 483 MPa) and the endurance limit. `life_cycles` is the estimated life (to two
    figures) where the stress is above the endurance limit, `unlimited_life` is true below it, and

@@ -100,8 +100,9 @@ installing anything else.
     drill") and patterns, its fillets, chamfers, pockets, slots and bosses, the part's kind and stock (a
     turned profile with grooves, sheet metal bends), draft and undercuts, and holes that line up with a
     mating part; recorded holes work with `fasten` and drawing callouts ([guide](docs/feature-recognition.md))
-  - materials: a built-in table of common metals, plastics and woods, plus FreeCAD's own material
-    library on FreeCAD 1.0+, saved in the document
+  - materials: a library of about 100 engineering materials (metals, plastics, rubbers, composites,
+    ceramics, woods) with the properties the analyses read and their sources, plus FreeCAD's own
+    material library on FreeCAD 1.0+, saved in the document
   - create: primitives, sketches with constraints, extrude/pad (tapered, two-sided, up to a face),
     pocket, revolve/groove, loft, sweep, PartDesign bodies, helical compression springs with their rate
     and stresses
@@ -576,9 +577,19 @@ Ask the copilot to set a material ("make it 6061 aluminium", "PETG", "7850 kg/mÂ
 the FCStd file. `mass_properties` then reports volume, mass, centre of mass, the inertia tensor about
 the centre of mass, principal moments and axes, and radii of gyration, with units in every key. It
 applies global placements and counts every link instance in an assembly. Generic names such as
-"aluminium" or "stainless steel" pick a typical grade, and the copilot says which. See
-[docs/materials.md](docs/materials.md) for the material table, its sources, name matching and how
-materials are stored on FreeCAD 0.21 and 1.0+.
+"aluminium" or "stainless steel" pick a typical grade, and the copilot says which.
+
+The material library has 104 materials in 17 categories: wrought and cast aluminium, carbon, alloy and
+stainless steels, cast irons, copper alloys, titanium, nickel alloys, magnesium, zinc, engineering and
+printing plastics, rubbers, laminates, glass, ceramics, concrete and woods. Each has the properties the
+analyses read (density, Young's modulus, Poisson's ratio, yield, tensile and compressive strength,
+elongation, measured fatigue strength where one is published, thermal expansion, conductivity and
+specific heat), the condition they belong to, and its sources. The stress analysis, fatigue and bolt
+checks, sheet metal, CAM and cost estimates read from it, and `list_materials` looks a material up,
+lists a family or ranks materials by a property ("which plastic is stiffest?"). The values are typical
+or standard minimums for first-pass analysis, not certified design values. See
+[docs/materials.md](docs/materials.md) for the tables, their sources, name matching and how materials
+are stored on FreeCAD 0.21 and 1.0+.
 
 ## The app: projects, uploads, 3D view and downloads
 

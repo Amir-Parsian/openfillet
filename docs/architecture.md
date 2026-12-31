@@ -404,9 +404,13 @@ filament and cost from the output. Without a slicer, `slicing/printers.py` gives
 estimate. The user guide is [printing.md](printing.md).
 
 ### Materials and mass
-`tools/materials.py` holds the curated material table (with sources), name lookup, unit helpers and
-the code that reads and writes an object's material. `tools/material_tools.py` registers
-`set_material` and `mass_properties`. See [materials.md](materials.md) for the user-facing behaviour.
+`tools/material_library.py` is the data: the `Material` rows with their properties, notes and sources,
+the categories, and the generator of the tables in materials.md (no FreeCAD, no other imports).
+`tools/materials.py` holds the name lookup, unit helpers, the report behind `list_materials` and the code
+that reads and writes an object's material. `tools/material_tools.py` registers `set_material`,
+`list_materials` and `mass_properties`. The analyses take their numbers from the library, not from tables
+of their own: `fatigue.PUBLISHED` (measured fatigue strengths) and `bolt_calc.TENSILE` are derived from
+it. See [materials.md](materials.md) for the user-facing behaviour.
 
 - **Lookup order:** an exact FreeCAD library name, a generic name (recorded as an assumption), a table
   name or alias, then a FreeCAD library name without its category or "Generic". Unknown names raise
