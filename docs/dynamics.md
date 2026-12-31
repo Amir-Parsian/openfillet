@@ -10,6 +10,9 @@ A [motion study](assemblies.md#motion-studies) moves a joint through a range and
 it has no time, mass or forces. This tool is the other half: time, mass and forces, with the joints
 free to move as physics says.
 
+To handle the model yourself instead (lift a part, push it, press a handle with the mouse and see
+what it weighs), use the 3D view's [hands-on mode](hands-on.md).
+
 It is a design check, not a certification. Read [Limits](#limits) before you rely on a number.
 
 ## Using it

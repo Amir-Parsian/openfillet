@@ -251,6 +251,11 @@ installing anything else.
   copilot to change them, and download the changed model as STEP, STL, FCStd and more. The 3D view
   follows every change, and you can pick faces and edges there to tell the copilot what "these edges"
   are.
+- **Hands-on mode.** Feel what the product is like before it exists: in the 3D view the parts get their
+  weight and lie on a floor, and you pick them up, drop them and push them about with the mouse. A
+  handle turns on its hinge as far as its stops, a joint can spring back or stay where you put it, and
+  the view says what you are holding and how hard your hand pulls. The model itself is not changed. See
+  [Hands-on mode](docs/hands-on.md).
 - **Design tree.** Under the open project's name, the sidebar shows the model's features the way
   FreeCAD's model tree does (a Body with its Pads and Pockets, each with its sketch; a Cut with the
   shapes it was made from) and follows every change. Click an object to select it for your next
@@ -312,6 +317,9 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
 - Dynamic simulation: flexible parts, backlash and losses in gears, belts and screws, belt tension and
   the separating force of gear teeth, features smaller than about 1/35 of a part in contact
   ([dynamic simulation](docs/dynamics.md#limits)).
+- Hands-on mode: parts that reach into each other's holes and hollows (they touch as their convex hulls),
+  gears, belts and screws, flexible parts; it is for feel, and the dynamic simulation is for numbers
+  ([hands-on mode](docs/hands-on.md#limits)).
 - Design variants: features switched on or off per variant; variants change parameter values only
   ([variants](docs/variants.md#limits)).
 - Standard parts: threads on screws and nuts (plain shanks and bores), inch set screws and lock nuts,
@@ -641,9 +649,11 @@ How you work in the app:
    are hatched. **Measure** (M): click two points, vertices, edges or faces for the distance with ΔX,
    ΔY, ΔZ (or the angle between two faces), or one edge for its length and radius. Clicks snap to
    vertices, edge midpoints and circle centres, and Esc clears. Exact values come from FreeCAD; values
-   worked out from the displayed mesh are labelled approximate. Drag the bar between the chat and the
-   view (or focus it and use the arrow keys) to share the width; the button beside the app name hides
-   the sidebar, and the slim **Projects** bar brings it back.
+   worked out from the displayed mesh are labelled approximate. **Hands-on** (H) gives the parts
+   their weight and puts them on a floor: drag a part to lift it, push it or move it on its joint, and
+   read how hard your hand pulls; Esc puts everything back ([Hands-on mode](docs/hands-on.md)). Drag
+   the bar between the chat and the view (or focus it and use the arrow keys) to share the width; the
+   button beside the app name hides the sidebar, and the slim **Projects** bar brings it back.
 4. **Pick faces and edges.** Click a face or edge to select it, Shift+click to add more, Esc to clear.
    The selection shows above the message box (for example `bracket: Face6, Edge3`) and is sent with
    your next message, so *"fillet these edges by 1 mm"* or *"what is the area of this face?"* works.
@@ -996,11 +1006,13 @@ openfillet/
               standards.py (screw, thread and hole size tables)
   agent/      agent loop, context compaction, system prompt, <freecad_context> builder, session save/load
   drawing2d/  DXF and SVG readers and writers, 2D geometry (standard library, no FreeCAD)
+  dynamics/   rigid-body simulation (standard library, no FreeCAD): simulate_dynamics, and the model as
+              bodies and joints for the 3D view's hands-on mode
   desktop/    the desktop app: FreeCAD discovery, the engine process, the window, the launcher
   gui/        Qt dock panel, settings dialog, main-thread executor, FreeCAD commands (the add-on)
   scene/      the model as triangles (tessellation with face/edge names), colours, software renderer + PNG
   web/        the app's interface and server: project store, FreeCAD worker + chat turns, HTTP/SSE server,
-              settings, browser UI + WebGL viewer
+              settings, browser UI + WebGL viewer, hands-on mode's physics (physics.js)
   bench/      benchmark: tasks, checks, FreeCAD measuring, runner, cassettes, reports; suite/ holds the
               built-in tasks, fixtures, reference solutions and custom checks (shipped with the package)
   mcp/        MCP server: protocol, stdio transport, Streamable HTTP for the GUI, --connect relay

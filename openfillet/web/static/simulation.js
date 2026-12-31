@@ -149,6 +149,7 @@
       for (const n of names) poses.set(n, m);
     }
     v.setPoses(poses, st.extent);
+    v.render();
   }
 
   // ------------------------------------------------------------------ playing
@@ -207,6 +208,8 @@
   /** Open the timeline of the run there is. False when there is none. */
   function openPlayback() {
     if (!st.run) return false;
+    const v = viewer();
+    if (v && v.interaction) v.interaction.escape(); // hands-on mode moves the parts too: one of the two at a time
     st.open = true;
     ui.dock.hidden = false;
     ui.dock.parentElement.classList.add("sim-open");
@@ -229,7 +232,10 @@
       ui.dock.parentElement.classList.remove("sim-open");
     }
     const v = viewer();
-    if (v && was) v.setPoses(null);
+    if (v && was) {
+      v.setPoses(null);
+      v.render();
+    }
     renderStudies();
   }
 
@@ -715,6 +721,7 @@
   /** Another project, or none: nothing of the one before stays. */
   function reset() {
     pause();
+    const was = st.open;
     Object.assign(st.fetch, { pid: null, etag: null, again: false });
     Object.assign(st, { run: null, open: false, t: 0, parts: [], extent: null, model: null, missing: 0, plot: null,
       studies: [], running: null, renaming: null, picked: [] });
@@ -724,7 +731,10 @@
       ui.dock.parentElement.classList.remove("sim-open");
     }
     const v = viewer();
-    if (v) v.setPoses(null);
+    if (v && was) { // only what the playback moved: hands-on mode looks after its own
+      v.setPoses(null);
+      v.render();
+    }
     renderStudies();
   }
 
@@ -737,8 +747,10 @@
   /** The copilot started or finished: the panel's buttons follow. */
   function busyChanged() { renderStudies(); }
 
-  /** The 3D view's tools changed: measuring shows the model where the document has it. */
+  /** The 3D view's tools changed: measuring shows the model where the document has it, and hands-on mode
+   *  moves the parts itself, so the timeline closes when it starts. */
   function toolsChanged(tools) {
+    if (tools && tools.handsOn && st.open) closePlayback();
     const on = !!(tools && tools.measure);
     if (on === st.measuring) return;
     st.measuring = on;

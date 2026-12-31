@@ -312,7 +312,7 @@ async function run(browser, base, pid, out, r) {
   await V("v.clearSelection()");
   await page.click("#sim-close");
   await page.waitForTimeout(200);
-  r.closed = { dock: !(await hidden("#sim-dock")), poses: await V("return v.poses.size"), tip: await tip() };
+  r.closed = { dock: !(await hidden("#sim-dock")), poses: await V("return v.poses ? v.poses.size : 0"), tip: await tip() };
   r.closed.pixel = (await shotAt("sim-closed", { p: [190, -10, 0] })).p;
 
   // ---- the Simulations list
@@ -417,6 +417,23 @@ async function run(browser, base, pid, out, r) {
   }, null, { timeout: 15000 }).then(() => true, () => false);
   await sim("sim.pause()");
   await page.screenshot({ path: path.join(out, "sim-final.png") });
+
+  // ---- hands-on mode moves the parts too, so one of the two is on at a time
+  const armPosed = () => V(`return v.pose({ name: "${ARM}" }) !== null`);
+  r.handsOn = { before: { open: (await S()).open, posed: await armPosed() } };
+  await page.click("#handson-btn");
+  r.handsOn.started = await page.waitForFunction(() => {
+    const v = document.querySelector("#viewer").copilotViewer;
+    return v.tools().handsOn && v.floor !== null; // its floor is there once the parts are weighed
+  }, null, { timeout: 15000 }).then(() => true, () => false);
+  r.handsOn.during = { open: (await S()).open, dock: !(await hidden("#sim-dock")),
+    pressed: await page.getAttribute("#handson-btn", "aria-pressed") };
+  await sim(`sim.commands().find((c) => c.id === "sim-play").run()`);
+  await sim("sim.pause()");
+  await page.waitForTimeout(200);
+  r.handsOn.after = { open: (await S()).open, on: await V("return v.tools().handsOn"), floor: await V("return v.floor"),
+    pressed: await page.getAttribute("#handson-btn", "aria-pressed"), posed: await armPosed() };
+  await page.screenshot({ path: path.join(out, "sim-after-hands-on.png") });
   await ctx.close();
 }
 

@@ -18,6 +18,7 @@ from types import SimpleNamespace
 import pytest
 
 from openfillet.config import Profile, Settings
+from openfillet.dynamics import handson
 from openfillet.dynamics.scenario import Scenario
 from openfillet.llm.types import ToolCall
 from openfillet.scene.model import Scene, b64
@@ -118,6 +119,23 @@ class SimBackend(ShapesBackend):
 
     def studies(self, ctx):
         return studies.list_studies(ctx)
+
+    def physics(self, ctx):
+        """The two boxes as loose bodies of 1 g/cm^3, for hands-on mode."""
+        boxes = {ARM: ("Swing arm", (200.0, 20.0, 20.0), (0.0, -10.0, -10.0)), BLOCK: ("Block", (40.0, 30.0, 10.0), (0.0, 60.0, 0.0))}
+        parts = []
+        for name in self.docs[self.active]["objects"]:
+            if name not in boxes:
+                continue
+            label, (a, b, c), origin = boxes[name]
+            mass = a * b * c * 1e-6
+            parts.append({"name": name, "label": label, "static": False, "mass": mass,
+                          "cog": [origin[0] + a / 2, origin[1] + b / 2, origin[2] + c / 2],
+                          "inertia": [[mass * (b * b + c * c) / 12, 0, 0], [0, mass * (a * a + c * c) / 12, 0],
+                                      [0, 0, mass * (a * a + b * b) / 12]],
+                          "shapes": [{"points": [(origin[0] + i * a, origin[1] + j * b, origin[2] + k * c)
+                                                 for i in (0, 1) for j in (0, 1) for k in (0, 1)]}]})
+        return handson.build({"parts": parts, "joints": []})
 
 
 def sim_registry(disabled=()):
@@ -503,3 +521,9 @@ def test_playback_chart_and_studies_in_the_browser(sim, tmp_path):
     se = r["search"]
     assert "Play the dynamics run" in se["play"] and "Rerun the stale simulations" in se["stale"]
     assert se["ran"] is True
+
+    # hands-on mode and the playback both move the parts in the view: starting one ends the other
+    ho = r["handsOn"]
+    assert ho["before"] == {"open": True, "posed": True} and ho["started"] is True
+    assert ho["during"] == {"open": False, "dock": False, "pressed": "true"}
+    assert ho["after"] == {"open": True, "on": False, "floor": None, "pressed": "false", "posed": True}

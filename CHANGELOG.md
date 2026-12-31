@@ -10,6 +10,17 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- **Hands-on mode** in the app's 3D view (the **Hands-on** button, or H): the parts get their weight and
+  lie on a floor under gravity, and you handle them with the mouse. Drag a part to lift it, carry it, push
+  another with it or let it drop; a part on a joint moves as the joint lets it, as far as its limits (press
+  a handle, pull out a slide). The view shows what is in your hand, what it weighs and how hard the hand
+  pulls, as a force and as the weight that pulls as hard. In the panel, each joint can move freely, spring
+  back or stay where it is put, softer or firmer; the hand can be two fingers, one hand, both hands or a
+  crane (a part that is too heavy for it stays down); the grounded base can be let go of, to handle the
+  whole product; and **Put back** starts over. Weights come from the parts' materials (1 g/cm³ without
+  one). The simulation runs in the browser (`physics.js`, no libraries) on what the new
+  `GET /api/projects/<id>/physics` describes, and the model is never changed: Esc puts every part back.
+  See [docs/hands-on.md](docs/hands-on.md).
 - **Flow analysis (CFD)** (`analyze_flow` and `flow_results`, loaded with the new `flow` tool group): the
   steady flow of air, water or another fluid **around a part** (drag, lift and side force, the force and
   moment in document axes, drag and lift coefficients on the measured frontal area, drag power; a free
@@ -98,7 +109,8 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 - **Simulation in the app** ([guide](docs/simulation-app.md)). A dynamics run can be played in the 3D view: a
   timeline under the view (play and pause, scrubber, 1× to 0.1×, loop, Space to play) moves the parts through
   the run without changing the model, with the run's events (a stop reached, first contact) as marks on the
-  bar. Selecting, hiding, the section plane and the design tree keep working meanwhile. A chart under the
+  bar. Selecting, hiding, the section plane and the design tree keep working meanwhile; the timeline and
+  hands-on mode take turns, since both move the parts in the view. A chart under the
   timeline draws up to four of the run's quantities (joint positions and speeds, joint forces, motor torque
   and power, spring forces, energy) with a scale per unit and a cursor that follows the timeline and can be
   dragged; **Download CSV** gives every sample.

@@ -50,6 +50,9 @@ changes (a part moved or changed, a joint, a material), because it would no long
 model; the app says so, and the study is marked *stale* in the list, where **Show** or **Rerun** brings a
 current run back.
 
+The timeline and [hands-on mode](hands-on.md) both move the parts in the 3D view, so one of them is on at
+a time: opening a timeline leaves hands-on mode, and starting hands-on mode closes the timeline.
+
 ## The chart
 
 Under the timeline, the run's quantities over time:
