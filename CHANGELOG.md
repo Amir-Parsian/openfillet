@@ -87,6 +87,14 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Fixed
 
+- Web and desktop app: **Redo did nothing after Undo** in a project with an assembly, a PartDesign body or a part
+  turned to an odd angle, and after a restart the first Undo in such a project changed nothing. FreeCAD saves such a
+  model differently once it has loaded it from its file (the last digit of a rotation, a sketch's attacher engine,
+  the numbers in an element map), and the version history took that for a change of yours: it recorded a version
+  named *Changes not yet in the history*, which emptied the redo stack. The history now looks at how FreeCAD saves a
+  version it has loaded and takes both for the same model. Drawing an assembly in the 3D view no longer counts as a
+  change either (FreeCAD measured the bounding box of a part's triangles once it had them). See
+  [docs/history.md](docs/history.md#how-it-works).
 - On FreeCAD 26, changing a parameter in a document that was opened from a file (a project you come back to) left
   the model as it was, while `set_parameters`, `run_variants` and `goal_seek` reported the new value. They now mark
   what depends on the spreadsheet before recomputing.
