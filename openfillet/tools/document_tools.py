@@ -321,6 +321,10 @@ def register(reg: ToolRegistry) -> None:
                 deps = [d.Name for d in o.InList if d.Name not in names and d.TypeId != "PartDesign::Body"]
                 if deps:
                     raise ToolError("%s is used by %s; set with_dependents=true or delete those first" % (o.Name, ", ".join(deps)))
+        doomed = [o for o in (doc.getObject(name) for name in names) if o is not None]
+        for body in [o for o in doomed if o.TypeId == "PartDesign::Body"]:
+            doomed += body.Group  # removed with their Body
+        ctx.link_removal_step(doc, "delete_objects", doomed)
         removed = []
         for name in list(names):
             obj = doc.getObject(name)

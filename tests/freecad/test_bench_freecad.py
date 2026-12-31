@@ -120,6 +120,24 @@ def test_record_and_replay_with_the_scripted_model(tmp_path):
     assert sum(1 for m in transcript["messages"] if m["role"] == "assistant") == 5
 
 
+def test_the_scripted_model_records_when_run_as_a_program(tmp_path):
+    """``python tests/scripted_model.py --record DIR``, the command in bench/cassettes/README.md. FreeCAD 26's
+    start-up deletes the modules that the main program imported before FreeCAD (json, re, ...), so the
+    script must not need its own globals after FreeCAD is loaded."""
+    import subprocess
+
+    import FreeCAD
+
+    env = dict(os.environ, FREECAD_LIB=os.path.dirname(FreeCAD.__file__))
+    proc = subprocess.run([sys.executable, os.path.join(ROOT, "tests", "scripted_model.py"), "--record",
+                           str(tmp_path / "cass"), "--out", str(tmp_path / "out")], env=env, cwd=str(tmp_path),
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, timeout=300)
+    assert proc.returncode == 0, proc.stdout[-3000:]  # the script asks for a pass rate of 1
+    runs = json.loads((tmp_path / "out" / "results.json").read_text())["runs"]
+    assert runs and all(r["passed"] for r in runs), proc.stdout[-3000:]
+    assert sorted(os.listdir(str(tmp_path / "cass" / "scripted"))) == sorted("%s-1.json" % r["task"] for r in runs)
+
+
 @pytest.mark.skipif(not os.path.isdir(CASSETTES), reason="no committed cassettes")
 def test_committed_cassettes_replay(tmp_path):
     suite = load_suite(TASKS)

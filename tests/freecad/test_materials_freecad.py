@@ -224,7 +224,13 @@ def test_freecad_library_materials(run, doc):
         if m.freecad_uuid in by_uuid:
             assert by_uuid[m.freecad_uuid].density == approx(m.density, rel=1e-3), m.name
     run("create_primitive", kind="box", length=10, width=10, height=10)
-    out = run("set_material", objects=["Box"], material="PA6")  # only in FreeCAD's library
+    out = run("set_material", objects=["Box"], material="1C22")  # only in FreeCAD's library (Steel-1C22)
     assert out["source"] == "FreeCAD library" and out["objects"][0]["stored_in"].startswith("ShapeMaterial")
     m = run("mass_properties", objects=["Box"])
     assert m["material"] == out["material"] and m["mass_g"] == approx(out["density_kg_m3"] * 1e-6 * 1000)
+    # list_materials: FreeCAD's material by its density only, the library's own with its sheet
+    sheet = run("list_materials", material="1C22")
+    assert sheet["material"] == out["material"] and sheet["source"] == "FreeCAD library" and "note" in sheet
+    assert sheet["density_kg_m3"] == approx(out["density_kg_m3"]) and "youngs_modulus_gpa" not in sheet
+    own = run("list_materials", material="PA6")  # a name both have: the library's
+    assert own["material"] == "Nylon PA6" and own["sources"] and own["youngs_modulus_gpa"] > 0

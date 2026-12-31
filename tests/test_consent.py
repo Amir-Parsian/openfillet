@@ -253,6 +253,29 @@ def test_benchmark_workers_inherit_the_flag(tmp_path, monkeypatch):
         consent.set_store(previous)
 
 
+def test_the_demo_recorder_allows_only_its_scripted_service_and_only_while_it_records(store):
+    """tests/demo_scripts.py plays its scripts through the web service, which wants consent for the
+    profile's service. The scripted one is never contacted (the recorder answers in its own process), so the
+    recorder allows it for itself. That must not allow any other service, outlast the recording or touch
+    the user's consent file."""
+    import demo_scripts
+
+    scripted = demo_scripts.profile()
+    store.grant("https://api.anthropic.com", "Anthropic (Claude)")
+    assert scripted.is_remote and consent.profile_needs_consent(scripted)
+    with demo_scripts.scripted_service_allowed():
+        assert not consent.profile_needs_consent(scripted)
+        assert consent.store() is not store and consent.store().path is None
+        assert not consent.allowed("https://api.anthropic.com/v1/messages")  # nor what the user allowed
+        assert not consent.allowed("https://api.openai.com/v1")
+    assert consent.store() is store and consent.profile_needs_consent(scripted)
+    assert [e["service"] for e in store.entries()] == ["https://api.anthropic.com"]
+    with pytest.raises(RuntimeError):  # a recording that fails gives the store back too
+        with demo_scripts.scripted_service_allowed():
+            raise RuntimeError("a tool failed")
+    assert consent.store() is store
+
+
 def test_consent_command(tmp_path, capsys):
     config = str(tmp_path / "config.json")
     save_settings(Settings.default(), config)
