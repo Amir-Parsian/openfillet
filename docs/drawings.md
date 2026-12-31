@@ -59,6 +59,13 @@ Ask for what you need, for example:
   horizontal, vertical, radius, diameter, angle) between view edges and vertices, optionally with
   its own text, such as `2× Ø6 H7`. When dimensions need more room, the views move apart, and with
   an `auto` scale the drawing may move down to the next smaller scale.
+
+  The drawing follows the model. After a change (a thicker plate, a moved hole, a new value in the
+  parameter spreadsheet), the next drawing tool that runs (`get_drawing_info`, `export_drawing`,
+  `add_dimensions`, …) waits until the views show the changed part, and puts the dimensions that
+  `add_dimensions` placed back on their landmarks: the overall sizes on the outline, each hole position
+  on its hole, each callout on its group of holes, with the text the holes call for now (`THRU`
+  becomes `↧6` when the plate gets thicker than the holes are deep).
 - **Tolerances** (`set_tolerance`, on dimensions by name or by what they measure, e.g. `overall:X`):
 
   | Kind | Example input | Drawn as |
@@ -287,8 +294,19 @@ button; PDF and DXF files download.
   `add_dimensions` says which holes were left out, so the copilot can add a view.
 - Balloons go in a column left or right of their view; with many parts in a small view, leaders may
   cross other parts.
-- Dimensions reference the views' projected edges. If the model changes a lot, run `add_dimensions`
-  again, or recreate the drawing.
+- Dimensions reference the views' projected edges and vertices by number. The dimensions that
+  `add_dimensions` placed in `auto` mode are pointed at their landmarks again after the model changes
+  (see above). A hole is known by its face in the model, or by its axis and radius: a change that both
+  renumbers the model's faces and moves the holes can leave a dimension on another hole, or without
+  its hole. Dimensions given explicitly, by edge and vertex names, are left to TechDraw, which finds
+  an edge again only where it was. A dimension whose edge or vertex is gone is listed by
+  `get_drawing_info` with a `problem` instead of a value: `add_dimensions` places the `auto` ones anew;
+  delete the others and add them again. New holes get their dimensions when `add_dimensions` runs
+  again.
+- In the FreeCAD window, the page itself catches up with a change of the model when a drawing tool
+  next runs. Until then FreeCAD 1.0 shows 0 for the position of a hole that the change hid behind
+  material: it gives only visible edges their vertices, so the hole's centre point is gone. The tool
+  puts a cosmetic vertex there. Later FreeCAD versions keep the vertex.
 
 ## How it works
 

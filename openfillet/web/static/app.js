@@ -37,6 +37,7 @@
     uploads: [],
     usageText: "",
     viewer: null,
+    handsOn: null,  // hands-on mode (handson.js): pick the parts up in the 3D view
     mesh: { pid: null, etag: null, loading: false, again: null, timer: 0 },
     results: { pid: null, etag: null, loading: false, again: false },
     // the design tree of the open project; ``toggled``: per project, nodes opened or closed by hand
@@ -87,6 +88,8 @@
     perspBtn: $("#persp-btn"),
     sectionBtn: $("#section-btn"),
     measureBtn: $("#measure-btn"),
+    handsonBtn: $("#handson-btn"),
+    viewerHint: $("#viewer-hint"),
     objectsBtn: $("#objects-btn"),
     objectsMenu: $("#objects-menu"),
     selection: $("#selection"),
@@ -1242,7 +1245,10 @@
     if (!window.CopilotViewer) return;
     try {
       state.viewer = new window.CopilotViewer(els.viewer, { onSelectionChange: renderSelection,
-        onToolChange: renderViewTools, measure: measureExactly });
+        onToolChange: renderViewTools, measure: measureExactly, onHandsOn: toggleHandsOn });
+      if (window.CopilotHandsOn && window.CopilotPhysics) {
+        state.handsOn = new window.CopilotHandsOn(state.viewer, { load: loadPhysics, notify: toast });
+      }
       applyViewPrefs();
     } catch (err) {
       els.viewer.append(h("div", { class: "viewer-message", text: `The 3D view could not start: ${err.message}` }));
@@ -1427,13 +1433,32 @@
   // -- the 3D view's tools: grid, perspective, section plane, measuring (viewer.js) -------------------
   const VIEW_PREFS = "openfillet.view";
 
+  const VIEW_HINT = els.viewerHint.textContent;
+  const HANDS_ON_HINT = "Hands-on: drag a part to lift it, push it or move it on its joint · Scroll while you hold it: nearer or farther · "
+    + "Drag elsewhere: orbit · Right-drag: pan · Esc: leave (every part goes back; the model does not change)";
+
   /** The toolbar's buttons follow the view (Esc or the view's own panels can turn tools off). */
   function renderViewTools(t) {
     els.gridBtn.setAttribute("aria-pressed", String(t.grid));
     els.perspBtn.setAttribute("aria-pressed", String(t.projection === "perspective"));
     els.sectionBtn.setAttribute("aria-pressed", String(t.section));
     els.measureBtn.setAttribute("aria-pressed", String(t.measure));
+    els.handsonBtn.setAttribute("aria-pressed", String(!!t.handsOn));
+    els.viewerHint.textContent = t.handsOn ? HANDS_ON_HINT : VIEW_HINT;
+    if (t.handsOn) return; // hands-on mode looks in perspective while it is on: not what the user chose
     try { localStorage.setItem(VIEW_PREFS, JSON.stringify({ grid: t.grid, projection: t.projection })); } catch (_) { /* private mode */ }
+  }
+
+  /** What hands-on mode (handson.js) needs to know about the open model: masses, outlines, joints. */
+  function loadPhysics() {
+    if (!state.project) throw new Error("no project is open");
+    return api("GET", projectUrl(state.project.id, "/physics"));
+  }
+
+  function toggleHandsOn() {
+    if (!state.handsOn) { toast("Hands-on mode is not available in this browser.", "error"); return; }
+    if (els.viewerPane.hidden) setViewerCollapsed(false);
+    state.handsOn.toggle();
   }
 
   function applyViewPrefs() {
@@ -1461,6 +1486,7 @@
     });
     els.sectionBtn.addEventListener("click", () => { if (v()) { showView(); v().setSection(!v().tools().section); } });
     els.measureBtn.addEventListener("click", () => { if (v()) { showView(); v().setMeasure(!v().tools().measure); } });
+    els.handsonBtn.addEventListener("click", () => { if (v()) toggleHandsOn(); });
   }
 
   function setFilesCollapsed(collapsed, focus, remember = true) {
@@ -2071,6 +2097,10 @@
     cmd("measure", tools.measure ? "Stop measuring" : "Measure in the 3D view", () => { showView(); v.setMeasure(!tools.measure); }, {
       detail: "Distances, lengths, radii and angles: click vertices, edges and faces", kbd: "M",
       keywords: ["measure", "distance", "dimension", "length", "radius", "angle", "ruler", "snap"], disabled: noView });
+    cmd("hands-on", tools.handsOn ? "Leave hands-on mode" : "Hands-on: pick the parts up", () => toggleHandsOn(), {
+      detail: "3D view: lift, push and put down the parts with their weight; joints move within their limits", kbd: "H",
+      keywords: ["hands", "physics", "gravity", "lift", "push", "drag", "grab", "weight", "feel", "handle", "joint", "interact", "real", "simulate"],
+      disabled: noView });
     cmd("section", tools.section ? "Turn the section off" : "Section plane", () => { showView(); v.setSection(!tools.section); }, {
       detail: "3D view: cut the model along X, Y, Z or a face", keywords: ["section", "cut", "clip", "clipping", "plane", "cross"],
       disabled: noView });

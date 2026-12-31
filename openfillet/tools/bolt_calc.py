@@ -48,13 +48,14 @@ FRICTION = 0.12  # oiled, zinc-plated or black-oxide screws (VDI 2230 table A5: 
 UTILIZATION = 0.9
 STRIP_FACTOR = 0.75  # C: thread bending and the tapped hole's dilation
 SHEAR_RATIO = {"aluminium": 0.7, "cast iron": 0.9}  # tau_B / R_m; others 0.6
-# typical tensile strength R_m (MPa) of the material library's entries, for the tapped part
-TENSILE: Dict[str, float] = {
-    "al-6061-t6": 310, "al-6082-t6": 310, "al-7075-t6": 572, "steel-s235": 360, "steel-s355": 470,
-    "steel-1018": 440, "ss-304": 505, "ss-316": 515, "brass-c36000": 385, "copper-c11000": 220, "ti-6al-4v": 950,
-    "cast-iron-gjl-250": 250, "pla": 50, "petg": 50, "abs": 40, "asa": 40, "pa12": 48, "pc": 65, "pom-c": 65,
-    "peek": 100,
-}
+# tensile strength R_m (MPa) of the material library's entries, for the tapped part
+TENSILE: Dict[str, float] = {m.key: float(m.tensile_strength_mpa) for m in mat.MATERIALS if m.tensile_strength_mpa}
+# what a thread cannot be cut in, or where this metal-thread rule says nothing
+NO_THREAD = {"elastomer": "rubber does not hold a thread", "ceramic": "glass and ceramics are not tapped",
+             "magnet": "sintered magnets are brittle and are not tapped",
+             "concrete": "concrete takes anchors, not tapped threads", "wood": "wood takes wood screws; their "
+             "holding power depends on the grain", "composite": "a laminate's thread strips between its plies; "
+             "use an insert"}
 
 
 def _r(x: float, n: int = 2) -> float:
@@ -125,6 +126,8 @@ def tensile_of(material: str) -> Tuple[str, str, float]:
     """(name, category, typical R_m in MPa) of a material from the library."""
     found = mat.find_material(material, library=None)
     m = found.material
+    if m is not None and m.category in NO_THREAD:
+        raise ToolError("no thread engagement for %s: %s" % (m.name, NO_THREAD[m.category]))
     if m is None or m.key not in TENSILE:
         raise ToolError("no tensile strength for %s here; give tensile_strength_mpa" % found.name)
     return m.name, m.category, TENSILE[m.key]
