@@ -77,10 +77,13 @@ or radiation. Without one the part would heat up for ever, and the tool says so 
 fast). Something must also drive a temperature difference: a heat load, or two different temperatures.
 
 **Material.** The thermal conductivity, and for a transient the specific heat and density, come from
-the material assigned with `set_material` (see [Materials](materials.md)): the built-in table, or
-FreeCAD's material library on FreeCAD 1.0+. The woods, MDF and the magnet have no conductivity in the
-table, and PA12 and PEEK no specific heat: the tool asks for the value. For plastics the values are
-typical ones of the solid material, and the result says so: a printed part with infill conducts less.
+the material assigned with `set_material` (see [Materials](materials.md)): OpenFillet's material
+library, or FreeCAD's on FreeCAD 1.0+. A few materials have no conductivity there (MDF, most woods,
+carbon fibre laminate, TPU) or no specific heat (the rubbers, glass-epoxy laminate): the tool asks for
+the value. For plastics the values are typical ones of the solid material, and the result says so: a
+printed part with infill conducts less. Wood and laminates conduct differently along and across the
+grain or the layers; the analysis uses the library's one value in every direction (for wood, the
+conductivity across the grain) and says so.
 
 ### The convection coefficient
 
@@ -218,8 +221,8 @@ textbook solutions (they are the project's tests):
   thermostat. The 20 times in the history are evenly spaced.
 - **Thermal stress** comes from a steady result only, in an elastic analysis (see
   [the stress analysis's limits](fem.md#limits)).
-- **Material values are typical.** The table's conductivities and specific heats are room-temperature
-  values; plastics vary with the grade.
+- **Material values are typical.** The library's conductivities and specific heats are the published
+  values nearest room temperature; plastics vary with the grade.
 - **The 3D view's colours** show the last analysis of the project while it is open in the web app; the
   CLI, MCP server and FreeCAD add-on get the plot image only.
 - **A check, not a certification.** Use it to compare designs and find hot spots early. Where
@@ -233,6 +236,6 @@ textbook solutions (they are the project's tests):
   the heat accounting and the summaries, in plain Python.
 - `openfillet/tools/fem.py` and `fem_tools.py`: the mesh, the programs, the plot and the stored
   results, shared with the stress analysis; `heat_analysis` of `analyze_stress` is there.
-- `openfillet/tools/materials.py`: thermal conductivity and specific heat of the built-in materials.
+- `openfillet/tools/material_library.py`: thermal conductivity and specific heat of the materials.
 - Tests: `tests/test_heat.py` (no FreeCAD; the end-to-end tests run when Gmsh and CalculiX are on
   `PATH`) and `tests/freecad/test_heat_freecad.py` (real parts against the solutions above).

@@ -76,11 +76,22 @@ def test_bad_tools():
 def test_project_material_categories_all_map():
     from openfillet.tools.materials import MATERIALS
 
+    # no cutting data: CAM asks what the stock is (sintered NdFeB, glass and ceramics are ground, not milled;
+    # magnesium chips burn; laminates need their own cutters)
+    without = {"magnet", "nickel alloy", "magnesium", "zinc", "metal", "elastomer", "composite", "ceramic",
+               "concrete"}
+    groups = set()
     for m in MATERIALS:
-        if m.category == "magnet":  # sintered NdFeB is ground or EDM-cut, not milled: CAM asks for the stock
-            assert feeds.find(m.name) is None
+        group = feeds.for_material(m.category, m.name)
+        if m.category in without:
+            assert group is None, m.name
             continue
-        assert feeds.find(feeds.CATEGORY.get(m.category, m.category)) or feeds.find(m.name), m.name
+        assert group is not None, m.name
+        groups.add(group.key)
+    assert groups == set(feeds.names())  # every group is reached
+    assert feeds.for_material("copper alloy", "Aluminium bronze C95400").key == "brass"  # not 'aluminium'
+    assert feeds.for_material("copper alloy", "Copper C11000 (Cu-ETP)").key == "copper"
+    assert feeds.for_material("wood", "Balsa").key == "softwood"
 
 
 # ----------------------------------------------------------------------

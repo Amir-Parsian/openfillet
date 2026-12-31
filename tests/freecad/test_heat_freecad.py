@@ -175,7 +175,7 @@ def test_thermal_stress_of_a_bar_held_at_both_ends(run, doc):
     left, right = plane_at(obj, "x", 0), plane_at(obj, "x", 100)
     h, _ = heat(run, object="Bar", mesh="coarse", temperatures=[{"faces": [left], "temperature": 20},
                                                              {"faces": [right], "temperature": 120}])
-    assert flow(h, "held: %s at 120" % right)["heat_w"] == approx(53.3 * 1e-4 * 100 / 0.1, rel=1e-3)  # k A dT / L
+    assert flow(h, "held: %s at 120" % right)["heat_w"] == approx(53 * 1e-4 * 100 / 0.1, rel=1e-3)  # k A dT / L
     walls = dict(object="Bar", fixed_faces=[left], displacements=[{"faces": [right], "x": 0}], heat_analysis=True,
                  plot="none")
     res = run.raw("analyze_stress", mesh="coarse", **walls)
@@ -206,12 +206,12 @@ def test_material_from_freecads_library_and_what_is_missing(run, doc, App):
                 convection=[{"faces": ["Face2"], "coefficient": 50, "ambient": 20}], mesh="coarse")
     res = run.raw("analyze_heat", plot="none", **args)
     assert res.is_error and "Block has no material" in res.text
-    res = run.raw("analyze_heat", plot="none", material="oak", **args)
+    res = run.raw("analyze_heat", plot="none", material="MDF", **args)
     assert res.is_error and "no thermal conductivity" in res.text and "conductivity_w_m_k" in res.text
-    r, _ = heat(run, material="oak", conductivity_w_m_k=0.17, **args)
-    assert r["material"]["conductivity_w_m_k"] == 0.17
+    r, _ = heat(run, material="MDF", conductivity_w_m_k=0.14, **args)
+    assert r["material"]["conductivity_w_m_k"] == 0.14
     # 1D: q = dT / (L / k + 1 / h)
-    assert flow(r, "held:")["heat_w"] == approx(40 / (0.03 / 0.17 + 1 / 50.0) * 20e-3 * 10e-3, rel=0.01)
+    assert flow(r, "held:")["heat_w"] == approx(40 / (0.03 / 0.14 + 1 / 50.0) * 20e-3 * 10e-3, rel=0.01)
     if int(App.Version()[0]) < 1:
         return
     lookup = run.raw("set_material", objects=["Block"], material="PP-Generic")

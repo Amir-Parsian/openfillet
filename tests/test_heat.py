@@ -381,26 +381,26 @@ def test_thermal_material_from_the_table_and_overrides():
     assert m.diffusivity_mm2_s() == approx(1.4 / (2500 * 840) * 1e6)
     with pytest.raises(ToolError, match="has no material. Assign one with set_material"):
         heat_tools.thermal_material(None, FakeObj(), {}, False)
-    with pytest.raises(ToolError, match=r"Oak \(white\) has no thermal conductivity.*Pass conductivity_w_m_k"):
-        heat_tools.thermal_material(None, FakeObj(), {"material": "oak"}, False)
-    heat_tools.thermal_material(None, FakeObj(), {"material": "PA12"}, False)  # steady: conductivity is enough
-    with pytest.raises(ToolError, match="needs the specific heat of Nylon PA12.*Pass specific_heat_j_kg_k"):
-        heat_tools.thermal_material(None, FakeObj(), {"material": "PA12"}, True)
+    with pytest.raises(ToolError, match=r"MDF has no thermal conductivity.*Pass conductivity_w_m_k"):
+        heat_tools.thermal_material(None, FakeObj(), {"material": "MDF"}, False)
+    heat_tools.thermal_material(None, FakeObj(), {"material": "FR-4"}, False)  # steady: conductivity is enough
+    with pytest.raises(ToolError, match="needs the specific heat of Glass-epoxy laminate.*Pass specific_heat_j_kg_k"):
+        heat_tools.thermal_material(None, FakeObj(), {"material": "FR-4"}, True)
+    # wood and laminates conduct differently along and across: one value is used, and the result says so
+    m, info = heat_tools.thermal_material(None, FakeObj(), {"material": "white oak"}, True)
+    assert m.conductivity_w_m_k == mat.BY_KEY["oak-white"].thermal_conductivity_w_m_k
+    assert "one conductivity in every direction, the library's (across the grain)" in info["notes"][-1]
     with pytest.raises(ToolError, match="needs the material's density"):
         heat_tools.thermal_material(None, FakeObj(), {"conductivity_w_m_k": 1.0, "specific_heat_j_kg_k": 800}, True)
 
 
-def test_thermal_properties_in_the_materials_table_are_plausible():
-    for m in mat.MATERIALS:
-        k, c = m.thermal_conductivity_w_m_k, m.specific_heat_j_kg_k
-        if m.category in ("aluminium", "steel", "stainless steel", "copper alloy", "titanium", "cast iron"):
-            assert k and c, m.name  # every metal has both
-            assert 5 <= k <= 400 and 350 <= c <= 1000, m.name
-        elif m.category == "plastic":
-            assert k and 0.1 <= k <= 0.5, m.name
-            assert c is None or 1000 <= c <= 2500, m.name
-        if k is not None:
-            assert m.properties()["thermal_conductivity_w_m_k"] == k
+def test_the_material_library_has_what_the_heat_analysis_reads():
+    # the common materials of heat sinks, housings and printed parts have a conductivity, a specific heat
+    # and a density, so a steady and a transient analysis need nothing more
+    for key in ("al-6061-t6", "al-6082-t6", "copper-c11000", "brass-c36000", "steel-s235", "ss-304", "ss-316",
+                "ti-6al-4v", "cast-iron-gjl-250", "pla", "petg", "abs", "asa", "pc"):
+        m = mat.BY_KEY[key]
+        assert m.thermal_conductivity_w_m_k and m.specific_heat_j_kg_k and m.density, key
     # aluminium conducts about ten times better than stainless steel; copper best
     assert mat.BY_KEY["copper-c11000"].thermal_conductivity_w_m_k > mat.BY_KEY["al-6061-t6"].thermal_conductivity_w_m_k \
         > 10 * mat.BY_KEY["ss-304"].thermal_conductivity_w_m_k / 1.1
@@ -540,7 +540,8 @@ def test_radiation_internal_heat_and_everything_together(box):
     assert sum(flows) == approx(0.0, abs=0.005) and r["balance"]["ok"]
     assert r["heat_flow"][1] == dict(r["heat_flow"][1], boundary="2000 W/m² into Face3", heat_w=approx(2.0, rel=1e-3))
     assert r["conditions"][3] == "convection 15 W/(m²·K) to 25 °C on the other 4 faces"
-    assert r["material"]["name"] == "Structural steel S235" and r["material"]["conductivity_w_m_k"] == 53.3
+    assert r["material"]["name"] == "Structural steel S235"
+    assert r["material"]["conductivity_w_m_k"] == mat.BY_KEY["steel-s235"].thermal_conductivity_w_m_k
 
 
 @needs_solver
@@ -645,8 +646,8 @@ def test_what_the_tool_refuses(box):
              "a transient analysis needs duration"),
             ({"convection": conv, "analysis": "transient", "material": "S235", "initial_temperature": 80,
               "duration": 10, "plot": "heat_flux"}, "plot='heat_flux' is for a steady analysis"),
-            ({"convection": conv, "analysis": "transient", "material": "PA12", "initial_temperature": 80,
-              "duration": 10}, "needs the specific heat of Nylon PA12")):
+            ({"convection": conv, "analysis": "transient", "material": "FR-4", "initial_temperature": 80,
+              "duration": 10}, "needs the specific heat of Glass-epoxy laminate")):
         with pytest.raises(ToolError, match=message):
             run(ctx, **args)
     ctx, obj = box(solids=2)

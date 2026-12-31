@@ -199,7 +199,10 @@ def fatigue_strength(category: str, tensile_mpa: Optional[float], yield_mpa: Opt
         base = float(endurance_mpa)
         parts.append("given endurance limit %g MPa" % base)
     elif key in hand.PUBLISHED:
-        base, source = hand.PUBLISHED[key]
+        base, source, cycles = hand.PUBLISHED[key]
+        knee = cycles or knee
+        if rule is None:  # a non-ferrous metal without a rule: its strength keeps falling with the cycles
+            limit = False
         parts.append("%g MPa from %s (at %s cycles)" % (base, source, cycles_text(knee)))
     else:
         if rule is None:

@@ -67,6 +67,10 @@ def thermal_material(ctx: FreeCADContext, obj: Any, a: Dict[str, Any],
         if builtin.category == "plastic":
             notes.append("thermal properties of plastics are typical values of the solid material: they vary "
                          "with the grade, and printed parts with infill conduct less")
+        if not builtin.isotropic and k is not None:
+            notes.append("%s conducts heat differently along and across its grain or layers; this analysis uses "
+                         "one conductivity in every direction, the library's%s" % (
+                             builtin.name, " (across the grain)" if builtin.category == "wood" else ""))
     elif library is not None:
         k = fem_tools._quantity(library, "ThermalConductivity", "W/m/K")
         c = fem_tools._quantity(library, "SpecificHeat", "J/kg/K")
@@ -80,14 +84,14 @@ def thermal_material(ctx: FreeCADContext, obj: Any, a: Dict[str, Any],
         raise ToolError("%s has no material. Assign one with set_material (e.g. 'aluminium 6061', 'copper', "
                         "'PLA'), or pass material here, or conductivity_w_m_k for a custom one" % obj.Label)
     if k is None:
-        raise ToolError("the material %s has no thermal conductivity in OpenFillet's table or FreeCAD's library. "
-                        "Pass conductivity_w_m_k from its data sheet, in W/(m·K)" % name)
+        raise ToolError("the material %s has no thermal conductivity in OpenFillet's material library or "
+                        "FreeCAD's. Pass conductivity_w_m_k from its data sheet, in W/(m·K)" % name)
     if k <= 0:
         raise ToolError("the thermal conductivity must be positive, got %g W/(m·K)" % k)
     if transient:
         if c is None or c <= 0:
             raise ToolError("a transient analysis needs the specific heat of %s, which is not in OpenFillet's "
-                            "table or FreeCAD's library. Pass specific_heat_j_kg_k from its data sheet, in "
+                            "material library or FreeCAD's. Pass specific_heat_j_kg_k from its data sheet, in "
                             "J/(kg·K)" % (name or "the material"))
         if density is None or density <= 0:
             raise ToolError("a transient analysis needs the material's density: assign a material with "
