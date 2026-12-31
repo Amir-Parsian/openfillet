@@ -47,6 +47,15 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   [table](docs/materials.md)).
 - Rename a project in the project list: double-click its name, or press F2 on it. Enter or clicking elsewhere
   saves and Esc cancels; it works for any project, not only the open one. **⋯ → Rename / edit…** is unchanged.
+- `analyze_stress` `plasticity`: lets a ductile material yield (CalculiX `*PLASTIC`, hardening from the yield
+  strength to the tensile strength at the elongation at break) and says whether nothing yields, the part yields
+  locally, through a section, or tears; `unload` reports the permanent deformation and residual stress, and
+  `plot: "plastic_strain"` shows where it yields. The built-in metals and five plastics gained an
+  `elongation_percent` ([table](docs/materials.md)). See [Beyond yield](docs/fem.md#beyond-yield-plasticity).
+- `analyze_stress` `inertia_relief`: analyses a part that is free to move, such as a link under the joint forces
+  from `simulate_dynamics`: no supports, the part's inertia balances the loads (with `rotation` for its spin),
+  and the result gives the acceleration they cause. `gravity_direction` points gravity along any direction of
+  the document. See [Moving parts](docs/fem.md#moving-parts-inertia-relief).
 
 ### Changed
 
