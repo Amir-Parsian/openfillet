@@ -221,7 +221,7 @@ More:
 - `frames` renders moments of the run as one image; `path` writes them as an animated GIF, played at
   the speed it happened as far as GIF timing allows.
 
-The document is not changed: the simulation runs on numbers read from the assembly, and for the images
+The model is not changed: the simulation runs on numbers read from the assembly, and for the images
 the parts are put where the simulation had them and then back (`restored: true`).
 
 ## Loads for a stress analysis

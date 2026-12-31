@@ -9,7 +9,8 @@ one CalculiX model. Everything between the programs lives in :mod:`openfillet.to
 without FreeCAD; this module reads the parts, finds the touching faces with FreeCAD's geometry
 (:func:`touching_faces`) and runs the programs.
 
-The document is not changed and the result is not stored on an object (it belongs to no single one).
+The model is not changed and the result is not stored on an object (it belongs to no single one); the
+run is kept as a simulation study, like the runs of the other analyses (studies.py).
 See docs/fem-assembly.md.
 """
 
@@ -760,7 +761,7 @@ def register(reg: ToolRegistry) -> None:
         must be pressed on, not pulled off or pushed along a frictionless face. A stress peak where two
         parts meet depends on the mesh. Use analyze_stress for one solid (and for modal, buckling,
         fatigue, temperatures). Linear elastic, small deformation, ideal bonds: a design check, not a
-        certification. The result is not stored; nothing in the document changes.
+        certification. The result is not stored on a part; the model is not changed.
         """,
         {
             "objects": array({"type": "string"}, "The solids to analyse together: object names or labels (Part "

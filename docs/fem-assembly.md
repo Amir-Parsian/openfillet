@@ -145,7 +145,9 @@ which leaves a ripple of some percent in the stress right at the joint. `away_fr
 better estimate of the part itself; the real joint (weld seam, glue, bolts) needs its own check.
 
 The result is not stored on an object and is not shown in the web app's 3D view: it belongs to no
-single part. The plot image shows all parts.
+single part. The plot image shows all parts. The run is kept as a
+[study](simulation-app.md#simulations-the-saved-studies), which runs it again with the same setup after a
+part changed and shows the old and new numbers side by side.
 
 ## How it works
 
@@ -214,8 +216,8 @@ and its shank in a plate).
   together (the parts are meshed coarser when they exceed it).
 - **Torque loads** are a little too large on a coarse mesh, as in `analyze_stress` (0.8 % for the pin
   in the table above, 0.1 % with the medium mesh).
-- **Not stored, no 3D view.** `stress_results` and the coloured 3D view of the web app show
-  `analyze_stress` results only.
+- **Not stored on a part, no 3D view.** `stress_results` and the coloured 3D view of the web app show
+  `analyze_stress` results only. The saved study has the summary and the key numbers.
 - **Time.** Finding the touching faces stops after 120 s; meshing and solving have the time limits of
   `analyze_stress`, three times as long for the solver with contact. A stopped analysis says which step
   ran out of time.

@@ -20,7 +20,7 @@ TOOLS = set(REG.names())
 READ_ONLY = {
     "get_document_info", "get_object_details", "get_topology", "get_selection", "measure", "check_geometry",
     "check_printability", "check_manufacturability", "mass_properties", "capture_view", "get_drawing_info",
-    "check_interference", "inspect_api", "stress_results", "heat_results", "analyze_assembly_stress",
+    "check_interference", "inspect_api", "stress_results", "heat_results",
     "fit_calc", "tolerance_stack", "bearing_life", "shaft_check", "beam_calc", "belt_drive", "fatigue_check",
     "recognize_features",
     "bolt_joint",
@@ -34,6 +34,7 @@ NOT_UNDONE_WRITERS = {
     "generate_toolpaths",
     "shop_rates",
     "simulate_dynamics",
+    "analyze_assembly_stress",  # its run is kept in the document as a simulation study
 }
 # Tools that reach beyond the document and local files (run code or another program).
 OPEN_WORLD = {"run_python", "slice_for_print", "analyze_stress", "analyze_vibration", "analyze_heat",
