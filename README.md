@@ -326,7 +326,8 @@ The installer uses pipx or uv if you have one, otherwise a private environment o
 `openfillet` on your PATH (on Windows also in the Start menu). It needs Python 3.8 or newer, uv, or
 FreeCAD's own Python. If no FreeCAD is found, it offers to install the official release: the AppImage
 on Linux, FreeCAD.app in `~/Applications` on macOS (or Homebrew), a per-user install on Windows (or
-winget). Options, uninstalling and what goes where: [docs/install.md](docs/install.md).
+winget). What goes where and the installer's options: [docs/install.md](docs/install.md). To update, run
+the installer again; to remove OpenFillet, see [Uninstall](docs/install.md#uninstall).
 
 With pipx or uv, install it yourself:
 
