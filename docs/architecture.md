@@ -28,10 +28,10 @@
 | `llm` | stdlib | Neutral `Message` model; one adapter per wire protocol; every request passes the consent gate for remote services (`consent.py`, see [addon-index.md](addon-index.md)) |
 | `drawing2d` | stdlib | 2D geometry, DXF and SVG readers and writers (no FreeCAD) |
 | `tools` | `llm.types`, `drawing2d`, `dynamics`, `cfd`; FreeCAD imported lazily | Registry, validation, FreeCAD tool modules |
-| `dynamics` | stdlib | Rigid-body simulation: bodies, joints, springs, contact, the time stepper; assemblies as plain data in, reports out (no FreeCAD) |
+| `dynamics` | stdlib | Rigid-body simulation: bodies, joints, springs, contact, the time stepper; assemblies as plain data in, reports out (no FreeCAD). Also the model as bodies and joints for the page's hands-on mode |
 | `cfd` | stdlib | Flow analysis: fluids, the OpenFOAM case, finding and running OpenFOAM, reading its mesh and fields, forces and flows (no FreeCAD) |
 | `agent` | `llm`, `tools` | UI-agnostic loop with event callbacks and an executor hook |
-| `scene` | `tools`; FreeCAD imported lazily | The model as named triangles, colours, software renderer, PNG; the page's design tree and properties |
+| `scene` | `tools`, `dynamics`; FreeCAD imported lazily | The model as named triangles, colours, software renderer, PNG; the page's design tree and properties; the model read for hands-on mode |
 | `gui` | everything; Qt | Panel, settings, commands; projects, ribbon, properties and search in the panel ([addon-panel.md](addon-panel.md)) |
 | `web` | `agent`, `tools`; stdlib HTTP | Projects, uploads/downloads, chat over Server-Sent Events, the interface (HTML/JS), settings |
 | `desktop` | stdlib; `config` for paths | The desktop app's launcher: finds FreeCAD, runs it as the engine, opens the window. Never imports FreeCAD |
@@ -53,13 +53,15 @@ runs on the user's machine and needs no network:
 |---|---|---|
 | Geometry, drawings, toolpaths | FreeCAD (OpenCascade, TechDraw, CAM) | `tools/`, `cam/` |
 | Stress, natural frequencies, buckling (FEM) | Gmsh and CalculiX, installed programs | `tools/fem.py` |
+| Heat transfer (FEM) | Gmsh and CalculiX, installed programs | `tools/heat.py` |
 | Flow around and through parts (CFD) | OpenFOAM, an installed program | `cfd/` |
 | Rigid-body motion | the `dynamics` package, plain Python | `dynamics/` |
+| Hands-on mode in the 3D view | its own rigid-body engine, plain JavaScript in the page | `web/static/physics.js` |
 | Slicing | an installed slicer | `slicing/` |
-| Hand calculations, standard sizes, cost, manufacturability | plain Python on tables with their sources | `tools/` |
+| Hand calculations, standard sizes, cost, manufacturability, print plans | plain Python on tables with their sources | `tools/` |
 
 Only the conversation with the model needs a network, and with a local model not even that. An analysis
-OpenFillet does not have yet (heat transfer, ...) follows the same rules:
+OpenFillet does not have yet follows the same rules:
 
 - **A solver computes it, not the model.** Plain Python where that is enough (as `dynamics` is), otherwise
   an established program the user installs (as CalculiX is), run by absolute path, without a shell and
@@ -197,13 +199,23 @@ upload, since the standard library cannot. See [attachments.md](attachments.md).
 
 The model can therefore experiment safely, and the user gets one Ctrl+Z step per AI action.
 
-One exception: FreeCAD 1.0 corrupts a document when it undoes the creation of an object whose link
-properties are set (an `App::Link`, an assembly joint). The freed object stays in the document's object
-list, and the next recompute crashes. Undoing a change to a link is safe, and so is undoing the creation
-of an object that links to nothing. So on FreeCAD < 1.1, tools create such objects inside
-`ctx.link_creation_step(doc, tool)`, which commits them as an undo step of their own ("Copilot: add_part
-(prepare)") and continues in the tool's main transaction. `undo_turn` undoes both, the `undo` tool undoes
-the pair as one step, and if the tool fails, `invoke()` undoes the prepare step after aborting.
+One exception: FreeCAD 1.0 corrupts a document when an undo or redo step removes an object whose link
+properties are set (an `App::Link`, an assembly joint), which is what undoing its creation and redoing its
+removal do. The step stops half way, the freed object stays in the document's object list, and the next
+recompute or close crashes. A step that changes a link is safe, and so is one that creates or removes an
+object that links to nothing. So on FreeCAD < 1.1 a tool that creates or removes such objects takes two
+undo steps:
+
+- **Creating**: the tool creates the objects inside `ctx.link_creation_step(doc, tool)`, which commits them
+  as an undo step of their own ("Copilot: add_part (prepare)"), and links them in its main transaction.
+- **Removing**: the tool calls `ctx.link_removal_step(doc, tool, objects)` first, which empties their links
+  in the "(prepare)" step, and removes them in its main transaction. `explode_assembly` (collapsing, and
+  dropping the link of a part that left the assembly), `edit_part` with `remove` and `delete_objects` do.
+
+Both must come before the tool changes anything else. `undo_turn` and `redo_turn` take both steps, the
+`undo` tool undoes and redoes the pair as one step, and if the tool fails, `invoke()` undoes the prepare
+step after aborting. The links in question are the single cross-document ones (`App::PropertyXLink`,
+`App::PropertyXLinkSub`, `App::PropertyXLinkSubHidden`); lists of them and plain links are safe.
 
 ### Assemblies
 `tools/assembly_tools.py` holds the assembly tools (`create_assembly`, `add_part`, `add_joint`,
@@ -242,6 +254,15 @@ what keeps the energy of a pendulum from drifting), and velocities follow from t
 A joint's locked directions and its motor, stop, friction or stiff spring are solved together as one
 small system per joint. The tool changes nothing in the document; for frames it places the parts and
 puts them back, like `motion_study`.
+
+Hands-on mode (user guide [hands-on.md](hands-on.md)) uses a second, separate engine. `simulate_dynamics`
+is for numbers: it refuses what it cannot simulate exactly, runs to the end and reports. Hands-on mode is
+for feel: it has to answer the mouse within a frame, so it runs in the page (`web/static/physics.js`), and
+it never refuses. `scene/handson.py` reads the document with the same code (`part_data`, `read_assembly`)
+and `dynamics/handson.py` turns that into bodies: parts joined by fixed joints, and loose parts that lie in
+another's outline, become one body; couplings are left out and said so in `notes`; parts without a
+material get a default density. The two engines share the description of a model and the collision shapes
+(`collide.py` computes the hulls the page uses), not their steppers.
 
 `tools/assembly_import.py` holds `import_assembly`; the matching of identical solids (principal axes of
 inertia, checked on the vertices) is plain Python in `tools/body_match.py`.
@@ -393,10 +414,23 @@ without a slicer), runs it with a timeout and the web app's Stop, and `slicing/r
 filament and cost from the output. Without a slicer, `slicing/printers.py` gives the bed sizes and a rough
 estimate. The user guide is [printing.md](printing.md).
 
+The same module registers `plan_print` and `print_guidelines`, both read-only and both without FreeCAD
+below the tool function. `tools/print_guide.py` holds the design rules of 3D printing: how each filament
+prints, the design numbers for a process and nozzle, the slicer settings for a goal, and the rules as
+sentences by topic. `tools/print_plan.py` plans a print on the model the manufacturing checks use
+(`dfm.Model`): it estimates time and filament of every candidate orientation with
+`slicing/results.rough_estimate`, picks one for the goal, decides supports and brim from the part, and
+turns each underside that needs support into a design change with its saving. The numbers of the two
+modules are the same ones, so a rule is written once. The user guide is [print-design.md](print-design.md).
+
 ### Materials and mass
-`tools/materials.py` holds the curated material table (with sources), name lookup, unit helpers and
-the code that reads and writes an object's material. `tools/material_tools.py` registers
-`set_material` and `mass_properties`. See [materials.md](materials.md) for the user-facing behaviour.
+`tools/material_library.py` is the data: the `Material` rows with their properties, notes and sources,
+the categories, and the generator of the tables in materials.md (no FreeCAD, no other imports).
+`tools/materials.py` holds the name lookup, unit helpers, the report behind `list_materials` and the code
+that reads and writes an object's material. `tools/material_tools.py` registers `set_material`,
+`list_materials` and `mass_properties`. The analyses take their numbers from the library, not from tables
+of their own: `fatigue.PUBLISHED` (measured fatigue strengths) and `bolt_calc.TENSILE` are derived from
+it. See [materials.md](materials.md) for the user-facing behaviour.
 
 - **Lookup order:** an exact FreeCAD library name, a generic name (recorded as an assumption), a table
   name or alias, then a FreeCAD library name without its category or "Generic". Unknown names raise
@@ -416,6 +450,20 @@ the code that reads and writes an object's material. `tools/material_tools.py` r
 - **Maths:** per solid, `MatrixOfInertia` (unit density, mm^5, about the solid's centre of mass on the
   global axes) is scaled by density to kg*mm^2; tensors are combined with the parallel-axis theorem
   and diagonalised with a Jacobi solver in plain Python, so all of it is unit-tested without FreeCAD.
+
+### Heat transfer
+`tools/heat_tools.py` registers `analyze_heat` (user guide: [heat.md](heat.md)) and `tools/heat.py` holds
+everything that needs no FreeCAD: the conditions, the CalculiX heat transfer deck (steady, or transient
+with automatic time increments and results at 20 time points), and the heat accounting. It reuses the
+stress analysis's mesh, program runner, plot and stored results (below). Heat loads, convection and
+radiation are written as loads on element faces, which CalculiX integrates over curved faces; areas and
+heat totals use the same three-point rule on the 6-node triangles, so a power in W is applied exactly
+on curved faces too. The heat through a held face is CalculiX's reaction (`RFL`), which leaves out loads
+applied to the held nodes themselves, so those are added back; heat in and out of a steady result must
+agree within 1 % or the direct solver repeats the solve and the result is then refused. The summary is
+stored in a hidden `CopilotHeat` property together with the conditions, which is what
+`analyze_stress(heat_analysis=true)` reads: it writes the same conditions into its coupled
+temperature-displacement step (`heat.Coupled`), so the stress mesh need not match the heat mesh.
 
 ### Stress analysis
 `tools/fem_tools.py` registers `analyze_stress` and `stress_results`; the user guide is [fem.md](fem.md).
@@ -661,6 +709,21 @@ is the same page the web app serves, so there is one UI to maintain.
   refetches the mesh after tool calls (debounced), turns, uploads, imports and undo; objects whose key
   changed are tinted for a moment and lose their picked faces and edges (a whole selected object stays
   selected).
+- **Hands-on mode.** `GET /api/projects/<id>/physics` returns the model as rigid bodies (masses, convex
+  outlines, joints with their limits, the floor), and the page simulates them itself:
+  `static/physics.js` is a rigid-body engine without libraries (it also loads in node, where
+  `tests/js/physics.test.js` checks it against answers from mechanics), and `static/handson.js` is the
+  mode: it takes the viewer's pointer events (`viewer.setInteraction`), moves a hand, steps the engine in
+  `requestAnimationFrame` and gives the viewer a pose per object (`viewer.setPoses`), which the shaders
+  apply as a model matrix, so no geometry is sent again. The engine works on positions in fixed steps of
+  1/480 s (a frame takes several; what is left of a frame's time waits for the next one, because a short
+  step would turn a stop's leftover error into a kick). In each round it solves the hand, then the joints,
+  then the contacts: nothing is left inside the floor at the end of a step, and friction has the last
+  word, so things at rest stay at rest. A joint's locked directions are solved together, and its stop,
+  spring and friction push through them, so a lever turns about its pin. The hand is a spring with a
+  force limit and a mass of its own that the held part has to move along; without that mass, a hand
+  that can pull 150 N would tear a part of a gram off its hinge. The engine stops computing when nothing
+  has moved for half a second. Nothing is written to the document, and leaving the mode drops the poses.
 - **Design tree.** `GET /api/projects/<id>/tree` returns the document's objects nested as FreeCAD's
   model tree shows them, for the sidebar under the open project's name. FreeCAD builds its tree in the
   view providers (`claimChildren`), which do not exist without the GUI, so `scene/tree.py` follows the
@@ -805,11 +868,35 @@ Design decisions, and the TechDraw behaviour behind them (checked on FreeCAD 1.0
   FreeCAD that lacks one, pumps events (without user input), and waits until each view's drawn
   size matches the size predicted from the model (or, if it cannot be predicted, until its edges
   stop changing). FreeCAD 26.x computes views synchronously when there is no Qt application.
+  Two more things make a drawing follow a change of the model. A view that is still waiting for its
+  result does nothing when it is recomputed, so a second change made before the first result was
+  handed over is never projected: `settle()` remembers, per view, the model (`model_signature()`),
+  direction and section plane it last showed, and touches and recomputes a view that shows something
+  else. And TechDraw measures a view's dimensions only once its second thread, which finds the faces,
+  has ended, so `settle()` returns only when Qt's thread pool is idle and the results are handed over
+  (`finish_background()`); before, a dimension could read one change behind its view.
 - **Managed dimensions.** Dimensions reference view edges and vertices (`References2D`), so
   TechDraw, the GUI and the DXF writer all use them. Dimensions the copilot places carry the side
   of the view they belong to (`CopilotPlace`) and what they measure (`CopilotRole`, used to avoid
   duplicates). Each `add_dimensions` call stacks them again by size, recomputes the margins and
   lays the page out again.
+- **Dimensions that follow the model.** The references are numbers, and a change of the model can
+  renumber a view's edges and vertices or take them away: FreeCAD 1.0 gives only visible edges
+  their vertices, so a hole that ends up behind material loses its centre point, and its position
+  dimension measures 0. `refresh_dimensions()` therefore re-derives the references of the landmark
+  dimensions (`overall:`, `holes:`, `holepos:`) whenever the model differs from the one noted in the
+  page's settings (`landmarks.model`). It runs in `arrange()`, `get_drawing_info`, `export_drawing`,
+  `add_dimensions` and `set_tolerance`. An overall size goes between the view's outermost vertices
+  again. A hole dimension carries `CopilotLandmark`: the hole's cylindrical face (solid, face
+  number, the solid's face count, a point on the axis, the radius). The hole is found again by the
+  reference TechDraw kept, if that still sits on a hole; otherwise by its record: the face number
+  while the solid has the faces it had (or when holes have moved and every recorded number is still
+  a hole's), else the axis and radius. The callout's text and the
+  roles are written anew from the holes as they are. Where a view has no vertex at a hole's centre,
+  `centre_vertex()` makes a cosmetic vertex (their tags are kept in `landmarks.points` and renewed on
+  the next change). `FreeCADContext.invoke` calls the same refresh (`follow_model()`) when a tool's
+  recompute leaves a dimension invalid, a diameter whose edge number now belongs to a line, for
+  example, so that a change of the model is not rolled back because of its drawing.
 - **Exports.** `render_page()` draws the page onto a `Canvas` (sheet, projected edges, centre lines,
   sections, details, dimensions, balloons, parts list, notes), each item on a layer and each
   dimension in a group with its DXF geometry; `to_svg()`, `to_pdf()` and `to_dxf()` write it, so the

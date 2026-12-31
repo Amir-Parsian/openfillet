@@ -133,8 +133,9 @@ A finish that does not suit the material is refused (anodising steel, say).
 ## Material and price
 
 The material is the one given, else the part's own, else PLA (FDM), aluminium 6061 (CNC), steel
-S235 (sheet metal) or ABS (moulding); the result says which. The density comes from the [material table](materials.md),
-the price per kg from a small table in `openfillet/tools/costing.py`, or from `price_per_kg`:
+S235 (sheet metal) or ABS (moulding); the result says which. The density comes from the
+[material library](materials.md), the price per kg from a small table in `openfillet/tools/costing.py`, or
+from `price_per_kg`:
 
 | Material | Price |
 |---|---|
@@ -163,13 +164,22 @@ the price per kg from a small table in `openfillet/tools/costing.py`, or from `p
 | MDF | 0.8 |
 
 EUR per kg: stock (bar and plate, cut to size) for metals, wood, POM and PEEK, 1 kg spools for the
-printing plastics; SLA resin is `resin_price`. Materials not in the table use a price for their
-category. These are indicative small-quantity prices, late 2025, from the public price lists of
+printing plastics; SLA resin is `resin_price`. Other materials of the library use a typical price for
+their category (aluminium 7, steel 1.8, stainless steel 7, copper alloys 10, titanium 45, cast iron 2.5,
+plastics 25, wood 2), and the result says so and asks for `price_per_kg`: an alloy steel, a 2024
+aluminium or a PEI costs more than its family's typical price. Nickel alloys, magnesium, zinc, lead,
+tungsten, rubber, composites, ceramics and concrete have no typical price: the estimate needs
+`price_per_kg`. These are indicative small-quantity prices, late 2025, from the public price lists of
 European metal and plastics stockholders and filament makers; they move with the market.
+
+Machining rates follow the nearest class: nickel alloys are cut like titanium, magnesium and zinc like
+aluminium, lead and tungsten alloy like steel, laminates like plastics. Ceramics, glass, concrete and
+rubber are not estimated as machined parts.
 
 Injection moulding uses pellet prices (moulding grades in 25 kg bags, EUR per kg, indicative European
 prices, late 2025): ABS 2.6, PLA 3, PETG 3, ASA 3.5, PA12 9, PC 4, POM 3, PEEK 95; other plastics
-3.5. Metals are not moulded (die casting is not modelled).
+3.5, the price of a commodity plastic, with a note that asks for `price_per_kg` (PEI, PPS or a
+glass-filled nylon cost several times that). Metals are not moulded (die casting is not modelled).
 
 ## Rates
 

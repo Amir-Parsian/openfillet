@@ -349,7 +349,52 @@ def test_prusa_plan(tmp_path):
     assert cfg["fill_density"] == "40%" and cfg["support_material"] == "1" and cfg["support_material_buildplate_only"] == "1"
     assert cfg["layer_height"] == "0.15" and cfg["post_process"] == "" and cfg["filament_cost"] == "30"
     assert p.build_volume == [250.0, 210.0, 220.0] and p.density == 1.27 and p.price == 30
-    assert p.settings == {"layer_height": 0.15, "infill": "40%", "supports": "build_plate", "nozzle": 0.4}
+    assert p.settings == {"layer_height": 0.15, "infill": "40%", "supports": "build_plate", "nozzle": 0.4,
+                          "walls": 2, "brim": 0.0}
+
+
+def test_walls_and_brim_reach_every_slicer(tmp_path):
+    # the wall count and brim that plan_print recommends, in each slicer's own words
+    def work(name):
+        d = tmp_path / name
+        d.mkdir()
+        return str(d)
+
+    s = fake_slicer("prusaslicer", os.path.join(DATA, "prusa"), tmp_path)
+    p = driver.plan(s, driver.Job(model="m.3mf", work=work("p"), printer="Acme A1", walls=4, brim=8))
+    cfg = profiles.read_user_ini(os.path.join(p.work, "config.ini"))
+    assert cfg["perimeters"] == "4" and cfg["brim_width"] == "8"
+    assert p.settings["walls"] == 4 and p.settings["brim"] == 8
+    p = driver.plan(s, driver.Job(model="m.3mf", work=work("p0"), printer="Acme A1", brim=0))
+    assert profiles.read_user_ini(os.path.join(p.work, "config.ini"))["brim_width"] == "0" and p.settings["brim"] == 0
+    # a profile that turns the brim off by its type gets one when a width is asked for
+    ini = tmp_path / "nobrim.ini"
+    ini.write_text("printer_technology = FFF\nlayer_height = 0.2\nbrim_type = no_brim\nbrim_width = 3\n"
+                   "perimeters = 3\n", encoding="utf-8")
+    plain = fake_slicer("prusaslicer", "", tmp_path)
+    kept = driver.plan(plain, driver.Job(model="m.3mf", work=work("k"), config=str(ini)))
+    assert kept.settings["walls"] == 3 and kept.settings["brim"] == 0  # the profile's own, untouched
+    asked = driver.plan(plain, driver.Job(model="m.3mf", work=work("a"), config=str(ini), brim=5))
+    cfg = profiles.read_user_ini(os.path.join(asked.work, "config.ini"))
+    assert cfg["brim_type"] == "outer_only" and cfg["brim_width"] == "5" and asked.settings["brim"] == 5
+
+    s = fake_slicer("orcaslicer", os.path.join(DATA, "orca"), tmp_path)
+    p = driver.plan(s, driver.Job(model="m.3mf", work=work("o"), printer="Acme X2", walls=3, brim=5))
+    with open(os.path.join(p.work, "process.json"), encoding="utf-8") as fh:
+        process = json.load(fh)
+    assert process["wall_loops"] == "3" and process["brim_type"] == "outer_only" and process["brim_width"] == "5"
+    assert p.settings["walls"] == 3 and p.settings["brim"] == 5
+    p = driver.plan(s, driver.Job(model="m.3mf", work=work("o0"), printer="Acme X2", brim=0))
+    with open(os.path.join(p.work, "process.json"), encoding="utf-8") as fh:
+        assert json.load(fh)["brim_type"] == "no_brim"
+    assert p.settings["brim"] == 0
+
+    s = fake_slicer("cura", os.path.join(DATA, "cura", "definitions"), tmp_path)
+    p = driver.plan(s, driver.Job(model="m.stl", work=work("c"), printer="Acme C3", walls=3, brim=6))
+    assert {"wall_line_count=3", "adhesion_type=brim", "brim_width=6"} <= set(p.argv)
+    assert p.settings["walls"] == 3 and p.settings["brim"] == 6
+    p = driver.plan(s, driver.Job(model="m.stl", work=work("c0"), printer="Acme C3"))
+    assert not [a for a in p.argv if a.startswith(("wall_line_count", "adhesion_type", "brim_width"))]
 
 
 def test_similar_printer_names_for_errors():
@@ -625,6 +670,22 @@ def test_rough_estimate_of_a_cube():
     assert tiny["filament_cm3"] == pytest.approx(0.01)
     copies = results.rough_estimate(8000, 2400, 20, copies=4, support_volume=1000)
     assert copies["filament_cm3"] == pytest.approx(4 * (est["filament_cm3"] + 0.15), abs=0.02)
+
+
+def test_rough_estimate_follows_layer_height_and_nozzle():
+    # the same plastic through half the layer height takes about twice as long; thick layers are capped by
+    # what a hot end melts
+    assert results.flow_rates() == (results.SHELL_FLOW, results.INFILL_FLOW, results.SUPPORT_FLOW)
+    assert results.flow_rates(0.1) == pytest.approx((2.0, 4.5, 3.5))
+    assert results.flow_rates(0.3, 0.6) == pytest.approx((9.0, results.MAX_FLOW, results.MAX_FLOW))
+    std = results.rough_estimate(48000, 8800, 20)
+    fine = results.rough_estimate(48000, 8800, 20, layer_height=0.1)
+    draft = results.rough_estimate(48000, 8800, 20, layer_height=0.28)
+    assert fine["filament_cm3"] == std["filament_cm3"] == draft["filament_cm3"]
+    assert 1.8 < fine["print_time_s"] / std["print_time_s"] < 2.1
+    assert 0.65 < draft["print_time_s"] / std["print_time_s"] < 0.8
+    more_walls = results.rough_estimate(48000, 8800, 20, perimeters=4)
+    assert more_walls["filament_cm3"] > std["filament_cm3"] and more_walls["print_time_s"] > std["print_time_s"]
 
 
 # ----------------------------------------------------------------------

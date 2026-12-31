@@ -189,10 +189,11 @@ The result has what the press brake operator needs for each bend, besides the K-
 
 `press_brake` gives the V die opening (about 8 × t, 6 × t for thin and 10 to 12 × t for thick sheet,
 rounded to a standard die), the inside radius air bending gives in it (about V / 6), the smallest flange
-that die can hold (about 0.7 × V), the force per metre and the largest force of the part. Young's modulus
-and the yield strength come from the material table when the material is in it; the tensile strength, and
-everything for materials not in the table, from a typical sheet grade of the K-factor class (aluminium
-5052-H32, cold-rolled mild steel or stainless 304). Give `tensile_strength_mpa` for your sheet's.
+that die can hold (about 0.7 × V), the force per metre and the largest force of the part. Young's modulus,
+the yield strength and the tensile strength come from the [material library](materials.md) when the
+material is in it; what it lacks, and everything for materials not in it, from a typical sheet grade of the
+K-factor class (aluminium 5052-H32, cold-rolled mild steel or stainless 304). Give `tensile_strength_mpa`
+for your sheet's.
 
 A hem has no angle to bend to: it is pre-bent to 30 to 45° and then flattened.
 

@@ -24,11 +24,11 @@ from .drawing_budget import DrawingBudget
 from .drawing_geometry import (
     ISO_AXES, ORTHO, P2, Projector, ViewGeom, add_string_property, apply_metadata, as_float, as_vec, axis_name,
     cross, dim_text, dimension_geometry, dimension_refs, dot, edge_info, edge_points, find_holes, group_holes,
-    hole_metadata, kept_piece, normalized, projected_bounds, pump_events, qtcore, scaled, set_enum, settle,
-    source_shape, user_arbitrary, view_axes, view_origin, view_scale, BREAK_TEXT_PROP,
+    hole_metadata, kept_piece, model_signature, normalized, projected_bounds, pump_events, qtcore, scaled, set_enum,
+    settle, source_shape, user_arbitrary, view_axes, view_origin, view_scale, BREAK_TEXT_PROP,
 )
 from . import standards
-from .fc import FreeCADContext
+from .fc import FreeCADContext, center_of
 from .materials import object_material
 from .registry import ToolError
 
@@ -37,6 +37,10 @@ ROLE_PRIORITY = ["front", "top", "right", "left", "bottom", "back"]
 META_PROP = "CopilotDrawing"
 ROLE_PROP = "CopilotRole"
 PLACE_PROP = "CopilotPlace"
+LANDMARK_PROP = "CopilotLandmark"  # on a hole's dimension: which face of the model the hole is (JSON)
+LANDMARKS = "landmarks"  # in the page's settings: the model the landmark dimensions were last pointed at
+LANDMARK_ROLES = ("overall:", "holes:", "holepos:")
+MODEL_AXES = {"X": (1.0, 0.0, 0.0), "Y": (0.0, 1.0, 0.0), "Z": (0.0, 0.0, 1.0)}
 
 
 # dimension placement, in sheet mm
@@ -361,6 +365,7 @@ def arrange(ctx: FreeCADContext, page: Any, meta: Dict[str, Any],
     refresh_sections(ctx, page, meta)
     refresh_break(ctx, page, meta)
     settle(ctx, part_views(page))
+    refresh_dimensions(ctx, page, meta)
     geoms = {v.Name: ViewGeom(v) for v in part_views(page)}
     sizes = dict({name: g.size for name, g in geoms.items()}, **(sizes or {}))
     managed: Dict[str, List[Tuple[Any, str, Dict[str, Any]]]] = {}
@@ -489,7 +494,8 @@ def arrange(ctx: FreeCADContext, page: Any, meta: Dict[str, Any],
 
 
 def add_dimension(ctx: FreeCADContext, page: Any, view: Any, dtype: str, refs: Sequence[str],
-                  text: Optional[str] = None, role: str = "", place: str = "") -> Any:
+                  text: Optional[str] = None, role: str = "", place: str = "",
+                  landmark: Optional[Dict[str, Any]] = None) -> Any:
     doc = ctx.active_doc()
     d = doc.addObject("TechDraw::DrawViewDimension", "Dimension")
     d.Type = dtype
@@ -503,6 +509,8 @@ def add_dimension(ctx: FreeCADContext, page: Any, view: Any, dtype: str, refs: S
         add_string_property(d, ROLE_PROP, role, "What OpenFillet dimensioned")
     if place:
         add_string_property(d, PLACE_PROP, place, "Side of the view where OpenFillet keeps this dimension")
+    if landmark:
+        add_string_property(d, LANDMARK_PROP, json.dumps(landmark), "The hole this dimension belongs to")
     return d
 
 
@@ -517,11 +525,17 @@ def describe_dimension(d: Any, geoms: Optional[Dict[str, ViewGeom]] = None) -> D
     except Exception:
         pass
     if (value is None or value == 0.0) and view is not None:
+        geom = (geoms or {}).get(view.Name) or ViewGeom(view)
         try:
-            geom = (geoms or {}).get(view.Name) or ViewGeom(view)
             value = dimension_geometry(geom, refs, d.Type)["value"]
         except Exception:
-            pass
+            lost = lost_references(geom, refs)
+            if lost:  # nothing to measure: say so instead of reporting a size of 0
+                value = None
+                out["problem"] = "%s of %s no longer exists (the model changed): %s" % (
+                    ", ".join(lost), view.Label, "run add_dimensions again to place it anew"
+                    if str(getattr(d, ROLE_PROP, "")).startswith(LANDMARK_ROLES)
+                    else "delete this dimension and add it again")
     if value is not None:
         out["value"] = round(value, 4)
         out["text"] = str(dimension_label(d, value))
@@ -556,6 +570,329 @@ def _overall_circle(geom: ViewGeom, axis: int) -> Optional[int]:
     return None
 
 
+def hole_landmark(solid: int, index: int, faces: Sequence[Any]) -> Dict[str, Any]:
+    """What tells a hole's dimension which hole it belongs to: the number of the hole's cylindrical face in
+    its solid, that solid's face count, a point on the hole's axis and its radius."""
+    surf = faces[index].Surface
+    return {"solid": solid, "face": index, "faces": len(faces),
+            "at": [round(x, 4) for x in as_vec(center_of(surf))], "r": round(float(surf.Radius), 5)}
+
+
+def model_hole_groups(ctx: FreeCADContext, objs: Sequence[Any], shape: Any) -> List[Dict[str, Any]]:
+    """The model's holes, grouped as they are called out; each hole with its 'solid' and 'landmark'."""
+    found = []
+    for number, solid in enumerate(shape.Solids or [shape]):
+        faces = solid.Faces
+        for hole in find_holes(solid):
+            hole["solid"] = number
+            if hole.get("face") is not None:
+                hole["landmark"] = hole_landmark(number, hole["face"], faces)
+            found.append(hole)
+    apply_metadata(found, hole_metadata(ctx, objs))
+    return group_holes(found)
+
+
+def lost_references(geom: ViewGeom, refs: Sequence[str]) -> List[str]:
+    """The view edges and vertices among ``refs`` that the view does not have (any more)."""
+    out = []
+    for r in refs:
+        try:
+            geom.element(r)
+        except ToolError:
+            out.append(r)
+    return out
+
+
+def lost_dimensions(page: Any) -> List[Any]:
+    """The landmark dimensions that reference a view edge or vertex which no longer exists."""
+    geoms: Dict[str, ViewGeom] = {}
+    out = []
+    for d in page_dimensions(page):
+        view, refs = dimension_refs(d)
+        if view is None or not str(getattr(d, ROLE_PROP, "")).startswith(LANDMARK_ROLES):
+            continue
+        if view.Name not in geoms:
+            geoms[view.Name] = ViewGeom(view)
+        if lost_references(geoms[view.Name], refs):
+            out.append(d)
+    return out
+
+
+def centre_vertex(ctx: FreeCADContext, view: Any, geom: ViewGeom, centre: P2, radius: float,
+                  made: List[str]) -> Optional[int]:
+    """The view vertex at the centre of a hole, to dimension its position from.
+
+    FreeCAD 1.0 gives only visible edges their vertices, so a hole drawn with hidden lines has no centre
+    point there (later versions keep it). It gets a cosmetic vertex instead, whose tag is added to ``made``."""
+    vi = geom.find_vertex(centre)
+    if vi is not None or geom.find_circle(centre, radius) is None:
+        return vi
+    try:
+        tag = view.makeCosmeticVertex(ctx.App.Vector(centre[0], centre[1], 0.0))
+    except Exception:
+        return None
+    made.append(str(tag))
+    geom.vertices.append(centre)
+    geom.__dict__.pop("_grids", None)
+    return len(geom.vertices) - 1
+
+
+Hole = Tuple[int, int, P2, float, Tuple[float, float, float]]  # solid, face, centre in the view, radius, 3D centre
+
+
+def _hole_by_face(mark: Dict[str, Any], holes: Sequence[Hole], counts: Sequence[int]) -> Optional[Hole]:
+    """The hole whose face has the recorded number. If the solid's face count changed since, the numbers
+    may have moved, and the face must at least have the recorded radius."""
+    try:
+        solid, face, radius = int(mark["solid"]), int(mark["face"]), float(mark["r"])
+        same = solid < len(counts) and counts[solid] == int(mark["faces"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return next((h for h in holes if h[0] == solid and h[1] == face and (same or abs(h[3] - radius) < 1e-3)), None)
+
+
+def _hole_by_place(mark: Dict[str, Any], holes: Sequence[Hole], pr: Projector) -> Optional[Hole]:
+    """The hole on the recorded axis with the recorded radius."""
+    try:
+        at = pr(tuple(float(x) for x in mark["at"]))  # type: ignore[arg-type]
+        radius = float(mark["r"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return next((h for h in holes if math.hypot(h[2][0] - at[0], h[2][1] - at[1]) < 0.02
+                 and abs(h[3] - radius) < 1e-3), None)
+
+
+def _face_numbers_kept(marks: Sequence[Dict[str, Any]], holes: Sequence[Hole], counts: Sequence[int],
+                       pr: Projector) -> bool:
+    """Whether the recorded face numbers still tell the holes of a view apart: the solids have the faces
+    they had, or holes have moved (so their places no longer tell) while every number is still a hole's."""
+    try:
+        if all(int(m["solid"]) < len(counts) and counts[int(m["solid"])] == int(m["faces"]) for m in marks):
+            return True
+    except (KeyError, TypeError, ValueError):
+        pass
+    return not all(_hole_by_place(m, holes, pr) for m in marks) and all(_hole_by_face(m, holes, counts) for m in marks)
+
+
+def _tracked_hole(mark: Optional[Dict[str, Any]], ref: str, geom: ViewGeom, holes: Sequence[Hole],
+                  counts: Sequence[int], pr: Projector, record_first: bool, face_first: bool) -> Optional[Hole]:
+    """The hole a dimension belongs to after a model change, or None if it cannot be told.
+
+    Two ways to tell: the reference TechDraw kept still points at the centre (or the circle) of a hole,
+    or the dimension's own record does, by the number of the hole's face or by its axis and radius
+    (``face_first`` says which of the two is tried first).
+    """
+    def shown() -> Optional[Hole]:
+        try:
+            kind, item = geom.element(ref)
+        except ToolError:
+            return None
+        radius = None
+        if kind == "edge":
+            info = edge_info(item)
+            if info["kind"] != "circle":
+                return None
+            item, radius = info["center"], info["radius"]
+        near = [h for h in holes if math.hypot(h[2][0] - item[0], h[2][1] - item[1]) < 0.02
+                and (radius is None or abs(h[3] - radius) < 0.02)]
+        want = (mark or {}).get("r")
+        same = [h for h in near if isinstance(want, (int, float)) and abs(h[3] - want) < 1e-3]
+        return (same or near or [None])[0]
+
+    def recorded() -> Optional[Hole]:
+        if not mark:
+            return None
+        by_face, by_place = _hole_by_face(mark, holes, counts), _hole_by_place(mark, holes, pr)
+        return (by_face or by_place) if face_first else (by_place or by_face)
+
+    return (recorded() or shown()) if record_first else (shown() or recorded())
+
+
+def _overall_refs(d: Any, role: str, geom: ViewGeom, pr: Projector) -> Optional[List[str]]:
+    """Where an overall dimension belongs in its view now, as plan_auto places it."""
+    axis = MODEL_AXES.get(role.split(":", 1)[1])
+    if axis is None:
+        return None
+    d2 = pr.direction(axis)
+    sheet_axis = 0 if abs(abs(d2[0]) - 1) < 1e-6 else 1 if abs(abs(d2[1]) - 1) < 1e-6 else None
+    if sheet_axis is None:
+        return None
+    if d.Type == "Diameter":
+        circle = _overall_circle(geom, sheet_axis)
+        return None if circle is None else ["Edge%d" % circle]
+    if d.Type != ("DistanceX", "DistanceY")[sheet_axis]:
+        return None
+    ends = _extreme_vertices(geom, sheet_axis)
+    return None if ends is None else ["Vertex%d" % ends[0], "Vertex%d" % ends[1]]
+
+
+def refresh_dimensions(ctx: FreeCADContext, page: Any, meta: Dict[str, Any]) -> bool:
+    """Keep the dimensions add_dimensions placed from landmarks on those landmarks after the model
+    changed: the overall sizes between the view's outermost vertices, a hole callout on its circle (with
+    the text its holes call for now) and a hole position between the datum corner and the hole's centre.
+    True if the page's settings changed.
+
+    A dimension references its view's edges and vertices by number, and a model change can renumber them
+    or take them away: FreeCAD 1.0 gives only visible edges their vertices, so a hole that the change hides
+    behind material loses its centre point in that view. Its dimension then measures nothing (0). Each hole
+    dimension therefore records which hole it belongs to (``CopilotLandmark``), and here it is pointed at
+    that hole again, at a cosmetic vertex if the view has no centre point for it. The model the dimensions
+    were last matched with is noted in the page's settings, so this does nothing until the model changes.
+    Dimensions placed by edge and vertex names (explicit ones) are left to TechDraw.
+    """
+    views = {v.Name: v for v in part_views(page)}
+    record = dict(meta.get(LANDMARKS) or {})
+    points: Dict[str, List[str]] = {k: list(v) for k, v in (record.get("points") or {}).items()}
+    by_view: Dict[str, List[Tuple[Any, str, List[str]]]] = {}
+    for d in page_dimensions(page):
+        role = str(getattr(d, ROLE_PROP, "") or "")
+        view, refs = dimension_refs(d)
+        if role.startswith(LANDMARK_ROLES) and view is not None and view.Name in views:
+            by_view.setdefault(view.Name, []).append((d, role, refs))
+    if not by_view and not points:
+        return False
+    shapes: Dict[Tuple[str, ...], Any] = {}
+    try:
+        for name in by_view:
+            key = tuple(o.Name for o in views[name].Source)
+            if key not in shapes:
+                shapes[key] = source_shape(ctx, list(views[name].Source))
+        model = "/".join(model_signature(shapes[key]) for key in sorted(shapes))
+    except Exception:
+        return False  # the model cannot be read just now: leave the dimensions as they are
+    if record.get("model") == model:
+        return False
+    for name in sorted(set(by_view) | set(points)):
+        made = _refresh_view(ctx, views.get(name), by_view.get(name, []), shapes, points.pop(name, []))
+        if made:
+            points[name] = made
+    record["model"] = model
+    record["points"] = points
+    if not points:
+        del record["points"]
+    meta[LANDMARKS] = record
+    return True
+
+
+def follow_model(ctx: FreeCADContext, doc: Any) -> bool:
+    """refresh_dimensions for every drawing of a document, once a change of the model has been
+    recomputed. True if a drawing was changed."""
+    changed = False
+    for page in doc.findObjects("TechDraw::DrawPage"):
+        views = part_views(page)
+        if not views or not any(str(getattr(d, ROLE_PROP, "")).startswith(LANDMARK_ROLES)
+                                for d in page_dimensions(page)):
+            continue
+        meta = load_meta(page)
+        settle(ctx, views)
+        if refresh_dimensions(ctx, page, meta):
+            save_meta(page, meta)
+            changed = True
+    if changed:
+        doc.recompute()
+    return changed
+
+
+def _refresh_view(ctx: FreeCADContext, view: Any, items: Sequence[Tuple[Any, str, List[str]]],
+                  shapes: Dict[Tuple[str, ...], Any], old: Sequence[str]) -> List[str]:
+    """refresh_dimensions for one view. ``old``: the cosmetic vertices made for it before, which are
+    removed. Returns those made now."""
+    made: List[str] = []
+    if view is None:
+        return made
+    clean = "Touched" not in (getattr(view, "State", None) or ["Touched"])
+    for tag in old:  # they stay where the hole was: every hole centre is looked up anew
+        try:
+            view.removeCosmeticVertex(tag)
+        except Exception:
+            pass
+    again = []
+    if items:
+        geom = ViewGeom(view)
+        shape = shapes[tuple(o.Name for o in view.Source)]
+        pr = Projector(ctx, view, geom, shape)
+        faces = [solid.Faces for solid in (shape.Solids or [shape])]
+        holes: List[Hole] = []
+        for number, solid_faces in enumerate(faces):
+            for index, face in enumerate(solid_faces):
+                surf = face.Surface
+                if type(surf).__name__ == "Cylinder" and pr.along(as_vec(surf.Axis)):
+                    at = as_vec(center_of(surf))
+                    holes.append((number, index, pr(at), float(surf.Radius), at))
+        counts = [len(f) for f in faces]
+        groups: List[Dict[str, Any]] = []
+
+        def group_of(hole: Hole) -> Optional[Dict[str, Any]]:
+            """The callout group a hole is in now."""
+            if not groups:
+                groups.extend(model_hole_groups(ctx, list(view.Source), shape))
+            for g in groups:
+                for h in g["members"]:
+                    c = pr(h["point"])
+                    if h.get("solid") == hole[0] and pr.along(h["axis"]) \
+                            and abs(h["diameter"] / 2.0 - hole[3]) < 1e-3 \
+                            and math.hypot(c[0] - hole[2][0], c[1] - hole[2][1]) < 0.02:
+                        return g
+            return None
+
+        marks: Dict[str, Dict[str, Any]] = {}
+        for d, role, _refs in items:
+            try:
+                mark = json.loads(getattr(d, LANDMARK_PROP, "") or "null")
+            except ValueError:
+                mark = None
+            if isinstance(mark, dict) and not role.startswith("overall:"):
+                marks[d.Name] = mark
+        face_first = _face_numbers_kept(list(marks.values()), holes, counts, pr)
+        for d, role, refs in items:
+            if role.startswith("overall:"):
+                new = _overall_refs(d, role, geom, pr)
+            else:
+                new = None
+                axis = {"DistanceX": 0, "DistanceY": 1}.get(d.Type)
+                hole = _tracked_hole(marks.get(d.Name), refs[-1] if refs else "", geom, holes, counts, pr,
+                                     record_first=bool(old), face_first=face_first)
+                if hole is not None and role.startswith("holes:"):
+                    idx = geom.find_circle(hole[2], hole[3])
+                    new = None if idx is None else ["Edge%d" % idx]
+                    group = group_of(hole) if new is not None else None
+                    if group is not None:  # the holes may have changed in number, depth or kind
+                        if getattr(d, "Arbitrary", False) and str(d.FormatSpec or "") != group["callout"]:
+                            d.FormatSpec = group["callout"]
+                            if d not in again:
+                                again.append(d)
+                        if role != "holes:%s" % group["key"]:
+                            setattr(d, ROLE_PROP, "holes:%s" % group["key"])
+                elif hole is not None and axis is not None:
+                    datum = _extreme_vertices(geom, axis)
+                    vi = centre_vertex(ctx, view, geom, hole[2], hole[3], made) if datum is not None else None
+                    if datum is not None and vi is not None:
+                        new = ["Vertex%d" % datum[0], "Vertex%d" % vi]
+                        parts = role.split(":")
+                        offset = hole[2][axis] - geom.vertices[datum[0]][axis]
+                        fresh = ":".join(parts[:3] + [sheet.fmt_num(offset, 3)])
+                        if len(parts) == 4 and fresh != role:  # what add_dimensions looks for before it adds one
+                            setattr(d, ROLE_PROP, fresh)
+                if new is not None and hole is not None:
+                    text = json.dumps(hole_landmark(hole[0], hole[1], faces[hole[0]]))
+                    if getattr(d, LANDMARK_PROP, "") != text:
+                        add_string_property(d, LANDMARK_PROP, text, "The hole this dimension belongs to")
+            if new is not None:
+                # set even if the names are the same: TechDraw notes the geometry behind them, by which it
+                # finds the edge or vertex again when the next change renumbers the view
+                d.References2D = [(view, r) for r in new]
+                if d not in again:
+                    again.append(d)
+    if clean and "Touched" in (getattr(view, "State", None) or []):
+        view.purgeTouched()  # cosmetic vertices are put into the view's geometry at once: nothing to project
+    for d in again:
+        try:
+            d.recompute()  # TechDraw measures it again
+        except Exception:
+            pass
+    return made
+
+
 MAX_POSITIONS = 12  # hole positions dimensioned one by one per group and direction; more would bury the view
 
 
@@ -576,12 +913,11 @@ def plan_auto(ctx: FreeCADContext, page: Any, meta: Dict[str, Any], views: List[
     shape = source_shape(ctx, objs)
     geoms = {v.Name: ViewGeom(v) for v in ortho}
     projectors = {v.Name: Projector(ctx, v, geoms[v.Name], shape) for v in ortho}
-    model_axes = {"X": (1.0, 0.0, 0.0), "Y": (0.0, 1.0, 0.0), "Z": (0.0, 0.0, 1.0)}
 
     if overall:
         bb = shape.BoundBox
         lengths = {"X": bb.XLength, "Y": bb.YLength, "Z": bb.ZLength}
-        for name, axis in model_axes.items():
+        for name, axis in MODEL_AXES.items():
             if lengths[name] < 1e-6:
                 continue
             done = False
@@ -614,11 +950,8 @@ def plan_auto(ctx: FreeCADContext, page: Any, meta: Dict[str, Any], views: List[
 
     groups: List[Dict[str, Any]] = []
     if holes:
-        found = []
-        for solid in (shape.Solids or [shape]):
-            found.extend(find_holes(solid))
-        apply_metadata(found, hole_metadata(ctx, objs))
-        groups = group_holes(found)
+        points: Dict[str, List[str]] = {}
+        groups = model_hole_groups(ctx, objs, shape)
         for g in groups:
             g["status"] = "not dimensioned"
             if budget is not None and budget.exceeded():
@@ -648,7 +981,7 @@ def plan_auto(ctx: FreeCADContext, page: Any, meta: Dict[str, Any], views: List[
             # the callout points at the member nearest the top right corner
             h, c2, idx = max(circles, key=lambda it: it[1][0] + it[1][1])
             planned.append({"view": v, "type": "Diameter", "refs": ["Edge%d" % idx], "text": g["callout"],
-                            "role": "holes:%s" % g["key"], "place": "top"})
+                            "role": "holes:%s" % g["key"], "place": "top", "landmark": h.get("landmark")})
             # positions of the hole centres from the lower left datum, one dimension per distinct x / y
             for axis, dtype, place, label in ((0, "DistanceX", "bottom", "x"), (1, "DistanceY", "left", "y")):
                 datum = _extreme_vertices(geom, axis)
@@ -670,15 +1003,21 @@ def plan_auto(ctx: FreeCADContext, page: Any, meta: Dict[str, Any], views: List[
                     if abs(coord - base) < 1e-3 or any(abs(coord - s) < 1e-3 for s in seen):
                         continue
                     seen.append(coord)
-                    vi = geom.find_vertex(p2)
+                    vi = centre_vertex(ctx, v, geom, p2, h_["diameter"] / 2.0, points.setdefault(v.Name, []))
                     if vi is None:
                         notes.append("%s: no centre point for a hole in %s, so its position is not dimensioned"
                                      % (g["callout"], v.Label))
                         continue
                     planned.append({"view": v, "type": dtype, "refs": ["Vertex%d" % datum_i, "Vertex%d" % vi],
                                     "role": "holepos:%s:%s:%s" % (v.Name, label, sheet.fmt_num(coord - base, 3)),
-                                    "place": place})
+                                    "place": place, "landmark": h_.get("landmark")})
             g["status"] = "dimensioned"
+        if any(points.values()):  # centre points made for hidden holes: refresh_dimensions renews them
+            record = meta.setdefault(LANDMARKS, {})
+            kept = record.setdefault("points", {})
+            for name, tags in points.items():
+                if tags:
+                    kept[name] = list(kept.get(name, [])) + tags
         groups.extend(_plan_threads(objs, ortho, geoms, projectors, planned, notes))
     return planned, notes, groups
 

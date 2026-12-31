@@ -81,4 +81,9 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # Run as the imported module, not as the main program: when FreeCAD is imported, its start-up
+    # scripts run in __main__, and FreeCAD 26 then deletes the modules imported there (shutil, subprocess).
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import make_files
+
+    sys.exit(make_files.main())
