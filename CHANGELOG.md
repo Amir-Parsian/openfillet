@@ -62,6 +62,15 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   [table](docs/materials.md)).
 - Rename a project in the project list: double-click its name, or press F2 on it. Enter or clicking elsewhere
   saves and Esc cancels; it works for any project, not only the open one. **⋯ → Rename / edit…** is unchanged.
+- **The plate test** ([docs/plate-test.md](docs/plate-test.md)): two requests that anyone can send to their own
+  model and check in FreeCAD. A plate with four holes is made and then widened by 20 mm; the holes must stay 10 mm
+  from the edges and the model must stay editable. The page gives the requests, the measurements of a passing
+  result and reference files, and a report form asks testers how it went.
+- Benchmark: the plate test is the task `plate-widen` (the basic tier now has 34 tasks), and
+  `openfillet bench --task ID --check FILE` checks a FreeCAD document you made against a task's checks without
+  running a model: one line per check and a verdict to paste into a report. The file is not changed.
+- Benchmark tasks: an `expression_drives` check can hold `python` checks, which run on the model after the
+  parameter change (for example, that holes moved with an edge).
 
 ### Changed
 
@@ -78,6 +87,12 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Fixed
 
+- On FreeCAD 26, changing a parameter in a document that was opened from a file (a project you come back to) left
+  the model as it was, while `set_parameters`, `run_variants` and `goal_seek` reported the new value. They now mark
+  what depends on the spreadsheet before recomputing.
+- `set_parameters` failed with *Alias already defined* on a spreadsheet that was not laid out the way the tool
+  writes one (a sheet made by hand, with a parameter in the first row or outside column B). It now finds a
+  parameter wherever it is and changes it there.
 - Settings, *Fetch models* in the app: the Model field now lists every model the endpoint offers. Before, the list
   showed only names that matched the text already in the field, so a profile whose model is not installed (a new
   Ollama profile, for example) offered nothing to pick. The note under the field says when the profile's model is not

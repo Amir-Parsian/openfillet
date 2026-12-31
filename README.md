@@ -27,10 +27,18 @@ On Windows, in PowerShell:
 powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/Amir-Parsian/openfillet/main/install.ps1 | iex"
 ```
 
-Or `pipx install openfillet`. The installer offers to download FreeCAD if you don't have it, and **Open sample
-project** on the first screen plays a recorded demo without an API key. More: [Install and
+Or `pipx install openfillet`. The installer offers to download FreeCAD if you don't have it. More: [Install and
 start](#install-and-start), [Set up a model](#set-up-a-model), [Use from an MCP client](#use-from-an-mcp-client),
 [What works and what doesn't yet](#what-works-and-what-doesnt-yet).
+
+**Two ways to try it**, both with FreeCAD doing the CAD work on your computer:
+
+- **Without a model: Open sample project** on the first screen. Its replies are scripted, the tool calls
+  are real, and FreeCAD builds an enclosure you can orbit, change and download. No API key is needed.
+  [First run](docs/first-run.md).
+- **With your own model: [the plate test](docs/plate-test.md).** Two requests make a plate with four holes
+  and widen it by 20 mm. The page says what to measure in FreeCAD, so you can check whether the holes
+  kept their distance from the edges and whether the model is still editable. About 20 minutes.
 
 An AI CAD copilot for [FreeCAD](https://www.freecad.org): text-to-CAD with the LLM of your choice, in its
 own interface, with FreeCAD as the engine in the background. Describe a part in plain language, and the
@@ -235,19 +243,21 @@ installing anything else.
   "countersunk" or "weight"), a project, an object in the model or a file. Typos and initials work.
   A CAD feature puts a starter request in the message box for you to adjust and send.
 - **Also a web server.** The app's interface can be served to browsers from a server.
-- **Benchmark.** 52 CAD tasks with geometric checks, in a basic tier (33 single-feature tasks) and an
+- **Benchmark.** 53 CAD tasks with geometric checks, in a basic tier (34 single-feature tasks) and an
   advanced tier (19 realistic multi-feature parts), show which models actually build correct parts and
   catch regressions after prompt or tool changes. Pass rates by model: [docs/results.md](docs/results.md)
-  (none published yet). Also runs [CADGenBench](docs/cadgenbench.md).
+  (none published yet). It also checks a FreeCAD file you made against a task
+  ([the plate test](docs/plate-test.md)) and runs [CADGenBench](docs/cadgenbench.md).
 - **MCP server.** Use the CAD tools from Claude Desktop, Claude Code, Cursor or another MCP client.
 
 ## What works and what doesn't yet
 
-OpenFillet is at 0.1, its first public release. This is what to expect; each guide in [docs](docs/) lists
-its own limits in more detail.
+OpenFillet is young: its first public release was in December 2026, and until 1.0 a minor version may
+change settings, tool names and the MCP surface (the [changelog](CHANGELOG.md) lists what each release
+changed). This is what to expect; each guide in [docs](docs/) lists its own limits in more detail.
 
-**Tested.** CI builds parts with the 88 tools in FreeCAD 1.0 and the latest FreeCAD release, on Linux: each
-of the 52 benchmark tasks has a reference solution that must pass its geometric checks, and the README demo
+**Tested.** CI builds parts with the tools in FreeCAD 1.0 and the latest FreeCAD release, on Linux: each
+of the 53 benchmark tasks has a reference solution that must pass its geometric checks, and the README demo
 runs there as a test. The unit tests and the installers also run on macOS and Windows. FreeCAD 0.21 is
 supported on a best-effort basis.
 
@@ -892,14 +902,15 @@ here too. `serve` starts the [web server](#run-it-as-a-web-server-instead), and 
 
 `openfillet bench` runs CAD tasks against model profiles and checks the geometry each model builds:
 solids, validity, bounding box, volume, holes, PartDesign use, parameters that really drive the model,
-exported files and numeric answers. It needs FreeCAD, like `chat`, and the task files in `bench/`, so run
-it from a clone of this repository:
+exported files and numeric answers. It needs FreeCAD, like `chat`. The tasks come with the package, so the
+installed `openfillet bench` works too; from a clone:
 
 ```bash
 python -m openfillet bench --profile anthropic --profile openai --repeat 3 --out bench-results
 python -m openfillet bench --profile anthropic=claude-haiku-5-5 --category holes   # another model, some tasks
 python -m openfillet bench --list                                                   # the tasks (no FreeCAD needed)
 python -m openfillet bench --profile anthropic --tier advanced --repeat 3          # only the advanced tier
+python -m openfillet bench --task plate-widen --check plate.FCStd                   # check a file you made
 python -m openfillet bench --table bench-results --update docs/results.md          # publish the pass-rate table
 ```
 
@@ -910,9 +921,9 @@ per category, steps, tool calls and errors, `run_python` use, tokens, time, and 
 final `.FCStd`, the exported files and what the checks measured. `--python deny` or `--python off` tests
 the models without `run_python`.
 
-The 33 basic tasks in `openfillet/bench/suite/tasks/` cover primitives and booleans, sketch and pad, holes and patterns, fillets
+The 34 basic tasks in `openfillet/bench/suite/tasks/` cover primitives and booleans, sketch and pad, holes and patterns, fillets
 and chamfers on specific edges, shells, revolve, loft and sweep, spreadsheet parameters, edits to an imported
-STEP file, measurement questions, export and a follow-up turn. The 19 advanced tasks are realistic parts with
+STEP file, measurement questions, export, a follow-up turn and [the plate test](docs/plate-test.md). The 19 advanced tasks are realistic parts with
 several features each (an enclosure with bosses and a lid lip, a flange, a keyed shaft, a gear and a gear pair,
 sheet-metal brackets with a flat-pattern DXF, a plate fastened with standard screws, a threaded shaft with a
 cross hole, an engraved part number, an assembly with a clearance check, ISO fits, multi-change STEP edits, a three-turn redesign); reports
