@@ -1,6 +1,7 @@
 /* The first run (welcome.js): welcome screen, template cards, demo banner, "connect a model" card. */
 
 .welcome-open { margin-top: 6px; }
+.import-project { margin-top: 6px; }
 
 /* the welcome screen replaces the short "Start a project" text */
 .empty.has-welcome { margin: 0; max-width: none; text-align: left; padding: 0; flex: 1; overflow-y: auto; min-height: 0; }

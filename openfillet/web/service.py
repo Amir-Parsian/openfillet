@@ -55,6 +55,7 @@ from .attachments import AttachmentStore, block_meta
 from .conversations import ConversationArchive, user_texts
 from .conversation import (IMAGE_REF, changed_model, clean_notices, image_ref, make_notice, notices_before,
                            truncate as truncate_messages, user_turns)
+from . import archive as project_archive
 from . import demos as demo_files
 from .features import features_public
 from .history import HistoryError, ModelHistory, public
@@ -676,6 +677,8 @@ class ProjectService:
     # recorded demos (web/demos.py) and how fast they play (1: at a pace people can follow, 0: at once)
     demo_dir: str = demo_files.DEMOS_DIR
     demo_pace: float = 1.0
+    # how an imported project's model is checked before it is accepted (ValueError: damaged)
+    check_model: Optional[Callable[[str], Any]] = staticmethod(check_fcstd)
 
     def __init__(
         self,
@@ -977,6 +980,49 @@ class ProjectService:
             with self._lock:
                 self._runtimes.pop(pid, None)
             self.store.delete(pid)
+
+    def export_project(self, pid: str, include_history: bool = True) -> Tuple[str, str]:
+        """Write the project as an ``.ofproj`` archive (see ``web/archive.py``) to a temporary folder;
+        delete the path's folder after use. Returns (path, download name). Not while a turn runs: the
+        archive holds what is saved, and a turn changes it."""
+        rt = self._rt(pid)
+        project = self.store.get(pid)
+        with rt.lock:  # toolbar commands, undo and restores wait meanwhile
+            if rt.busy:
+                raise _busy_error()
+            folder = tempfile.mkdtemp(prefix="openfillet-")
+            name = project_archive.archive_name(project)
+            path = os.path.join(folder, "project" + project_archive.EXTENSION)
+            try:
+                project_archive.export_project(self.store, pid, path, include_history=include_history)
+            except BaseException:
+                shutil.rmtree(folder, ignore_errors=True)
+                raise
+        return path, name
+
+    def import_project(self, stream: Any, length: int, name: Any = "") -> Dict[str, Any]:
+        """Make a new project from an uploaded ``.ofproj`` archive of ``length`` bytes.
+        Returns {"project": its summary, "notes": [what the user should know]}."""
+        tmp = os.path.join(self.store.root, ".upload-%s%s" % (uuid.uuid4().hex, project_archive.EXTENSION))
+        try:
+            remaining = length
+            with open(tmp, "wb") as fh:
+                while remaining > 0:
+                    chunk = stream.read(min(1024 * 1024, remaining))
+                    if not chunk:
+                        raise StoreError("the upload was interrupted")
+                    fh.write(chunk)
+                    remaining -= len(chunk)
+            project, notes = project_archive.import_project(self.store, tmp, _one_line(name),
+                                                            check_model=self.check_model)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        if project.profile and self.load_settings().get_profile(project.profile) is None:
+            self.store.update(project.id, lambda p: setattr(p, "profile", ""))
+            notes.append("The model profile the project used is not set up here, so it uses your default model.")
+            project = self.store.get(project.id)
+        return {"project": self._summary(project), "notes": notes}
 
     def _check_profile(self, profile: Any) -> str:
         profile = str(profile or "")

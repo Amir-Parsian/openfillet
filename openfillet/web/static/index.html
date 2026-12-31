@@ -50,6 +50,9 @@
       <svg class="search-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.6"/><path d="M10.4 10.4 14 14"/></svg><span class="search-open-text">Search…</span><kbd id="search-kbd">Ctrl K</kbd></button>
     <button type="button" id="new-project" class="btn primary block">+ New project</button>
     <button type="button" id="welcome-open" class="btn block welcome-open" title="Template cards and recorded demos">Templates &amp; demos</button>
+    <button type="button" id="import-project" class="btn block import-project"
+            title="Open a project exported from OpenFillet (.ofproj): its model, files, conversations and versions">Import project…</button>
+    <input type="file" id="import-input" accept=".ofproj" hidden>
     <nav aria-label="Projects">
       <ul id="project-list" class="project-list"></ul>
     </nav>
@@ -124,6 +127,8 @@
                       title="Reopen, rename or delete earlier conversations">Conversations…</button></li>
               <li role="none"><button type="button" role="menuitem" data-action="history"
                       title="Every version of the model: restore or download one">Version history…</button></li>
+              <li role="none"><button type="button" role="menuitem" data-action="export"
+                      title="The whole project in one .ofproj file, to keep as a backup, move to another computer or share">Export project…</button></li>
               <li role="none"><button type="button" role="menuitem" data-action="usage"
                       title="Tokens and estimated cost of this project's conversations, prices and budgets">Usage and cost…</button></li>
               <li role="none"><button type="button" role="menuitem" data-action="delete" class="danger">Delete project…</button></li>

@@ -98,6 +98,7 @@ def test_panel_has_the_workspace(panel):
     assert [lay.indexOf(w) for w in (ws.project_bar, ws.ribbon, ws.properties, panel.view)] == [1, 2, 3, 4]
     actions = [a.text() for a in panel.menu_btn.menu().actions()]
     assert "Open a project..." in actions and "Save project" in actions and any(a.startswith("Search") for a in actions)
+    assert "Export project..." in actions and "Import a project..." in actions
     assert not [e for e in panel.entries if e["kind"] == "error"]
 
 
@@ -333,3 +334,76 @@ def test_project_open_in_the_desktop_app(panel, App):
     # the user insists
     doc = session.open_project(p.id, confirm=lambda m: True)
     assert doc is not None and project_lock.read(folder)["pid"] == os.getpid()
+
+
+def test_export_and_import_a_project(panel, App, tmp_path, monkeypatch):
+    import zipfile
+
+    from openfillet.agent.session import messages_from_json
+    from openfillet.gui import projects as gui_projects
+    from openfillet.llm.types import Message
+
+    ws = panel.workspace
+    session, bar = ws.projects, ws.project_bar
+    doc = make_box(App, "Draft")
+    agent = FakeAgent(None)
+    panel.agent = agent
+    ws.agent_created(agent)
+    project = session.create_from_active("Bracket", "test")
+    # changed since the last save: the export saves the model and the conversation first
+    doc.getObject("Box").Length = 55
+    doc.recompute()
+    agent.messages = [Message.user("make it longer"), Message.assistant("Done.")]
+    out = str(tmp_path / "out" / "Bracket.ofproj")
+    os.makedirs(os.path.dirname(out))
+    monkeypatch.setattr(gui_projects.QtWidgets.QFileDialog, "getSaveFileName", lambda *a, **k: (out[:-7], ""))
+    assert bar.export_project() == out  # the extension is added
+    with zipfile.ZipFile(out) as z:
+        names = z.namelist()
+        assert "model.FCStd" in names and "conversation.json" in names and ".lock.json" not in names
+        assert len(messages_from_json(z.read("conversation.json").decode())) == 2
+    assert "Exported Bracket" in panel.status.text()
+
+    # import it as a new project and open it: the longer box and the conversation
+    answers = []
+
+    def exec_dialog(box):
+        answers.append(box.text())
+        box.button(gui_projects.QtWidgets.QMessageBox.Open).click()
+
+    monkeypatch.setattr(gui_projects, "exec_dialog", exec_dialog)
+    monkeypatch.setattr(gui_projects.QtWidgets.QFileDialog, "getOpenFileName", lambda *a, **k: (out, ""))
+    pid = bar.import_project()
+    assert pid and pid != project.id and "Imported Bracket (2)" in answers[0]
+    assert session.key == pid and session.current.name == "Bracket (2)"
+    copy = session.document_of(pid)
+    assert copy is not None and copy.Name != doc.Name and copy.getObject("Box").Length.Value == 55
+    assert [e.get("text") for e in panel.entries if e["kind"] == "user"] == ["make it longer"]
+
+    # refused files are reported, nothing is added
+    bad = tmp_path / "bad.ofproj"
+    bad.write_text("not a zip")
+    warned = []
+    monkeypatch.setattr(gui_projects.QtWidgets.QMessageBox, "warning", lambda *a: warned.append(a[2]))
+    assert bar.import_project(str(bad)) is None
+    assert "not an OpenFillet project archive" in warned[0]
+    assert len(session.list_projects()) == 2
+
+    # a project with a version history: asked whether to include it
+    history = os.path.join(session.project_dir(project.id), "history")
+    os.makedirs(history)
+    with open(os.path.join(history, "versions.json"), "w") as fh:
+        fh.write("{}")
+    App.setActiveDocument(doc.Name)
+    session.poll()
+    asked = []
+
+    def without(box):
+        asked.append(box.text())
+        next(b for b in box.buttons() if b.text() == "Without history").click()
+
+    monkeypatch.setattr(gui_projects, "exec_dialog", without)
+    assert bar.export_project(project.id) == out
+    assert "Include the version history of Bracket" in asked[0]
+    with zipfile.ZipFile(out) as z:
+        assert not [n for n in z.namelist() if n.startswith("history/")]

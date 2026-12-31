@@ -73,6 +73,13 @@ def search_items(ws: Any) -> List[Dict[str, Any]]:
         else "This document is already a project" if doc.Name in projects.bound else "")
     cmd("save-project", "Save the project", ws.project_bar.save, detail="Its model and conversation",
         keywords=["save", "project", "store"], disabled="" if projects.key else "The document is not a project")
+    cmd("export-project", "Export the project...", lambda: ws.project_bar.export_project(),
+        detail="The whole project in one .ofproj file: model, files, conversations and versions",
+        keywords=["export", "backup", "archive", "share", "move", "ofproj", "zip", "project"],
+        disabled="The copilot is working" if busy else "" if projects.key else "The document is not a project")
+    cmd("import-project", "Import a project...", lambda: ws.project_bar.import_project(),
+        detail="Add a project exported from OpenFillet (.ofproj) as a new project",
+        keywords=["import", "open", "restore", "backup", "archive", "load", "ofproj", "project"])
     cmd("settings", "Settings", panel.open_settings, detail="Models, API keys and how the copilot behaves",
         keywords=["preferences", "options", "configure", "model", "api key", "provider"])
     cmd("mcp", "MCP server...", panel.open_mcp, detail="Let MCP clients model in this FreeCAD window",

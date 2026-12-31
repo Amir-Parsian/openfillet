@@ -151,6 +151,8 @@ ROUTES: List[Tuple[str, "re.Pattern[str]", str]] = [
         ("GET", r"/api/projects/%s" % _PID, "get_project"),
         ("PATCH", r"/api/projects/%s" % _PID, "update_project"),
         ("DELETE", r"/api/projects/%s" % _PID, "delete_project"),
+        ("POST", r"/api/projects/import", "import_project"),
+        ("GET", r"/api/projects/%s/archive" % _PID, "export_project"),
         ("POST", r"/api/projects/%s/files" % _PID, "upload"),
         ("GET", r"/api/projects/%s/files/(?P<path>.+)" % _PID, "download_file"),
         ("DELETE", r"/api/projects/%s/files/(?P<path>.+)" % _PID, "delete_file"),
@@ -594,6 +596,24 @@ class Handler(BaseHTTPRequestHandler):
     def h_delete_project(self, pid: str) -> None:
         self.svc.delete_project(pid)
         self._json({"deleted": pid})
+
+    def h_export_project(self, pid: str) -> None:
+        history = self.query.get("history", "1").lower() not in ("0", "false", "no")
+        path, name = self.svc.export_project(pid, include_history=history)
+        try:
+            self._send_file(path, name, ctype="application/zip")
+        finally:
+            shutil.rmtree(os.path.dirname(path), ignore_errors=True)
+
+    def h_import_project(self) -> None:
+        if self.headers.get("Content-Length") is None:
+            raise HttpError(411, "Content-Length is required")
+        length = self._length()
+        if length > self.app.max_upload:
+            raise HttpError(413, "the project file is larger than the %d MB upload limit. Export it without its "
+                                 "version history, or import it with 'openfillet project import FILE'"
+                            % (self.app.max_upload // (1024 * 1024)))
+        self._json(self.svc.import_project(self.rfile, length, self.query.get("name") or ""), 201)
 
     def h_upload(self, pid: str) -> None:
         if self.headers.get("Content-Length") is None:

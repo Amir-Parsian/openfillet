@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import os
 import time
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from ..config import data_dir
 from ..web import project_lock
@@ -462,6 +462,59 @@ class ProjectSession(QtCore.QObject):
         self.changed.emit()
         return project
 
+    # ------------------------------------------------------------------
+    # a whole project in one file (.ofproj, see web/archive.py)
+    # ------------------------------------------------------------------
+    def history_size(self, pid: str) -> int:
+        """Bytes of the project's version history (what an export without it leaves out)."""
+        from ..web.archive import HISTORY_DIR
+
+        total = 0
+        for folder, _dirs, names in os.walk(os.path.join(self.project_dir(pid), HISTORY_DIR)):
+            for n in names:
+                try:
+                    total += os.path.getsize(os.path.join(folder, n))
+                except OSError:
+                    pass
+        return total
+
+    def export_project(self, pid: str, path: str, include_history: bool = True) -> Dict[str, Any]:
+        """Write the project to the ``.ofproj`` file ``path``. A project open here is saved first, so the
+        file holds its model and conversation as they are now. Returns export_project's summary, with
+        ``elsewhere``: the program that has the project open instead, if any (the file then holds what
+        that program last saved)."""
+        from ..web import archive
+
+        if self.panel.busy:
+            raise StoreError("Wait until the copilot has finished.")
+        self.store.get(pid)
+        doc = self.document_of(pid)
+        if pid == self.key:
+            if not self.save_current():
+                raise StoreError("The project could not be saved, so it was not exported.")
+        elif doc is not None:
+            doc.save()
+            conv = self.kept.get(pid)
+            if conv is not None:
+                self._persist(pid, conv.json)
+        result = archive.export_project(self.store, pid, path, include_history=include_history)
+        holder = project_lock.holder(self.project_dir(pid)) if doc is None else None
+        result["elsewhere"] = project_lock.describe(holder) if holder is not None else ""
+        return result
+
+    def import_project(self, path: str, name: str = "") -> Tuple[Project, List[str]]:
+        """Add the ``.ofproj`` file ``path`` as a new project (it is not opened). Returns (the project,
+        notes for the user)."""
+        from ..web import archive
+
+        project, notes = archive.import_project(self.store, path, name)
+        settings = getattr(self.panel, "settings", None)
+        if project.profile and settings is not None and settings.get_profile(project.profile) is None:
+            project = self.store.update(project.id, lambda p: setattr(p, "profile", ""))
+            notes.append("The model profile the project used is not set up here, so it uses your default model.")
+        self.changed.emit()
+        return project, notes
+
     def close_all(self) -> None:
         """FreeCAD is closing: save the conversations and give the projects back."""
         for name, pid in list(self.bound.items()):
@@ -493,6 +546,7 @@ class ProjectsDialog(QtWidgets.QDialog):
         self.session = session
         self.chosen: Optional[str] = None
         self.create = False
+        self.action = ""  # "import" or "export" (of ``chosen``) when one of those buttons closed it
         self.setWindowTitle("OpenFillet - projects")
         self.resize(560, 420)
         lay = QtWidgets.QVBoxLayout(self)
@@ -527,6 +581,15 @@ class ProjectsDialog(QtWidgets.QDialog):
         self.new_btn.clicked.connect(self._new)
         self.new_btn.setEnabled(session.App.ActiveDocument is not None)
         buttons.addWidget(self.new_btn)
+        self.import_btn = QtWidgets.QPushButton("Import...")
+        self.import_btn.setToolTip("Add a project exported from OpenFillet (.ofproj) as a new project")
+        self.import_btn.clicked.connect(lambda: self._finish("import"))
+        buttons.addWidget(self.import_btn)
+        self.export_btn = QtWidgets.QPushButton("Export...")
+        self.export_btn.setToolTip("Write the selected project into one .ofproj file: its model, files, "
+                                   "conversations and version history")
+        self.export_btn.clicked.connect(lambda: self._finish("export"))
+        buttons.addWidget(self.export_btn)
         buttons.addStretch(1)
         close = QtWidgets.QPushButton("Close")
         close.clicked.connect(self.reject)
@@ -559,6 +622,7 @@ class ProjectsDialog(QtWidgets.QDialog):
             self.detail.setText("No projects yet. Make one from the active document." if not self.projects
                                 else "No project matches.")
         self.open_btn.setEnabled(self.list.topLevelItemCount() > 0)
+        self.export_btn.setEnabled(self.list.topLevelItemCount() > 0)
 
     def _selected(self, item, _old=None) -> None:
         if item is None:
@@ -578,6 +642,15 @@ class ProjectsDialog(QtWidgets.QDialog):
 
     def _new(self) -> None:
         self.create = True
+        self.accept()
+
+    def _finish(self, action: str) -> None:
+        item = self.list.currentItem()
+        if action == "export":
+            if item is None:
+                return
+            self.chosen = item.data(0, QtCore.Qt.UserRole)
+        self.action = action
         self.accept()
 
 
@@ -648,6 +721,9 @@ class ProjectBar(QtWidgets.QWidget):
         menu.addAction("Open a project...", self.open_dialog)
         self.new_action = menu.addAction("New project from this document...", self.new_project)
         self.save_action = menu.addAction("Save project", self.save)
+        menu.addSeparator()
+        self.export_action = menu.addAction("Export project...", self.export_project)
+        menu.addAction("Import a project...", self.import_project)
         menu.aboutToShow.connect(self._update_menu)
         self.button.setMenu(menu)
         lay.addWidget(self.button)
@@ -661,6 +737,7 @@ class ProjectBar(QtWidgets.QWidget):
         doc = self.session.App.ActiveDocument
         self.new_action.setEnabled(doc is not None and doc.Name not in self.session.bound)
         self.save_action.setEnabled(bool(self.session.key))
+        self.export_action.setEnabled(bool(self.session.key) and not self._panel().busy)
 
     def update(self) -> None:  # noqa: D401 - also QWidget.update
         p = self.session.current
@@ -683,6 +760,10 @@ class ProjectBar(QtWidgets.QWidget):
             return
         if dlg.create:
             self.new_project()
+        elif dlg.action == "import":
+            self.import_project()
+        elif dlg.action == "export":
+            self.export_project(dlg.chosen)
         elif dlg.chosen:
             self.open(dlg.chosen)
 
@@ -717,3 +798,85 @@ class ProjectBar(QtWidgets.QWidget):
     def save(self) -> None:
         if self.session.save_current():
             self._panel().status.setText("Project saved.")
+
+    def export_project(self, pid: Optional[str] = None) -> Optional[str]:
+        """Ask where, and write the project (the one shown, without ``pid``) into one .ofproj file.
+        Returns the file written, or None."""
+        from ..web import archive
+
+        pid = pid or self.session.key
+        if not pid:
+            QtWidgets.QMessageBox.information(self, "OpenFillet", "The active document is not a project. Choose "
+                                              "one under Projects > Open a project..., then Export.")
+            return None
+        if self._panel().busy:
+            QtWidgets.QMessageBox.information(self, "OpenFillet", "Wait until the copilot has finished.")
+            return None
+        try:
+            project = self.session.store.get(pid)
+            history = self.session.history_size(pid)
+        except (StoreError, OSError) as exc:
+            QtWidgets.QMessageBox.warning(self, "OpenFillet", "Could not export the project: %s" % exc)
+            return None
+        include = True
+        if history:
+            box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Question, "OpenFillet - export project",
+                                        "Include the version history of %s? It holds every earlier version of the "
+                                        "model (%.1f MB). Without it, the file holds the current model, the files "
+                                        "and the conversations." % (project.name, history / 1048576.0),
+                                        QtWidgets.QMessageBox.Cancel, self)
+            with_btn = box.addButton("With history", QtWidgets.QMessageBox.AcceptRole)
+            without_btn = box.addButton("Without history", QtWidgets.QMessageBox.AcceptRole)
+            box.setDefaultButton(with_btn)
+            exec_dialog(box)
+            if box.clickedButton() not in (with_btn, without_btn):
+                return None
+            include = box.clickedButton() is with_btn
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self, "Export project", os.path.join(os.path.expanduser("~"), archive.archive_name(project)),
+            "OpenFillet project (*%s)" % archive.EXTENSION)
+        if not path:
+            return None
+        if not path.lower().endswith(archive.EXTENSION):
+            path += archive.EXTENSION
+        try:
+            result = self.session.export_project(pid, path, include_history=include)
+        except Exception as exc:
+            QtWidgets.QMessageBox.warning(self, "OpenFillet", "Could not export the project: %s" % exc)
+            return None
+        self._panel().status.setText("Exported %s to %s." % (project.name, os.path.basename(result["path"])))
+        if result["elsewhere"]:
+            QtWidgets.QMessageBox.information(self, "OpenFillet", "%s is open in %s, so the file holds what it "
+                                              "last saved." % (project.name, result["elsewhere"]))
+        return result["path"]
+
+    def import_project(self, path: Optional[str] = None) -> Optional[str]:
+        """Ask for an .ofproj file (unless ``path``), add it as a new project and offer to open it.
+        Returns the new project's id, or None."""
+        from ..web import archive
+
+        if not path:
+            path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Import project", os.path.expanduser("~"),
+                                                            "OpenFillet project (*%s)" % archive.EXTENSION)
+        if not path:
+            return None
+        try:
+            project, notes = self.session.import_project(path)
+        except Exception as exc:
+            QtWidgets.QMessageBox.warning(self, "OpenFillet", "Could not import %s: %s" % (os.path.basename(path), exc))
+            return None
+        text = "Imported %s as a new project." % project.name
+        if notes:
+            text += "\n\n" + "\n".join(notes)
+        if self._panel().busy:
+            QtWidgets.QMessageBox.information(self, "OpenFillet", text + "\n\nOpen it under Projects when the "
+                                              "copilot has finished.")
+            return project.id
+        box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Information, "OpenFillet - project imported",
+                                    text + "\n\nOpen it now?", QtWidgets.QMessageBox.Open | QtWidgets.QMessageBox.Close,
+                                    self)
+        box.setDefaultButton(QtWidgets.QMessageBox.Open)
+        exec_dialog(box)
+        if box.clickedButton() is box.button(QtWidgets.QMessageBox.Open):
+            self.open(project.id)
+        return project.id
