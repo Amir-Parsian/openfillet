@@ -128,10 +128,9 @@ For the owner, in this order:
 
 1. **Merge and release.** Merge this work, then tag the release ([releasing.md](releasing.md)). It is the
    campaign's version: put its number where the test page says "newer than 0.5.0".
-2. **Topics.** The description with "text-to-CAD" and the analyses is live (set on 31 December). The
-   topic `text-to-cad` is not: the repository still has `step` in its place.
-   [launch.md](launch.md#repository-metadata) has the topics and the command. A cloud session cannot set
-   them; its GitHub proxy refuses changes to repository settings.
+2. **Topics: done** on 31 December: the description in the order of
+   [what to call it](#what-to-call-it) and the topic `text-to-cad` (in place of `step`) are live.
+   [launch.md](launch.md#repository-metadata) has the commands to change them.
 3. **Your own live runs**, before anyone else's. With a hosted model and with one local model, three times
    each:
 
