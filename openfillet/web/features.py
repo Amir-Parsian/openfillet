@@ -370,6 +370,12 @@ FEATURES: Tuple[Feature, ...] = (
        "bracket on plate shaft hub pin hole bolted clamp stack two materials bimetal calculix simulation",
        "analyze_assembly_stress",
        "Fix the base plate, pull the bracket with 500 N and show the stress in both parts."),
+    _f("studies", "Simulation studies: rerun after a change", "Inspect",
+       "Every stress analysis and dynamics run is kept with its setup. After changing the part, run the stale "
+       "ones again and compare old and new numbers.",
+       "simulation simulations study studies saved rerun run again repeat stale outdated compare before after "
+       "list history analysis analyses results rename delete",
+       "simulation_studies", "Rerun the stale simulation studies and tell me what changed."),
     # -- meshes (STL, OBJ, 3MF) -----------------------------------------------------------------------
     _f("mesh-repair", "Repair a mesh (STL, OBJ, 3MF)", "Meshes",
        "Fix an imported mesh: holes, flipped or duplicate triangles, non-manifold parts, self-intersections.",

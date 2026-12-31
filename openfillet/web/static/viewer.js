@@ -12,6 +12,10 @@
  * Tools on top of the view: a view cube (click a face, edge or corner to look from there), an axis
  * triad, a grid on the XY plane, perspective or orthographic projection, a section plane (stencil-capped
  * cut of closed solids) and on-screen measuring with snapping. Their geometry is in viewmath.js.
+ *
+ * Objects can be shown moved without changing the scene (setPoses: a matrix per object, used by the
+ * playback of a dynamics run in simulation.js): every shader takes it as u_model, and picks, fits and
+ * the section plane follow. Points handed out (selection, measurements) stay in model coordinates.
  */
 "use strict";
 
@@ -107,15 +111,18 @@
   const CLIP = `
     uniform vec4 u_clip; uniform float u_clip_on;
     bool clipped(vec3 p) { return u_clip_on > 0.5 && dot(u_clip.xyz, p) > u_clip.w; }`;
+  // u_model puts an object where it is shown: the identity, except while a simulation run is played
+  // (setPoses), when it is the part's rigid motion since the start of the run.
   const VS_SURFACE = `
     attribute vec3 a_pos; attribute vec3 a_nrm;
-    uniform mat4 u_mvp; uniform mat4 u_view;
+    uniform mat4 u_mvp; uniform mat4 u_view; uniform mat4 u_model;
     varying vec3 v_nrm; varying vec3 v_vpos; varying vec3 v_world;
     void main() {
-      gl_Position = u_mvp * vec4(a_pos, 1.0);
-      v_nrm = mat3(u_view) * a_nrm;
-      v_vpos = (u_view * vec4(a_pos, 1.0)).xyz;
-      v_world = a_pos;
+      vec4 world = u_model * vec4(a_pos, 1.0);
+      gl_Position = u_mvp * world;
+      v_nrm = mat3(u_view) * (mat3(u_model) * a_nrm);
+      v_vpos = (u_view * world).xyz;
+      v_world = world.xyz;
     }`;
   const FS_SURFACE = (derivatives) => `
     ${derivatives ? "#extension GL_OES_standard_derivatives : enable" : ""}
@@ -142,13 +149,14 @@
   // vertex, coloured in the same bands as the tool's plot (u_bands, low to high between u_lo and u_hi).
   const VS_RESULT = `
     attribute vec3 a_pos; attribute vec3 a_nrm; attribute float a_val;
-    uniform mat4 u_mvp; uniform mat4 u_view;
+    uniform mat4 u_mvp; uniform mat4 u_view; uniform mat4 u_model;
     varying vec3 v_nrm; varying vec3 v_vpos; varying vec3 v_world; varying float v_val;
     void main() {
-      gl_Position = u_mvp * vec4(a_pos, 1.0);
-      v_nrm = mat3(u_view) * a_nrm;
-      v_vpos = (u_view * vec4(a_pos, 1.0)).xyz;
-      v_world = a_pos;
+      vec4 world = u_model * vec4(a_pos, 1.0);
+      gl_Position = u_mvp * world;
+      v_nrm = mat3(u_view) * (mat3(u_model) * a_nrm);
+      v_vpos = (u_view * world).xyz;
+      v_world = world.xyz;
       v_val = a_val;
     }`;
   const FS_RESULT = `
@@ -170,12 +178,13 @@
     }`;
   const VS_LINE = `
     attribute vec3 a_pos;
-    uniform mat4 u_mvp; uniform vec2 u_offset;
+    uniform mat4 u_mvp; uniform mat4 u_model; uniform vec2 u_offset;
     varying vec3 v_world;
     void main() {
-      gl_Position = u_mvp * vec4(a_pos, 1.0);
+      vec4 world = u_model * vec4(a_pos, 1.0);
+      gl_Position = u_mvp * world;
       gl_Position.xy += u_offset * gl_Position.w;
-      v_world = a_pos;
+      v_world = world.xyz;
     }`;
   const FS_COLOR = `
     precision highp float;
@@ -188,9 +197,14 @@
     }`;
   const VS_ID = `
     attribute vec3 a_pos; attribute vec4 a_id;
-    uniform mat4 u_mvp;
+    uniform mat4 u_mvp; uniform mat4 u_model;
     varying vec4 v_id; varying vec3 v_world;
-    void main() { gl_Position = u_mvp * vec4(a_pos, 1.0); v_id = a_id; v_world = a_pos; }`;
+    void main() {
+      vec4 world = u_model * vec4(a_pos, 1.0);
+      gl_Position = u_mvp * world;
+      v_id = a_id;
+      v_world = world.xyz;
+    }`;
   const FS_ID = `
     precision highp float;
     varying vec4 v_id; varying vec3 v_world;
@@ -236,6 +250,7 @@
     void main() { gl_FragColor = vec4(mix(u_bottom, u_top, v_t), 1.0); }`;
 
   const ATTR = { a_pos: 0, a_nrm: 1, a_id: 2, a_xy: 0, a_rgba: 1, a_val: 2 };
+  const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 
   // ------------------------------------------------------------------ the viewer
   class Viewer {
@@ -253,6 +268,9 @@
       this.hoverName = null; // an object highlighted from outside the view (the design tree)
       this.marks = new Map(); // object name -> Set of faces / edges shown in COLORS.marked (none: the whole object)
       this.result = null; // an analysis result coloured on its part (setResults)
+      this.poses = new Map(); // object name -> 4x4 matrix it is shown moved by (setPoses: a simulation run)
+      this.modelBounds = null; // the model's box as loaded; ``bounds`` also takes in where a run moves it
+      this.poseExtent = null;
       this.resultOn = true; // false: the user turned the colours off
       this.flash = new Map(); // object name -> start time
       this.camera = null;
@@ -359,6 +377,10 @@
         const info = gl.getActiveUniform(p, i);
         uniforms[info.name.replace("[0]", "")] = gl.getUniformLocation(p, info.name); // an array by its own name
       }
+      if (uniforms.u_model) { // the identity unless an object is drawn moved (see posed)
+        gl.useProgram(p);
+        gl.uniformMatrix4fv(uniforms.u_model, false, IDENTITY);
+      }
       return { p, u: uniforms };
     }
 
@@ -452,7 +474,8 @@
         this.objects.push(o);
       }
       const b = data.bounds;
-      this.bounds = b ? { min: [b[0], b[1], b[2]], max: [b[3], b[4], b[5]] } : null;
+      this.modelBounds = b ? { min: [b[0], b[1], b[2]], max: [b[3], b[4], b[5]] } : null;
+      this.updateBounds();
 
       // Picked faces and edges of objects that changed (or vanished) are dropped, and so are whole
       // objects that were shown and are gone. Whole objects that are not shown (a sketch or a feature
@@ -514,9 +537,63 @@
       this.hoverName = null;
       this.note.hidden = true;
       this.label.hidden = true;
+      this.poses = new Map();
+      this.poseExtent = null;
+      this.modelBounds = null;
       this.bounds = null;
       this.clearMeasure();
       this.render();
+    }
+
+    // -------------------------------------------------------------- poses: a simulation run played back
+    /** Show objects moved without changing the model: ``poses`` maps object names to 4 x 4 matrices
+     *  (column-major rigid motions from where the model has the object); null shows everything where it
+     *  is. ``extent`` ({min, max}, or null) is the box the moved objects stay in over the whole run: the
+     *  view's depth range and the section plane take it in; leave it out to keep the last one. What is
+     *  selected or hidden stays; faces and edges are picked where they are shown. While measuring, the
+     *  model is shown where the document has it (measurements are of the model). */
+    setPoses(poses, extent) {
+      this.poses = poses instanceof Map ? poses : new Map(Object.entries(poses || {}));
+      if (extent !== undefined || !this.poses.size) {
+        this.poseExtent = this.poses.size ? extent || null : null;
+        this.updateBounds();
+      }
+      this.pickDirty = true;
+      this.render();
+    }
+
+    /** The matrix ``o`` is shown moved by, or null where the model has it. */
+    pose(o) {
+      return this.poses.size && !this.measure.on ? this.poses.get(o.name) || null : null;
+    }
+
+    /** Where a point of ``o`` (model coordinates) is shown. */
+    shown(o, p) {
+      const m = this.pose(o);
+      if (!m) return p;
+      return [m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12], m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13],
+        m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14]];
+    }
+
+    /** How far the shown geometry of an object reaches from a point (mm): 0 for an object not shown. */
+    reachOf(name, point) {
+      const o = this.objects.find((x) => x.name === name);
+      let far = 0;
+      if (!o) return 0;
+      for (const pts of [o.positions, o.edgePositions]) {
+        for (let i = 0; i + 2 < pts.length; i += 3) {
+          const d = (pts[i] - point[0]) ** 2 + (pts[i + 1] - point[1]) ** 2 + (pts[i + 2] - point[2]) ** 2;
+          if (d > far) far = d;
+        }
+      }
+      return Math.sqrt(far);
+    }
+
+    updateBounds() {
+      const b = this.modelBounds;
+      const e = this.poseExtent;
+      if (!b || !e) { this.bounds = b; return; }
+      this.bounds = { min: b.min.map((x, k) => Math.min(x, e.min[k])), max: b.max.map((x, k) => Math.max(x, e.max[k])) };
     }
 
     disposeObjects() {
@@ -564,7 +641,7 @@
       const each = points || ((fn) => {
         for (const o of this.objects) {
           if (this.hidden.has(o.name)) continue;
-          for (const pts of [o.positions, o.edgePositions]) for (let i = 0; i < pts.length; i += 3) fn(pts, i);
+          for (const pts of [o.positions, o.edgePositions]) this.eachShown(o, pts, 0, pts.length / 3, fn);
         }
       });
       each((pts, i) => {
@@ -601,6 +678,20 @@
       return cam;
     }
 
+    /** Call fn(array, i) for the points from..to of ``pts`` (3 numbers each) of ``o``, where they are shown. */
+    eachShown(o, pts, from, to, fn) {
+      const m = this.pose(o);
+      if (!m) { for (let v = from; v < to; v++) fn(pts, v * 3); return; }
+      const moved = [0, 0, 0];
+      for (let v = from; v < to; v++) {
+        const x = pts[v * 3]; const y = pts[v * 3 + 1]; const z = pts[v * 3 + 2];
+        moved[0] = m[0] * x + m[4] * y + m[8] * z + m[12];
+        moved[1] = m[1] * x + m[5] * y + m[9] * z + m[13];
+        moved[2] = m[2] * x + m[6] * y + m[10] * z + m[14];
+        fn(moved, 0);
+      }
+    }
+
     /** Zoom to the selected objects, faces and edges that are shown (or to ``items``, a Map like
      *  ``selected``, seen from ``direction``). False when none of them is. */
     fitSelection(items, direction) {
@@ -610,18 +701,18 @@
       for (const [name, s] of items || this.selected) {
         const o = byName.get(name);
         if (!o || this.hidden.has(name)) continue;
-        if (!s.elements.size) { parts.push([o.positions, 0, o.positions.length / 3], [o.edgePositions, 0, o.edgePositions.length / 3]); continue; }
+        if (!s.elements.size) { parts.push([o, o.positions, 0, o.positions.length / 3], [o, o.edgePositions, 0, o.edgePositions.length / 3]); continue; }
         for (const el of s.elements) {
           const n = Number(el.replace(/^\D+/, "")) - 1;
           if (el.startsWith("Face") && n < o.faces) {
-            for (let t = o.faceTris[n] * 3; t < o.faceTris[n + 1] * 3; t++) parts.push([o.positions, o.indices[t], o.indices[t] + 1]);
+            for (let t = o.faceTris[n] * 3; t < o.faceTris[n + 1] * 3; t++) parts.push([o, o.positions, o.indices[t], o.indices[t] + 1]);
           } else if (el.startsWith("Edge") && n < o.edges) {
-            parts.push([o.edgePositions, o.edgeVerts[n], o.edgeVerts[n + 1]]);
+            parts.push([o, o.edgePositions, o.edgeVerts[n], o.edgeVerts[n + 1]]);
           }
         }
       }
       const cam = this.fitted(direction || this.camera.direction, basis(this.camera)[1], null, (fn) => {
-        for (const [pts, from, to] of parts) for (let v = from; v < to; v++) fn(pts, v * 3);
+        for (const [o, pts, from, to] of parts) this.eachShown(o, pts, from, to, fn);
       });
       if (!cam) return false;
       this.animateTo(cam);
@@ -1043,7 +1134,7 @@
           gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
         }
         gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, o.gl.idx);
-        gl.drawElements(gl.TRIANGLES, o.triCount * 3, o.indexType, 0);
+        this.posed(prog, o, () => gl.drawElements(gl.TRIANGLES, o.triCount * 3, o.indexType, 0));
         gl.disableVertexAttribArray(pick ? 2 : 1);
         // 2. the cap where the count is odd, in front of what is behind it (id 0 when picking: the cut picks nothing)
         gl.colorMask(true, true, true, true);
@@ -1161,8 +1252,18 @@
       gl.enableVertexAttribArray(1);
       gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, o.gl.idx);
-      gl.drawElements(gl.TRIANGLES, (t1 - t0) * 3, o.indexType, t0 * 3 * o.indexSize);
+      this.posed(P, o, () => gl.drawElements(gl.TRIANGLES, (t1 - t0) * 3, o.indexType, t0 * 3 * o.indexSize));
       gl.disableVertexAttribArray(1);
+    }
+
+    /** Run ``draw`` with ``program`` putting ``o`` where it is shown: moved by its pose while a simulation
+     *  run is played (setPoses), else where the model has it. ``program`` must be the one in use. */
+    posed(program, o, draw) {
+      const pose = this.pose(o);
+      if (!pose) { draw(); return; }
+      this.gl.uniformMatrix4fv(program.u.u_model, false, pose);
+      draw();
+      this.gl.uniformMatrix4fv(program.u.u_model, false, IDENTITY);
     }
 
     drawEdges(o, e0, e1) {
@@ -1175,7 +1276,7 @@
       gl.enableVertexAttribArray(0);
       gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, o.gl.eidx);
-      gl.drawElements(gl.LINES, (s1 - s0) * 2, o.indexType, s0 * 2 * o.indexSize);
+      this.posed(this.programs.line, o, () => gl.drawElements(gl.LINES, (s1 - s0) * 2, o.indexType, s0 * 2 * o.indexSize));
     }
 
     // -------------------------------------------------------------- picking
@@ -1248,7 +1349,7 @@
         gl.bindBuffer(gl.ARRAY_BUFFER, o.gl.id);
         gl.vertexAttribPointer(2, 4, gl.UNSIGNED_BYTE, true, 0, 0);
         gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, o.gl.idx);
-        gl.drawElements(gl.TRIANGLES, o.triCount * 3, o.indexType, 0);
+        this.posed(P, o, () => gl.drawElements(gl.TRIANGLES, o.triCount * 3, o.indexType, 0));
       }
       gl.disable(gl.POLYGON_OFFSET_FILL);
       if (clip) {
@@ -1262,7 +1363,7 @@
         gl.bindBuffer(gl.ARRAY_BUFFER, o.gl.eid);
         gl.vertexAttribPointer(2, 4, gl.UNSIGNED_BYTE, true, 0, 0);
         gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, o.gl.eidx);
-        gl.drawElements(gl.LINES, o.edgeSegs[o.edges] * 2, o.indexType, 0);
+        this.posed(P, o, () => gl.drawElements(gl.LINES, o.edgeSegs[o.edges] * 2, o.indexType, 0));
       }
       gl.disableVertexAttribArray(2);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -1331,7 +1432,7 @@
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.pick.fb);
       let seen = false;
       for (let i = 0; i < pts.length && !seen; i += step) {
-        const s = this.project(pts[i], m);
+        const s = this.project(this.shown(o, pts[i]), m);
         if (!s) continue;
         const x = Math.round(s[0] * dpr) - 1;
         const y = Math.round(this.canvas.height - 1 - s[1] * dpr) - 1;
@@ -1349,7 +1450,10 @@
       if (!hit) return null;
       const m = this.matrices();
       const ray = this.ray(cssX, cssY, m);
-      if (hit.kind === "edge") return VM.closestOnPolylineToRay(this.edgePoints(hit.obj, hit.index), ray.origin, ray.dir, m.dist * 4 + this.sceneSize());
+      if (hit.kind === "edge") {
+        const pts = this.edgePoints(hit.obj, hit.index).map((p) => this.shown(hit.obj, p));
+        return VM.closestOnPolylineToRay(pts, ray.origin, ray.dir, m.dist * 4 + this.sceneSize());
+      }
       if (hit.kind === "face") return this.pointOnFace(hit.obj, hit.index, cssX, cssY);
       return this.pointOnTriangles(hit.obj, 0, hit.obj.triCount, ray);
     }
@@ -1394,14 +1498,25 @@
       return { center: scale(center, 1 / area), normal, planar, area };
     }
 
-    /** Where the line of sight through a canvas point (CSS pixels) meets face ``f`` of ``o``, nearest the eye. */
-    pointOnFace(o, f, cssX, cssY) {
-      return this.pointOnTriangles(o, o.faceTris[f], o.faceTris[f + 1], this.ray(cssX, cssY));
+    /** Where the line of sight through a canvas point (CSS pixels) meets face ``f`` of ``o``, nearest the eye.
+     *  ``modelled``: the point in the model's coordinates even while ``o`` is shown moved (see setPoses). */
+    pointOnFace(o, f, cssX, cssY, modelled) {
+      return this.pointOnTriangles(o, o.faceTris[f], o.faceTris[f + 1], this.ray(cssX, cssY), modelled);
     }
 
-    /** Where a line of sight first meets triangles t0..t1 of ``o`` on the side the section keeps, or null. */
-    pointOnTriangles(o, t0, t1, ray) {
-      const { origin, dir } = ray;
+    /** Where a line of sight first meets triangles t0..t1 of ``o`` on the side the section keeps, or null:
+     *  the point where it is shown, or with ``modelled`` where the model has it (the same unless ``o`` is
+     *  shown moved). */
+    pointOnTriangles(o, t0, t1, ray, modelled) {
+      const pose = this.pose(o);
+      let { origin, dir } = ray;
+      if (pose) { // into the object's own frame: the inverse of a rigid motion
+        const rel = sub(origin, [pose[12], pose[13], pose[14]]);
+        const back = (v) => [pose[0] * v[0] + pose[1] * v[1] + pose[2] * v[2], pose[4] * v[0] + pose[5] * v[1] + pose[6] * v[2],
+          pose[8] * v[0] + pose[9] * v[1] + pose[10] * v[2]];
+        origin = back(rel);
+        dir = back(dir);
+      }
       const clip = this.clipPlane();
       const p = o.positions;
       const at = (v) => [p[v * 3], p[v * 3 + 1], p[v * 3 + 2]];
@@ -1423,11 +1538,11 @@
         const d = dot(e2, qv) / det;
         if (d >= bestT) continue;
         const hit = add(a, add(scale(e1, bu), scale(e2, bv)));
-        if (clip && dot(clip, hit) > clip[3] + 1e-6 * this.sceneSize()) continue; // cut away
+        if (clip && dot(clip, this.shown(o, hit)) > clip[3] + 1e-6 * this.sceneSize()) continue; // cut away
         bestT = d;
         best = hit;
       }
-      return best;
+      return best && pose && !modelled ? this.shown(o, best) : best;
     }
 
     /** What was picked last and is still selected, {object, label, element (null: the whole object)},
@@ -1549,7 +1664,7 @@
       gl.enableVertexAttribArray(2);
       gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 0, 0);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, r.gl.idx);
-      gl.drawElements(gl.TRIANGLES, r.count, r.indexType, 0);
+      this.posed(P, { name: r.object }, () => gl.drawElements(gl.TRIANGLES, r.count, r.indexType, 0));
       gl.disableVertexAttribArray(1);
       gl.disableVertexAttribArray(2);
       gl.useProgram(this.programs.surface.p); // the other surfaces go on with theirs
@@ -1606,7 +1721,7 @@
       const o = r && this.objects.find((x) => x.name === r.object);
       this.peakLabel.hidden = true;
       if (!r || !this.resultOn || !r.src.peak || !o || this.hidden.has(o.name)) return;
-      const s = this.project(r.src.peak, m);
+      const s = this.project(this.shown(o, r.src.peak), m);
       if (!s) return;
       this.overlay.append(svg("circle", { cx: s[0].toFixed(1), cy: s[1].toFixed(1), r: 7, class: "rm-ring-halo" }));
       this.overlay.append(svg("circle", { cx: s[0].toFixed(1), cy: s[1].toFixed(1), r: 7, class: "rm-ring" }));
@@ -1660,7 +1775,7 @@
       }
       const o = hit.obj;
       const element = hit.kind === "face" ? `Face${hit.index + 1}` : hit.kind === "edge" ? `Edge${hit.index + 1}` : null;
-      const point = hit.kind === "face" && at ? this.pointOnFace(o, hit.index, at[0], at[1]) : null;
+      const point = hit.kind === "face" && at ? this.pointOnFace(o, hit.index, at[0], at[1], true) : null;
       const entry = () => {
         const points = new Map();
         if (point) points.set(element, point);
@@ -2132,6 +2247,7 @@
       ms.on = !!on;
       if (!ms.on) { this.clearMeasure(); this.setMeasureHover(null); }
       this.canvas.classList.toggle("measuring", ms.on);
+      if (this.poses.size) this.pickDirty = true; // the model is where the document has it while measuring
       this.renderMeasurePanel();
       this.toolsChanged();
       this.render();

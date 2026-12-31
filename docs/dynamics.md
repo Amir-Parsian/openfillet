@@ -115,6 +115,15 @@ More:
 The document is not changed: the simulation runs on numbers read from the assembly, and for the images
 the parts are put where the simulation had them and then back (`restored: true`).
 
+## In the 3D view
+
+In the web and desktop app the run can be played: a timeline under the 3D view moves the parts through
+the run (play, pause, scrub, 1× to 0.1×, loop) with the events marked on it, a chart under it draws the
+joint positions, speeds, forces, motor torque and power, and energy over time with a cursor that follows,
+and **Download CSV** gives every sample. The model itself is not moved. Every run is also kept as a study
+under **Simulations** in the sidebar, where it can be run again after the assembly changed, with the old
+and new numbers side by side. See [Simulation in the app](simulation-app.md).
+
 ## Time and accuracy
 
 `duration` (default 2 s) is simulated in steps of 1 ms or less: the step is shortened for fast joints

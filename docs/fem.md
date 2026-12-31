@@ -449,6 +449,11 @@ The colours are drawn on the analysis mesh, so you can orbit, zoom and cut the p
 as usual. They live as long as the project is open in the app: after a restart, run the analysis again
 (the numbers stay available with `stress_results`).
 
+Every analysis is also kept as a study under **Simulations** in the app's sidebar: **Show** brings its
+colours back, and **Rerun** (or **Rerun stale** after the part changed) runs it again with the same loads
+and supports and puts the old and new numbers side by side: *safety factor 2.1 → 1.6*. The copilot has
+the same list as `simulation_studies`. See [Simulation in the app](simulation-app.md).
+
 ## How it works
 
 1. The part is exported as BREP to a temporary folder.
