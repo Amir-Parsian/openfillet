@@ -22,8 +22,17 @@ def _sum_check(out):
 
 
 def test_every_table_material_has_a_price():
+    # a material is priced by its own entry, else by its category's typical price; the categories with
+    # neither make the estimate ask for price_per_kg
+    unpriced = {"nickel alloy", "magnesium", "zinc", "metal", "elastomer", "composite", "ceramic", "concrete"}
     for m in mat.MATERIALS:
-        assert costing.price_per_kg(m.key, m.category) == costing.PRICE_PER_KG[m.key] > 0
+        price = costing.price_per_kg(m.key, m.category)
+        if m.category in unpriced:
+            assert price is None, m.name
+        else:
+            assert price == costing.PRICE_PER_KG.get(m.key, costing.PRICE_BY_CATEGORY[m.category]) > 0, m.name
+    assert set(costing.PRICE_PER_KG) <= set(mat.BY_KEY)
+    assert unpriced | set(costing.PRICE_BY_CATEGORY) == {m.category for m in mat.MATERIALS}
     assert costing.price_per_kg(None, "Aluminium") == costing.PRICE_BY_CATEGORY["aluminium"]
     assert costing.price_per_kg("unobtainium", "magic") is None
     # sanity: titanium dearer than stainless dearer than aluminium dearer than mild steel
@@ -53,6 +62,17 @@ def test_machining_class():
     assert costing.machining_class(None, "brass") == "copper alloy"
     assert costing.machining_class("plastic", "PEEK") == "plastic"
     assert costing.machining_class(None, "something odd") == "aluminium"
+    # the library's other categories: the nearest class, not aluminium by default
+    assert costing.machining_class("nickel alloy", "Inconel 718 (aged)") == "titanium"
+    assert costing.machining_class("magnesium", "Magnesium AZ31B-H24") == "aluminium"
+    assert costing.machining_class("metal", "Tungsten heavy alloy (90 % W)") == "steel"
+    assert costing.machining_class("composite", "Glass-epoxy laminate G-10 / FR-4") == "plastic"
+    for m in mat.MATERIALS:
+        if m.category not in costing.NOT_MACHINED and m.category != "magnet":
+            assert costing.machining_class(m.category, m.name) in costing.REMOVAL, m.name
+    assert costing.compare_plan("nickel alloy", False)[0] == ["metal_printing", "cnc", "cnc_turning"]
+    procs, skipped = costing.compare_plan("ceramic", False)
+    assert procs == [] and all("ground" in s["reason"] for s in skipped if s["process"] != "sheet_metal")
     rates = [costing.REMOVAL[c][0] for c in ("aluminium", "steel", "stainless steel", "titanium")]
     assert rates == sorted(rates, reverse=True)
 

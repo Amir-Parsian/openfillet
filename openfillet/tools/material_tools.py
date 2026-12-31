@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from . import materials as mat
 from .fc import FreeCADContext, global_placement, r
 from .mesh_tools import is_mesh, mesh_mass_properties
-from .registry import ToolError, ToolRegistry, array, num, string
+from .registry import ToolError, ToolRegistry, array, enum, integer, num, string
 
 Matrix3 = List[List[float]]
 
@@ -343,11 +343,13 @@ def collect(ctx: FreeCADContext, names: Sequence[str]) -> Tuple[List[Walk], List
 # ----------------------------------------------------------------------
 
 _MATERIAL_HELP = (
-    "Built-in materials: aluminium 6061-T6, 6082-T6, 7075-T6; steel S235, S355, 1018/C15; stainless 304, 316; "
-    "brass C36000; copper C11000; Ti-6Al-4V; grey cast iron EN-GJL-250; ABS, PLA, PETG, ASA, nylon PA12, PC, "
-    "POM, PEEK; oak, pine, MDF. Common aliases work ('aluminum', 'Al 6061', '1.4301'); generic names "
+    "Built-in materials (list_materials shows all of them with their properties): aluminium 6061-T6, 6082-T6, "
+    "7075-T6, 2024, 5052, 5083 and cast alloys; steel S235, S355, 1018, C45, 42CrMo4; stainless 304, 316, "
+    "17-4PH; cast irons; brass, bronze, copper; titanium; Inconel, Invar; magnesium; zinc; ABS, PLA, PETG, "
+    "ASA, nylons, PC, POM, PEEK, PP, PE, PVC, PMMA, PTFE; rubbers; G-10, carbon fibre; glass, alumina, "
+    "concrete; woods, plywood, MDF. Common aliases work ('aluminum', 'Al 6061', '1.4301'); generic names "
     "('aluminium', 'stainless steel') pick a typical grade and say so. On FreeCAD 1.0+ any material in "
-    "FreeCAD's library can be named too (e.g. 'Steel-1C45', 'PA6')."
+    "FreeCAD's library can be named too (e.g. 'Steel-1C45')."
 )
 
 
@@ -434,6 +436,28 @@ def register(reg: ToolRegistry) -> None:
         out["density_kg_m3"] = sig(res.density)
         out["objects"] = rows
         return out
+
+    @reg.tool(
+        "list_materials",
+        """
+        Look up the material library instead of recalling properties: density, Young's modulus, Poisson's
+        ratio, shear modulus, yield, tensile and compressive strength, elongation, measured fatigue strength,
+        thermal expansion, conductivity and specific heat, with the condition they are for and their
+        sources. No arguments: the categories and the materials in each. category: that family's materials,
+        one row each. material: one material's full sheet (any name set_material accepts). sort_by ranks
+        the rows, best first, to choose a material (the lightest, stiffest, strongest for its weight).
+        """,
+        {
+            "material": string("One material, e.g. '7075', 'PA6', 'bronze'."),
+            "category": enum("One family of materials.", [c for c, _what in mat.CATEGORIES]),
+            "sort_by": enum("Rank by this property: density and thermal_expansion from the lowest, the others "
+                            "from the highest.", list(mat.SORT_KEYS)),
+            "limit": integer("The most rows to return.", minimum=1),
+        },
+        category="inspect",
+    )
+    def list_materials(ctx: FreeCADContext, a: Dict[str, Any]):
+        return mat.library_report(a.get("material"), a.get("category"), a.get("sort_by"), a.get("limit"))
 
     @reg.tool(
         "mass_properties",
