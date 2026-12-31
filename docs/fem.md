@@ -88,6 +88,8 @@ Ctrl+K "stress", "fea" or "safety factor" writes a starter request.
 | `plasticity` | `true` lets the material yield (see [Beyond yield](#beyond-yield-plasticity)). Static only; needs a yield strength; much slower. |
 | `unload` | With `plasticity`: `true` takes the loads away again and reports what stays (`plasticity.permanent`). |
 | `elongation_percent` | Optional elongation at break in percent, for the hardening curve of `plasticity` (materials without one in the [library](materials.md#the-material-library)). |
+| `tangent_modulus_gpa` | With `plasticity`: the slope of the stress-strain curve after yield, in GPa, for linear hardening in place of the [default curve](#beyond-yield-plasticity) (about 1 % of Young's modulus for structural steel). |
+| `hardening_curve` | With `plasticity`: a measured hardening curve, `[[true stress in MPa, plastic strain], ...]` from `[yield strength, 0]` on, e.g. `[[235, 0], [360, 0.15]]`. Not with `tangent_modulus_gpa`. |
 | `mesh` | `coarse` (seconds), `medium` (default) or `fine` (closer stresses at fillets and holes; up to a few minutes). |
 | `plot` | `stress` (default), `displacement`, `temperature` (with `temperatures` or `heat_analysis`), `plastic_strain` (with `plasticity`) or `none`. |
 | `view` | The plot's camera: `iso` (default), `front`, `back`, `top`, `bottom`, `left`, `right`. |
@@ -480,6 +482,23 @@ taken as not hardening at all, with a nominal slope of E/10000 that keeps the eq
 the result says so. With `large_deflection` the curve is converted to true stress and logarithmic
 strain, as CalculiX then expects: its end point becomes tensile strength × (1 + A) at ln(1 + A).
 
+**A hardening of your own.** When a data sheet says more than those three numbers, two inputs take the
+straight line's place:
+
+- `tangent_modulus_gpa`: the slope of the stress-strain curve after yield (stress against total strain).
+  The stress rises with it from the yield strength up to the tensile strength, when the line reaches it,
+  and is flat beyond. EN 1993-1-5 Annex C.6 c uses E/100 for structural steel (2.1 GPa); 0 means no
+  hardening, with the nominal slope of E/10000.
+- `hardening_curve`: the points of a measured curve, true stress in MPa against equivalent plastic
+  strain as a fraction (plastic strain = total strain − stress / Young's modulus), flat beyond the
+  last point. The first point is at plastic strain 0, and its stress is then the yield strength for the
+  whole analysis, the safety factor included; when it differs from the material's, `material.notes`
+  says so. The stress must not fall (the falling end of an engineering curve after necking is not how
+  the material behaves); a flat stretch is given the nominal slope, so the equations stay solvable.
+
+Both are used as given, also with `large_deflection` (no conversion to true stress). The elongation at
+break still decides `tears`. `plasticity.hardening` describes the curve that was used.
+
 **When the part cannot carry the load** the solver stops finding equilibrium, and the tool reports
 "plastic collapse: the solution stopped converging at 90 % of the loads", with that share as the
 estimated collapse load. A bar pulled beyond its tensile strength does this exactly. A part in bending
@@ -495,7 +514,8 @@ three times the linear one. Use `mesh: "coarse"` with `refine_faces` where the s
 Not with `fatigue`, `check_convergence`, `temperature_change`, `temperatures`, `heat_analysis`,
 `inertia_relief`, or a
 modal or buckling analysis; `unload` not with `displacements` that move faces. Brittle materials (no
-yield strength) are refused: they crack instead of yielding.
+yield strength) are refused: they crack instead of yielding. A `hardening_curve` is taken at its word,
+though: it makes the material ductile, with the curve's first point as its yield strength.
 
 ## Moving parts (inertia relief)
 

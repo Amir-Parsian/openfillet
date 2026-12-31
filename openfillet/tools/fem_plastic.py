@@ -15,6 +15,12 @@ becomes ``tensile x (1 + A)`` at ``ln(1 + A)``, which makes a bar's largest load
 both. Without a tensile strength or an elongation the curve is nearly flat: a nominal slope of E/10000
 (EN 1993-1-5 Annex C.6) that only keeps the equations solvable.
 
+Two inputs replace that curve when a data sheet says more: ``tangent_modulus_gpa``, the slope of the
+stress-strain curve after yield (:func:`tangent_curve`: a straight line up to the tensile strength, flat
+beyond; E/100 is EN 1993-1-5 Annex C.6 c for structural steel), and ``hardening_curve``, the points of a
+measured curve (:func:`given_curve`), whose first point is then the yield strength. Both are used as
+given, also with large deflections.
+
 CalculiX gives the equivalent plastic strain at the integration points (``.dat``, read by
 :func:`read_element_strains`: the share of the volume that has yielded) and extrapolated to the nodes
 (``.frd``: the peak and the plot). Extrapolation overshoots next to a steep gradient: nodal plastic
@@ -67,15 +73,23 @@ class Curve:
 
 
 def curve(yield_mpa: Optional[float], tensile_mpa: Optional[float], elongation_percent: Optional[float],
-          youngs_mpa: float, large_strain: bool = False) -> Curve:
+          youngs_mpa: float, large_strain: bool = False, tangent_gpa: Any = None, points: Any = None) -> Curve:
     """The hardening curve of a ductile material from its yield strength, tensile strength and elongation at
-    break (see the module text). ``large_strain``: true stress and logarithmic strain."""
+    break (see the module text). ``large_strain``: true stress and logarithmic strain. ``tangent_gpa`` (the
+    slope after yield) or ``points`` (a measured curve) replace the straight line to the tensile strength."""
+    if tangent_gpa is not None and points is not None:
+        raise ToolError("plasticity: give either hardening_curve or tangent_modulus_gpa, not both")
+    a = elongation_percent / 100.0 if elongation_percent and elongation_percent > 0 else None
+    brk = (math.log(1.0 + a) if large_strain else a) if a else None
+    if points is not None:
+        return given_curve(points, youngs_mpa, brk, elongation_percent if a else None)
     if not yield_mpa or yield_mpa <= 0:
         raise ToolError("plasticity needs a yield strength, and this material has none (brittle or unknown): a "
                         "brittle material cracks instead of yielding, so leave plasticity out and use the safety "
-                        "factor against fracture; for a ductile material pass yield_strength_mpa")
-    a = elongation_percent / 100.0 if elongation_percent and elongation_percent > 0 else None
-    brk = (math.log(1.0 + a) if large_strain else a) if a else None
+                        "factor against fracture; for a ductile material pass yield_strength_mpa or "
+                        "hardening_curve")
+    if tangent_gpa is not None:
+        return tangent_curve(yield_mpa, tensile_mpa, tangent_gpa, youngs_mpa, brk, elongation_percent if a else None)
     if tensile_mpa and a and tensile_mpa > yield_mpa:
         top = tensile_mpa * (1.0 + a) if large_strain else tensile_mpa
         strain = (math.log(1.0 + a) if large_strain else a) - top / youngs_mpa
@@ -95,6 +109,80 @@ def curve(yield_mpa: Optional[float], tensile_mpa: Optional[float], elongation_p
              % (" and ".join(missing), "are" if len(missing) > 1 else "is", " and ".join(missing))] if missing else []
     return Curve([(float(yield_mpa), 0.0), (float(yield_mpa) + slope, 1.0)], note, brk,
                  elongation_percent if a else None, notes)
+
+
+def tangent_curve(yield_mpa: float, tensile_mpa: Optional[float], tangent_gpa: Any, youngs_mpa: float,
+                  break_strain: Optional[float] = None, elongation_percent: Optional[float] = None) -> Curve:
+    """Linear hardening: the stress rises with the tangent modulus (the slope against the total strain) from
+    the yield strength, up to the tensile strength when the line reaches it, and is flat beyond."""
+    try:
+        tangent = float(tangent_gpa) * 1000.0
+    except (TypeError, ValueError):
+        tangent = -1.0
+    if not 0.0 <= tangent < youngs_mpa:
+        raise ToolError("plasticity: tangent_modulus_gpa is the slope of the stress-strain curve after yield, from 0 "
+                        "to below Young's modulus (%g GPa); about 1 %% of Young's modulus for structural steel"
+                        % fem.sig(youngs_mpa / 1000.0))
+    nominal = FALLBACK_SLOPE * youngs_mpa
+    if tangent < nominal:
+        text = ("no hardening (tangent modulus 0): beyond the yield strength (%g MPa) the stress stays almost "
+                "level (a nominal slope of E/10000)" % yield_mpa)
+        tangent = nominal
+    else:
+        text = ("rises in a straight line from the yield strength (%g MPa) with a tangent modulus of %g GPa"
+                % (yield_mpa, fem.sig(tangent / 1000.0)))
+    hardening = youngs_mpa * tangent / (youngs_mpa - tangent)  # stress per unit of plastic strain
+    if tensile_mpa and yield_mpa < tensile_mpa < yield_mpa + hardening:
+        text += " up to the tensile strength (%g MPa), flat beyond" % tensile_mpa
+        points = [(float(yield_mpa), 0.0), (float(tensile_mpa), (tensile_mpa - yield_mpa) / hardening)]
+    else:
+        points = [(float(yield_mpa), 0.0), (float(yield_mpa) + hardening, 1.0)]
+    return Curve(points, text, break_strain, elongation_percent)
+
+
+CURVE_FORM = ("hardening_curve is a list of [stress in MPa, plastic strain] pairs from the yield strength on, e.g. "
+              "[[235, 0], [360, 0.15]]")
+
+
+def given_curve(raw: Any, youngs_mpa: float, break_strain: Optional[float] = None,
+                elongation_percent: Optional[float] = None) -> Curve:
+    """A measured hardening curve: [true stress in MPa, equivalent plastic strain] pairs, the first at the
+    yield strength with no plastic strain, flat beyond the last. A flat stretch is given the nominal slope
+    (E/10000), which keeps the equations solvable; the points after it rise by as much."""
+    try:
+        if not isinstance(raw, (list, tuple)) or any(not isinstance(p, (list, tuple)) or len(p) != 2 for p in raw):
+            raise ValueError
+        pts = [(float(s), float(e)) for s, e in raw]
+    except (TypeError, ValueError):
+        raise ToolError("plasticity: " + CURVE_FORM)
+    if not all(math.isfinite(v) for p in pts for v in p):
+        raise ToolError("plasticity: " + CURVE_FORM)
+    if len(pts) < 2:
+        raise ToolError("plasticity: hardening_curve needs at least two points, the first at the yield strength with "
+                        "a plastic strain of 0")
+    if pts[0][1] != 0.0:
+        raise ToolError("plasticity: the hardening curve's first point is the yield strength at a plastic strain of 0 "
+                        "(plastic strain = total strain - stress / Young's modulus)")
+    if pts[0][0] <= 0:
+        raise ToolError("plasticity: the hardening curve's stresses must be positive")
+    for (s0, e0), (s1, e1) in zip(pts, pts[1:]):
+        if e1 <= e0:
+            raise ToolError("plasticity: the hardening curve's plastic strains must increase (as fractions: 0.15 for "
+                            "15 %)")
+        if s1 < s0:
+            raise ToolError("plasticity: the hardening curve's stress must not fall (give true stress: the falling end "
+                            "of an engineering curve after necking is not how the material behaves)")
+    if pts[-1][1] > 5.0:
+        raise ToolError("plasticity: the hardening curve's plastic strains are fractions (0.15 for 15 %), not percent")
+    lift, points = 0.0, [pts[0]]
+    for (s0, e0), (s1, e1) in zip(pts, pts[1:]):
+        if s1 == s0:
+            lift += FALLBACK_SLOPE * youngs_mpa * (e1 - e0)
+        points.append((s1 + lift, e1))
+    top, end = pts[-1]
+    text = ("the given hardening curve: %d points from the yield strength (%g MPa) to %g MPa at %g %% plastic "
+            "strain, flat beyond" % (len(pts), pts[0][0], top, fem.sig(100.0 * end)))
+    return Curve(points, text, break_strain, elongation_percent)
 
 
 # ----------------------------------------------------------------------

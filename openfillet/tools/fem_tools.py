@@ -871,6 +871,10 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
     if unload and not plastic:
         raise ToolError("unload belongs to a plastic analysis (an elastic part springs back completely): set "
                         "plasticity=true with it, or leave it out")
+    for option in ("tangent_modulus_gpa", "hardening_curve"):
+        if a.get(option) is not None and not plastic:
+            raise ToolError("%s belongs to a plastic analysis (it shapes the stress-strain curve beyond yield): set "
+                            "plasticity=true with it, or leave it out" % option)
     if a.get("plot") == "plastic_strain" and not plastic:
         raise ToolError("plot='plastic_strain' needs plasticity=true")
     if plastic:
@@ -906,7 +910,17 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
                            if relief else "gravity" if gravity else "rotation"))
     hardening = fem_plastic.curve(material.yield_strength_mpa, material.tensile_strength_mpa,
                                   material.elongation_percent, material.youngs_modulus_mpa,
-                                  large_strain=nonlinear) if plastic else None
+                                  large_strain=nonlinear, tangent_gpa=a.get("tangent_modulus_gpa"),
+                                  points=a.get("hardening_curve")) if plastic else None
+    if hardening is not None and hardening.points[0][0] != material.yield_strength_mpa:
+        # a hardening_curve starts at its own yield strength, which the whole analysis then uses
+        start, own = hardening.points[0][0], material.yield_strength_mpa
+        if own and abs(start - own) > 0.005 * own:
+            mat_info.setdefault("notes", []).append(
+                "the hardening curve starts at %g MPa and the material's yield strength is %g MPa: the curve's value "
+                "is used as the yield strength, for the safety factor too" % (start, own))
+        material = dataclasses.replace(material, yield_strength_mpa=start)
+        mat_info["yield_strength_mpa"] = fem.sig(start)
     if (dtemp is not None or face_temps or heat_case is not None) and not material.expansion_per_k:
         raise ToolError("a temperature change needs the material's thermal expansion: assign a material that has "
                         "one, or pass expansion_um_m_k (e.g. 23 for aluminium, 12 for steel)")
@@ -1595,6 +1609,13 @@ def register(reg: ToolRegistry) -> None:
                                   "refine_faces.", default=False),
             "unload": boolean("With plasticity: take the loads away again and report the permanent deformation "
                               "and residual stress.", default=False),
+            "tangent_modulus_gpa": num("With plasticity: slope of the stress-strain curve after yield in GPa, "
+                                       "instead of the default hardening (about E/100 for structural steel).",
+                                       minimum=0),
+            "hardening_curve": array(array({"type": "number"}, "[true stress MPa, plastic strain]", minItems=2,
+                                           maxItems=2),
+                                     "With plasticity: a data sheet's hardening curve from [yield, 0] on, e.g. "
+                                     "[[235, 0], [360, 0.15]]."),
             "elongation_percent": num("Optional elongation at break in percent, for plasticity.", minimum=0.01),
             "material": string("Optional material for this analysis instead of the assigned one, e.g. 'S355'."),
             "youngs_modulus_gpa": num("Optional Young's modulus in GPa (for materials without one).", minimum=0.0001),

@@ -72,6 +72,50 @@ def test_brittle_materials_are_refused():
     for yield_mpa in (None, 0.0):
         with pytest.raises(ToolError, match="plasticity needs a yield strength"):
             fem_plastic.curve(yield_mpa, 250.0, None, 110000.0)
+        with pytest.raises(ToolError, match="plasticity needs a yield strength"):
+            fem_plastic.curve(yield_mpa, 250.0, None, 110000.0, tangent_gpa=1.0)
+
+
+def test_tangent_modulus_gives_linear_hardening_up_to_the_tensile_strength():
+    E = 210000.0
+    hardening = E * 2100.0 / (E - 2100.0)  # stress per unit of plastic strain for a 2.1 GPa slope
+    c = fem_plastic.curve(235.0, None, 26.0, E, tangent_gpa=2.1)
+    assert c.points == [(235.0, 0.0), (approx(235.0 + hardening), 1.0)]
+    assert c.flow_stress(0.03) == approx(235.0 + 0.03 * hardening) and not c.notes
+    assert c.break_strain == approx(0.26) and "tangent modulus of 2.1 GPa" in c.hardening
+    capped = fem_plastic.curve(235.0, 360.0, 26.0, E, tangent_gpa=2.1)
+    assert capped.points == [(235.0, 0.0), (360.0, approx(125.0 / hardening))]
+    assert capped.flow_stress(0.5) == 360.0 and "flat beyond" in capped.hardening
+    # used as given with large deflections too: the line is the data sheet's, not converted
+    assert fem_plastic.curve(235.0, 360.0, 26.0, E, large_strain=True, tangent_gpa=2.1).points == capped.points
+    flat = fem_plastic.curve(235.0, 360.0, 26.0, E, tangent_gpa=0)
+    assert flat.points[1] == (approx(235.0 + 21.0 / (1 - 1e-4)), 1.0) and "no hardening" in flat.hardening
+    for bad in (-1, 210, 500, "steep"):
+        with pytest.raises(ToolError, match="tangent_modulus_gpa is the slope"):
+            fem_plastic.curve(235.0, 360.0, 26.0, E, tangent_gpa=bad)
+
+
+def test_a_given_hardening_curve_is_used_as_it_is_and_checked():
+    E = 210000.0
+    c = fem_plastic.curve(235.0, 360.0, 26.0, E, points=[[250, 0], [350, 0.05], [400, 0.2]])
+    assert c.points == [(250.0, 0.0), (350.0, 0.05), (400.0, 0.2)] and not c.notes
+    assert c.flow_stress(0.025) == approx(300.0) and c.flow_stress(0.9) == 400.0
+    assert c.break_strain == approx(0.26) and "3 points" in c.hardening and "250 MPa" in c.hardening
+    big = fem_plastic.curve(235.0, 360.0, 26.0, E, large_strain=True, points=[[250, 0], [400, 0.2]])
+    assert big.points == [(250.0, 0.0), (400.0, 0.2)] and big.break_strain == approx(math.log(1.26))
+    # without a yield strength of its own (the curve gives it), and with a flat stretch kept solvable
+    flat = fem_plastic.curve(None, None, None, E, points=[[235, 0], [300, 0.1], [300, 0.3], [320, 0.4]])
+    assert flat.points == [(235.0, 0.0), (300.0, 0.1), (approx(304.2), 0.3), (approx(324.2), 0.4)]
+    assert flat.break_strain is None
+    for points, message in (([[235, 0]], "at least two points"), ([[235, 0.002], [300, 0.1]], "plastic strain of 0"),
+                            ([[235, 0], [300, 0]], "must increase"), ([[235, 0], [200, 0.1]], "must not fall"),
+                            ([[235, 0], [300, 12]], "fractions"), ("x", "list of"), ([[235]], "list of"),
+                            ([[235, 0, 1], [300, 0.1]], "list of"), ([[-5, 0], [10, 0.1]], "positive"),
+                            ([[235, 0], [float("inf"), 0.1]], "list of")):
+        with pytest.raises(ToolError, match=message):
+            fem_plastic.curve(235.0, 360.0, 26.0, E, points=points)
+    with pytest.raises(ToolError, match="not both"):
+        fem_plastic.curve(235.0, 360.0, 26.0, E, tangent_gpa=2.0, points=[[235, 0], [300, 0.1]])
 
 
 def test_the_material_library_has_what_a_hardening_curve_needs():
@@ -684,6 +728,8 @@ def test_tool_schema_has_the_new_inputs():
     for name in ("plasticity", "unload", "inertia_relief"):
         assert props[name]["type"] == "boolean" and props[name]["default"] is False
     assert props["elongation_percent"]["type"] == "number"
+    assert props["tangent_modulus_gpa"]["type"] == "number" and props["tangent_modulus_gpa"]["minimum"] == 0
+    assert props["hardening_curve"]["items"]["minItems"] == props["hardening_curve"]["items"]["maxItems"] == 2
     assert props["gravity_direction"]["type"] == "array"
     assert "plastic_strain" in props["plot"]["enum"]
     text = " ".join(tool.description.split())
@@ -710,6 +756,12 @@ def test_refusals_come_before_anything_is_meshed(box):  # noqa: F811
     assert "plasticity does not go with unload with displacements" in refused(
         plasticity=True, unload=True, fixed_faces=["Face1"], displacements=[{"faces": ["Face4"], "z": -1.0}])
     assert "plasticity needs a yield strength" in refused(plasticity=True, material="grey cast iron", **held)
+    curve = [[235, 0], [360, 0.15]]
+    assert "tangent_modulus_gpa belongs to a plastic analysis" in refused(tangent_modulus_gpa=2.1, **held)
+    assert "hardening_curve belongs to a plastic analysis" in refused(hardening_curve=curve, **held)
+    assert "not both" in refused(plasticity=True, tangent_modulus_gpa=2.1, hardening_curve=curve, **held)
+    assert "tangent_modulus_gpa is the slope" in refused(plasticity=True, tangent_modulus_gpa=500, **held)
+    assert "must not fall" in refused(plasticity=True, hardening_curve=[[235, 0], [200, 0.1]], **held)
     for analysis in ("modal", "buckling"):
         assert "plasticity belongs to a static analysis" in refused(plasticity=True, analysis=analysis, **held)
         assert "inertia_relief belongs to a static analysis" in refused(inertia_relief=True, analysis=analysis)
@@ -756,6 +808,36 @@ def test_plastic_bar_end_to_end_without_freecad(box):  # noqa: F811
         fem_tools.analyze(ctx, {"object": "Beam", "symmetry_faces": ["Face1", "Face3", "Face5"], "material": "S235",
                                 "mesh": "coarse", "plasticity": True, "plot": "none",
                                 "loads": [{"faces": ["Face2"], "force": 40000, "direction": [1, 0, 0]}]})
+
+
+@pytest.mark.skipif(not HAVE_SOLVER, reason="gmsh and ccx are not installed")
+def test_plastic_bar_with_a_given_hardening_end_to_end_without_freecad(box):  # noqa: F811
+    ctx, _obj = box(50.0, 10.0, 10.0)
+    bar = {"object": "Beam", "symmetry_faces": ["Face1", "Face3", "Face5"], "material": "S235", "mesh": "coarse",
+           "plasticity": True, "unload": True, "plot": "none",
+           "loads": [{"faces": ["Face2"], "force": 30000, "direction": [1, 0, 0]}]}  # 300 MPa
+    # a measured curve: its first point is the yield strength, in place of the library's 235 MPa
+    r = fem_tools.analyze(ctx, dict(bar, hardening_curve=[[250, 0], [350, 0.05], [400, 0.2]])).data
+    strain = 0.05 * (300.0 - 250.0) / (350.0 - 250.0)  # 0.025
+    assert r["plasticity"]["max_plastic_strain_percent"] == approx(100 * strain, rel=0.01)
+    assert r["plasticity"]["permanent"]["vector_mm"][0] == approx(50 * strain, rel=0.01)
+    assert r["plasticity"]["first_yield_load_factor"] == approx(250.0 / 300.0, rel=0.01)
+    assert "the given hardening curve: 3 points" in r["plasticity"]["hardening"]
+    assert r["material"]["yield_strength_mpa"] == 250
+    assert any("the curve's value is used as the yield strength" in n for n in r["material"]["notes"])
+    # linear hardening with a tangent modulus of 2.1 GPa, flat from the tensile strength (360 MPa) on
+    r = fem_tools.analyze(ctx, dict(bar, tangent_modulus_gpa=2.1)).data
+    strain = (300.0 - 235.0) / (210000.0 * 2100.0 / (210000.0 - 2100.0))  # 0.03064
+    assert r["plasticity"]["max_plastic_strain_percent"] == approx(100 * strain, rel=0.01)
+    assert r["plasticity"]["permanent"]["vector_mm"][0] == approx(50 * strain, rel=0.01)
+    assert "tangent modulus of 2.1 GPa" in r["plasticity"]["hardening"]
+    assert r["material"]["yield_strength_mpa"] == 235 and "notes" not in r["material"]
+    # a material without a yield strength takes the curve's: below it nothing yields, and the safety
+    # factor is against that yield strength, not against fracture
+    r = fem_tools.analyze(ctx, dict(bar, material="grey cast iron", unload=False,
+                                    hardening_curve=[[400, 0], [450, 0.05]])).data
+    assert r["plasticity"]["state"] == "none" and r["safety"]["safety_factor"] == approx(400.0 / 300.0, rel=0.01)
+    assert r["material"]["yield_strength_mpa"] == 400
 
 
 @pytest.mark.skipif(not HAVE_SOLVER, reason="gmsh and ccx are not installed")

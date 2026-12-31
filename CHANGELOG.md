@@ -167,8 +167,9 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   strength to the tensile strength at the elongation at break) and says whether nothing yields, the part yields
   locally, through a section, or tears; `unload` reports the permanent deformation and residual stress, and
   `plot: "plastic_strain"` shows where it yields. The tensile strength and elongation come from the
-  [material library](docs/materials.md). `fatigue_check` with `object` refuses an analysis in which
-  the part yielded. See [Beyond yield](docs/fem.md#beyond-yield-plasticity).
+  [material library](docs/materials.md); `tangent_modulus_gpa` (linear hardening) or `hardening_curve` (the
+  points of a measured curve) replace that curve when a data sheet says more. `fatigue_check` with `object`
+  refuses an analysis in which the part yielded. See [Beyond yield](docs/fem.md#beyond-yield-plasticity).
 - `analyze_stress` `inertia_relief`: analyses a part that is free to move, such as a link under the joint forces
   from `simulate_dynamics`: no supports, the part's inertia balances the loads (with `rotation` for its spin),
   and the result gives the acceleration they cause. `gravity_direction` points gravity along any direction of
