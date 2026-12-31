@@ -55,13 +55,15 @@ MATERIALS: Tuple[Cutting, ...] = (
     Cutting("hardwood", "Hardwood (oak, beech, maple, walnut)", 450, 250, 0.10, 0.75, 0.45, 0.2,
             ("oak", "beech", "maple", "walnut", "ash", "cherry"), "dust extraction"),
     Cutting("softwood", "Softwood (pine, spruce)", 550, 300, 0.12, 1.0, 0.45, 0.25,
-            ("pine", "spruce", "fir", "wood"), "dust extraction"),
+            ("pine", "spruce", "fir", "balsa", "wood"), "dust extraction"),
     Cutting("sheet_wood", "MDF and plywood", 500, 300, 0.12, 1.0, 0.45, 0.25,
             ("mdf", "plywood", "ply", "hdf", "particle board", "chipboard"), "dust extraction"),
 )
 
 TOOL_MATERIALS = ("carbide", "hss")
-# the project's material categories (tools/materials.py) -> a group here
+# the project's material categories (tools/material_library.py) -> a group here. The other categories have
+# no cutting data: nickel alloys, magnesium (its chips burn), zinc, lead, tungsten, magnets, rubber,
+# laminates (abrasive, they need their own cutters), glass, ceramics and concrete.
 CATEGORY = {"aluminium": "aluminium", "steel": "steel", "stainless steel": "stainless", "cast iron": "cast_iron",
             "titanium": "titanium", "copper alloy": "brass", "plastic": "plastic"}
 
@@ -84,6 +86,17 @@ def find(name: str) -> Optional[Cutting]:
             if w == m.key or w in m.aliases:
                 return m
     return None
+
+
+def for_material(category: str, name: str) -> Optional[Cutting]:
+    """The group for one of the project's materials: by its category, and by its name where a category
+    spans several groups (copper or brass and bronze; hardwood, softwood or boards). None without data."""
+    if category == "wood":
+        return find(name)
+    if category == "copper alloy" and "copper" in name.lower().split():
+        return find("copper")
+    key = CATEGORY.get(category)
+    return find(key) if key else None
 
 
 def names() -> List[str]:

@@ -59,7 +59,7 @@ K_CHART = (
 MATERIAL_CLASSES = ["soft", "medium", "hard"]
 _CLASS_OF_CATEGORY = {"aluminium": "soft", "aluminum": "soft", "copper alloy": "soft", "copper": "soft",
                       "brass": "soft", "steel": "medium", "stainless steel": "hard", "stainless": "hard",
-                      "titanium": "hard"}
+                      "titanium": "hard", "nickel alloy": "hard"}
 _CLASS_WORDS = (("stainless", "hard"), ("inox", "hard"), ("titanium", "hard"), ("alumin", "soft"),
                 ("copper", "soft"), ("brass", "soft"), ("bronze", "soft"), ("steel", "medium"),
                 ("galvani", "medium"), ("iron", "medium"))

@@ -100,8 +100,9 @@ installing anything else.
     drill") and patterns, its fillets, chamfers, pockets, slots and bosses, the part's kind and stock (a
     turned profile with grooves, sheet metal bends), draft and undercuts, and holes that line up with a
     mating part; recorded holes work with `fasten` and drawing callouts ([guide](docs/feature-recognition.md))
-  - materials: a built-in table of common metals, plastics and woods, plus FreeCAD's own material
-    library on FreeCAD 1.0+, saved in the document
+  - materials: a library of about 100 engineering materials (metals, plastics, rubbers, composites,
+    ceramics, woods) with the properties the analyses read and their sources, plus FreeCAD's own
+    material library on FreeCAD 1.0+, saved in the document
   - create: primitives, sketches with constraints, extrude/pad (tapered, two-sided, up to a face),
     pocket, revolve/groove, loft, sweep, PartDesign bodies, helical compression springs with their rate
     and stresses
@@ -228,6 +229,11 @@ installing anything else.
   copilot to change them, and download the changed model as STEP, STL, FCStd and more. The 3D view
   follows every change, and you can pick faces and edges there to tell the copilot what "these edges"
   are.
+- **Hands-on mode.** Feel what the product is like before it exists: in the 3D view the parts get their
+  weight and lie on a floor, and you pick them up, drop them and push them about with the mouse. A
+  handle turns on its hinge as far as its stops, a joint can spring back or stay where you put it, and
+  the view says what you are holding and how hard your hand pulls. The model itself is not changed. See
+  [Hands-on mode](docs/hands-on.md).
 - **Design tree.** Under the open project's name, the sidebar shows the model's features the way
   FreeCAD's model tree does (a Body with its Pads and Pockets, each with its sketch; a Cut with the
   shapes it was made from) and follows every change. Click an object to select it for your next
@@ -288,6 +294,9 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
 - Assemblies: FreeCAD's own exploded-view objects ([assemblies](docs/assemblies.md#limits)).
 - Dynamic simulation: flexible parts, gears, belts and screws, contact in holes and hollows (parts collide
   as their convex hulls) ([dynamic simulation](docs/dynamics.md#limits)).
+- Hands-on mode: parts that reach into each other's holes and hollows (they touch as their convex hulls),
+  gears, belts and screws, flexible parts; it is for feel, and the dynamic simulation is for numbers
+  ([hands-on mode](docs/hands-on.md#limits)).
 - Design variants: features switched on or off per variant; variants change parameter values only
   ([variants](docs/variants.md#limits)).
 - Standard parts: threads on screws and nuts (plain shanks and bores), inch set screws and lock nuts,
@@ -568,9 +577,19 @@ Ask the copilot to set a material ("make it 6061 aluminium", "PETG", "7850 kg/m�
 the FCStd file. `mass_properties` then reports volume, mass, centre of mass, the inertia tensor about
 the centre of mass, principal moments and axes, and radii of gyration, with units in every key. It
 applies global placements and counts every link instance in an assembly. Generic names such as
-"aluminium" or "stainless steel" pick a typical grade, and the copilot says which. See
-[docs/materials.md](docs/materials.md) for the material table, its sources, name matching and how
-materials are stored on FreeCAD 0.21 and 1.0+.
+"aluminium" or "stainless steel" pick a typical grade, and the copilot says which.
+
+The material library has 104 materials in 17 categories: wrought and cast aluminium, carbon, alloy and
+stainless steels, cast irons, copper alloys, titanium, nickel alloys, magnesium, zinc, engineering and
+printing plastics, rubbers, laminates, glass, ceramics, concrete and woods. Each has the properties the
+analyses read (density, Young's modulus, Poisson's ratio, yield, tensile and compressive strength,
+elongation, measured fatigue strength where one is published, thermal expansion, conductivity and
+specific heat), the condition they belong to, and its sources. The stress analysis, fatigue and bolt
+checks, sheet metal, CAM and cost estimates read from it, and `list_materials` looks a material up,
+lists a family or ranks materials by a property ("which plastic is stiffest?"). The values are typical
+or standard minimums for first-pass analysis, not certified design values. See
+[docs/materials.md](docs/materials.md) for the tables, their sources, name matching and how materials
+are stored on FreeCAD 0.21 and 1.0+.
 
 ## The app: projects, uploads, 3D view and downloads
 
@@ -598,9 +617,11 @@ How you work in the app:
    are hatched. **Measure** (M): click two points, vertices, edges or faces for the distance with ΔX,
    ΔY, ΔZ (or the angle between two faces), or one edge for its length and radius. Clicks snap to
    vertices, edge midpoints and circle centres, and Esc clears. Exact values come from FreeCAD; values
-   worked out from the displayed mesh are labelled approximate. Drag the bar between the chat and the
-   view (or focus it and use the arrow keys) to share the width; the button beside the app name hides
-   the sidebar, and the slim **Projects** bar brings it back.
+   worked out from the displayed mesh are labelled approximate. **Hands-on** (H) gives the parts
+   their weight and puts them on a floor: drag a part to lift it, push it or move it on its joint, and
+   read how hard your hand pulls; Esc puts everything back ([Hands-on mode](docs/hands-on.md)). Drag
+   the bar between the chat and the view (or focus it and use the arrow keys) to share the width; the
+   button beside the app name hides the sidebar, and the slim **Projects** bar brings it back.
 4. **Pick faces and edges.** Click a face or edge to select it, Shift+click to add more, Esc to clear.
    The selection shows above the message box (for example `bracket: Face6, Edge3`) and is sent with
    your next message, so *"fillet these edges by 1 mm"* or *"what is the area of this face?"* works.
@@ -953,11 +974,13 @@ openfillet/
               standards.py (screw, thread and hole size tables)
   agent/      agent loop, context compaction, system prompt, <freecad_context> builder, session save/load
   drawing2d/  DXF and SVG readers and writers, 2D geometry (standard library, no FreeCAD)
+  dynamics/   rigid-body simulation (standard library, no FreeCAD): simulate_dynamics, and the model as
+              bodies and joints for the 3D view's hands-on mode
   desktop/    the desktop app: FreeCAD discovery, the engine process, the window, the launcher
   gui/        Qt dock panel, settings dialog, main-thread executor, FreeCAD commands (the add-on)
   scene/      the model as triangles (tessellation with face/edge names), colours, software renderer + PNG
   web/        the app's interface and server: project store, FreeCAD worker + chat turns, HTTP/SSE server,
-              settings, browser UI + WebGL viewer
+              settings, browser UI + WebGL viewer, hands-on mode's physics (physics.js)
   bench/      benchmark: tasks, checks, FreeCAD measuring, runner, cassettes, reports; suite/ holds the
               built-in tasks, fixtures, reference solutions and custom checks (shipped with the package)
   mcp/        MCP server: protocol, stdio transport, Streamable HTTP for the GUI, --connect relay

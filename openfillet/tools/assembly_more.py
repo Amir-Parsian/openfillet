@@ -433,6 +433,7 @@ def register(reg) -> None:
             if source is not None or moves or a.get("grounded") is not None or a.get("label"):
                 raise ToolError("remove takes no other changes")
             removed = [j.Label for j in mine]
+            ctx.link_removal_step(doc, "edit_part", mine + grounds + [part])
             for j in mine + grounds:
                 doc.removeObject(j.Name)
             label, name = part.Label, part.Name
