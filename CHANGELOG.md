@@ -205,6 +205,15 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   heavy coupler with almost none, which showed in the motor's torque and work and in the joint forces at the start.
   Where no such speeds exist (a joint driven from a dead point of its mechanism), `notes` now says that the speeds
   at the start are an estimate.
+- `simulate_dynamics`: a mechanism in which a light part moves a heavy one (a four-bar with a heavy coupler, a light
+  arm that carries a heavy one) now keeps its energy and gets the right joint forces and motor torque. The joints
+  used to be solved a fixed number of times per step, which is too few where the masses are that uneven: a four-bar
+  with a 5 kg coupler between 10 g links, its crank at 360 deg/s, had 7 % more kinetic energy after one turn than it
+  started with, and a peak motor torque 40 % too high. Such a mechanism is now recognised in its first steps, and
+  its joints are solved until they agree in every step, also with joint friction, stops and contact; that takes two
+  to five times as long. Other mechanisms give the same numbers as before and take about a tenth longer over a
+  thousand steps. Where the joints do not come to agree (a mechanism that locks), `notes` says in how many steps,
+  and that the forces there are an estimate.
 - FreeCAD 1.0: redoing the removal of linked objects left the document broken, and FreeCAD crashed when the
   document was closed. In the add-on it happened after collapsing an exploded view (`explode_assembly` with
   `collapse`), then **Undo**, then **Redo** or **Redo turn**; `edit_part` with `remove`, `explode_assembly` run
