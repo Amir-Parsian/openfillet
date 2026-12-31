@@ -270,6 +270,58 @@ def test_link_creation_step_is_one_step_when_undo_is_safe():
     assert doc.UndoNames == ["Copilot: add_part"]
 
 
+class FakeLinked:
+    """An object with one link property; setting it changes the document."""
+
+    PropertiesList = ["Label", "LinkedObject"]
+
+    def __init__(self, doc, kind="App::PropertyXLink"):
+        self.__dict__.update(doc=doc, kind=kind, LinkedObject="Pin")
+
+    def getTypeIdOfProperty(self, name):
+        return self.kind if name == "LinkedObject" else "App::PropertyString"
+
+    def __setattr__(self, name, value):
+        self.__dict__[name] = value
+        self.doc.change()
+
+
+def test_link_removal_step_unlinks_in_a_step_of_its_own():
+    doc = FakeDoc()
+    ctx = fake_context(doc)
+    link, plain = FakeLinked(doc), FakeLinked(doc, kind="App::PropertyLink")
+    with tool_transaction(doc, ctx, "edit_part"):
+        ctx.link_removal_step(doc, "edit_part", [link, plain])
+        doc.change()  # the removal
+    # only the kind of link that FreeCAD 1.0 cannot remove an object with is emptied
+    assert link.LinkedObject is None and plain.LinkedObject == "Pin"
+    assert doc.UndoNames == ["Copilot: edit_part", "Copilot: edit_part" + PREPARE_SUFFIX]
+    assert ctx.turn_transactions == [("Doc", "Copilot: edit_part" + PREPARE_SUFFIX), ("Doc", "Copilot: edit_part")]
+
+    with tool_transaction(doc, ctx, "delete_objects"):  # nothing is linked: one step
+        ctx.link_removal_step(doc, "delete_objects", [link, plain])
+        doc.change()
+    assert doc.UndoNames[:2] == ["Copilot: delete_objects", "Copilot: edit_part"]
+
+    link.LinkedObject = "Pin"
+    with pytest.raises(ToolError):  # a failing tool links the objects again: its prepare step is undone
+        with tool_transaction(doc, ctx, "edit_part"):
+            ctx.link_removal_step(doc, "edit_part", [link])
+            raise ToolError("solver failed")
+    assert doc.UndoNames[0] == "Copilot: delete_objects" and doc.RedoNames == ["Copilot: edit_part" + PREPARE_SUFFIX]
+
+
+def test_link_removal_step_does_nothing_when_redo_is_safe():
+    doc = FakeDoc()
+    ctx = fake_context(doc, split=False)
+    link = FakeLinked(doc)
+    with tool_transaction(doc, ctx, "edit_part"):
+        ctx.link_removal_step(doc, "edit_part", [link])
+        ctx.unlink([link])
+        doc.change()
+    assert link.LinkedObject == "Pin" and doc.UndoNames == ["Copilot: edit_part"]
+
+
 def test_registry_has_the_assembly_tools():
     reg = build_registry()
     for name, mutates in (("create_assembly", True), ("add_part", True), ("add_joint", True),
