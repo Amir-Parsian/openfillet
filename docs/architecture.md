@@ -217,6 +217,13 @@ Both must come before the tool changes anything else. `undo_turn` and `redo_turn
 step after aborting. The links in question are the single cross-document ones (`App::PropertyXLink`,
 `App::PropertyXLinkSub`, `App::PropertyXLinkSubHidden`); lists of them and plain links are safe.
 
+`tool` is the name of the tool that is running, also in a helper that another tool calls: `make_exploded`
+takes it as an argument, because `create_drawing` makes an exploded copy too. What the tool's transaction
+holds when the prepare step opens is rolled back. That is not always nothing, even though the tool has only
+looked: FreeCAD 1.0 adds a shape cache (the hidden property `_Part_ShapeCache`) to a container whose shape
+is read for the first time and records it, which would otherwise be a third undo step that nothing takes
+back.
+
 ### Assemblies
 `tools/assembly_tools.py` holds the assembly tools (`create_assembly`, `add_part`, `add_joint`,
 `check_interference`, `bill_of_materials`, `edit_joint`), and `tools/assembly_motion.py` the motion study

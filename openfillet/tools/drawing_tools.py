@@ -221,7 +221,8 @@ def _add_balloons(ctx: FreeCADContext, page: Any, meta: Dict[str, Any], view_ref
 
 def _exploded_source(ctx: FreeCADContext, objs: List[Any]) -> Tuple[List[Any], Dict[str, Any]]:
     """For an exploded drawing: the objects with the assembly in place of its exploded copy, and
-    {assembly, copy}: the assembly's exploded copy, made (hidden) if it has none."""
+    {assembly, copy}: the assembly's exploded copy, made (hidden) if it has none. Making it creates
+    links, so create_drawing calls this before it changes anything (FreeCADContext.link_creation_step)."""
     from .assembly_motion import EXPLODED_PROP, copy_layout, exploded_copies, is_exploded_copy, make_exploded
 
     doc = ctx.active_doc()
@@ -242,7 +243,7 @@ def _exploded_source(ctx: FreeCADContext, objs: List[Any]) -> Tuple[List[Any], D
         if copies:
             copy = copies[0]
         else:
-            made = make_exploded(ctx, asm, [], [], None, 1.0, show=False)
+            made = make_exploded(ctx, asm, [], [], None, 1.0, show=False, tool="create_drawing")
             copy = doc.getObject(made["exploded"])
     return list({o.Name: o for o in objs}.values()), {"assembly": asm, "copy": copy}
 

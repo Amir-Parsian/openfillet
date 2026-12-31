@@ -674,14 +674,22 @@ class FreeCADContext(ToolContext):
 
         On FreeCAD versions that cannot safely undo the creation of linked objects (see
         PREPARE_SUFFIX), the block becomes an undo step of its own, "Copilot: <tool> (prepare)",
-        and the tool continues in its main transaction. Call it before the tool changes anything
-        else. Undo, undo_turn, redo_turn and a failing tool treat the two steps as one.
+        and the tool continues in its main transaction. Undo, undo_turn, redo_turn and a failing tool
+        treat the two steps as one.
+
+        ``tool`` is the name of the running tool, also when a helper of another tool is used. Call
+        it before the tool changes anything: what its transaction holds so far is rolled back.
         """
         if not self.split_link_steps:
             yield
             return
         prepare = TRANSACTION_PREFIX + tool + PREPARE_SUFFIX
-        doc.openTransaction(prepare)  # (commits the tool's transaction so far, which is empty)
+        # The tool has only looked so far, but its transaction may not be empty: FreeCAD 1.0 adds a
+        # shape cache (the hidden property _Part_ShapeCache) to a container whose shape is read for
+        # the first time, and records that. Committed, it would be a third undo step, named like the
+        # main one, that nothing takes back. So it is dropped; FreeCAD adds the cache again.
+        doc.abortTransaction()
+        doc.openTransaction(prepare)
         yield
         doc.openTransaction(TRANSACTION_PREFIX + tool)  # commits the prepare step
         names = _undo_names(doc)
