@@ -30,6 +30,7 @@ from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import fem
+from . import fem_assembly
 from . import fem_checks
 from . import fem_more
 from . import fem_plastic
@@ -519,6 +520,27 @@ def solid_of(obj: Any) -> Any:
     return shape
 
 
+def assembly_shape(objects: List[Any]) -> Tuple[Any, fem_assembly.Parts]:
+    """The solids of several objects as one compound (its faces are the first solid's, then the next
+    one's, as Gmsh numbers them) and what translates between its face numbers and 'Object.FaceN'."""
+    import Part
+
+    solids = [solid_of(o) for o in objects]
+    parts = fem_assembly.Parts([o.Name for o in objects], [o.Label for o in objects],
+                               [len(sh.Faces) for sh in solids], [len(sh.Edges) for sh in solids])
+    return Part.makeCompound(solids), parts
+
+
+def assembly_members(ctx: FreeCADContext, a: Dict[str, Any]) -> List[Any]:
+    """The object and the further ``objects`` of an assembly analysis, each once."""
+    members = [ctx.get(a["object"])]
+    for name in a.get("objects") or []:
+        other = ctx.get(name)
+        if all(other.Name != m.Name for m in members):
+            members.append(other)
+    return members
+
+
 def _xyz(v: Any) -> Tuple[float, float, float]:
     return (float(v.x), float(v.y), float(v.z))
 
@@ -608,8 +630,9 @@ def _plot_values(sol: fem.Solution, kind: str) -> Tuple[Dict[int, float], str, s
 
 
 def _plot(sol: fem.Solution, kind: str, view: str, summary: Dict[str, Any], material: fem.ElasticMaterial,
-          fixed: List[int], loads: List[fem.Load]) -> Tuple[Optional[str], Optional[str]]:
-    """(base64 PNG, note): the stress or displacement plot."""
+          fixed: List[int], loads: List[fem.Load], face_name: Any = None) -> Tuple[Optional[str], Optional[str]]:
+    """(base64 PNG, note): the stress or displacement plot. ``face_name`` names a face of an assembly."""
+    name = (lambda f: face_name(f).upper()) if face_name else (lambda f: "FACE%d" % f)
     values, title, unit = _plot_values(sol, kind)
     if kind == "temperature":
         lo = min(values.values()) if values else 0.0
@@ -622,8 +645,8 @@ def _plot(sol: fem.Solution, kind: str, view: str, summary: Dict[str, Any], mate
         peak_text = "MAX %s %%" % fem_label(summary["plasticity"]["max_plastic_strain_percent"])
     else:
         peak_text = "MAX %s MPa" % fem_label(summary["stress"]["max_von_mises_mpa"])
-    lines = ["FIXED: %s" % " ".join("FACE%d" % f for f in fixed)[:70],
-             "LOADS: %s" % " ".join("FACE%d" % f for ld in loads for f in ld.faces)[:70]]
+    lines = ["FIXED: %s" % " ".join(name(f) for f in fixed)[:70],
+             "LOADS: %s" % " ".join(name(f) for ld in loads for f in ld.faces)[:70]]
     plasticity = summary.get("plasticity") or {}
     if plasticity.get("collapses"):
         lines.append("COLLAPSES AT %s %% OF THE LOADS; SHOWN AT %s %%" % (
@@ -668,10 +691,14 @@ def _summary_line(label: str, out: Dict[str, Any]) -> str:
     s, d, sf = out["stress"], out["displacement"], out["safety"]
     where = ", ".join(s.get("faces") or s.get("nearest_faces") or [])
     text = "%s: max von Mises stress %g MPa%s" % (label, s["max_von_mises_mpa"], " at %s" % where if where else "")
+    if sf.get("governing_part"):
+        text = "%s: %s has the lowest safety factor, with a von Mises stress of %g MPa%s" % (
+            label, sf["governing_part"], s["max_von_mises_mpa"], " at %s" % where if where else "")
     if s.get("at_support"):
-        text += " (at a fixed face"
+        text += " (at a fixed or bonded face" if sf.get("governing_part") else " (at a fixed face"
         away = s.get("away_from_supports")
-        text += "; %g MPa away from the supports)" % away["max_von_mises_mpa"] if away else ")"
+        text += "; %g MPa away from %s)" % (away["max_von_mises_mpa"], "them" if sf.get("governing_part")
+                                           else "the supports") if away else ")"
     if s.get("at_sharp_corner") or (s.get("away_from_supports") or {}).get("at_sharp_corner"):
         text += " (at a sharp inside corner: the value depends on the mesh)"
     text += ", max displacement %g mm" % d["max_displacement_mm"]
@@ -793,13 +820,45 @@ def plastic_summary(mesh: fem.Mesh, model: fem_plastic.PlasticModel, run: Any, f
                                stress_left, run.unload_note)
 
 
+def bond_parts(mesh: fem.Mesh, asm: fem_assembly.Parts, materials: List[fem.ElasticMaterial],
+               size: float) -> fem_assembly.Bodies:
+    """The assembly for the solver: the faces that touch, bonded. Every part must hang on the others."""
+    if mesh.volumes != len(asm.names):
+        raise ToolError("the mesher made %d solids of the %d objects; check that each is one valid solid "
+                        "(check_geometry)" % (mesh.volumes, len(asm.names)))
+    bonds = fem_assembly.touching_faces(mesh, size)
+    loose = fem_assembly.loose_solids(mesh, bonds)
+    if loose:
+        solids = sorted(set(mesh.tet_solid))
+        names = [asm.labels[solids.index(s)] for s in loose]
+        raise ToolError("%s %s no face lying on another part's face, so nothing connects %s to %s. Parts are "
+                        "bonded where their faces touch over an area (within %.3g mm): move them into contact, "
+                        "or leave the loose part out" % (
+                            ", ".join(names), "has" if len(names) == 1 else "have",
+                            "it" if len(names) == 1 else "them", asm.labels[0],
+                            fem_assembly.TIE_TOLERANCE * size))
+    return fem_assembly.Bodies(materials, bonds, fem_assembly.TIE_TOLERANCE * size)
+
+
 def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
     started = time.monotonic()
     kind_of_analysis = a.get("analysis") or "static"
     modal = kind_of_analysis == "modal"
     buckling = kind_of_analysis == "buckling"
-    obj = ctx.get(a["object"])
-    shape = solid_of(obj)
+    members = assembly_members(ctx, a)
+    obj = members[0]
+    asm: Optional[fem_assembly.Parts] = None
+    if len(members) > 1:
+        for option, why in (("plasticity", "yielding"), ("tangent_modulus_gpa", "yielding"),
+                            ("hardening_curve", "yielding"), ("fatigue", "the fatigue check"),
+                            ("temperatures", "conduction between faces held at temperatures")):
+            if a.get(option):
+                raise ToolError("%s is for one solid: %s is not offered for several objects. Analyse the part "
+                                "alone, with the forces the others put on it" % (option, why))
+        shape, asm = assembly_shape(members)
+        a = asm.globalise(a)
+    else:
+        shape = solid_of(obj)
     nfaces = len(shape.Faces)
     supports = parse_supports(a, nfaces)
     support_faces = [f for sup in supports for f in sup.faces]
@@ -848,18 +907,22 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
         raise ToolError("large_deflection does not go with temperatures (faces held at temperatures); use "
                         "temperature_change for the whole part, or leave large_deflection out")
     material, mat_info = elastic_material(ctx, obj, a)
+    # an assembly: every part's own material (the one given here is for all of them)
+    part_materials = [(material, mat_info)] + [elastic_material(ctx, o, a) for o in members[1:]]
     fatigue = parse_fatigue(a.get("fatigue"), material)
     plastic = None
     if plasticity is not None:
         plastic = fem_plastic.plastic_model(plasticity, material.youngs_modulus_mpa, material.yield_strength_mpa,
                                             material.tensile_strength_mpa)
         mat_info["plasticity"] = plastic.description
-    if (gravity is not None or rotation is not None or modal) and not material.density_kg_m3:
-        raise ToolError("%s needs a density: assign a material with set_material or pass material"
-                        % ("a modal analysis" if modal else "gravity" if gravity else "rotation"))
-    if (dtemp is not None or face_temps) and not material.expansion_per_k:
-        raise ToolError("a temperature change needs the material's thermal expansion: assign a material that has "
-                        "one, or pass expansion_um_m_k (e.g. 23 for aluminium, 12 for steel)")
+    for (m, _info), member in zip(part_materials, members):
+        whose = " for %s" % member.Label if asm is not None else ""
+        if (gravity is not None or rotation is not None or modal) and not m.density_kg_m3:
+            raise ToolError("%s needs a density%s: assign a material with set_material or pass material"
+                            % ("a modal analysis" if modal else "gravity" if gravity else "rotation", whose))
+        if (dtemp is not None or face_temps) and not m.expansion_per_k:
+            raise ToolError("a temperature change needs the material's thermal expansion%s: assign a material "
+                            "that has one, or pass expansion_um_m_k (e.g. 23 for aluminium, 12 for steel)" % whose)
     fineness = fem.FINENESS[a.get("mesh") or fem.DEFAULT_FINENESS]
     refine = None
     refine_edges = edge_numbers(a["refine_edges"], len(shape.Edges)) if a.get("refine_edges") else []
@@ -927,7 +990,7 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
         """Mesh with elements of ``size`` and solve; everything the result is made from."""
         r = SimpleNamespace(reactions=[], reaction=None, frd={}, solve_time=0.0, applied=[0.0, 0.0, 0.0],
                             scale=None, freqs=[], masses={}, shapes=[], factors=[], outcome=None, residual={},
-                            unload_note="")
+                            unload_note="", bodies=None)
         r.mesh, r.size, r.mesh_time = _mesh(gmsh, workdir, brep, nfaces, size, limits, deadline, refine,
                                             refine_edges, refine_points)
         mesh = r.mesh
@@ -946,6 +1009,8 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
                 else:
                     sup.normal = fem.symmetry_normal(mesh, sup.faces)
         r.inclined = any(sup.normal is not None for sup in supports)
+        if asm is not None:
+            r.bodies = bond_parts(mesh, asm, [m for m, _info in part_materials], r.size)
         r.spring_deck = None
         if springs:
             r.spring_deck = fem_more.spring_deck(
@@ -957,25 +1022,31 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
             else supports
         if modal:
             _out, r.solve_time = _solve(ccx, workdir, fem.ccx_input(mesh, material, fixed_nodes, {}, modes,
-                                                                    supports=general, springs=r.spring_deck),
+                                                                    supports=general, springs=r.spring_deck,
+                                                                    bodies=r.bodies),
                                         limits, deadline, threads)
             r.freqs, r.masses = fem.read_eigen(_read(workdir, "job.dat"))
             r.shapes = fem.mode_shapes(fem.read_frd_blocks(_read(workdir, "job.frd")))
             return r
         forces, applied = fem.nodal_loads(mesh, loads)
-        if gravity is not None:
-            forces, weight = fem.body_loads(mesh, material.density_kg_m3 or 0.0, gravity, forces)
-            applied = [applied[k] + weight[k] for k in range(3)]
-        if rotation is not None:
-            forces, spin = fem.centrifugal_loads(mesh, material.density_kg_m3 or 0.0, rotation[0], rotation[1],
-                                                 rotation[2], forces)
-            applied = [applied[k] + spin[k] for k in range(3)]
+        # each solid's weight and spin with its own density
+        solids = [(mesh, material)] if asm is None else [
+            (fem_assembly.part_mesh(mesh, solid), m) for solid, (m, _info) in zip(sorted(set(mesh.tet_solid)),
+                                                                                 part_materials)]
+        for sub, m in solids:
+            if gravity is not None:
+                forces, weight = fem.body_loads(sub, m.density_kg_m3 or 0.0, gravity, forces)
+                applied = [applied[k] + weight[k] for k in range(3)]
+            if rotation is not None:
+                forces, spin = fem.centrifugal_loads(sub, m.density_kg_m3 or 0.0, rotation[0], rotation[1],
+                                                     rotation[2], forces)
+                applied = [applied[k] + spin[k] for k in range(3)]
         r.applied, r.scale = applied, fem.load_scale(forces, applied)
         if plastic is not None:
             return plastic_run(r, forces, applied, fixed_nodes, general, limits, deadline)
         deck = fem.ccx_input(mesh, material, fixed_nodes, forces, supports=general, temperature=temperature,
                              buckling=modes if buckling else 0, springs=r.spring_deck,
-                             face_temperatures=face_temps, nonlinear=nonlinear)
+                             face_temperatures=face_temps, nonlinear=nonlinear, bodies=r.bodies)
         if buckling:
             _out, r.solve_time = _solve(ccx, workdir, deck, limits, deadline, threads)
             r.factors = fem.read_buckling(_read(workdir, "job.dat"))
@@ -1055,13 +1126,17 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
     result: Dict[str, Any] = {"object": obj.Name}
     if obj.Label != obj.Name:
         result["label"] = obj.Label
+    label = obj.Label if asm is None else (
+        " + ".join(asm.labels) if len(asm.labels) <= 3 else "%s and %d more parts" % (obj.Label, len(asm.labels) - 1))
     view = a.get("view") or "iso"
     plot = a.get("plot") or "stress"
     if modal:
-        summary = fem.modal_summary(mesh, freqs, shapes, masses, fem.total_mass_t(mesh, material.density_kg_m3 or 0),
-                                    size, diagonal, excitation)
+        mass = fem.total_mass_t(mesh, material.density_kg_m3 or 0) if asm is None else sum(
+            fem.total_mass_t(fem_assembly.part_mesh(mesh, solid), m.density_kg_m3 or 0)
+            for solid, (m, _info) in zip(sorted(set(mesh.tet_solid)), part_materials))
+        summary = fem.modal_summary(mesh, freqs, shapes, masses, mass, size, diagonal, excitation)
         result["analysis"] = "modal"
-        result["summary"] = _modal_line(obj.Label, summary)
+        result["summary"] = _modal_line(label, summary)
         result.update(summary)
         exc = summary.get("excitation") or {}
         shown = int(exc.get("nearest_mode") or 1)  # the mode the plot and the 3D view show
@@ -1071,7 +1146,7 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
     elif buckling:
         summary = fem.buckling_summary(factors)
         result["analysis"] = "buckling"
-        result["summary"] = _buckling_line(obj.Label, summary)
+        result["summary"] = _buckling_line(label, summary)
         result.update(summary)
         positive = [i for i, f in enumerate(factors) if f > 0]
         shown = (min(positive, key=lambda i: factors[i]) if positive else 0) + 1
@@ -1084,8 +1159,14 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
         if plastic is not None:
             sol.von_mises = plastic.limit(sol.von_mises, {n: v[0] for n, v in (frd.get("PE") or {}).items() if v})
         min_dim = min(bb.XLength, bb.YLength, bb.ZLength)
-        summary = fem.summarize(sol, material, clamp_faces, applied, size, diagonal, min_dim, scale=scale,
-                                report_faces=report_faces, nonlinear=nonlinear, plastic=plastic is not None)
+        if asm is not None:
+            summary = fem_assembly.summarize(
+                sol, asm.names, [m for m, _info in part_materials], clamp_faces, applied, size, diagonal, min_dim,
+                scale=scale, report_faces=report_faces, nonlinear=nonlinear,
+                bonded_faces=[f for b in run.bodies.bonds for f in (b.slave, b.master)])
+        else:
+            summary = fem.summarize(sol, material, clamp_faces, applied, size, diagonal, min_dim, scale=scale,
+                                    report_faces=report_faces, nonlinear=nonlinear, plastic=plastic is not None)
         if plastic is not None:
             summary["plasticity"] = plastic_summary(mesh, plastic, run, frd, size, diagonal)
         if nonlinear:
@@ -1106,7 +1187,7 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
             if corner and "converged" in convergence:
                 convergence = fem_checks.at_sharp_corner(convergence, corner)
             summary["convergence"] = convergence
-        result["summary"] = _summary_line(obj.Label, summary)
+        result["summary"] = _summary_line(label, summary)
         result.update(summary)
         holders = [sup.describe() for sup in supports] + [sp.describe() for sp in springs]
         if len(holders) > 1 or moved or springs:
@@ -1143,7 +1224,16 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
                          summary["plasticity"]["max_plastic_strain_percent"]))
                      if kind == "plastic_strain" else
                      ("Von Mises stress", "MPa", "max %s MPa" % fem_label(summary["stress"]["max_von_mises_mpa"])))
-    result["material"] = mat_info
+    if asm is None:
+        result["material"] = mat_info
+    else:
+        result["objects"] = list(asm.names)
+        result["materials"] = [dict(info, object=name) for name, (_m, info) in zip(asm.names, part_materials)]
+        result["bonded"] = [{"faces": ["Face%d" % b.slave, "Face%d" % b.master], "area_mm2": fem.sig(b.area, 3)}
+                            for b in run.bodies.bonds]
+        result.setdefault("notes", []).append(
+            "the parts are bonded where their faces lie on each other (as if glued or welded all over): they "
+            "cannot slide or lift off there. Bolts, pins and press fits that only clamp carry less than this")
     result["supports"] = [sup.describe() for sup in supports] + [sp.describe() for sp in springs]
     if any(sup.kind == "symmetry" for sup in supports):
         result.setdefault("notes", []).append(
@@ -1190,7 +1280,11 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
                 data, note = None, "no mode shape to plot"
             what = ("buckling mode %d shape" if buckling else "mode %d shape") % shown
         else:
-            data, note = _plot(sol, kind, view, summary, material, fixed, loads)
+            shown_material = material
+            if asm is not None:  # the plot's safety factor line is the governing part's
+                shown_material = part_materials[asm.names.index(summary["safety"]["governing_part"])][0]
+            data, note = _plot(sol, kind, view, summary, shown_material, fixed, loads,
+                               asm.face_name if asm is not None else None)
             what = "%s plot" % kind
         result["time_s"]["plot"] = round(time.monotonic() - t0, 2)
         if data:
@@ -1200,9 +1294,11 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
             result["plot"] = "%s, %s view, in the attached image" % (what, view)
         elif note:
             result["plot"] = note
-    if ctx.state.get("browser_view") and view_values:
+    if ctx.state.get("browser_view") and view_values and asm is None:
         keep_for_view(ctx, obj, mesh, view_values, *view_info)
     result["time_s"]["total"] = round(time.monotonic() - started, 2)
+    if asm is not None:
+        result = asm.localise(result)
     store_result(obj, shape, result)
     return ToolOutput(result, images)
 
@@ -1280,6 +1376,12 @@ def _stored(obj: Any, prop: str, now: Optional[List[float]]) -> Optional[Dict[st
     except ValueError:
         return {"error": "the stored analysis cannot be read; run %s again" % tool}
     old = data.pop("fingerprint", None)
+    if data.get("objects"):  # an assembly: all its parts count
+        try:
+            doc = obj.Document
+            now = fingerprint(assembly_shape([doc.getObject(n) for n in data["objects"]])[0])
+        except Exception:
+            now = [] if old is not None else None  # a part is gone
     data["stale"] = bool(old is not None and now is not None and old != now)
     if data["stale"]:
         data["note"] = ("the part has changed since this analysis (%s); run %s again for current "
@@ -1400,6 +1502,10 @@ def register(reg: ToolRegistry) -> None:
         """,
         {
             "object": string("Object name or label of the solid to analyse."),
+            "objects": array({"type": "string"}, "Further solids to analyse together with object as one "
+                             "assembly: bonded (as if glued or welded) where their faces lie on each other, each "
+                             "with its own assigned material. Name every face with its object then, e.g. "
+                             "'Bracket.Face3'."),
             "fixed_faces": array({"type": "string"}, "Faces held fixed (no movement at all), e.g. ['Face1']: "
                                  "faces bolted, clamped, welded or resting on the support."),
             "supports": array(support_item, "Faces held in some directions only, free to slide in the others."),

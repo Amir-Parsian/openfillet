@@ -813,7 +813,7 @@ def ccx_input(mesh: Mesh, material: ElasticMaterial, fixed_nodes: Sequence[int],
               forces: Dict[int, List[float]], modes: int = 0, supports: Optional[Sequence[Support]] = None,
               temperature: Optional[Tuple[float, float]] = None, buckling: int = 0,
               springs: Any = None, face_temperatures: Sequence[Any] = (), nonlinear: bool = False,
-              plastic: Any = None) -> str:
+              plastic: Any = None, bodies: Any = None) -> str:
     """A CalculiX input deck (C3D10 elements): a linear static step with the loads as nodal forces, or
     with ``modes`` > 0 a frequency step for the lowest natural frequencies and their mode shapes, or with
     ``buckling`` > 0 a linear buckling step for the lowest buckling factors of the loads.
@@ -825,16 +825,17 @@ def ccx_input(mesh: Mesh, material: ElasticMaterial, fixed_nodes: Sequence[int],
     ``springs`` (a :class:`fem_more.SpringDeck`) adds elastic supports; ``face_temperatures`` holds faces at
     temperatures, solved with the stress in one coupled step (see :mod:`fem_more`). ``plastic`` (a
     :class:`fem_plastic.PlasticStep`) lets the material yield: the load goes on in increments and a second
-    step takes it away again (see :mod:`fem_plastic`)."""
+    step takes it away again (see :mod:`fem_plastic`). ``bodies`` (a :class:`fem_assembly.Bodies`) makes it
+    an assembly: each solid of the mesh gets its own material, and the faces that touch are bonded."""
     if supports or springs is not None or face_temperatures:
         return _ccx_general(mesh, material, forces, modes, list(supports or []), temperature, buckling,
                             springs=springs, face_temperatures=face_temperatures, nonlinear=nonlinear,
-                            plastic=plastic)
-    if temperature is not None or buckling or plastic is not None:
+                            plastic=plastic, bodies=bodies)
+    if temperature is not None or buckling or plastic is not None or bodies is not None:
         fixed_faces = sorted({f for t, f in zip(mesh.tris, mesh.tri_face) if set(t) <= set(fixed_nodes)})
         return _ccx_general(mesh, material, forces, modes, [Support(fixed_faces, {1: 0.0, 2: 0.0, 3: 0.0})],
                             temperature, buckling, fixed_nodes=list(fixed_nodes), nonlinear=nonlinear,
-                            plastic=plastic)
+                            plastic=plastic, bodies=bodies)
     out: List[str] = ["** written by OpenFillet (analyze_stress); units mm, N, MPa, t/mm^3", "*NODE, NSET=Nall"]
     nodes = mesh.nodes
     for nid in mesh.used_nodes():
@@ -883,7 +884,8 @@ def static_step(nonlinear: bool) -> List[str]:
 def _ccx_general(mesh: Mesh, material: ElasticMaterial, forces: Dict[int, List[float]], modes: int,
                  supports: Sequence[Support], temperature: Optional[Tuple[float, float]], buckling: int,
                  fixed_nodes: Optional[List[int]] = None, springs: Any = None,
-                 face_temperatures: Sequence[Any] = (), nonlinear: bool = False, plastic: Any = None) -> str:
+                 face_temperatures: Sequence[Any] = (), nonlinear: bool = False, plastic: Any = None,
+                 bodies: Any = None) -> str:
     from . import fem_more, fem_plastic
 
     out: List[str] = ["** written by OpenFillet (analyze_stress); units mm, N, MPa, t/mm^3", "*NODE, NSET=Nall"]
@@ -922,27 +924,32 @@ def _ccx_general(mesh: Mesh, material: ElasticMaterial, forces: Dict[int, List[f
         if sup.normal is not None:
             equations += fem_more.plane_equations(mesh.face_nodes(sup.faces), sup.normal, taken)
     out += fem_more.equation_lines(equations)
-    out += ["*MATERIAL, NAME=MAT", "*ELASTIC", "%s,%s" % (_fmt(material.youngs_modulus_mpa),
-                                                          _fmt(material.poisson_ratio))]
-    if plastic is not None:
-        out += plastic.model.lines()
     tsets = fem_more.temperature_sets(mesh.face_nodes, face_temperatures) if face_temperatures else []
-    if tsets:
-        if not material.expansion_per_k:
-            raise ToolError("face temperatures need the material's thermal expansion")
-        out += ["*EXPANSION, ZERO=%s" % _fmt(REFERENCE_TEMPERATURE), _fmt(material.expansion_per_k),
-                "*CONDUCTIVITY", _fmt(fem_more.CONDUCTIVITY)]
-        for name, _t, ns in tsets:
-            _nset(out, name, ns)
-    if temperature is not None:
-        if not material.expansion_per_k:
-            raise ToolError("a temperature change needs the material's thermal expansion")
-        out += ["*EXPANSION, ZERO=%s" % _fmt(temperature[0]), _fmt(material.expansion_per_k)]
-    if modes > 0:
-        if not material.density_kg_m3:
-            raise ToolError("a modal analysis needs the material's density")
-        out += ["*DENSITY", _fmt(material.density_kg_m3 * KG_M3_TO_T_MM3)]
-    out.append("*SOLID SECTION, ELSET=Eall, MATERIAL=MAT")
+    for name, _t, ns in tsets:
+        _nset(out, name, ns)
+    if bodies is not None:
+        out += bodies.set_lines(mesh)
+    # one material for the part, or one for each solid of an assembly (MAT1 on EB1, ...)
+    for k, m in enumerate([material] if bodies is None else bodies.materials, 1):
+        tag, whose = ("", "the material") if bodies is None else (str(k), m.name)
+        out += ["*MATERIAL, NAME=MAT%s" % tag, "*ELASTIC", "%s,%s" % (_fmt(m.youngs_modulus_mpa),
+                                                                       _fmt(m.poisson_ratio))]
+        if plastic is not None:
+            out += plastic.model.lines()
+        if tsets:
+            if not m.expansion_per_k:
+                raise ToolError("face temperatures need %s's thermal expansion" % whose)
+            out += ["*EXPANSION, ZERO=%s" % _fmt(REFERENCE_TEMPERATURE), _fmt(m.expansion_per_k),
+                    "*CONDUCTIVITY", _fmt(fem_more.CONDUCTIVITY)]
+        if temperature is not None:
+            if not m.expansion_per_k:
+                raise ToolError("a temperature change needs %s's thermal expansion" % whose)
+            out += ["*EXPANSION, ZERO=%s" % _fmt(temperature[0]), _fmt(m.expansion_per_k)]
+        if modes > 0:
+            if not m.density_kg_m3:
+                raise ToolError("a modal analysis needs %s's density" % whose)
+            out += ["*DENSITY", _fmt(m.density_kg_m3 * KG_M3_TO_T_MM3)]
+        out.append("*SOLID SECTION, ELSET=%s, MATERIAL=MAT%s" % ("Eall" if bodies is None else "EB%d" % k, tag))
     if temperature is not None:
         out += ["*INITIAL CONDITIONS, TYPE=TEMPERATURE", "Nall,%s" % _fmt(temperature[0])]
     elif tsets:
