@@ -36,6 +36,8 @@ from ..tools.fc import document_shape, global_placement, in_container, is_link
 from ..tools.materials import mass_g, object_material
 from ..tools.registry import ToolError
 from ..tools.units import exact_number, quantity_text
+from .appearance import object_look
+from .appearance_library import describe as describe_look
 from .tree import HELPER_TYPES, tree_icon
 
 ELEMENT = re.compile(r"^(Face|Edge|Vertex)([1-9][0-9]{0,8})$")
@@ -338,6 +340,12 @@ def shape_rows(obj: Any, measures: Dict[str, Any]) -> List[Dict[str, str]]:
         if measures["volume"] > 0:
             rows.append(_row("Mass", mass(mass_g(measures["volume"], assigned.density)),
                              detail="density %s kg/m³" % num(assigned.density)))
+    try:
+        look = object_look(obj)
+    except Exception:
+        look = None
+    if look:
+        rows.append(_row("Appearance", describe_look(look), detail="how it looks in the 3D view and in rendered pictures"))
     return rows
 
 

@@ -138,6 +138,20 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 - `slice_for_print` takes `walls` (perimeters) and `brim` (width in mm) and passes them to PrusaSlicer, the
   OrcaSlicer family and CuraEngine. Its rough estimate without a slicer now follows the layer height and
   the nozzle (thicker layers print faster) and the wall count.
+- **Appearances, environments and rendered pictures**, for showing a design. `set_appearance` takes an
+  `appearance` from a new library of 64 looks (woods, metals, plastics, glass, paints, stone, carbon fibre,
+  leather, ...; near names such as "brushed aluminum" are understood): each brings its colour, gloss and a
+  solid pattern (grain, brushing, veins, weave, printed layers), plastics, paints and glass keep the part's
+  colour, and `roughness`, `metallic`, `pattern_scale`, `grain` and `glow` adjust it. It is a look, apart
+  from the engineering material. `set_environment` sets where the model stands (backdrop, up to three
+  lights, floor, shadows, reflections): one of ten ready-made environments (studio, product white, dark
+  showroom, daylight, sunset, night, workshop, gallery, neon, blueprint), or one the user describes, which
+  the copilot turns into settings. `render_image` renders the picture and can save it as a PNG;
+  `list_appearances` lists the library. The last three are in the new `rendering` tool group. Both are
+  saved in the FCStd file. In the app, the 3D view shows them live (WebGL, the same shading as the
+  rendered pictures), with an **Environment** menu and an **Appearance** command in the ribbon; the
+  Properties panel and the copilot's document summary name a part's appearance. FreeCAD's own 3D view
+  shows the colour only. See [docs/appearance.md](docs/appearance.md).
 
 ### Changed
 
