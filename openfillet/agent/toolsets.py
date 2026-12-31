@@ -26,7 +26,7 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
                  ("create_drawing", "add_dimensions", "add_section_view", "add_detail_view", "set_tolerance",
                   "update_drawing", "export_drawing", "get_drawing_info", "add_gdt", "break_view")),
     "assemblies": ("assemblies: parts, joints and limits, interference, bill of materials, motion studies, exploded "
-                   "views, multi-body STEP, mass properties, editing and patterning parts",
+                   "views, parts laid out on a board, multi-body STEP, mass properties, editing and patterning parts",
                    ("create_assembly", "add_part", "add_joint", "check_interference", "bill_of_materials",
                     "edit_joint", "motion_study", "explode_assembly", "import_assembly", "assembly_properties",
                     "edit_part", "pattern_part")),

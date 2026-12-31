@@ -71,6 +71,19 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   their times, energy and a time series; `csv` writes every sample, `frames` an image and `path` an
   animated GIF. The document is left as it was. The simulation is a new pure-Python package,
   `openfillet.dynamics`. See [docs/dynamics.md](docs/dynamics.md).
+- **Assemblies: Explode, Board and Assemble.** The ribbon of the app and of the FreeCAD add-on has an
+  Assembly group: **Explode** shows the assembly's parts moved apart along their joints, **Board** shows
+  them separated, lying flat side by side on a board, and **Assemble** shows the assembly again. The
+  buttons are there when a part of an assembly is selected, and with nothing selected when the model has
+  one assembly; the view that is shown stays pressed, and each click is one undo step.
+- `explode_assembly` `layout="board"` (copilot and MCP): the parts overview behind the Board button. Every
+  part lies on its own (sub-assemblies opened up, identical parts next to each other), turned onto its
+  flattest side, in rows on a plate; `spacing` scales the gaps and `board=false` leaves the plate out. The
+  plate is shown in the 3D view and in screenshots but is not exported, and `create_drawing` draws the
+  board with the parts list and balloons. See
+  [docs/assemblies.md](docs/assemblies.md#exploded-views-and-parts-on-a-board).
+- `openfillet explode FILE.FCStd [--board | --assemble]`: the same from the command line, with `--image`
+  for a picture and `--save` for the document; `/explode`, `/board` and `/assemble` in `openfillet chat`.
 - Fatigue: `fatigue_check` (engineering group) estimates whether a metal part survives a load that repeats, by the
   stress-life method: the endurance limit from the tensile strength, surface, size and reliability, the fatigue
   notch factor (shoulder fillets, keyways, retaining ring grooves, or a given Kt), the safety factor with the mean
@@ -138,6 +151,10 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   magnet should not carry load.
 - The package's description and keywords (PyPI, the FreeCAD Addon Manager) and the README's opening say
   "AI CAD copilot" and "text-to-CAD", so the project is found by those searches.
+- `explode_assembly` run again without `steps` or `auto` keeps the moves the exploded view was made with
+  and redoes them from the assembly as it is now, and without `spacing` it keeps the view's spacing.
+  Before, it replaced them with the automatic explode at spacing 1; `auto=true` and `spacing=1` still do
+  that.
 - A shorter fixed prompt, about 1,150 tokens less (for a 32k context window, 15.1k of the 16.4k allowed instead of
   16.3k): the working rules for drawings, stress analysis and assemblies moved from the system prompt into the
   descriptions of those tools, which load on request, and the `load_tools` group list is shorter. The
@@ -164,6 +181,8 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   `add_part` already does when it creates a link. The copilot's undo and redo and **Undo turn** / **Redo turn**
   treat the pair as one step; FreeCAD's own Edit menu takes two. Newer FreeCAD versions did not have the problem
   and keep one step. The app's Undo and Redo were not affected: they use saved versions.
+- Undo after `explode_assembly` `collapse=true` shows the exploded view alone again. Before, the assembly
+  stayed visible on top of it.
 - On FreeCAD 26, changing a parameter in a document that was opened from a file (a project you come back to) left
   the model as it was, while `set_parameters`, `run_variants` and `goal_seek` reported the new value. They now mark
   what depends on the spreadsheet before recomputing.

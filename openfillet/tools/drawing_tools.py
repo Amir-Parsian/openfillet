@@ -223,21 +223,23 @@ def _exploded_source(ctx: FreeCADContext, objs: List[Any]) -> Tuple[List[Any], D
     """For an exploded drawing: the objects with the assembly in place of its exploded copy, and
     {assembly, copy}: the assembly's exploded copy, made (hidden) if it has none. Making it creates
     links, so create_drawing calls this before it changes anything (FreeCADContext.link_creation_step)."""
-    from .assembly_motion import EXPLODED_PROP, exploded_copies, is_exploded_copy, make_exploded
+    from .assembly_motion import EXPLODED_PROP, copy_layout, exploded_copies, is_exploded_copy, make_exploded
 
     doc = ctx.active_doc()
-    asm = copy = None
+    asm = copy = shown = None
     for o in objs:
-        if is_exploded_copy(o):
-            copy, asm = o, doc.getObject(getattr(o, EXPLODED_PROP))
+        if is_exploded_copy(o):  # an exploded view or a board layout stands for its assembly
+            shown, asm = o, doc.getObject(getattr(o, EXPLODED_PROP))
             break
     if asm is None:
         asm = feat.assembly_of(objs)
     if asm is None:
         raise ToolError("exploded needs an assembly among the drawn objects")
-    objs = [asm if o is copy else o for o in objs]
+    objs = [asm if o is shown else o for o in objs]
+    if shown is not None and copy_layout(shown) == "exploded":
+        copy = shown
     if copy is None:
-        copies = exploded_copies(doc, asm)
+        copies = exploded_copies(doc, asm, "exploded")
         if copies:
             copy = copies[0]
         else:
