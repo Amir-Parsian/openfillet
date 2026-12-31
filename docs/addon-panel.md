@@ -140,6 +140,12 @@ a folder with `project.json`, `model.FCStd`, `conversation.json` and `files/`.
   you whether to.
 - A project file you open with **File → Open** is recognised as the project and gets its
   conversation.
+- **Export project…** (in the **Projects** menu, **☰**, the **Export...** button of the projects list,
+  or search) writes the project into one `.ofproj` file: the model, its files, the conversations and the
+  version history. If the project has a version history, the add-on asks whether to include it. A
+  project open in FreeCAD is saved first, so the file holds it as it is now. **Import a project…** (the
+  same places) adds an `.ofproj` file as a new project and offers to open it. The files are the desktop
+  app's: see [docs/projects.md](projects.md).
 
 **One conversation per document.** When you switch documents (tab, tree or **Projects**), the panel
 switches to that document's conversation. Documents that are not in a project share one

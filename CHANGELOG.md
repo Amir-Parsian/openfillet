@@ -12,8 +12,9 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 - **Export and import projects** as one `.ofproj` file (a zip archive): the model, its files, every
   conversation, the version history (optional) and the usage record. **⋯ → Export project…** in the app,
-  **Import project…** in the sidebar or dropping the file on the app; `openfillet project list | export |
-  import` on the command line, without FreeCAD. An import is a new project, never a replacement; paths
+  **Import project…** in the sidebar or dropping the file on the app; **Projects → Export project… / Import
+  a project…** in the FreeCAD add-on's panel (a project open in FreeCAD is saved first); `openfillet
+  project list | export | import` on the command line, without FreeCAD. An import is a new project, never a replacement; paths
   that leave the project folder are skipped, a damaged model is refused and the unpacked size is limited.
   New `GET /api/projects/<id>/archive` and `POST /api/projects/import`. See
   [docs/projects.md](docs/projects.md).

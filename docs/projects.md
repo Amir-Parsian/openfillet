@@ -42,11 +42,18 @@ openfillet project export 3f2a ~/backups/ --no-history   # by the start of its i
 
 The project is found by its name (case ignored), its id or the start of its id.
 
+In the FreeCAD add-on: **Projects → Export project…** on the panel's project line, the **Export...**
+button in the projects list, or search. The add-on asks whether to include the version history when the
+project has one. If the project is open in FreeCAD, it is saved first.
+
 ## Import a project
 
 **Import project…** in the sidebar, or drop an `.ofproj` file anywhere on the app, adds the project as a
 new project and opens it. The project gets a new id, so a backup can be imported beside the project it
 came from. If a project with the same name exists, the new one gets " (2)" after its name.
+
+In the FreeCAD add-on: **Projects → Import a project…**, the **Import...** button in the projects
+list, or search. The add-on offers to open the new project.
 
 ```bash
 openfillet project import "Pump housing.ofproj"

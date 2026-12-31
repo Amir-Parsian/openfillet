@@ -88,6 +88,8 @@ class Workspace(QtCore.QObject):
             menu.addAction("Open a project...", self.project_bar.open_dialog)
             menu.addAction("New project from this document...", self.project_bar.new_project)
             menu.addAction("Save project", self.project_bar.save)
+            menu.addAction("Export project...", lambda: self.project_bar.export_project())
+            menu.addAction("Import a project...", lambda: self.project_bar.import_project())
 
     # ------------------------------------------------------------------
     def agent_created(self, agent: Any) -> None:
