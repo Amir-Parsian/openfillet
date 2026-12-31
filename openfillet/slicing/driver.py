@@ -45,6 +45,8 @@ class Job:
     layer_height: Optional[float] = None
     infill: Optional[float] = None  # percent
     supports: Optional[str] = None  # auto | none | build_plate; None keeps the profile's
+    walls: Optional[int] = None  # perimeter lines of every wall; None keeps the profile's
+    brim: Optional[float] = None  # width in mm, 0 for none; None keeps the profile's
     material: Optional[str] = None
     nozzle: Optional[float] = None
     filament_price: Optional[float] = None  # per kg
@@ -58,7 +60,7 @@ class Plan:
     work: str
     output_ext: str  # .gcode or .bgcode
     presets: Dict[str, str] = field(default_factory=dict)  # printer, print, filament: names used
-    settings: Dict[str, Any] = field(default_factory=dict)  # layer height, infill, supports as sliced
+    settings: Dict[str, Any] = field(default_factory=dict)  # layer height, infill, supports, walls, brim as sliced
     build_volume: Optional[List[float]] = None  # x, y, z of the printer, from its profile
     density: float = 1.24  # g/cm³ of the filament
     price: Optional[float] = None  # per kg
@@ -142,6 +144,11 @@ def _percent(v: float) -> str:
     return "%g%%" % max(0.0, min(100.0, v))
 
 
+def _int(value: Any) -> Optional[int]:
+    num = profiles._num(value)
+    return int(num) if num is not None else None
+
+
 def _plan_prusa(slicer: Slicer, job: Job) -> Plan:
     if not slicer.profiles and not job.config:
         raise SliceError("%s's system profiles were not found next to %s; give a config file exported from "
@@ -195,6 +202,12 @@ def _plan_prusa(slicer: Slicer, job: Job) -> Plan:
         cfg["support_material"] = "0" if job.supports == "none" else "1"
         cfg["support_material_auto"] = "1"
         cfg["support_material_buildplate_only"] = "1" if job.supports == "build_plate" else "0"
+    if job.walls is not None:
+        cfg["perimeters"] = "%d" % job.walls
+    if job.brim is not None:
+        cfg["brim_width"] = "%g" % job.brim
+        if job.brim > 0 and str(cfg.get("brim_type", "")).strip() == "no_brim":
+            cfg["brim_type"] = "outer_only"
     fil_type = profiles._first(cfg.get("filament_type", ""))
     density, price = _density_price(job, fil_type, profiles._num(cfg.get("filament_density")),
                                     profiles._num(cfg.get("filament_cost")))
@@ -219,8 +232,12 @@ def _settings_prusa(cfg: Dict[str, str]) -> Dict[str, Any]:
     support = "none"
     if str(cfg.get("support_material", "0")) == "1":
         support = "build_plate" if str(cfg.get("support_material_buildplate_only", "0")) == "1" else "auto"
+    brim = profiles._num(cfg.get("brim_width")) or 0.0
+    if str(cfg.get("brim_type", "")).strip() == "no_brim":
+        brim = 0.0
     return {"layer_height": profiles._num(cfg.get("layer_height")), "infill": cfg.get("fill_density", ""),
-            "supports": support, "nozzle": profiles._num(cfg.get("nozzle_diameter"))}
+            "supports": support, "nozzle": profiles._num(cfg.get("nozzle_diameter")),
+            "walls": _int(cfg.get("perimeters")), "brim": brim}
 
 
 def _plan_orca(slicer: Slicer, job: Job) -> Plan:
@@ -290,6 +307,11 @@ def _plan_orca(slicer: Slicer, job: Job) -> Plan:
         style = str(pcfg.get("support_type") or "normal(auto)")
         if job.supports != "none" and "manual" in style:
             pcfg["support_type"] = style.replace("manual", "auto")
+    if job.walls is not None:
+        pcfg["wall_loops"] = "%d" % job.walls
+    if job.brim is not None:
+        pcfg["brim_type"] = "outer_only" if job.brim > 0 else "no_brim"
+        pcfg["brim_width"] = "%g" % job.brim
     fil_type = profiles._first(fcfg.get("filament_type") or "")
     density, price = _density_price(job, fil_type, profiles._num(fcfg.get("filament_density")),
                                     profiles._num(fcfg.get("filament_cost")))
@@ -314,8 +336,12 @@ def _plan_orca(slicer: Slicer, job: Job) -> Plan:
     support = "none"
     if str(pcfg.get("enable_support", "0")) == "1":
         support = "build_plate" if str(pcfg.get("support_on_build_plate_only", "0")) == "1" else "auto"
+    brim_type = str(pcfg.get("brim_type") or "auto_brim")
     settings = {"layer_height": profiles._num(pcfg.get("layer_height")), "infill": pcfg.get("sparse_infill_density", ""),
-                "supports": support, "nozzle": profiles._num(mcfg.get("nozzle_diameter"))}
+                "supports": support, "nozzle": profiles._num(mcfg.get("nozzle_diameter")),
+                "walls": _int(pcfg.get("wall_loops")),
+                "brim": 0.0 if brim_type == "no_brim" else
+                "auto" if brim_type == "auto_brim" else profiles._num(pcfg.get("brim_width")) or 0.0}
     return Plan(slicer, argv, job.work, ".gcode", {"printer": printer_name, "print": print_name, "filament": fil_name},
                 settings, [bed[0], bed[1], height] if bed and height else None, density, price,
                 profiles._num(fcfg.get("filament_diameter")) or printers.FILAMENT_DIAMETER, fil_type, gcode_3mf=bambu)
@@ -351,7 +377,8 @@ def _plan_cura(slicer: Slicer, job: Job) -> Plan:
     extruders_dir = os.path.join(os.path.dirname(slicer.profiles), "extruders")
     settings = {"layer_height": job.layer_height or printers.DEFAULTS["layer_height"],
                 "infill": _percent(job.infill if job.infill is not None else printers.DEFAULTS["infill"]),
-                "supports": job.supports or "none", "nozzle": job.nozzle or 0.4}
+                "supports": job.supports or "none", "nozzle": job.nozzle or 0.4,
+                "walls": job.walls if job.walls is not None else 2, "brim": job.brim or 0.0}
     fil = printers.find_filament(job.material or "PLA") or printers.FILAMENTS[0]
     density, price = fil.density, job.filament_price if job.filament_price is not None else fil.price
     argv = slicer.command + ["slice", "-v", "-j", defs[printer_name]]
@@ -360,6 +387,12 @@ def _plan_cura(slicer: Slicer, job: Job) -> Plan:
               "support_enable": "false" if settings["supports"] == "none" else "true",
               "support_type": "buildplate" if settings["supports"] == "build_plate" else "everywhere",
               "material_diameter": "%g" % printers.FILAMENT_DIAMETER, "center_object": "true"}
+    if job.walls is not None:
+        values["wall_line_count"] = "%d" % job.walls
+    if job.brim is not None:
+        values["adhesion_type"] = "brim" if job.brim > 0 else "skirt"
+        if job.brim > 0:
+            values["brim_width"] = "%g" % job.brim
     for key, value in values.items():
         argv += ["-s", "%s=%s" % (key, value)]
     trains = ((pdef.get("metadata") or {}).get("machine_extruder_trains") or {})

@@ -10,6 +10,21 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- **Efficient 3D printing** (`plan_print` and `print_guidelines`, in the `printing` tool group). Ask the
+  copilot to make a part efficient to print, or to print it faster, stronger or with less filament.
+  `plan_print` compares the print orientations by support, time and filament and picks one for the goal
+  (`balanced`, `fast`, `strong` with a load direction, or `fine`); gives the slicer settings for the goal
+  and material (layer height, walls, infill, supports on the bed or everywhere, a brim for tall parts,
+  small feet and materials that warp); and lists design changes with the faces and edges involved and what
+  each saves: ceilings and long bridges, horizontal holes (with the teardrop that replaces them), fillets
+  on the bed, thin pins printed upright, sharp footprint corners, a part with no flat base, a part too big
+  for the printer. Its `slice_arguments` go straight into `slice_for_print`. `print_guidelines` returns the
+  design rules of printing as numbers for a process, material and nozzle (walls, holes, fits, overhangs,
+  first layer, warping, strength, time and material), which the copilot reads before it models a part for
+  printing. FDM and resin. See [docs/print-design.md](docs/print-design.md).
+- `slice_for_print` takes `walls` (perimeters) and `brim` (width in mm) and passes them to PrusaSlicer, the
+  OrcaSlicer family and CuraEngine. Its rough estimate without a slicer now follows the layer height and
+  the nozzle (thicker layers print faster) and the wall count.
 - **Dynamic simulation of assemblies** (`simulate_dynamics`, loaded with the new `dynamics` tool group): an
   assembly simulated over time as rigid bodies. Masses come from the parts' materials; grounded parts stay
   put, parts joined by fixed joints move as one, and revolute, slider, cylindrical and ball joints move
@@ -63,6 +78,8 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Fixed
 
+- `check_printability` no longer reports a face that is exactly at the overhang limit as an overhang. Rounding in
+  the face's normal put a 45° chamfer a hair over 45°, so the fix the check itself proposes failed the check.
 - Settings, *Fetch models* in the app: the Model field now lists every model the endpoint offers. Before, the list
   showed only names that matched the text already in the field, so a profile whose model is not installed (a new
   Ollama profile, for example) offered nothing to pick. The note under the field says when the profile's model is not

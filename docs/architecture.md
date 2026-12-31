@@ -356,6 +356,15 @@ without a slicer), runs it with a timeout and the web app's Stop, and `slicing/r
 filament and cost from the output. Without a slicer, `slicing/printers.py` gives the bed sizes and a rough
 estimate. The user guide is [printing.md](printing.md).
 
+The same module registers `plan_print` and `print_guidelines`, both read-only and both without FreeCAD
+below the tool function. `tools/print_guide.py` holds the design rules of 3D printing: how each filament
+prints, the design numbers for a process and nozzle, the slicer settings for a goal, and the rules as
+sentences by topic. `tools/print_plan.py` plans a print on the model the manufacturing checks use
+(`dfm.Model`): it estimates time and filament of every candidate orientation with
+`slicing/results.rough_estimate`, picks one for the goal, decides supports and brim from the part, and
+turns each underside that needs support into a design change with its saving. The numbers of the two
+modules are the same ones, so a rule is written once. The user guide is [print-design.md](print-design.md).
+
 ### Materials and mass
 `tools/materials.py` holds the curated material table (with sources), name lookup, unit helpers and
 the code that reads and writes an object's material. `tools/material_tools.py` registers

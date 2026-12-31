@@ -1,4 +1,4 @@
-"""3D printing: slice_for_print, and the 3MF export with print data.
+"""3D printing: slice_for_print, plan_print, print_guidelines, and the 3MF export with print data.
 
 ``slice_for_print`` meshes the parts, turns them into the print orientation (as modelled, an axis, or the
 one ``check_printability`` suggests), writes a print-ready 3MF, and slices it with an installed slicer
@@ -6,6 +6,10 @@ one ``check_printability`` suggests), writes a print-ready 3MF, and slices it wi
 the 3MF are saved next to the project's files, and the result gives the slicer's print time, filament
 length, weight and cost. Without a slicer it still writes the 3MF and gives a rough estimate from the
 part's volume. See ``docs/printing.md``.
+
+``plan_print`` reads a part as ``check_printability`` does and returns how to print it efficiently
+(:mod:`print_plan`: orientation, slicer settings, design changes with what each saves); ``print_guidelines``
+returns the design rules a printed part is modelled by (:mod:`print_guide`). See ``docs/print-design.md``.
 """
 
 from __future__ import annotations
@@ -20,7 +24,8 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from ..slicing import driver, finder, printers, results, threemf
 from .fc import FreeCADContext, document_shape
 from .io_tools import GROUP_TYPES, exportable_objects, resolve_path, without_replaced
-from .registry import ToolError, ToolRegistry, array, boolean, enum, integer, num, string
+from . import print_guide, print_plan
+from .registry import ToolError, ToolRegistry, array, boolean, enum, integer, num, string, vec3
 
 ORIENTATIONS = ["as_modelled", "auto", "+Z", "-Z", "+X", "-X", "+Y", "-Y"]
 SLICER_CHOICES = ["auto"] + list(finder.IDS) + ["none"]
@@ -391,7 +396,7 @@ def slice_for_print(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]:
             job = driver.Job(model=model_path, work=work, printer=a.get("printer"), config=config,
                              layer_height=a.get("layer_height"), infill=a.get("infill"), supports=supports,
                              material=material, nozzle=a.get("nozzle"), filament_price=a.get("filament_price"),
-                             copies=copies * len(meshes))
+                             copies=copies * len(meshes), walls=a.get("walls"), brim=a.get("brim"))
             try:
                 plan = driver.plan(slicer, job)
             except driver.SliceError as e:
@@ -479,6 +484,7 @@ def slice_for_print(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]:
             price = a.get("filament_price") if a.get("filament_price") is not None else fil.price
             est = results.rough_estimate(vol, area, height, layer_height=a.get("layer_height") or 0.2,
                                          infill=a["infill"] if a.get("infill") is not None else 15.0,
+                                         perimeters=a.get("walls") or 2,
                                          nozzle=a.get("nozzle") or 0.4, support_volume=support, density=fil.density,
                                          price_per_kg=price, copies=copies)
             est.update(filament=fil.key, price_per_kg=price, rough=True)
@@ -500,7 +506,130 @@ def slice_for_print(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]:
         shutil.rmtree(work, ignore_errors=True)
 
 
+def plan_print(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]:
+    from .dfm_tools import _resolve, build_model
+
+    obj = _resolve(ctx, a["object"])
+    if obj.TypeId in GROUP_TYPES:
+        raise ToolError("%s is an assembly or a group; plan its parts one at a time" % obj.Label)
+    process = a.get("process") or "FDM"
+    opts: Dict[str, Any] = {"process": process, "goal": a.get("goal") or "balanced",
+                            "build_direction": a.get("build_direction") or "auto",
+                            "load_direction": a.get("load_direction")}
+    if process == "FDM":
+        material = a.get("material")
+        if material and print_guide.material(material) is None:
+            raise ToolError("unknown filament %r; known: %s" % (material, ", ".join(printers.filament_names())))
+        opts["material"] = material or _filament_name(obj)
+    entry = None
+    if a.get("printer"):
+        entry = printers.find_printer(a["printer"])
+        if entry is None:
+            raise ToolError("unknown printer %r; known printers: %s (or give build_volume)"
+                            % (a["printer"], ", ".join(printers.printer_names())))
+        opts["build_volume"] = [float(v) for v in entry.volume]
+        opts["nozzle_diameter"] = entry.nozzle
+    if a.get("build_volume") is not None:
+        opts["build_volume"] = a["build_volume"]
+    if a.get("nozzle_diameter") is not None:
+        opts["nozzle_diameter"] = a["nozzle_diameter"]
+    layers = print_guide.layer_heights(float(opts.get("nozzle_diameter") or print_guide.DEFAULT_NOZZLE))
+    if process == "FDM" and not 0.1 <= float(opts.get("nozzle_diameter") or 0.4) <= 2.0:
+        raise ToolError("nozzle_diameter must be between 0.1 and 2 mm")
+    model = build_model(ctx, obj)
+    if not model.is_mesh and not model.info.get("solids"):
+        raise ToolError("%s is not a solid; check_geometry shows why" % obj.Label)
+    try:
+        plan = print_plan.plan(model, opts)
+    except ValueError as e:
+        raise ToolError(str(e))
+    out: Dict[str, Any] = {"object": obj.Name, "label": obj.Label}
+    out.update(plan)
+    if entry is not None:
+        out["printer"] = entry.name
+    args = out.get("slice_arguments")
+    if args is not None:
+        args["objects"] = [obj.Name]
+        if a.get("printer"):
+            args["printer"] = a["printer"]
+    if process == "FDM":
+        out["settings"]["layer_height_range"] = [layers["min"], layers["max"]]
+    if model.is_mesh:
+        for ch in out["design_changes"]:
+            ch.pop("faces", None)
+            ch.pop("edges", None)
+    return out
+
+
 def register(reg: ToolRegistry) -> None:
+    axes = ["+Z", "-Z", "+X", "-X", "+Y", "-Y"]
+
+    @reg.tool(
+        "plan_print",
+        """
+        Plan how to 3D print a part efficiently, for requests like "make this efficient to print", "print it
+        faster / stronger / with less filament" or "get it ready for printing". Compares the print
+        orientations (time, filament and support of each) and picks one for the goal; gives the slicer
+        settings for the goal and material (layer height, walls, infill, supports, brim); and lists design
+        changes with the faces and edges involved and what each saves: undersides that need support
+        (ceilings, long bridges, horizontal holes, slopes), fillets on the bed, thin pins printed upright,
+        sharp footprint corners that warp, no flat face to stand on, a part too big for the printer.
+        It changes nothing: apply the design changes that keep the part's function with the modelling tools,
+        run it again, then pass slice_arguments to slice_for_print.
+        Returns {verdict pass|warn|fail, summary, orientation {build_direction, rotation, why}, settings,
+        slice_arguments, estimate {as_modelled, planned, after_design_changes, saving}, design_changes [{id,
+        kind, priority, message, change, faces, edges, tool, saves}], problems (what stops the print: fix
+        first), tips, orientations}. The estimates are rough, for comparing: report them as estimates.
+        """,
+        {
+            "object": string("Object name or label (a solid, or a mesh such as an imported STL)."),
+            "goal": enum("balanced: least support and material, then time (default); fast: shortest print; "
+                         "strong: layers along the load, more walls; fine: smoothest surfaces.",
+                         list(print_plan.GOALS), default="balanced"),
+            "process": enum("FDM (filament) or SLA (resin).", ["FDM", "SLA"], default="FDM"),
+            "material": string("Filament: PLA, PETG, ABS, ASA, TPU, PA (nylon) or PC (default: the part's "
+                               "material if it is one of these, else PLA)."),
+            "printer": string("Printer, for its build volume and nozzle, e.g. 'Prusa MK4', 'Bambu Lab P1S', "
+                              "'Elegoo Neptune 4 Plus'."),
+            "nozzle_diameter": num("Nozzle diameter in mm (default 0.4).", minimum=0.1, maximum=2.0),
+            "load_direction": enum("Direction of the main pulling or bending load on the part; goal strong keeps "
+                                   "the layers along it (default: along the part's length).", axes),
+            "build_direction": enum("auto (default): choose the orientation; or the part's direction that must "
+                                    "point up.", axes + ["auto"], default="auto"),
+            "build_volume": vec3("Printer build volume in mm, instead of printer"),
+        },
+        required=["object"],
+        category="inspect",
+    )
+    def _plan(ctx: FreeCADContext, a: Dict[str, Any]):
+        return plan_print(ctx, a)
+
+    @reg.tool(
+        "print_guidelines",
+        """
+        Design rules for 3D printing, to read once before modelling a part that will be printed. Returns the
+        numbers for the process, material and nozzle (thinnest wall, how much larger to model holes, the gap
+        between mating parts, steepest overhang, longest bridge, layer heights), the slicer settings for a
+        balanced, fast, strong or fine print, and short rules by topic. Needs no document.
+        """,
+        {
+            "process": enum("FDM (filament) or SLA (resin).", ["FDM", "SLA"], default="FDM"),
+            "material": string("Filament, for its temperatures and traps: PLA, PETG, ABS, ASA, TPU, PA or PC "
+                               "(default: all of them)."),
+            "nozzle_diameter": num("Nozzle diameter in mm (default 0.4).", minimum=0.1, maximum=2.0),
+            "topics": array({"type": "string", "enum": list(print_guide.TOPICS)},
+                            "Only these topics (default: all)."),
+        },
+        category="inspect",
+    )
+    def _guidelines(ctx: FreeCADContext, a: Dict[str, Any]):
+        try:
+            return print_guide.guidelines(a.get("process") or "FDM", a.get("material"),
+                                          float(a.get("nozzle_diameter") or print_guide.DEFAULT_NOZZLE),
+                                          a.get("topics"))
+        except ValueError as e:
+            raise ToolError(str(e))
+
     @reg.tool(
         "slice_for_print",
         """
@@ -512,7 +641,7 @@ def register(reg: ToolRegistry) -> None:
         profiles used, and the bed check (it fails when a part does not fit the printer). Run
         check_printability first and fix its errors; orientation 'auto' prints in the orientation it suggests.
         Without a slicer it still writes the 3MF and returns a rough estimate from the volume (marked rough),
-        with how to install one.
+        with how to install one. plan_print gives the orientation and settings that print a part efficiently.
         """,
         {
             "objects": array({"type": "string"}, "Objects to print (default: all visible solids and meshes)."),
@@ -525,6 +654,10 @@ def register(reg: ToolRegistry) -> None:
             "infill": num("Infill density in percent (default: the profile's, usually 15).", minimum=0, maximum=100),
             "supports": enum("auto: supports where needed; build_plate: only on the bed; none (default: the "
                              "profile's, usually none).", ["auto", "build_plate", "none"]),
+            "walls": integer("Wall lines (perimeters) of every wall (default: the profile's, usually 2).",
+                             minimum=1, maximum=20),
+            "brim": num("Brim width in mm around the first layer, 0 for none (default: the profile's).",
+                        minimum=0, maximum=50),
             "orientation": enum("as_modelled (default); auto: check_printability's suggested orientation; or the "
                                 "part's direction that points up.", ORIENTATIONS, default="as_modelled"),
             "copies": integer("Copies of each part on the plate (default 1).", minimum=1, maximum=MAX_COPIES,
