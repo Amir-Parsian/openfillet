@@ -171,6 +171,7 @@ view or tree. It shows the same commands as the desktop app's ribbon, without th
 | Faces of one part | Hole (one flat face: at the point you clicked, or its centre), Shell (the faces become openings) |
 | A sketch | Extrude, Pocket (Pocket for sketches in a Body) |
 | Anything | Material, Colour, Mass (solids), Delete, Measure (one or two things), Ask copilot |
+| A part of an assembly, or nothing when the document has one assembly | Explode, Board, Assemble ([the assembly's parts apart, on a board, or assembled again](assemblies.md#exploded-views-and-parts-on-a-board)) |
 
 **Ask copilot** offers requests about the selection, such as "Fillet these edges with the largest
 radius that still works.", and writes the one you pick into the message box.

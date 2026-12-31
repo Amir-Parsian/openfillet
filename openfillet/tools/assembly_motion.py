@@ -11,6 +11,10 @@ needs its GUI task panel and is not in FreeCAD 1.0, so the study solves step by 
 parts, each moved along its joint axis (or a direction you choose). The assembly and its joints are
 not touched; the copy is shown instead of it until ``collapse``. Drawings (``create_drawing``) and
 screenshots of the copy show the exploded view, and its parts list is the assembly's.
+
+With ``layout="board"`` the copy shows the parts separated on a board instead: every part (those of
+sub-assemblies too) lies flat, next to the others in rows, on a thin plate. ``board_plan`` and
+``flat_turn`` decide the arrangement without FreeCAD; ``make_board`` turns it into links.
 """
 
 from __future__ import annotations
@@ -44,7 +48,15 @@ REACH_TOL_LENGTH = 1e-3  # mm
 EXPLODED_PROP = "ExplodedFrom"  # on the exploded copy: Name of the assembly it shows
 STEPS_PROP = "ExplodeSteps"  # on the exploded copy: JSON of the moves
 PART_PROP = "ExplodedPart"  # on each link of the copy: Name of the assembly part it stands for
+LAYOUT_PROP = "ExplodedLayout"  # on a copy that is not an exploded view: its layout ("board")
+BOARD_PROP = "BoardFor"  # on the plate under a board layout: Name of the copy lying on it
+LAYOUTS = ("exploded", "board")
 MAX_CHECKED_PARTS = 120  # exploded views: check for remaining overlaps only up to this many parts
+MAX_BOARD_PARTS = 2000  # board layouts: more parts than this are refused
+LISTED_BOARD_PARTS = 40  # board layouts: parts whose places the result lists
+BOARD_ASPECT = 1.6  # board layouts: about this much wider than deep
+BOARD_GAP = 0.2  # board layouts: the gap between parts, as a share of a typical part's footprint side
+BOARD_COLOR = (0.86, 0.82, 0.74)  # light plywood: the parts' own colours stand out on it
 
 
 # ----------------------------------------------------------------------
@@ -305,12 +317,104 @@ def _box_volume(bb) -> float:
     return bb.XLength * bb.YLength * bb.ZLength
 
 
-def exploded_copies(doc, asm) -> List[Any]:
-    return [o for o in doc.Objects if getattr(o, EXPLODED_PROP, None) == asm.Name]
+def exploded_copies(doc, asm, layout: Optional[str] = None) -> List[Any]:
+    """The copies that show ``asm`` another way; with ``layout`` ("exploded" or "board") only those."""
+    return [o for o in doc.Objects if getattr(o, EXPLODED_PROP, None) == asm.Name
+            and (layout is None or copy_layout(o) == layout)]
 
 
 def is_exploded_copy(obj) -> bool:
+    """True for a copy made by explode_assembly: an exploded view or a board layout."""
     return bool(getattr(obj, EXPLODED_PROP, ""))
+
+
+def copy_layout(obj) -> str:
+    """What a copy made by explode_assembly shows: "exploded" or "board"."""
+    return getattr(obj, LAYOUT_PROP, "") or "exploded"
+
+
+def board_plates(doc, copy=None) -> List[Any]:
+    """The plates under board layouts (under ``copy`` only, when given)."""
+    return [o for o in doc.Objects if getattr(o, BOARD_PROP, "")
+            and (copy is None or getattr(o, BOARD_PROP) == copy.Name)]
+
+
+def shown_layout(doc, asm) -> str:
+    """How the assembly is shown now: "exploded", "board" or "assembled"."""
+    for copy in exploded_copies(doc, asm):
+        if getattr(copy, "Visibility", True):
+            return copy_layout(copy)
+    return "assembled"
+
+
+# ----------------------------------------------------------------------
+# parts on a board
+# ----------------------------------------------------------------------
+
+def flat_turn(dx: float, dy: float, dz: float) -> Tuple[str, bool]:
+    """How a part lies flat on a board, from the size of its bounding box in its own coordinates:
+    (which of its axes points up, whether it is then turned a quarter turn about the vertical).
+
+    Its smallest size becomes its height, so a plate lies on its face and a shaft on its side; a part
+    whose Z size is (nearly) the smallest stays as it was modelled. The quarter turn puts the longer
+    side of its footprint along the board's X.
+    """
+    low = min(dx, dy, dz)
+    near = low * 1.05 + 1e-9
+    if dz <= near:
+        up, along, across = "z", dx, dy
+    elif dy <= near:
+        up, along, across = "y", dx, dz  # turned about X: its Z runs along the board's -Y
+    else:
+        up, along, across = "x", dz, dy  # turned about Y: its Z runs along the board's -X
+    return up, across > along * (1 + 1e-9)
+
+
+def board_gap(sizes: Sequence[Tuple[float, float]], spacing: float = 1.0) -> float:
+    """The gap between parts on a board: a share of the side of a typical footprint."""
+    if not sizes:
+        return 0.0
+    typical = sum(math.sqrt(max(w, 0.0) * max(d, 0.0)) for w, d in sizes) / len(sizes)
+    return spacing * BOARD_GAP * typical
+
+
+def board_plan(sizes: Sequence[Tuple[float, float]], gap: float, aspect: float = BOARD_ASPECT
+               ) -> Tuple[List[Tuple[float, float]], float, float]:
+    """Where footprints of these (width, depth) go on a board: the lower-left corner of each, in the
+    order given, and the board's width and depth. The board's corner is (0, 0).
+
+    The footprints fill rows from the left, in the order given (sorted by depth, the rows come out
+    tidy), with ``gap`` between them and around them. The first row is the one at the back (the
+    largest Y); each row is centred on the board and each footprint in the depth of its row. The rows
+    are as long as makes the board about ``aspect`` times wider than deep.
+    """
+    if not sizes:
+        return [], 0.0, 0.0
+    gap = max(0.0, gap)
+    area = sum((w + gap) * (d + gap) for w, d in sizes)
+    limit = max(max(w for w, _ in sizes), math.sqrt(area * aspect) - gap)
+    rows: List[List[int]] = [[]]
+    used = 0.0
+    for i, (w, _) in enumerate(sizes):
+        if rows[-1] and used + gap + w > limit * (1 + 1e-9):
+            rows.append([])
+            used = 0.0
+        used += (gap if rows[-1] else 0.0) + w
+        rows[-1].append(i)
+    widths = [sum(sizes[i][0] for i in row) + gap * (len(row) - 1) for row in rows]
+    depths = [max(sizes[i][1] for i in row) for row in rows]
+    width = max(widths) + 2 * gap
+    depth = sum(depths) + gap * (len(rows) + 1)
+    places: List[Tuple[float, float]] = [(0.0, 0.0)] * len(sizes)
+    top = depth - gap
+    for row, row_width, row_depth in zip(rows, widths, depths):
+        x = (width - row_width) / 2.0
+        for i in row:
+            w, d = sizes[i]
+            places[i] = (x, top - row_depth + (row_depth - d) / 2.0)
+            x += w + gap
+        top -= row_depth + gap
+    return places, width, depth
 
 
 def _add_prop(obj, kind: str, name: str, doc: str) -> None:
@@ -553,18 +657,27 @@ def register(reg: ToolRegistry) -> None:
     @reg.tool(
         "explode_assembly",
         """
-        Show an assembly exploded, for screenshots and drawings, without changing it or its joints: an
-        exploded copy (links to the same parts) is shown instead of it. By default each part moves along
+        Show an assembly another way, for screenshots and drawings, without changing it or its joints: a
+        copy (links to the same parts) is shown instead of it. layout="exploded": each part moves along
         the axis of the joint that holds it, far enough to clear its neighbour; or give explicit steps.
+        layout="board": every part separated, lying flat in rows on a board (a parts overview).
         capture_view shows it; create_drawing draws it with a parts list and balloons. collapse=true
-        removes it. Running it again replaces the moves.
+        removes the copies and shows the assembly again. Running it again redoes the layout from the
+        assembly as it is now, with the spacing it had; an exploded view keeps its moves unless steps
+        or auto are given.
         """,
         {
             "assembly": string("Assembly name (default: the document's only one)."),
-            "steps": array(step_schema, "Explicit moves, applied in order (they add up)."),
-            "auto": boolean("Explode along the joint axes (default: true without steps; with steps, both)."),
-            "spacing": num("Scale of the automatic gaps (default 1).", default=1.0, minimum=0),
-            "collapse": boolean("Remove the exploded view and show the assembly again.", default=False),
+            "layout": enum("exploded (default), or board: the parts laid out on a board.", list(LAYOUTS),
+                           default="exploded"),
+            "steps": array(step_schema, "Exploded: explicit moves, applied in order (they add up)."),
+            "auto": boolean("Exploded: move along the joint axes (default: true without steps; with steps, "
+                            "both)."),
+            "spacing": num("Scale of the gaps between the parts (default: 1, or what the view has).", minimum=0),
+            "board": boolean("Board: a thin plate under the parts, which is not exported (default: true, or "
+                             "as the board is)."),
+            "collapse": boolean("Remove the exploded view and the board, and show the assembly again.",
+                                default=False),
         },
         mutates=True,
         category="assembly",
@@ -572,10 +685,33 @@ def register(reg: ToolRegistry) -> None:
     def explode_assembly(ctx: FreeCADContext, a: Dict[str, Any]):
         doc = ctx.active_doc()
         asm = _explode_target(ctx, a.get("assembly"))
-        copies = exploded_copies(doc, asm)
         if a["collapse"]:
-            return _collapse(ctx, asm, copies)
-        return make_exploded(ctx, asm, copies, a.get("steps") or [], a.get("auto"), float(a["spacing"]))
+            return _collapse(ctx, asm, exploded_copies(doc, asm))
+        if a["layout"] == "board":
+            if a.get("steps"):
+                raise ToolError("steps move the parts of an exploded view; a board layout arranges them itself "
+                                "(use layout='exploded' for steps)")
+            copies = exploded_copies(doc, asm, "board")
+            plate = a.get("board")
+            if plate is None:  # shown again: with or without its plate, as it is
+                plate = not copies or bool(board_plates(doc, copies[0]))
+            return make_board(ctx, asm, copies, _spacing(a, copies), plate)
+        copies = exploded_copies(doc, asm, "exploded")
+        steps, auto = a.get("steps") or [], a.get("auto")
+        if copies and not steps and auto is None:  # shown again: with the moves it has
+            steps, auto = _stored_moves(ctx, asm, copies[0])
+        return make_exploded(ctx, asm, copies, steps, auto, _spacing(a, copies))
+
+
+def _spacing(a: Dict[str, Any], copies: List[Any]) -> float:
+    """The spacing asked for, else the one the view was made with, else 1."""
+    if a.get("spacing") is not None:
+        return float(a["spacing"])
+    try:
+        kept = float(json.loads(getattr(copies[0], STEPS_PROP, "") or "{}")["spacing"])
+    except (IndexError, ValueError, TypeError, KeyError):
+        return 1.0
+    return kept if 0 <= kept < float("inf") else 1.0
 
 
 def make_exploded(ctx: FreeCADContext, asm, copies: List[Any], steps: List[Dict[str, Any]], auto: Optional[bool],
@@ -662,8 +798,7 @@ def make_exploded(ctx: FreeCADContext, asm, copies: List[Any], steps: List[Dict[
         moves.append(item)
     setattr(copy, STEPS_PROP, json.dumps({"auto": bool(use_auto), "spacing": spacing,
                                           "steps": steps}))
-    asm.Visibility = not show
-    copy.Visibility = show
+    _show_copy(doc, asm, copy, show)
     doc.recompute()
 
     out: Dict[str, Any] = {"exploded": copy.Name, "label": copy.Label, "assembly": asm.Name, "moves": moves}
@@ -685,6 +820,208 @@ def make_exploded(ctx: FreeCADContext, asm, copies: List[Any], steps: List[Dict[
                    "drawing with a parts list and balloons; explode_assembly collapse=true to go back"
                    % copy.Name)
     return out
+
+
+def _stored_moves(ctx: FreeCADContext, asm, copy) -> Tuple[List[Dict[str, Any]], Optional[bool]]:
+    """The explicit steps and the ``auto`` setting an exploded view was made with ([] and None, the
+    automatic view, when it has none or its steps name parts that are gone)."""
+    try:
+        data = json.loads(getattr(copy, STEPS_PROP, "") or "{}")
+        steps = [dict(s) for s in data.get("steps") or []]
+        for s in steps:
+            for name in s["parts"]:
+                part_in(ctx, asm, name)
+            direction = [float(x) for x in s["direction"]]
+            if len(direction) != 3 or not any(direction):
+                return [], None
+            float(s["distance"])
+    except (ValueError, TypeError, KeyError, AttributeError, ToolError):
+        return [], None
+    return (steps, bool(data.get("auto"))) if steps else ([], None)
+
+
+def _show_copy(doc, asm, copy, show: bool) -> None:
+    """Show ``copy`` instead of the assembly and of its other copies (or, without ``show``, hide it and
+    leave the rest as it is). A board's plate follows its layout."""
+    if show:
+        asm.Visibility = False
+        for other in exploded_copies(doc, asm):
+            if other is not copy:
+                other.Visibility = False
+                for plate in board_plates(doc, other):
+                    plate.Visibility = False
+    copy.Visibility = show
+    for plate in board_plates(doc, copy):
+        plate.Visibility = show
+
+
+def board_items(asm) -> List[Dict[str, Any]]:
+    """The assembly's parts as a board layout places them, one per instance (sub-assemblies opened
+    up): {key, label, source, shape}. ``source`` is the object a link shows the part through, and
+    ``shape`` its shape in its own coordinates."""
+    import Part  # type: ignore
+
+    out: List[Dict[str, Any]] = []
+    for obj, path, _ in walk(asm, True):
+        src = target_of(obj) if is_link(obj) and not getattr(obj, "ElementCount", 0) else obj
+        try:
+            shape = Part.getShape(src, "", transform=False)
+        except Exception:
+            shape = None
+        if shape is None or shape.isNull():
+            continue
+        bb = shape.BoundBox
+        if not bb.isValid() or bb.DiagonalLength < 1e-9:
+            continue
+        out.append({"key": path.rstrip("."), "label": obj.Label, "source": src, "shape": shape})
+    return out
+
+
+def _flat_rotation(App, up: str, turn: bool):
+    """The rotation that lays a part flat as flat_turn says."""
+    rot = App.Rotation()
+    if up == "y":
+        rot = App.Rotation(App.Vector(1, 0, 0), 90)
+    elif up == "x":
+        rot = App.Rotation(App.Vector(0, 1, 0), -90)
+    if turn:
+        rot = App.Rotation(App.Vector(0, 0, 1), 90).multiply(rot)
+    return rot
+
+
+def make_board(ctx: FreeCADContext, asm, copies: List[Any], spacing: float, plate: bool = True,
+               show: bool = True) -> Dict[str, Any]:
+    """Make (or redo) the copy of ``asm`` that shows its parts separated on a board: explode_assembly
+    with layout="board". ``copies`` are its existing board layouts (the first is reused).
+
+    The board lies in the document's XY plane, centred under the assembly, with its top where the
+    assembly's lowest point is; the parts lie on it in rows, the deepest at the back."""
+    import Part  # type: ignore
+
+    App = ctx.App
+    doc = asm.Document
+    items = board_items(asm)
+    if not items:
+        raise ToolError("%s has no parts to lay out" % asm.Name)
+    if len(items) > MAX_BOARD_PARTS:
+        raise ToolError("%s has %d parts: too many to lay out on a board (the limit is %d)"
+                        % (asm.Name, len(items), MAX_BOARD_PARTS))
+    for it in items:
+        bb = it["shape"].BoundBox
+        up, turn = flat_turn(bb.XLength, bb.YLength, bb.ZLength)
+        rot = _flat_rotation(App, up, turn)
+        lying = it["shape"].copy()
+        lying.Placement = App.Placement(App.Vector(), rot)
+        it.update(rotation=rot, box=lying.BoundBox, lies="as modelled" if up == "z" else "on its side")
+    # rows of similar depth, the deepest first; instances of the same part next to each other
+    items.sort(key=lambda it: (-round(it["box"].YLength, 6), -round(it["box"].XLength, 6), it["source"].Name,
+                               it["key"]))
+    sizes = [(it["box"].XLength, it["box"].YLength) for it in items]
+    gap = board_gap(sizes, spacing)
+    places, width, depth = board_plan(sizes, gap)
+
+    try:
+        total = leaf_shape(asm, "").BoundBox
+    except Exception:
+        total = None
+    if total is None or not total.isValid():
+        cx = cy = z0 = 0.0
+    else:
+        cx, cy, z0 = total.Center.x, total.Center.y, total.ZMin
+    x0, y0 = cx - width / 2.0, cy - depth / 2.0
+
+    copy = copies[0] if copies else None
+    existing = {getattr(o, PART_PROP, ""): o for o in (copy.Group if copy is not None else [])}
+    made: Dict[str, Any] = {}
+    keys = {it["key"] for it in items}
+    stale = {key: link for key, link in existing.items() if key not in keys}
+    with ctx.link_creation_step(doc, "explode_assembly"):
+        ctx.unlink(stale.values())  # the links of parts that left the assembly, removed below
+        if copy is None:
+            copy = doc.addObject("App::Part", "Board")
+            _add_prop(copy, "App::PropertyString", EXPLODED_PROP, "The assembly whose parts this board shows")
+            _add_prop(copy, "App::PropertyString", LAYOUT_PROP, "How the copy shows the assembly")
+            setattr(copy, EXPLODED_PROP, asm.Name)
+            setattr(copy, LAYOUT_PROP, "board")
+        for it in items:
+            if it["key"] not in existing:
+                link = copy.newObject("App::Link", "Board_" + it["key"].replace(".", "_"))
+                _add_prop(link, "App::PropertyString", PART_PROP, "The assembly part this link shows")
+                setattr(link, PART_PROP, it["key"])
+                made[it["key"]] = link
+    for key, link in stale.items():
+        copy.removeObject(link)
+        doc.removeObject(link.Name)
+        del existing[key]
+    existing.update(made)
+    copy.Label = "%s (on a board)" % asm.Label
+    copy.Placement = App.Placement()
+    height = 0.0
+    listed = []
+    for it, (px, py) in zip(items, places):
+        link, box = existing[it["key"]], it["box"]
+        if link.LinkedObject is not it["source"]:
+            link.LinkedObject = it["source"]
+        base = App.Vector(x0 + px - box.XMin, y0 + py - box.YMin, z0 - box.ZMin)
+        link.Placement = App.Placement(base, it["rotation"])
+        link.Label = "%s (on the board)" % it["label"]
+        link.Visibility = True
+        height = max(height, box.ZLength)
+        listed.append({"part": it["label"], "link": link.Name,
+                       "at": [r(x0 + px + box.XLength / 2.0, 3), r(y0 + py + box.YLength / 2.0, 3)],
+                       "size": [r(box.XLength, 3), r(box.YLength, 3), r(box.ZLength, 3)], "lies": it["lies"]})
+
+    thickness = max(0.5, round(0.015 * max(width, depth), 1))
+    plates = board_plates(doc, copy)
+    if plate:
+        board = plates[0] if plates else doc.addObject("Part::Feature", "BoardPlate")
+        _add_prop(board, "App::PropertyString", BOARD_PROP, "The parts layout that lies on this board")
+        setattr(board, BOARD_PROP, copy.Name)
+        board.Shape = Part.makeBox(width, depth, thickness, App.Vector(x0, y0, z0 - thickness))
+        board.Label = "Board"
+        _paint(board, BOARD_COLOR)
+        plates = plates[1:]
+    for old in plates:
+        doc.removeObject(old.Name)
+    _add_prop(copy, "App::PropertyString", STEPS_PROP, "The layout's settings (JSON)")
+    setattr(copy, STEPS_PROP, json.dumps({"spacing": spacing}))
+    _show_copy(doc, asm, copy, show)
+    doc.recompute()
+
+    out: Dict[str, Any] = {"board": copy.Name, "label": copy.Label, "assembly": asm.Name, "layout": "board",
+                           "count": len(items), "parts": listed[:LISTED_BOARD_PARTS]}
+    if len(listed) > LISTED_BOARD_PARTS:
+        out["more_parts"] = len(listed) - LISTED_BOARD_PARTS
+    out["size"] = [r(width, 3), r(depth, 3), r(height, 3)]
+    out["rows"] = _rows(places, sizes)
+    out["gap"] = r(gap, 3)
+    if plate:
+        out["plate"] = {"name": board.Name, "thickness": thickness,
+                        "note": "under the parts; left out of exports, parts lists and prints"}
+    if show:
+        out["shown"] = "%s is shown and %s is hidden" % (copy.Name, asm.Name)
+    out["next"] = ("capture_view (view='top' or 'iso') to look at it; create_drawing (objects=['%s'], "
+                   "views=['top']) for a parts overview with a parts list and balloons; explode_assembly "
+                   "collapse=true to go back" % copy.Name)
+    return out
+
+
+def _rows(places: Sequence[Tuple[float, float]], sizes: Sequence[Tuple[float, float]]) -> int:
+    """How many rows a board plan has (the footprints of a row share the middle of its depth)."""
+    return len({round(p[1] + s[1] / 2.0, 6) for p, s in zip(places, sizes)})
+
+
+def _paint(obj, color: Tuple[float, float, float]) -> None:
+    """Give an object a colour: kept on it for the web viewer, and shown in FreeCAD's 3D view."""
+    from ..scene.appearance import store_appearance
+
+    store_appearance(obj, color)
+    vo = getattr(obj, "ViewObject", None)
+    try:
+        if vo is not None and hasattr(vo, "ShapeColor"):
+            vo.ShapeColor = tuple(color)
+    except Exception:
+        pass
 
 
 def _joint_range(asm, joint, start: Optional[float], end: Optional[float], relative: bool,
@@ -720,9 +1057,12 @@ def _joint_range(asm, joint, start: Optional[float], end: Optional[float], relat
 
 
 def _explode_target(ctx: FreeCADContext, ref: Optional[str]):
-    """The assembly to explode (an exploded copy named in ``ref`` stands for its assembly)."""
+    """The assembly to explode (an exploded copy, a board layout or its plate named in ``ref`` stands
+    for its assembly)."""
     if ref:
         obj = ctx.get(ref)
+        if getattr(obj, BOARD_PROP, ""):
+            obj = ctx.active_doc().getObject(getattr(obj, BOARD_PROP)) or obj
         if is_exploded_copy(obj):
             asm = ctx.active_doc().getObject(getattr(obj, EXPLODED_PROP))
             if asm is not None:
@@ -1283,19 +1623,28 @@ def _gear_couplings(asm, driven) -> List[Any]:
 
 
 def _collapse(ctx: FreeCADContext, asm, copies: List[Any]) -> Dict[str, Any]:
+    """Show the assembly again and remove its exploded view and board layout (a copy that a drawing
+    shows is only hidden).
+
+    FreeCAD starts the undo step at the first change other than to Visibility, and records what is
+    shown from then on. So the assembly is shown last, after the copies went: Undo hides it again when
+    it brings them back."""
     doc = asm.Document
     users = {copy.Name: sorted({o.Name for o in copy.InList if o.TypeId.startswith("TechDraw::")})
              for copy in copies}
     ctx.link_removal_step(doc, "explode_assembly",
                           [link for copy in copies if not users[copy.Name] for link in copy.Group])
-    asm.Visibility = True
     if not copies:
+        asm.Visibility = True
         return {"collapsed": asm.Name, "note": "%s was not exploded" % asm.Name}
     out: Dict[str, Any] = {"collapsed": asm.Name, "shown": asm.Name}
     kept = []
     for copy in copies:
         name = copy.Name  # a deleted object has no name
+        for plate in board_plates(doc, copy):
+            doc.removeObject(plate.Name)
         if users[name]:
+            copy.Placement = copy.Placement  # (starts the undo step when nothing was removed)
             copy.Visibility = False
             kept.append("%s (used by %s)" % (name, ", ".join(users[name])[:200]))
             continue
@@ -1303,9 +1652,10 @@ def _collapse(ctx: FreeCADContext, asm, copies: List[Any]) -> Dict[str, Any]:
             doc.removeObject(link_name)
         doc.removeObject(name)
         out.setdefault("removed", []).append(name)
+    asm.Visibility = True
     if kept:
         out["kept_hidden"] = kept
-        out["note"] = "a drawing shows the exploded view, so it is only hidden; delete the drawing to remove it"
+        out["note"] = "a drawing shows this view, so it is only hidden; delete the drawing to remove it"
     return out
 
 
