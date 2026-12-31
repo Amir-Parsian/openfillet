@@ -250,6 +250,15 @@ class Mesh:
     tris: List[Tuple[int, ...]] = field(default_factory=list)
     tri_face: List[int] = field(default_factory=list)
     volumes: int = 0
+    # each boundary triangle's tetrahedron (its number in the solver input, from 1) and which of its four
+    # faces the triangle is (CalculiX's S1 to S4), for loads the solver spreads itself (heat flux, contact)
+    tri_elem: List[Tuple[int, int]] = field(default_factory=list)
+    tet_solid: List[int] = field(default_factory=list)  # the solid (Gmsh volume number) of each tetrahedron
+
+    def face_tris(self, faces: Iterable[int]) -> List[int]:
+        """The indices of the boundary triangles on these faces."""
+        wanted = set(faces)
+        return [i for i, f in enumerate(self.tri_face) if f in wanted]
 
     def face_nodes(self, faces: Iterable[int]) -> List[int]:
         wanted = set(faces)
@@ -341,6 +350,7 @@ def read_msh(text: str) -> Mesh:
                 conn = parts[3 + ntags:]
                 if etype == _GMSH_TET10:
                     raw_tets.append(conn)
+                    mesh.tet_solid.append(tags[1] if len(tags) > 1 else 1)
                     if len(tags) > 1:
                         volumes.add(tags[1])
                 elif etype == _GMSH_TRI6:
@@ -384,6 +394,8 @@ def _boundary(mesh: Mesh, raw_tris: List[Tuple[List[int], int]]) -> None:
                 a, b, c, ab, bc, ca = a, c, b, ca, bc, ab
         mesh.tris.append((a, b, c, ab, bc, ca))
         mesh.tri_face.append(face)
+        # _TET_FACES is in CalculiX's order: S1 = nodes 1-2-3, S2 = 1-4-2, S3 = 2-4-3, S4 = 3-4-1
+        mesh.tri_elem.append((hit[0] + 1, hit[1] + 1) if hit is not None else (0, 0))
 
 
 def face_stats(mesh: Mesh) -> Dict[int, Tuple[float, Vec]]:

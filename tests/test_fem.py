@@ -865,7 +865,7 @@ def test_no_solver_fails_with_install_instructions(box, monkeypatch):
 
 
 def test_stress_results_without_an_analysis():
-    with pytest.raises(ToolError, match="no stress, modal or buckling analysis yet; run analyze_stress"):
+    with pytest.raises(ToolError, match="no stress, modal, buckling or heat analysis yet; run analyze_stress or analyze_heat"):
         fem_tools.stored_result(None, FakeObj())
 
 

@@ -19,6 +19,12 @@ first-pass analysis, not certified minimums. Sources:
 [MAG]   Sintered NdFeB magnet data sheets (Arnold Magnetic Technologies, Eclipse Magnetics): density
         7500 kg/m^3, E about 160 GPa, Poisson's ratio 0.24; brittle, no yield point
 
+Thermal conductivity and specific heat (``THERMAL``, for analyze_heat) are room-temperature values from
+the same data sheets: [ASM] for 6061-T6, 7075-T6, 1018, 304, 316 and Ti-6Al-4V; [ALU] for 6082; EN
+1993-1-2:2005 section 3.4.1 at 20 °C for S235 and S355; [CDA] for the copper alloys; EN 1561 for grey
+iron; [POLY] for the plastics, whose values vary by grade and rise with temperature (take them as good
+to about 20 %). Wood, MDF and magnets have none: wood conducts differently along and across the grain.
+
 Tensile strengths (``tensile_strength_mpa``, for the fracture check of brittle materials and the fatigue
 check of analyze_stress) are from the same sources: [ASM] typical values for 6061-T6, 7075-T6, 1018
 and Ti-6Al-4V; EN 755-2 (6082-T6) and EN 10025-2 (S235, S355) minimums; ASTM A240 minimums (304, 316);
@@ -118,7 +124,22 @@ class Material:
         ):
             if value is not None:
                 out[key] = value
+        thermal = THERMAL.get(self.key)
+        if thermal is not None:
+            out["thermal_conductivity_w_m_k"], out["specific_heat_j_kg_k"] = thermal
         return out
+
+
+# Thermal conductivity in W/(m K) and specific heat in J/(kg K) at room temperature, by material key.
+THERMAL: Dict[str, Tuple[float, float]] = {
+    "al-6061-t6": (167.0, 896.0), "al-6082-t6": (180.0, 894.0), "al-7075-t6": (130.0, 960.0),
+    "steel-s235": (53.0, 440.0), "steel-s355": (53.0, 440.0), "steel-1018": (51.9, 486.0),
+    "ss-304": (16.2, 500.0), "ss-316": (16.3, 500.0),
+    "brass-c36000": (115.0, 380.0), "copper-c11000": (391.0, 385.0),
+    "ti-6al-4v": (6.7, 526.0), "cast-iron-gjl-250": (46.0, 460.0),
+    "abs": (0.17, 1400.0), "pla": (0.13, 1800.0), "petg": (0.21, 1300.0), "asa": (0.17, 1300.0),
+    "pa12": (0.24, 1700.0), "pc": (0.20, 1170.0), "pom-c": (0.31, 1470.0), "peek": (0.29, 2200.0),
+}
 
 
 MATERIALS: Tuple[Material, ...] = (

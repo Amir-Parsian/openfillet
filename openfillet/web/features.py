@@ -342,9 +342,18 @@ FEATURES: Tuple[Feature, ...] = (
        "symmetry sliding support snap fit deflection refine mesh moment remote bracket spring elastic foundation "
        "rubber mount inclined hot cold heat conduction gradient edge point fatigue cycles endurance life "
        "repeated cyclic cast iron brittle fracture crack convergence mesh independent singularity sharp corner "
-       "large deflection nonlinear",
+       "large deflection nonlinear plasticity plastic yield yielding permanent set springback collapse limit load "
+       "overload bent",
        "analyze_stress stress_results",
        "Fix the bottom face, put 500 N down on the top face and check the safety factor."),
+    _f("heat", "Heat analysis (FEA)", "Inspect",
+       "Find how hot a part gets and how fast: heat sources, cooling by air or liquid, radiation, the "
+       "temperatures over time and the thermal stress, coloured on the part.",
+       "heat thermal temperature hot cool cooling warm heating conduction convection radiation heatsink heat sink "
+       "fin fan watt power dissipate chip led electronics transient steady state time warm up cool down fea fem "
+       "finite element calculix simulation film coefficient emissivity thermal stress expansion insulation",
+       "analyze_heat",
+       "This heat sink takes 15 W on its bottom face in still air at 25 °C: how hot does it get?"),
     # -- meshes (STL, OBJ, 3MF) -----------------------------------------------------------------------
     _f("mesh-repair", "Repair a mesh (STL, OBJ, 3MF)", "Meshes",
        "Fix an imported mesh: holes, flipped or duplicate triangles, non-manifold parts, self-intersections.",

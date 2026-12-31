@@ -42,6 +42,7 @@ from .registry import (
 PROP_RESULT = "CopilotStress"
 PROP_MODAL = "CopilotModes"
 PROP_BUCKLING = "CopilotBuckling"
+PROP_HEAT = "CopilotHeat"
 VIEWS = ["iso", "front", "back", "top", "bottom", "left", "right"]
 PLOT_SIZE = (960, 640)
 PLOT_TIME_LIMIT = 90.0
@@ -1214,13 +1215,14 @@ VIEW_STATE = "fem_view"
 
 
 def keep_for_view(ctx: FreeCADContext, obj: Any, mesh: fem.Mesh, values: Dict[int, float], title: str, unit: str,
-                  peak_label: str) -> None:
-    """Keep the result coloured on the mesh boundary for the browser's 3D view (see view_result)."""
+                  peak_label: str, low: float = 0.0) -> None:
+    """Keep the result coloured on the mesh boundary for the browser's 3D view (see view_result); the
+    colours run from ``low`` to the largest value."""
     from ..scene.fem_plot import view_payload
     from ..scene.tessellate import geometry_key
 
     hi, peak = _peak(mesh, values)
-    payload = view_payload(mesh.nodes, mesh.tris, mesh.tri_face, values, 0.0, hi)
+    payload = view_payload(mesh.nodes, mesh.tris, mesh.tri_face, values, low, hi)
     previous = ctx.state.get(VIEW_STATE) or {}
     # a new id for every result (and after a restart of the app): the browser shows it again when it changes
     rid = max(int(time.time() * 1000), int(previous.get("payload", {}).get("id", 0)) + 1)
@@ -1245,7 +1247,8 @@ def view_result(ctx: FreeCADContext) -> Optional[Dict[str, Any]]:
 
 
 def _prop(result: Dict[str, Any]) -> str:
-    return {"modal": PROP_MODAL, "buckling": PROP_BUCKLING}.get(result.get("analysis") or "", PROP_RESULT)
+    return {"modal": PROP_MODAL, "buckling": PROP_BUCKLING, "heat": PROP_HEAT}.get(
+        result.get("analysis") or "", PROP_RESULT)
 
 
 def store_result(obj: Any, shape: Any, result: Dict[str, Any]) -> None:
@@ -1260,7 +1263,7 @@ def store_result(obj: Any, shape: Any, result: Dict[str, Any]) -> None:
     if prop not in obj.PropertiesList:
         obj.addProperty("App::PropertyString", prop, mat.PROP_GROUP,
                         "Last %s analysis (JSON, set by OpenFillet)" % (
-                            {PROP_MODAL: "modal", PROP_BUCKLING: "buckling"}.get(prop, "stress")))
+                            {PROP_MODAL: "modal", PROP_BUCKLING: "buckling", PROP_HEAT: "heat"}.get(prop, "stress")))
         try:
             obj.setPropertyStatus(prop, ["Hidden"])
         except Exception:  # pragma: no cover - older FreeCAD
@@ -1271,39 +1274,39 @@ def store_result(obj: Any, shape: Any, result: Dict[str, Any]) -> None:
 def _stored(obj: Any, prop: str, now: Optional[List[float]]) -> Optional[Dict[str, Any]]:
     if prop not in obj.PropertiesList or not getattr(obj, prop):
         return None
+    tool = "analyze_heat" if prop == PROP_HEAT else "analyze_stress"
     try:
         data = json.loads(getattr(obj, prop))
     except ValueError:
-        return {"error": "the stored analysis cannot be read; run analyze_stress again"}
+        return {"error": "the stored analysis cannot be read; run %s again" % tool}
     old = data.pop("fingerprint", None)
     data["stale"] = bool(old is not None and now is not None and old != now)
     if data["stale"]:
-        data["note"] = ("the part has changed since this analysis (%s); run analyze_stress again for current "
-                        "results" % data.get("analysed_at", "earlier"))
+        data["note"] = ("the part has changed since this analysis (%s); run %s again for current "
+                        "results" % (data.get("analysed_at", "earlier"), tool))
     return data
 
 
 def stored_result(ctx: FreeCADContext, obj: Any) -> Dict[str, Any]:
-    """The last static analysis, with the last modal and buckling ones under "modal" and "buckling" (or
-    one of those alone)."""
+    """The last static analysis, with the last modal, buckling and heat ones under "modal", "buckling"
+    and "heat" (or the first of those there is, with the others under their names)."""
     try:
         now: Optional[List[float]] = fingerprint(document_shape(obj))
     except Exception:
         now = None
-    static, modal = _stored(obj, PROP_RESULT, now), _stored(obj, PROP_MODAL, now)
-    buckle = _stored(obj, PROP_BUCKLING, now)
-    if static is None and modal is None and buckle is None:
-        raise ToolError("%s has no stress, modal or buckling analysis yet; run analyze_stress" % obj.Label)
-    if static is None:
-        if modal is not None and buckle is not None:
-            modal["buckling"] = buckle
-        return modal if modal is not None else buckle  # type: ignore[return-value]
-    if "error" in static and modal is None and buckle is None:
+    static = _stored(obj, PROP_RESULT, now)
+    others = [(name, _stored(obj, prop, now)) for name, prop in (
+        ("modal", PROP_MODAL), ("buckling", PROP_BUCKLING), ("heat", PROP_HEAT))]
+    others = [(name, data) for name, data in others if data is not None]
+    if static is None and not others:
+        raise ToolError("%s has no stress, modal, buckling or heat analysis yet; run analyze_stress or "
+                        "analyze_heat" % obj.Label)
+    if static is not None and "error" in static and not others:
         raise ToolError("the stored stress analysis of %s cannot be read; run analyze_stress again" % obj.Label)
-    if modal is not None:
-        static["modal"] = modal
-    if buckle is not None:
-        static["buckling"] = buckle
+    if static is None:
+        static = others.pop(0)[1]
+    for name, data in others:
+        static[name] = data
     return static
 
 
@@ -1480,8 +1483,9 @@ def register(reg: ToolRegistry) -> None:
         """
         The last analyze_stress result stored on an object (saved in the document): stresses,
         displacement, safety factor, fatigue and convergence checks, supports, loads, material and mesh
-        (and the last modal and buckling analyses under "modal" and "buckling"), with stale=true when the
-        part has changed since. Use it to answer follow-up questions without solving again.
+        (and the last modal, buckling and heat analyses under "modal", "buckling" and "heat"), with
+        stale=true when the part has changed since. Use it to answer follow-up questions without solving
+        again.
         """,
         {"object": string("Object name or label.")},
         required=["object"],
