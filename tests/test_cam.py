@@ -456,6 +456,60 @@ def test_chamfer_paths():
     assert cmds[4] == ("G1", {"X": 60, "Y": 0, "Z": 8.5, "F": 900}) and cmds[-1] == ("G0", {"Z": 15})
 
 
+def test_holding_tabs_are_as_many_as_asked_for_and_clear_of_the_corners():
+    from openfillet.tools.cam_tools import tab_spots
+
+    corner = math.pi * 3 / 2  # the arc a 6 mm tool makes round a corner
+    plate = [80, corner, 60, corner, 80, corner, 60, corner]  # the outline of an 80 x 60 plate, as it is cut
+    assert tab_spots(plate, 4, 19) == [(0, 0.5), (2, 0.5), (4, 0.5), (6, 0.5)]  # the middle of each side
+    assert tab_spots(plate, 2, 19) == [(0, 0.5), (4, 0.5)]  # the long sides, opposite each other
+    assert tab_spots(plate, 1, 19) == [(0, 0.5)] and tab_spots(plate, 0, 19) == [] and tab_spots([], 4, 19) == []
+    for count in range(1, 15):
+        spots = tab_spots(plate, count, 19)
+        assert len(spots) == count  # 14 fit: four on a long side, three on a short one
+        for edge in (0, 2, 4, 6):
+            at = [share * plate[edge] for e, share in spots if e == edge]
+            assert all(9.5 <= x <= plate[edge] - 9.5 for x in at), (count, edge, at)  # half a tab's room off the corners
+            assert all(b - a >= 19 for a, b in zip(at, at[1:])), (count, edge, at)  # and clear of each other
+        assert all(edge % 2 == 0 for edge, _ in spots)  # none on a corner
+    assert len(tab_spots(plate, 20, 19)) == 14  # no room for more
+    assert len(tab_spots([30, corner, 20, corner] * 2, 20, 19)) == 4  # a small plate: one on each side
+    assert tab_spots([40, corner] * 4, 8, 19) == [(e, s) for e in (0, 2, 4, 6) for s in (0.25, 0.75)]
+
+    # a circle that is cut as two arcs: one tab in the middle of an arc, three on both arcs
+    assert tab_spots([135, 135], 1, 19) == [(0, 0.5)] and tab_spots([135, 135], 3, 19) == [(0, 0.5), (1, 0.25), (1, 0.75)]
+    # a curve that is cut as many short edges counts as one stretch, and its tabs are evenly along it
+    curve = [5.0] * 40
+    along = [edge * 5 + share * 5 for edge, share in tab_spots(curve, 4, 19)]
+    assert along == pytest.approx([25, 75, 125, 175])
+    assert len(tab_spots([10, 10, 10], 2, 19)) == 1  # 30 mm of outline has room for one
+
+    # an edge that is cut in two (where FreeCAD would drop a tab) has its tabs beside the cut, not on it
+    front = [40, 40, corner, 60, corner, 80, corner, 60, corner]  # the first side of the plate, in two halves
+    assert tab_spots(front, 4, 19, [1]) == [(1, 0.5), (3, 0.5), (5, 0.5), (7, 0.5)]
+    assert tab_spots([12, 12, 100], 2, 19) == [(0, 1.0), (2, 0.5)]  # short edges in a row are one stretch,
+    assert tab_spots([12, 12, 100], 2, 19, [1]) == [(2, 0.25), (2, 0.75)]  # but not across the cut
+
+
+def test_holding_tabs_are_counted_in_the_toolpath():
+    from openfillet.tools.cam_tools import tabs_cut
+
+    def tab(x):  # up 2 mm, across, and down again
+        return [("G1", {"X": x, "Z": -4.2}), ("G1", {"X": x + 12}), ("G1", {"X": x + 12, "Z": -6.2})]
+
+    cmds = [("G0", {"Z": 15.0}), ("G0", {"X": 0.0, "Y": 0.0}),
+            ("G1", {"Z": -3.0}), ("G1", {"X": 80.0}), ("G1", {"X": 0.0}),  # a pass above the bottom is no tab
+            ("G1", {"Z": -6.2}), ("G1", {"X": 20.0})] + tab(20.0) + [("G1", {"X": 50.0})] + tab(50.0) + [
+            ("G1", {"X": 80.0}), ("G0", {"Z": 15.0}), ("G0", {"X": 120.0}),  # nor the way to a second piece
+            ("G1", {"Z": -6.2}), ("G1", {"X": 140.0})] + tab(140.0) + [("G1", {"X": 200.0}), ("G0", {"Z": 15.0})]
+    assert tabs_cut(cmds, -6.2, 2.0) == 3
+    assert tabs_cut(cmds, -6.2, 1.0) == 0  # these are higher than 1 mm
+    assert tabs_cut(cmds[:7], -6.2, 2.0) == 0 and tabs_cut([], -6.2, 2.0) == 0
+    ramped = [("G1", {"Z": -6.2}), ("G1", {"X": 5.0, "Z": -5.2}), ("G1", {"X": 6.0, "Z": -4.2}), ("G1", {"X": 12.0}),
+              ("G1", {"X": 13.0, "Z": -5.2}), ("G1", {"X": 14.0, "Z": -6.2})]
+    assert tabs_cut(ramped, -6.2, 2.0) == 1
+
+
 def _square(z, x0=0.0, y0=0.0, x1=40.0, y1=40.0):
     return [((x0, y0, z), (x1, y0, z), (x1, y1, z)), ((x0, y0, z), (x1, y1, z), (x0, y1, z))]
 

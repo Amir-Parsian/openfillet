@@ -37,6 +37,14 @@ spoilboard, or on parallels in a vise.
 | `pocket` | Clears every flat floor below the top (pockets, steps, counterbores, blind holes wide enough for the tool) down to its depth, one operation per depth. `strategy`: `offset` (default) or `adaptive` (constant tool load, kinder to small machines, slower to compute). |
 | `profile` | Cuts out the inner openings that go through the part (cut-outs and round holes the hole tool didn't make; not drilled holes, nor the mouth of a pocket from below), then the outline, `breakthrough` (default 0.2 mm) below the part, with `tabs` holding tabs (default 4, `tab_height` 2 mm) so the part stays in the sheet. |
 
+**Holding tabs.** The outline gets exactly `tabs` tabs, `tab_width` wide (default 2 x the tool's
+diameter, at least 6 mm). The tool places them itself, because FreeCAD's own generator makes one more
+or one fewer on some releases: evenly round the outline from the middle of its longest edge, each on a
+side or curve that has room for it, clear of the corners. A part in separate pieces gets `tabs` round
+each piece. The operation's name gives the number of tabs that are in the program. When the outline has
+no room for all of them, or FreeCAD leaves out tabs that are too near each other across a sharp corner,
+a warning says how many there are: ask for fewer or narrower ones.
+
 **Thread milling.** With `thread_mill_diameter` (a single-form thread mill, smaller than the tap
 drill: about 0.7 x it; `thread_mill_flutes`, default 3), the tapped holes the `hole` tool made are
 thread milled after drilling, one operation for all of them. For each hole the tool goes down the

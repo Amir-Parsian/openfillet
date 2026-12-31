@@ -2,6 +2,7 @@
 cut-out, milled from the top. The G-code is read back to check that the tool stays inside the stock and
 cuts every floor to its depth."""
 
+import math
 import os
 
 import pytest
@@ -53,6 +54,24 @@ def read(root, res):
 
 def ops(res):
     return {o["operation"]: o for o in res["operations"]}
+
+
+def tabs(root, res, height=2.0):
+    """The holding tabs of the outline as the program cuts them: for each time the tool, at the outline's
+    bottom, climbs no higher than a tab and comes back down to the bottom, where it does (X, Y on the
+    stock) and how high."""
+    moves = [s for s in gcode.parse(read(root, res)) if s.op.startswith("Profile of the outline")]
+    low = min(s.end[2] for s in moves)
+    found, up = [], None  # up: where the tool has been since it left the bottom
+    for s in moves:
+        if s.end[2] <= low + 1e-6:
+            if up and max(p[2] for p in up) <= low + height + 1e-6:
+                found.append((sum(p[0] for p in up) / len(up), sum(p[1] for p in up) / len(up),
+                              max(p[2] for p in up) - low))
+            up = []
+        elif up is not None:
+            up.append(s.end)
+    return found
 
 
 def test_pocketed_plate(run, doc, root, Part, App):
@@ -163,6 +182,58 @@ def test_cut_outs_only_when_there_are_some(run, doc, root, Part, App):
     small = run("generate_toolpaths", object="Tiny", material="mdf", tool_diameter=6)
     assert names(small) == ["Profile of the outline, 4 tabs 2 mm high"]
     assert any("too small for the 6 mm tool" in w for w in small["warnings"])
+
+
+def test_as_many_tabs_as_asked_for(run, doc, root, Part, App):
+    """The tool says where the tabs go and counts them in the toolpath. FreeCAD's own generator takes
+    their number as a hint. Of the cases here, with it 26.3 made 5 tabs for 4 and 9 for 8 round the
+    plate, none for 1 round the disc, 1 for 2 round the slot and 4 for 3 round the strip; 1.0 made 2 for
+    3 round the oval, none for the part in two pieces, and none for 1 round the plate with the document's
+    origin on its edge, which the operation's name still called 1."""
+    slot = Part.makeBox(60, 30, 6, App.Vector(0, -15, 0)).fuse(Part.makeCylinder(15, 6))
+    oval = Part.Face(Part.Wire(Part.Ellipse(App.Vector(0, 0, 0), 50, 30).toShape()))
+    shapes = {"Plate": Part.makeBox(80, 60, 6), "Disc": Part.makeCylinder(40, 6), "Strip": Part.makeBox(200, 20, 6),
+              "Slot": slot.fuse(Part.makeCylinder(15, 6, App.Vector(60, 0, 0))).removeSplitter(),
+              "Oval": oval.extrude(App.Vector(0, 0, 6)), "Centred": Part.makeBox(80, 60, 6, App.Vector(-40, 0, 0)),
+              "Pair": Part.makeCompound([Part.makeBox(40, 30, 6), Part.makeBox(40, 30, 6, App.Vector(70, 0, 0))])}
+    for name, shape in shapes.items():
+        doc.addObject("Part::Feature", name).Shape = shape
+    doc.recompute()
+
+    def cut(name, asked, pieces=1):
+        res = run("generate_toolpaths", object=name, material="mdf", tool_diameter=6, operations=["profile"],
+                  tabs=asked, overwrite=True)
+        each = ", %d round each of its %d pieces" % (asked, pieces) if pieces > 1 else ""
+        assert [o["operation"] for o in res["operations"]] == [
+            "Profile of the outline, %d tabs 2 mm high%s" % (asked * pieces, each)]
+        assert not any("tabs" in w for w in res["warnings"])
+        found = tabs(root, res)
+        assert len(found) == asked * pieces and all(h == pytest.approx(2) for _, _, h in found)
+        return found
+
+    for asked in (1, 2, 3, 5, 8):
+        cut("Plate", asked)
+    # one in the middle of each side: the plate is at X 8..88, Y 8..68 on the stock, the tool 3 mm outside it
+    assert sorted((round(x), round(y)) for x, y, _ in cut("Plate", 4)) == [(5, 38), (48, 5), (48, 71), (91, 38)]
+    for name, asked in (("Disc", 1), ("Disc", 3), ("Slot", 2), ("Strip", 3), ("Oval", 3)):
+        cut(name, asked)
+    # the document's origin, where FreeCAD's path sets out from, is in the middle of this plate's front
+    # edge (X48 Y8 on the stock), and FreeCAD leaves out a tab that covers it: no tab is in the middle there
+    for asked in (1, 4):
+        assert all(math.hypot(x - 48, y - 8) > 9 for x, y, _ in cut("Centred", asked))
+    # a part in separate pieces: that many round each piece, or one of them would come loose
+    assert sorted(x < 63 for x, _, _ in cut("Pair", 2, pieces=2)) == [False, False, True, True]
+
+
+def test_tabs_that_do_not_fit_are_reported(run, doc, root, Part, App):
+    small = doc.addObject("Part::Feature", "Small")  # 20 tabs of 12 mm round an outline of 119 mm
+    small.Shape = Part.makeBox(30, 20, 6)
+    doc.recompute()
+    res = run("generate_toolpaths", object="Small", material="mdf", tool_diameter=6, operations=["profile"], tabs=20)
+    assert [o["operation"] for o in res["operations"]] == ["Profile of the outline, 4 tabs 2 mm high"]  # one a side
+    assert len(tabs(root, res)) == 4
+    assert any("has 4 of the 20 holding tabs asked for: it has no room for more that are 12 mm wide" in w
+               for w in res["warnings"])
 
 
 def two_sided(doc, Part, App, run, name="TwoSided"):
