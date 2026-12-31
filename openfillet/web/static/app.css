@@ -937,3 +937,49 @@ body.resizing .viewer-canvas { pointer-events: none; }
 .boot-failure h1 { font-size: 22px; margin: 0 auto 0.5em; max-width: 40em; }
 .boot-failure p, .boot-failure pre { margin: 0 auto 1em; max-width: 40em; }
 .boot-failure pre { white-space: pre-wrap; font-size: 13px; color: #c0392b; }
+/* hands-on mode (handson.js): its panel, the hand's pull over the view */
+.handson-panel { width: 264px; }
+.ho-status { line-height: 1.35; }
+.ho-meter { height: 5px; margin: 5px 0 2px; border-radius: 3px; background: var(--sunken); overflow: hidden; }
+.ho-meter > span { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 3px; }
+.ho-meter.strained > span { background: var(--danger, #c0392b); }
+.ho-slow { margin-top: 4px; color: var(--warn); }
+.ho-heading { margin: 8px 0 2px; color: var(--muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.04em; }
+.ho-joints { max-height: 190px; overflow-y: auto; }
+.ho-joint { padding: 3px 0 5px; border-top: 1px solid var(--border); }
+.ho-joint-head { display: flex; align-items: baseline; gap: 6px; }
+.ho-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.ho-value { font-variant-numeric: tabular-nums; }
+.ho-value.stopped { color: var(--warn); }
+.ho-mode, .ho-strength {
+  max-width: 100%; margin-top: 2px; padding: 1px 4px; border: 1px solid var(--border); border-radius: 4px;
+  background: var(--bg); color: var(--text); font-size: 12px;
+}
+.ho-mode { width: 100%; }
+.ho-firm-row { display: flex; align-items: center; gap: 6px; margin-top: 3px; color: var(--muted); font-size: 11.5px; }
+.ho-firm-row[hidden] { display: none; }
+.ho-firm { flex: 1; min-width: 60px; accent-color: var(--accent); }
+.ho-options { margin-top: 6px; padding-top: 5px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 4px; }
+.ho-check { display: flex; align-items: flex-start; gap: 6px; cursor: pointer; }
+.ho-check input { margin: 2px 0 0; accent-color: var(--accent); }
+.ho-row { display: flex; align-items: center; gap: 6px; }
+.ho-row .ho-strength { flex: 1; min-width: 0; margin-top: 0; }
+.ho-notes { margin-top: 6px; color: var(--muted); font-size: 11.5px; }
+.ho-notes summary { cursor: pointer; }
+.ho-notes ul { margin: 3px 0 0; padding-left: 16px; max-height: 130px; overflow-y: auto; }
+.viewer-pull {
+  position: absolute; pointer-events: none; white-space: nowrap; transform: translate(14px, -135%);
+  padding: 1px 8px; border-radius: 10px; background: #1f6feb; color: #fff; font-size: 12.5px; font-weight: 600;
+  font-variant-numeric: tabular-nums; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+}
+.viewer-pull.left { transform: translate(calc(-100% - 14px), -135%); }
+.viewer-pull.strained { background: #c0392b; }
+.ho-line { stroke: #1f6feb; stroke-width: 2; stroke-linecap: round; }
+.ho-line.strained { stroke: #c0392b; stroke-dasharray: 5 4; }
+.ho-line-halo { stroke: #fff; stroke-width: 5; stroke-opacity: 0.7; stroke-linecap: round; }
+.ho-grip { fill: #1f6feb; stroke: #fff; stroke-width: 1.5; }
+.ho-hand { fill: none; stroke: #1f6feb; stroke-width: 2; }
+.ho-hand.strained { stroke: #c0392b; }
+@media (prefers-color-scheme: dark) {
+  .ho-line-halo { stroke: #000; }
+}

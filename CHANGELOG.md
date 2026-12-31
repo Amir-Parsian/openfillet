@@ -10,6 +10,17 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- **Hands-on mode** in the app's 3D view (the **Hands-on** button, or H): the parts get their weight and
+  lie on a floor under gravity, and you handle them with the mouse. Drag a part to lift it, carry it, push
+  another with it or let it drop; a part on a joint moves as the joint lets it, as far as its limits (press
+  a handle, pull out a slide). The view shows what is in your hand, what it weighs and how hard the hand
+  pulls, as a force and as the weight that pulls as hard. In the panel, each joint can move freely, spring
+  back or stay where it is put, softer or firmer; the hand can be two fingers, one hand, both hands or a
+  crane (a part that is too heavy for it stays down); the grounded base can be let go of, to handle the
+  whole product; and **Put back** starts over. Weights come from the parts' materials (1 g/cm³ without
+  one). The simulation runs in the browser (`physics.js`, no libraries) on what the new
+  `GET /api/projects/<id>/physics` describes, and the model is never changed: Esc puts every part back.
+  See [docs/hands-on.md](docs/hands-on.md).
 - **Flow analysis (CFD)** (`analyze_flow` and `flow_results`, loaded with the new `flow` tool group): the
   steady flow of air, water or another fluid **around a part** (drag, lift and side force, the force and
   moment in document axes, drag and lift coefficients on the measured frontal area, drag power; a free

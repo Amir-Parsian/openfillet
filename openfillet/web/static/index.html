@@ -15,6 +15,8 @@
   <script src="/static/compat.js" defer></script>
   <script src="/static/viewmath.js" defer></script>
   <script src="/static/viewer.js" defer></script>
+  <script src="/static/physics.js" defer></script>
+  <script src="/static/handson.js" defer></script>
   <script src="/static/consent.js" defer></script>
   <script src="/static/settings.js" defer></script>
   <script src="/static/ribbon.js" defer></script>
@@ -165,6 +167,8 @@
             <button type="button" id="persp-btn" class="vbtn" aria-pressed="false" title="Perspective or orthographic view (P)">Perspective</button>
             <button type="button" id="section-btn" class="vbtn" aria-pressed="false" title="Cut the model with a section plane">Section</button>
             <button type="button" id="measure-btn" class="vbtn" aria-pressed="false" title="Measure in the view: distances, lengths, radii, angles (M)">Measure</button>
+            <button type="button" id="handson-btn" class="vbtn" aria-pressed="false"
+                    title="Pick the parts up: lift, push and put them down as they would move in real life; joints move within their limits (H). The model does not change.">Hands-on</button>
             <div class="split">
               <button type="button" id="objects-btn" class="vbtn" aria-haspopup="true" aria-expanded="false"
                       title="Show or hide objects in this view (the model does not change)">Objects ▾</button>
@@ -173,7 +177,7 @@
             <button type="button" id="viewer-collapse" class="vbtn" title="Hide the 3D view" aria-label="Hide the 3D view">⟩</button>
           </div>
           <div id="viewer" class="viewer"></div>
-          <p class="viewer-hint muted small">Drag: orbit · Right-drag: pan · Scroll: zoom to the pointer · Click: select a face or edge
+          <p id="viewer-hint" class="viewer-hint muted small">Drag: orbit · Right-drag: pan · Scroll: zoom to the pointer · Click: select a face or edge
             and see its properties (Shift adds, Esc clears) · Cube: click to look from a side</p>
         </section>
         <button type="button" id="viewer-expand" class="viewer-expand" title="Show the 3D view" hidden>
