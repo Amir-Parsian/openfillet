@@ -197,13 +197,23 @@ upload, since the standard library cannot. See [attachments.md](attachments.md).
 
 The model can therefore experiment safely, and the user gets one Ctrl+Z step per AI action.
 
-One exception: FreeCAD 1.0 corrupts a document when it undoes the creation of an object whose link
-properties are set (an `App::Link`, an assembly joint). The freed object stays in the document's object
-list, and the next recompute crashes. Undoing a change to a link is safe, and so is undoing the creation
-of an object that links to nothing. So on FreeCAD < 1.1, tools create such objects inside
-`ctx.link_creation_step(doc, tool)`, which commits them as an undo step of their own ("Copilot: add_part
-(prepare)") and continues in the tool's main transaction. `undo_turn` undoes both, the `undo` tool undoes
-the pair as one step, and if the tool fails, `invoke()` undoes the prepare step after aborting.
+One exception: FreeCAD 1.0 corrupts a document when an undo or redo step removes an object whose link
+properties are set (an `App::Link`, an assembly joint), which is what undoing its creation and redoing its
+removal do. The step stops half way, the freed object stays in the document's object list, and the next
+recompute or close crashes. A step that changes a link is safe, and so is one that creates or removes an
+object that links to nothing. So on FreeCAD < 1.1 a tool that creates or removes such objects takes two
+undo steps:
+
+- **Creating**: the tool creates the objects inside `ctx.link_creation_step(doc, tool)`, which commits them
+  as an undo step of their own ("Copilot: add_part (prepare)"), and links them in its main transaction.
+- **Removing**: the tool calls `ctx.link_removal_step(doc, tool, objects)` first, which empties their links
+  in the "(prepare)" step, and removes them in its main transaction. `explode_assembly` (collapsing, and
+  dropping the link of a part that left the assembly), `edit_part` with `remove` and `delete_objects` do.
+
+Both must come before the tool changes anything else. `undo_turn` and `redo_turn` take both steps, the
+`undo` tool undoes and redoes the pair as one step, and if the tool fails, `invoke()` undoes the prepare
+step after aborting. The links in question are the single cross-document ones (`App::PropertyXLink`,
+`App::PropertyXLinkSub`, `App::PropertyXLinkSubHidden`); lists of them and plain links are safe.
 
 ### Assemblies
 `tools/assembly_tools.py` holds the assembly tools (`create_assembly`, `add_part`, `add_joint`,

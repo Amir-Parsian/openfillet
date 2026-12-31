@@ -87,6 +87,14 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Fixed
 
+- FreeCAD 1.0: redoing the removal of linked objects left the document broken, and FreeCAD crashed when the
+  document was closed. In the add-on it happened after collapsing an exploded view (`explode_assembly` with
+  `collapse`), then **Undo**, then **Redo** or **Redo turn**; `edit_part` with `remove`, `explode_assembly` run
+  again after a part had left the assembly, and `delete_objects` on a link failed the same way. On FreeCAD 1.0
+  these tools now unlink what they remove in an undo step of its own, "Copilot: explode_assembly (prepare)", as
+  `add_part` already does when it creates a link. The copilot's undo and redo and **Undo turn** / **Redo turn**
+  treat the pair as one step; FreeCAD's own Edit menu takes two. Newer FreeCAD versions did not have the problem
+  and keep one step. The app's Undo and Redo were not affected: they use saved versions.
 - On FreeCAD 26, changing a parameter in a document that was opened from a file (a project you come back to) left
   the model as it was, while `set_parameters`, `run_variants` and `goal_seek` reported the new value. They now mark
   what depends on the spreadsheet before recomputing.

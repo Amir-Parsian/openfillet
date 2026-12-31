@@ -574,7 +574,7 @@ def register(reg: ToolRegistry) -> None:
         asm = _explode_target(ctx, a.get("assembly"))
         copies = exploded_copies(doc, asm)
         if a["collapse"]:
-            return _collapse(doc, asm, copies)
+            return _collapse(ctx, asm, copies)
         return make_exploded(ctx, asm, copies, a.get("steps") or [], a.get("auto"), float(a["spacing"]))
 
 
@@ -621,7 +621,9 @@ def make_exploded(ctx: FreeCADContext, asm, copies: List[Any], steps: List[Dict[
     copy = copies[0] if copies else None
     existing = {getattr(o, PART_PROP, ""): o for o in (copy.Group if copy is not None else [])}
     new_parts = [p for p in parts if p.Name not in existing]
+    stale = [link for name, link in existing.items() if name not in {p.Name for p in parts}]
     with ctx.link_creation_step(doc, "explode_assembly"):
+        ctx.unlink(stale)  # the links of parts that left the assembly, removed below
         if copy is None:
             copy = doc.addObject("App::Part", "Exploded")
             _add_prop(copy, "App::PropertyString", EXPLODED_PROP, "The assembly this exploded view shows")
@@ -633,10 +635,9 @@ def make_exploded(ctx: FreeCADContext, asm, copies: List[Any], steps: List[Dict[
             _add_prop(link, "App::PropertyString", PART_PROP, "The assembly part this link shows")
             setattr(link, PART_PROP, p.Name)
             made[p.Name] = link
-    for name, link in list(existing.items()):
-        if name not in {p.Name for p in parts}:
-            copy.removeObject(link)
-            doc.removeObject(link.Name)
+    for link in stale:
+        copy.removeObject(link)
+        doc.removeObject(link.Name)
     existing.update(made)
     copy.Label = "%s (exploded)" % asm.Label
     copy.Placement = asm_pl
@@ -1236,19 +1237,23 @@ def _gear_couplings(asm, driven) -> List[Any]:
             and api.joint_type(j) in COUPLED_TYPES]
 
 
-def _collapse(doc, asm, copies: List[Any]) -> Dict[str, Any]:
+def _collapse(ctx: FreeCADContext, asm, copies: List[Any]) -> Dict[str, Any]:
+    doc = asm.Document
+    users = {copy.Name: sorted({o.Name for o in copy.InList if o.TypeId.startswith("TechDraw::")})
+             for copy in copies}
+    ctx.link_removal_step(doc, "explode_assembly",
+                          [link for copy in copies if not users[copy.Name] for link in copy.Group])
     asm.Visibility = True
     if not copies:
         return {"collapsed": asm.Name, "note": "%s was not exploded" % asm.Name}
     out: Dict[str, Any] = {"collapsed": asm.Name, "shown": asm.Name}
     kept = []
     for copy in copies:
-        users = [o for o in copy.InList if o.TypeId.startswith("TechDraw::")]
-        if users:
-            copy.Visibility = False
-            kept.append("%s (used by %s)" % (copy.Name, ", ".join(sorted({u.Name for u in users}))[:200]))
-            continue
         name = copy.Name  # a deleted object has no name
+        if users[name]:
+            copy.Visibility = False
+            kept.append("%s (used by %s)" % (name, ", ".join(users[name])[:200]))
+            continue
         for link_name in [link.Name for link in copy.Group]:
             doc.removeObject(link_name)
         doc.removeObject(name)
