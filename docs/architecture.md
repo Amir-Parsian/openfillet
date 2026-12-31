@@ -241,7 +241,16 @@ joint and all part placements afterwards. FreeCAD's simulation object needs the 
 an `App::Part` of links with the exploded placements, marked by an `ExplodedFrom` property, which the
 assembly tools skip and drawings and screenshots use like any other object. `create_drawing` with
 `exploded` draws the copy in its isometric view and keeps the trails (in view coordinates) in the
-page's drawing settings for the built-in export.
+page's drawing settings for the built-in export. With `layout="board"` it makes a second copy of the
+same kind (`ExplodedLayout = "board"`) with every leaf part, sub-assemblies opened up, turned flat and
+placed in rows by the plain-Python planner (`flat_turn`, `board_plan`), on a plate marked `BoardFor`.
+The plate is presentation only: `io_tools.exportable_objects` skips it, so exports, downloads and
+checks never see it, and `scene.tessellate` adds it back for the 3D view and screenshots while its
+layout is shown. The two copies and the assembly take turns being visible (`_show_copy`), and
+`collapse` removes the copies. FreeCAD starts an undo step at the first change that is not a
+`Visibility`, so the tools change what is shown last; then Undo also restores what was shown.
+`openfillet explode` (`cli.cmd_explode`) and the chat's `/explode`, `/board` and `/assemble` run the
+same tool through the ribbon's `prepare_command` and `execute_command`.
 
 `simulate_dynamics` (`tools/dynamics_tools.py`, user guide [dynamics.md](dynamics.md)) reads the assembly
 into plain data (each part's mass, centre of gravity and inertia, the points of each solid's surface, each
@@ -779,7 +788,8 @@ is the same page the web app serves, so there is one UI to maintain.
   whole objects from the tree) and the object types in the mesh and tree: each command says whether it
   suits the selection and, if not, why. Its commands are tool calls the page makes itself:
   `POST /api/projects/<id>/command {tool, args}` runs one of `COMMAND_TOOLS` (fillet, chamfer, shell,
-  hole, extrude, pocket, measure, mass_properties, set_material, set_appearance, delete_objects) with
+  hole, extrude, pocket, measure, mass_properties, set_material, set_appearance, delete_objects,
+  explode_assembly, ...) with
   the registry's validation and the agent's tool context, on the FreeCAD thread, refused (409) while a
   turn runs. `ToolContext.run_command` invokes it; in FreeCAD a mutating command keeps only its own
   transaction in `turn_transactions`, so **Undo turn** reverts that command alone, and a failed one is
@@ -790,7 +800,11 @@ is the same page the web app serves, so there is one UI to maintain.
   `set_appearance` has no undo step of its own (colours are document properties set outside a
   transaction) but is saved and noted. Hole positions come from the clicked point: the viewer casts a
   ray through the click into the picked face's triangles (Möller-Trumbore) and keeps the hit with the
-  face.
+  face. The Assembly group (Explode, Board, Assemble) needs to know the model's assemblies and what is
+  shown of them, which the mesh does not say: the design tree's nodes carry `assembly`, `shows` and
+  `layout` (a copy that shows an assembly exploded or on a board) and `board_for` (a board's plate),
+  and `assemblyOf` (`scene.ribbon.assembly_of` in the add-on) reads them. These commands run at once,
+  without a form, and the view is fitted afterwards because what is shown changed size.
 - **Views without a GUI.** `capture_view` no longer requires the GUI: without one it renders the cached
   scene with the pure-Python z-buffer renderer in `scene/raster.py` (flat shading, visible edges, about
   0.3 s for 70,000 triangles at 1024 x 768) and encodes the PNG with `zlib`. `set_view` still needs a

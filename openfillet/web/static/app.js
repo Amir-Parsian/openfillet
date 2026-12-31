@@ -38,7 +38,7 @@
     usageText: "",
     viewer: null,
     handsOn: null,  // hands-on mode (handson.js): pick the parts up in the 3D view
-    mesh: { pid: null, etag: null, loading: false, again: null, timer: 0 },
+    mesh: { pid: null, etag: null, loading: false, again: null, timer: 0, fit: false },
     results: { pid: null, etag: null, loading: false, again: false },
     // the design tree of the open project; ``toggled``: per project, nodes opened or closed by hand
     tree: { pid: null, etag: null, data: null, error: "", loading: false, again: false, toggled: new Map(), hidden: false },
@@ -1258,7 +1258,7 @@
   function resetViewer(loading = false) {
     const m = state.mesh;
     clearTimeout(m.timer);
-    Object.assign(m, { pid: null, etag: null, again: null });
+    Object.assign(m, { pid: null, etag: null, again: null, fit: false });
     Object.assign(state.results, { pid: null, etag: null, again: false });
     if (!state.viewer) return;
     state.viewer.clear();
@@ -1279,6 +1279,8 @@
       if (m.etag && m.pid === pid) headers["If-None-Match"] = m.etag;
       const res = await fetch(projectUrl(pid, "/mesh"), { headers, cache: "no-store" });
       if (!state.project || state.project.id !== pid) return;
+      const fit = !!m.fit;  // asked for by a command that changed how much there is to see
+      m.fit = false;
       if (res.status === 304) return;
       let data = null;
       if ((res.headers.get("Content-Type") || "").includes("json")) data = await res.json();
@@ -1287,7 +1289,8 @@
       const same = m.pid === pid;
       m.pid = pid;
       m.etag = res.headers.get("ETag");
-      v.load(data, { highlightChanges: same && reason !== "open" && reason !== "reload" });
+      v.load(data, { highlightChanges: same && !fit && reason !== "open" && reason !== "reload" });
+      if (fit) v.fit();
       state.results.etag = null; // the model changed: ask whether the last analysis still fits it
       renderObjectsMenu();
       renderTree();  // which nodes are shown in the 3D view (their eye buttons)
@@ -1370,8 +1373,10 @@
     if (window.CopilotRibbon && state.ribbonReady) window.CopilotRibbon.render(items);
   }
 
-  /** After a ribbon command changed the model: show the change, as after a copilot tool call. */
-  function afterCommand() {
+  /** After a ribbon command changed the model: show the change, as after a copilot tool call.
+   *  `view.fit`: fit the 3D view to the model once it is shown (an assembly exploded or laid out). */
+  function afterCommand(view) {
+    if (view && view.fit) state.mesh.fit = true;
     refreshModel("live");
     loadProjects();
   }
@@ -1399,6 +1404,7 @@
       viewer: () => state.viewer,
       info: () => state.info,
       treeNode, treePath,
+      tree: () => (state.tree.data && state.tree.data.objects) || [],
       changed: afterCommand, viewChanged, ask: askCopilot,
       filesChanged: () => { if (state.project) refreshMeta(state.project.id); },
     });
