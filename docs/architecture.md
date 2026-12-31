@@ -507,9 +507,14 @@ Python that is unit-tested with a stand-in for the programs:
   with the reason.
 - `selfcheck.py` does not take an installation's word for it: before the first analysis its `simpleFoam`
   solves slow flow along a square duct of box cells, where every cell's balance of pressure gradient and
-  viscous forces is known exactly. A build that misses it by more than 5 % is refused (conda-forge's
-  openfoam 2412 is 22 % off, with a lopsided solution, though it runs without an error). Checked once per
-  installation and session; about a second.
+  viscous forces is known exactly. A build that misses it by more than 5 % is refused. Checked once per
+  installation and session; about a second. The check found conda-forge's openfoam 2412, which ran without
+  an error and was far off, with a lopsided solution: that build transposes a temporary tensor field
+  wrongly, as the momentum equation's viscous term does with the velocity gradient. `case.py`'s solver
+  settings therefore keep the gradient (`cache { grad(U); }` in `fvSolution`), which is then not a
+  temporary; the build passes and matches openfoam.com's v2412 digit for digit, and builds that were right
+  give the numbers they gave (a turbulent passage within 0.001 %). The check runs with the same settings, so
+  it remains the guard for the next build.
 - `analysis.py` runs the solver in batches of 50 iterations. After each batch `results.py` reads the mesh
   and the fields and works out the force on the part or the pressures and flows at the openings; the run
   stops when the last three values agree within 1 %, at the iteration limit or at the time limit, and an
