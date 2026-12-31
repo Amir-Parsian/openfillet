@@ -15,6 +15,9 @@ from openfillet.tools import assembly_api as api
 from openfillet.tools.assembly_motion import (
     _ranges,
     angle_diff,
+    board_gap,
+    board_plan,
+    flat_turn,
     frame_steps,
     increments,
     min_clearance,
@@ -50,6 +53,68 @@ def test_new_tools_are_registered_and_grouped():
     edit = reg.get("edit_joint").parameters["properties"]
     assert {"offset", "angle", "pitch", "min_angle", "clear_limits", "suppressed", "a", "b"} <= set(edit)
     assert "description" not in edit["offset"] and edit["min_angle"]["minimum"] == -180
+
+
+# ----------------------------------------------------------------------
+# the parts on a board
+# ----------------------------------------------------------------------
+
+def test_explode_assembly_offers_the_board_layout():
+    props = build_registry().get("explode_assembly").parameters["properties"]
+    assert props["layout"]["enum"] == ["exploded", "board"] and props["layout"]["default"] == "exploded"
+    assert props["board"]["type"] == "boolean" and props["collapse"]["default"] is False
+    assert props["spacing"]["minimum"] == 0
+    # no defaults for these two: left out, a view that is shown again keeps its own
+    assert "default" not in props["spacing"] and "default" not in props["board"]
+
+
+def test_parts_lie_flat_with_the_long_side_along_x():
+    assert flat_turn(60, 40, 5) == ("z", False)  # a plate stays on its face
+    assert flat_turn(40, 60, 5) == ("z", True)  # ... turned so that its long side runs along X
+    assert flat_turn(10, 10, 50) == ("y", True)  # a shaft modelled upright lies on its side, along X
+    assert flat_turn(50, 4, 20) == ("y", False)  # a rib standing on its edge falls on its side
+    assert flat_turn(4, 50, 20) == ("x", True)
+    assert flat_turn(4, 20, 50) == ("x", False)
+    assert flat_turn(20, 20, 20) == ("z", False)  # nothing to gain: as modelled
+    assert flat_turn(20, 20, 20.5) == ("z", False)  # nearly the smallest size counts too
+    assert flat_turn(0, 0, 0) == ("z", False)
+
+
+def overlap(a, b):
+    return a[0] < b[0] + b[2] - 1e-9 and b[0] < a[0] + a[2] - 1e-9 and a[1] < b[1] + b[3] - 1e-9 \
+        and b[1] < a[1] + a[3] - 1e-9
+
+
+def test_board_plan_rows():
+    sizes = [(60, 60), (22, 22), (50, 10)]
+    gap = board_gap(sizes)
+    assert gap == pytest.approx(0.2 * (60 + 22 + math.sqrt(500)) / 3)
+    places, width, depth = board_plan(sizes, gap)
+    # two rows: the plate and the ring at the back, the bar in front; a gap between and around them
+    assert width == pytest.approx(60 + 22 + 3 * gap) and depth == pytest.approx(60 + 10 + 3 * gap)
+    assert places[0] == pytest.approx((gap, depth - gap - 60))
+    assert places[1] == pytest.approx((2 * gap + 60, depth - gap - 60 + (60 - 22) / 2))  # centred in its row
+    assert places[2] == pytest.approx(((width - 50) / 2, gap))  # a short row is centred on the board
+    assert board_gap(sizes, 3) == pytest.approx(3 * gap) and board_gap([]) == 0
+    assert board_plan([], 5) == ([], 0.0, 0.0)
+    # one part: the board is the part and its margin
+    assert board_plan([(30, 20)], 4) == ([(4.0, 4.0)], 38.0, 28.0)
+
+
+@pytest.mark.parametrize("count, gap", [(1, 2.0), (7, 0.0), (40, 3.0), (200, 1.5)])
+def test_board_plan_keeps_parts_apart_and_on_the_board(count, gap):
+    sizes = sorted(((10 + (i * 37) % 60, 5 + (i * 53) % 45) for i in range(count)), key=lambda s: -s[1])
+    places, width, depth = board_plan(sizes, gap)
+    boxes = [(x, y, w, d) for (x, y), (w, d) in zip(places, sizes)]
+    for i, a in enumerate(boxes):
+        assert a[0] >= gap - 1e-9 and a[1] >= gap - 1e-9
+        assert a[0] + a[2] <= width - gap + 1e-9 and a[1] + a[3] <= depth - gap + 1e-9
+        for b in boxes[i + 1:]:
+            assert not overlap(a, b)
+            if abs((a[1] + a[3] / 2) - (b[1] + b[3] / 2)) < 1e-9:  # neighbours in a row keep the gap
+                assert abs(a[0] - b[0]) >= min(a[2], b[2]) + gap - 1e-9
+    if count >= 40:  # a landscape board, not one long row or column
+        assert 1.0 < width / depth < 2.6
 
 
 def test_limit_arguments_are_checked_against_the_joint_type():

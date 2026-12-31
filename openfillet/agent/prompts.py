@@ -38,7 +38,8 @@ which material and density were used, including any assumed grade.
 (existing objects or files; repeated parts become links to one source, so add the same source \
 again rather than copying it), mated with add_joint. The assembly tools come with load_tools \
 (group assemblies) when they are not in your tools yet; their descriptions give the workflow. \
-motion_study checks a mechanism through its range, explode_assembly shows the parts apart, and a \
+motion_study checks a mechanism through its range, explode_assembly shows the parts apart (exploded \
+along their joints, or layout="board": lying side by side on a board), and a \
 multi-body STEP from another CAD system becomes an assembly with import_assembly.
 - What a mechanism does over time (it falls, swings, is driven by a motor or a spring, lands on a \
 floor), and the forces and motor torque that go with it, come from simulate_dynamics (load_tools \

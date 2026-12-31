@@ -486,9 +486,16 @@ FEATURES: Tuple[Feature, ...] = (
        "power spring damper friction contact collide bounce floor force reaction time animation gif",
        "simulate_dynamics", "Let the arm fall from horizontal: how fast does it hit the stop?"),
     _f("explode", "Exploded view", "Assemblies",
-       "Move an assembly's parts apart for screenshots and exploded drawings with balloons, and back.",
-       "explode exploded view disassemble apart spread collapse assembly drawing balloons",
+       "Move an assembly's parts apart for screenshots and exploded drawings with balloons, and back. "
+       "The ribbon's Explode and Assemble buttons do the same.",
+       "explode exploded view disassemble apart spread collapse assemble assembly drawing balloons",
        "explode_assembly", "Show the assembly exploded and make an exploded drawing with balloons."),
+    _f("parts-board", "Parts on a board", "Assemblies",
+       "Show an assembly's parts separated, lying flat side by side on a board: a parts overview for "
+       "screenshots and drawings. The ribbon's Board button does the same.",
+       "board parts board lay out layout laid out flat separate separated side by side parts overview knolling "
+       "kit tray plate table spread assembly",
+       "explode_assembly", "Lay the parts of the assembly out on a board."),
     _f("step-assembly", "Assembly from a STEP file", "Assemblies",
        "Turn a multi-body STEP (IGES, BREP) file into an assembly, one part per solid; identical solids are "
        "counted together.",

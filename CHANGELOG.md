@@ -10,6 +10,19 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- **Assemblies: Explode, Board and Assemble.** The ribbon of the app and of the FreeCAD add-on has an
+  Assembly group: **Explode** shows the assembly's parts moved apart along their joints, **Board** shows
+  them separated, lying flat side by side on a board, and **Assemble** shows the assembly again. The
+  buttons are there when a part of an assembly is selected, and with nothing selected when the model has
+  one assembly; the view that is shown stays pressed, and each click is one undo step.
+- `explode_assembly` `layout="board"` (copilot and MCP): the parts overview behind the Board button. Every
+  part lies on its own (sub-assemblies opened up, identical parts next to each other), turned onto its
+  flattest side, in rows on a plate; `spacing` scales the gaps and `board=false` leaves the plate out. The
+  plate is shown in the 3D view and in screenshots but is not exported, and `create_drawing` draws the
+  board with the parts list and balloons. See
+  [docs/assemblies.md](docs/assemblies.md#exploded-views-and-parts-on-a-board).
+- `openfillet explode FILE.FCStd [--board | --assemble]`: the same from the command line, with `--image`
+  for a picture and `--save` for the document; `/explode`, `/board` and `/assemble` in `openfillet chat`.
 - **Dynamic simulation of assemblies** (`simulate_dynamics`, loaded with the new `dynamics` tool group): an
   assembly simulated over time as rigid bodies. Masses come from the parts' materials; grounded parts stay
   put, parts joined by fixed joints move as one, and revolute, slider, cylindrical and ball joints move
@@ -60,9 +73,15 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   uninstall, then what the installer does. Uninstalling is now step by step with commands for each system: how to
   tell which way the installer chose, the Start menu and PATH entries, FreeCAD, and your settings, projects, cache
   and API keys. [The add-on's page](docs/addon-panel.md) says how to update and remove the add-on.
+- `explode_assembly` run again without `steps` or `auto` keeps the moves the exploded view was made with
+  and redoes them from the assembly as it is now, and without `spacing` it keeps the view's spacing.
+  Before, it replaced them with the automatic explode at spacing 1; `auto=true` and `spacing=1` still do
+  that.
 
 ### Fixed
 
+- Undo after `explode_assembly` `collapse=true` shows the exploded view alone again. Before, the assembly
+  stayed visible on top of it.
 - Settings, *Fetch models* in the app: the Model field now lists every model the endpoint offers. Before, the list
   showed only names that matched the text already in the field, so a profile whose model is not installed (a new
   Ollama profile, for example) offered nothing to pick. The note under the field says when the profile's model is not

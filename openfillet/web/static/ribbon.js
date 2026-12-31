@@ -2,7 +2,8 @@
  *
  * It shows the commands that suit what is selected in the 3D view or the design tree: fillet and
  * chamfer for edges, hole and shell for faces, extrude and pocket for sketches, material, colour, mass
- * and delete for the parts they belong to, measuring, and view commands. Commands that change or
+ * and delete for the parts they belong to, explode, board and assemble for an assembly (these also
+ * with nothing selected), measuring, and view commands. Commands that change or
  * measure the model run directly through POST /api/projects/<id>/command (no model or API key needed;
  * each change is one step that Undo reverts); "Ask the copilot" puts a request about the
  * selection into the message box instead.
@@ -42,6 +43,9 @@
     mill: '<path d="M5.8 1.6h4.4v3.6H5.8z"/><path d="M6.4 5.2v6.6L8 14.4l1.6-2.6V5.2"/><path d="M6.4 7.4l3.2 1.6M6.4 10l3.2 1.6"/>',
     tosolid: '<path d="M1.6 13.8 5.2 4.6l3.6 9.2z"/><path d="M5.2 4.6 1.6 13.8M3.4 9.2h3.6"/><path d="M10.4 6.2h4v7.6h-4z"/>',
     repair: '<path d="M10.6 1.8a3.4 3.4 0 0 0-3.2 4.5L2 11.7a1.6 1.6 0 0 0 2.3 2.3l5.4-5.4a3.4 3.4 0 0 0 4.5-3.2l-2 2-2-.4-.4-2z"/>',
+    explode: '<path d="M6.2 6.2h3.6v3.6H6.2z"/><path d="M4.6 4.6 2 2M2 4.2V2h2.2M11.4 4.6 14 2M11.8 2H14v2.2M11.4 11.4 14 14M14 11.8V14h-2.2M4.6 11.4 2 14M4.2 14H2v-2.2"/>',
+    board: '<path d="M1.6 2.8h12.8v10.4H1.6z"/><path d="M3.8 5h3.6v3.6H3.8z"/><circle cx="10.9" cy="6.8" r="1.8"/><path d="M3.8 11h8.4"/>',
+    assemble: '<path d="M6.2 6.2h3.6v3.6H6.2z"/><path d="M2 2l2.6 2.6M4.6 2.4v2.2H2.4M14 2l-2.6 2.6M11.4 2.4v2.2h2.2M14 14l-2.6-2.6M11.4 13.6v-2.2h2.2M2 14l2.6-2.6M4.6 13.6v-2.2H2.4"/>',
   };
   const COLOURS = [
     ["Red", [0.84, 0.24, 0.22]], ["Orange", [0.93, 0.55, 0.18]], ["Yellow", [0.95, 0.8, 0.25]],
@@ -90,6 +94,37 @@
       inBody: host.treePath(name).some((n) => n.type === "PartDesign::Body"),
       solid: !mesh && !sketch && !/^(TechDraw|Spreadsheet|App::Origin|App::Plane|App::Line)/.test(type),
     };
+  }
+
+  /** The assembly the Assembly commands are about: the one the selection belongs to (the assembly
+   *  itself, something inside it, or its exploded view, its board layout, a part of those or the
+   *  board's plate), else the model's only assembly; and how it is shown now. Null without one. */
+  function assemblyOf(items) {
+    const byName = new Map();
+    const top = [];  // assemblies that are not inside another one
+    const walk = (list, inside) => {
+      for (const n of list) {
+        byName.set(n.name, n);
+        if (n.assembly && !inside) top.push(n);
+        walk(n.children || [], inside || !!n.assembly);
+      }
+    };
+    walk(host.tree ? host.tree() : [], false);
+    // an exploded view, a board layout and the plate under it stand for their assembly
+    const standsFor = (n) => {
+      if (n && n.board_for) n = byName.get(n.board_for) || n;
+      return n && n.shows ? byName.get(n.shows) : n;
+    };
+    let found = null;
+    for (const it of items) {
+      const chain = [...host.treePath(it.object), byName.get(it.object)].map(standsFor);
+      found = chain.find((n) => n && n.assembly) || null;  // the outermost
+      if (found) break;
+    }
+    if (!found && top.length === 1) found = top[0];
+    if (!found) return null;
+    const copy = [...byName.values()].find((n) => n.shows === found.name && n.visible);
+    return { name: found.name, label: found.label, layout: copy ? copy.layout || "exploded" : "assembled" };
   }
 
   function analyse(items) {
@@ -175,10 +210,29 @@
 
   // ------------------------------------------------------------------ the commands
   /** The command groups for a selection. A command: {id, label, icon, title, why (why it cannot run
-   *  now, or null), and one of: form {title, fields, args(values), done(result)} | run() | result()}. */
+   *  now, or null), active (drawn pressed: it shows what is shown now), and one of:
+   *  form {title, fields, args(values), done(result)} | run() | result()}. */
   function groups(a) {
     const out = [];
-    if (!a.items.length) return out;
+    // three ways to show an assembly; they change what is shown, never the assembly or its joints
+    const asm = assemblyOf(a.items);
+    const assembly = !asm ? null : { name: "Assembly", commands: [
+      { id: "explode", tool: "explode_assembly", label: "Explode", icon: "explode", why: null,
+        active: asm.layout === "exploded",
+        title: `Show ${asm.label} exploded: its parts moved apart along their joints`,
+        run: () => showAssembly("explode", { assembly: asm.name, layout: "exploded" },
+          () => "Exploded view shown. Assemble puts the parts back.") },
+      { id: "board", tool: "explode_assembly", label: "Board", icon: "board", why: null,
+        active: asm.layout === "board",
+        title: `Show the parts of ${asm.label} separated, lying side by side on a board`,
+        run: () => showAssembly("board", { assembly: asm.name, layout: "board" },
+          (r) => `${num(r.count || 0, 0)} parts laid out on a board. Assemble puts them back.`) },
+      { id: "assemble", tool: "explode_assembly", label: "Assemble", icon: "assemble",
+        why: asm.layout === "assembled" ? "It is shown assembled" : null,
+        title: `Show ${asm.label} assembled again`,
+        run: () => showAssembly("assemble", { assembly: asm.name, collapse: true }, () => "Shown assembled again.") },
+    ] };
+    if (!a.items.length) return assembly ? [assembly] : out;
     const objs = a.objects;
     const first = objs[0];
     const obj = a.one ? first : null;
@@ -356,6 +410,8 @@
         title: `Delete ${names(labels)} from the model`, run: () => remove(objs) },
     ] });
 
+    if (assembly) out.push(assembly);
+
     out.push({ name: "Inspect", commands: [
       { id: "measure", tool: "measure", label: "Measure", icon: "measure",
         why: a.refs.length > 2 ? "Measure one or two things at a time" : null,
@@ -495,6 +551,22 @@
     }
   }
 
+  /** Show an assembly exploded, on a board or assembled again (explode_assembly), then fit the view to
+   *  what is shown now; `ok(result)` is what to say. */
+  async function showAssembly(id, args, ok) {
+    st.running = id;
+    render();
+    try {
+      const res = await exec("explode_assembly", args, { fit: true });
+      host.toast(ok(res.result || {}), "ok");
+    } catch (err) {
+      host.toast(err.message, "error", 9000);
+    } finally {
+      st.running = null;
+      render();
+    }
+  }
+
   /** Design-for-manufacturing checks of the selected part; the results open in dfm.js's panel. */
   function checkCommands(a) {
     const part = a.one ? a.objects[0] : null;
@@ -615,10 +687,11 @@
   }
 
   // ------------------------------------------------------------------ running commands
-  async function exec(tool, args) {
+  /** `view.fit`: fit the 3D view to the model once the change is shown. */
+  async function exec(tool, args, view) {
     const pid = host.projectId();
     const res = await host.api("POST", `/api/projects/${pid}/command`, { tool, args });
-    if (res.changed && host.projectId() === pid) host.changed();
+    if (res.changed && host.projectId() === pid) host.changed(view);
     return res;
   }
 
@@ -1007,10 +1080,6 @@
     els.context.classList.toggle("empty", !a.items.length);
 
     els.groups.textContent = "";
-    if (!list.length) {
-      els.groups.append(h("p", { class: "ribbon-hint muted small",
-        text: "Click a face or an edge in the 3D view, or an object in the design tree, to see what you can do with it." }));
-    }
     const found = new Map();
     for (const g of list) {
       const group = h("div", { class: "rgroup", role: "group", "aria-label": g.name });
@@ -1018,6 +1087,7 @@
         const why = cmd.why || (g.local ? null : busy);
         const button = h("button", { type: "button", class: `rbtn${cmd.danger ? " danger" : ""}`, "data-command": cmd.id,
           "aria-disabled": why ? "true" : null, title: why ? `${cmd.title}. ${why}.` : cmd.title,
+          "aria-pressed": cmd.active === undefined ? null : String(!!cmd.active),
           "aria-haspopup": cmd.form || cmd.result ? "dialog" : cmd.menu ? "menu" : null,
           "aria-expanded": cmd.form || cmd.result || cmd.menu ? "false" : null },
         icon(cmd.icon), h("span", { class: "rlabel", text: cmd.label }),
@@ -1027,6 +1097,10 @@
         found.set(cmd.id, { cmd, button });
       }
       els.groups.append(group);
+    }
+    if (!a.items.length) {  // (after the commands of the model's assembly, when it has one)
+      els.groups.append(h("p", { class: "ribbon-hint muted small",
+        text: "Click a face or an edge in the 3D view, or an object in the design tree, to see what you can do with it." }));
     }
 
     // an open form stays while its command still suits the selection; results are about the old one

@@ -12,6 +12,7 @@ The headless commands use FreeCAD too, and also work from any Python 3.8+:
     openfillet serve --open                     # the web app: projects, CAD uploads and downloads
     openfillet bench --profile anthropic --profile openai
     openfillet mcp --root ~/cad                 # the MCP server that MCP clients start themselves
+    openfillet explode gearbox.FCStd --board --image parts.png   # an assembly exploded or on a board
 
 When this Python cannot import FreeCAD, the command runs again inside the FreeCAD the desktop app
 would use (``--freecad PATH`` or ``$OPENFILLET_FREECAD`` choose it), with the same standard
@@ -539,6 +540,8 @@ def cmd_chat(args) -> int:
                 elif cmd == "/help":
                     print("/new  /undo  /redo  /compact  /usage  /image FILE (attach to the next message)  /save FILE.FCStd  "
                           "/export FILE.md|.json  /quit")
+                    print("/explode  /board  /assemble [ASSEMBLY]  (show an assembly exploded, its parts on a board, "
+                          "or assembled again)")
                     print("(when a budget pauses a turn, any message continues it with a fresh request budget)")
                 elif cmd == "/new":
                     agent.reset()
@@ -566,6 +569,14 @@ def cmd_chat(args) -> int:
                     size, window = agent.context_estimate()
                     print("context: about %d of %d tokens%s" % (
                         size, window, " (compacted)" if not agent.checkpoint.empty else ""))
+                elif cmd in LAYOUT_COMMANDS:
+                    from .tools.registry import ToolError
+
+                    try:
+                        shown = show_assembly(agent.ctx, agent.registry, LAYOUT_COMMANDS[cmd], rest.strip() or None)
+                        print("\n".join(assembly_lines(shown)))
+                    except ToolError as exc:
+                        print("error: %s" % exc)
                 elif cmd == "/image" and rest:
                     attach(rest.strip())
                 elif cmd == "/save" and rest:
@@ -582,6 +593,139 @@ def cmd_chat(args) -> int:
             run(line)
         save_doc()
     return status
+
+
+# ----------------------------------------------------------------------
+# an assembly exploded, on a board, assembled again
+# ----------------------------------------------------------------------
+
+LAYOUT_COMMANDS = {"/explode": "exploded", "/board": "board", "/assemble": "assembled"}
+
+
+def show_assembly(ctx: Any, registry: Any, layout: str, assembly: Optional[str] = None,
+                  spacing: Optional[float] = None, plate: Optional[bool] = None) -> Dict[str, Any]:
+    """Show an assembly "exploded", with its parts on a "board", or "assembled" again, in the tool
+    context's document: the explode_assembly tool as one undo step, the way the ribbon's Explode, Board
+    and Assemble buttons run it. Without ``spacing`` and ``plate`` a view that exists keeps its own.
+    Returns the tool's result; raises ToolError."""
+    from .scene.ribbon import execute_command, prepare_command
+
+    args: Dict[str, Any] = {"assembly": assembly} if assembly else {}
+    if layout == "assembled":
+        args["collapse"] = True
+    else:
+        args["layout"] = layout
+        if spacing is not None:
+            args["spacing"] = spacing
+        if layout == "board" and plate is not None:
+            args["board"] = plate
+    tool, checked = prepare_command(registry, "explode_assembly", args)
+    return execute_command(ctx, tool, checked)[1]
+
+
+def assembly_lines(result: Dict[str, Any], limit: int = 12) -> List[str]:
+    """What show_assembly did, as lines for the terminal."""
+    def mm(values: Any) -> str:
+        return " x ".join("%g" % round(float(v), 1) for v in values or [])
+
+    if "collapsed" in result:
+        if result.get("removed") or result.get("kept_hidden"):
+            lines = ["%s is shown assembled again." % result["collapsed"]]
+            if result.get("removed"):
+                lines.append("  removed: %s" % ", ".join(result["removed"]))
+            if result.get("kept_hidden"):
+                lines.append("  kept, hidden: %s" % ", ".join(result["kept_hidden"]))
+            return lines
+        return ["%s is shown assembled (it was not exploded or on a board)." % result["collapsed"]]
+    if "board" in result:
+        lines = ["%s: the %d parts of %s on a board of %s mm, in %d row%s." % (
+            result["board"], result.get("count", 0), result.get("assembly"), mm((result.get("size") or [])[:2]),
+            result.get("rows", 0), "" if result.get("rows") == 1 else "s")]
+        for p in (result.get("parts") or [])[:limit]:
+            lines.append("  %-28s %s mm, %s" % (p.get("part"), mm(p.get("size")), p.get("lies")))
+        more = max(0, len(result.get("parts") or []) - limit) + int(result.get("more_parts") or 0)
+        if more > 0:
+            lines.append("  ... and %d more" % more)
+        return lines
+    moves = result.get("moves") or []
+    moved = [m for m in moves if m.get("distance")]
+    lines = ["%s: %s exploded, %d of %d parts moved%s." % (
+        result.get("exploded"), result.get("assembly"), len(moved), len(moves),
+        "; it is now %s mm" % mm(result["size"]) if result.get("size") else "")]
+    for m in moved[:limit]:
+        lines.append("  %-28s %g mm along (%s)%s" % (
+            m.get("label") or m.get("part"), round(float(m["distance"]), 1),
+            ", ".join("%g" % x for x in m.get("direction") or []), "  [%s]" % m["by"] if m.get("by") else ""))
+    if len(moved) > limit:
+        lines.append("  ... and %d more" % (len(moved) - limit))
+    for pair in result.get("still_overlapping") or []:
+        lines.append("  still overlapping: %s" % " and ".join(str(x) for x in pair.get("parts") or []))
+    if result.get("hint"):
+        lines.append("  (%s)" % result["hint"])
+    return lines
+
+
+def cmd_explode(args) -> int:
+    """Open a FreeCAD document and show its assembly exploded, on a board or assembled again; save the
+    document and/or a picture of it."""
+    path = os.path.abspath(os.path.expanduser(args.file))
+    if not os.path.isfile(path):
+        print("error: no such file: %s" % args.file, file=sys.stderr)
+        return 2
+    if args.image and not args.image.lower().endswith(".png"):
+        print("error: --image writes a PNG picture; name it like parts.png", file=sys.stderr)
+        return 2
+    elsewhere = without_freecad(args, quiet_stdout=args.json)
+    if elsewhere is not None:
+        return elsewhere
+    import FreeCAD  # type: ignore
+
+    from .llm.types import ToolCall
+    from .tools import build_registry
+    from .tools.fc import FreeCADContext
+    from .tools.registry import ToolError
+
+    notes = sys.stderr if args.json else sys.stdout  # with --json, standard output is the result alone
+    try:
+        doc = FreeCAD.openDocument(path)
+    except Exception as exc:
+        print("error: %s could not be opened: %s" % (args.file, exc), file=sys.stderr)
+        return 1
+    FreeCAD.setActiveDocument(doc.Name)
+    try:
+        doc.UndoMode = 1
+    except Exception:
+        pass
+    ctx, registry = FreeCADContext(gui=False), build_registry()
+    layout = "board" if args.board else "assembled" if args.assemble else "exploded"
+    try:
+        result = show_assembly(ctx, registry, layout, args.assembly, args.spacing, False if args.no_plate else None)
+    except ToolError as exc:
+        print("error: %s" % exc, file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+    else:
+        print("\n".join(assembly_lines(result)))
+    if args.image:
+        import base64
+
+        shot = registry.execute(ToolCall("picture", "capture_view", {
+            "view": args.view, "width": 1600, "height": 1200, "white_background": True}), ctx)
+        if shot.is_error or not shot.images:
+            print("error: no picture: %s" % shot.text, file=sys.stderr)
+            return 1
+        target = os.path.abspath(os.path.expanduser(args.image))
+        with open(target, "wb") as fh:
+            fh.write(base64.b64decode(shot.images[0].data))
+        print("Wrote %s" % target, file=notes)
+    if args.save:
+        doc.saveAs(os.path.abspath(os.path.expanduser(args.save)))
+        print("Saved %s" % doc.FileName, file=notes)
+    elif not args.image:
+        print("(nothing was kept: add --save FILE.FCStd for the document, or --image FILE.png for a picture)",
+              file=notes)
+    return 0
 
 
 def cmd_app(args) -> int:
@@ -905,6 +1049,29 @@ def build_parser() -> argparse.ArgumentParser:
     add_freecad_argument(mcp)
     mcp.set_defaults(func=cmd_mcp)
 
+    explode = sub.add_parser(
+        "explode", help="show an assembly exploded, or its parts on a board (needs FreeCAD)",
+        description="Open a FreeCAD document and show its assembly exploded (the default), with its parts "
+                    "separated on a board (--board), or assembled again (--assemble). The assembly and its "
+                    "joints do not change: a copy is shown instead of it. Keep the result with --save "
+                    "and/or --image.")
+    explode.add_argument("file", metavar="FILE.FCStd", help="the FreeCAD document with the assembly")
+    how = explode.add_mutually_exclusive_group()
+    how.add_argument("--board", action="store_true", help="lay the parts out on a board, each on its own")
+    how.add_argument("--assemble", action="store_true",
+                     help="remove the exploded view and the board, and show the assembly again")
+    explode.add_argument("--assembly", metavar="NAME", help="which assembly (default: the document's only one)")
+    explode.add_argument("--spacing", type=float, metavar="X",
+                         help="scale of the gaps between the parts (default: 1, or what the view in the file has)")
+    explode.add_argument("--no-plate", action="store_true", help="with --board: no plate under the parts")
+    explode.add_argument("--save", metavar="FILE.FCStd", help="save the document here (may be the same file)")
+    explode.add_argument("--image", metavar="FILE.png", help="write a picture of the result")
+    explode.add_argument("--view", default="iso", choices=("iso", "top", "front", "right", "back", "left", "bottom"),
+                         help="the picture's camera direction (default: iso)")
+    explode.add_argument("--json", action="store_true", help="print the result as JSON")
+    add_freecad_argument(explode)
+    explode.set_defaults(func=cmd_explode)
+
     for name, func, help_text in (
         ("profiles", cmd_profiles, "list provider profiles"),
         ("tools", cmd_tools, "list the CAD tools"),
@@ -1007,7 +1174,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
 
 _COMMANDS = ("app", "chat", "serve", "bench", "mcp", "profiles", "tools", "config-path", "models", "consent",
-             "install-freecad")
+             "install-freecad", "explode")
 
 
 def _default_to_app(argv: List[str]) -> List[str]:

@@ -10,6 +10,7 @@ them in a bill of materials. Ask in plain language, for example:
 - *"Write a bill of materials to bom.csv."*
 - *"Limit the lid's hinge to 0 to 110 degrees. Does it open that far without hitting the hinge?"*
 - *"Show the assembly exploded and make an exploded drawing with balloons."*
+- *"Lay the parts out on a board."*
 - *"Let the lid fall shut: how fast does it hit the stop?"* (see [Dynamic simulation](dynamics.md))
 - *"Import gearbox.step as an assembly; how many of each part are there?"*
 
@@ -176,7 +177,45 @@ degrees, so the solver follows the motion instead of jumping to another solution
 type, label and placement are put back at the end. With `also`, every driven joint is held that
 way and the assembly is solved once per increment, so the joints move together.
 
-## Exploded views
+## Exploded views and parts on a board
+
+An assembly can be shown in three ways: assembled, **exploded** (its parts moved apart along their
+joints) and on a **board** (every part on its own, lying flat side by side). The model is the same
+in all three: the assembly's parts and joints are not touched.
+
+![The parts of a small machine lying side by side on a board](images/assembly-board.png)
+
+| Where | Exploded | On a board | Assembled again |
+|---|---|---|---|
+| App and FreeCAD add-on: the ribbon's **Assembly** group | **Explode** | **Board** | **Assemble** |
+| Copilot, MCP: `explode_assembly` | `layout="exploded"` (the default) | `layout="board"` | `collapse=true` |
+| Command line | `openfillet explode model.FCStd` | `openfillet explode model.FCStd --board` | `openfillet explode model.FCStd --assemble` |
+| `openfillet chat` | `/explode` | `/board` | `/assemble` |
+
+**The buttons.** The Assembly group is in the ribbon when the model has one assembly and nothing is
+selected, and when a part of an assembly (or the assembly, or one of its views) is selected. One
+click shows the view and fits it in the 3D view; the button of the view that is shown stays
+pressed, and **Assemble** is off while the assembly is shown as it is. Each click is one undo step,
+and the copilot is told about it with your next message. With several assemblies in the model,
+select a part of the one you mean.
+
+**The command line.** `openfillet explode` opens a FreeCAD document, shows its assembly the way you
+ask and prints what it did. It keeps the result only where you say so:
+
+```bash
+openfillet explode gearbox.FCStd --image exploded.png                 # a picture of the exploded view
+openfillet explode gearbox.FCStd --board --image parts.png --view top # the parts on a board, from above
+openfillet explode gearbox.FCStd --board --save gearbox-parts.FCStd   # the document with the board in it
+openfillet explode gearbox.FCStd --assemble --save gearbox.FCStd      # remove the views again
+```
+
+`--assembly NAME` picks one of several assemblies, `--spacing 2` doubles the gaps, `--no-plate`
+leaves the plate out, `--view` is `iso`, `top`, `front`, `right`, `back`, `left` or `bottom`, and
+`--json` prints the tool's result instead of the summary. A view that is already in the file keeps
+its spacing unless you give one. In `openfillet chat`, `/explode`,
+`/board` and `/assemble` (each with an optional assembly name) do the same in the open document.
+
+### Exploded
 
 **`explode_assembly`** shows an assembly with its parts apart, for screenshots and drawings,
 without moving the assembly's parts or changing its joints. It makes an exploded copy, an
@@ -194,10 +233,36 @@ without moving the assembly's parts or changing its joints. It makes an exploded
 - `capture_view` (and the 3D view in the app) show the exploded copy. `create_drawing` draws it
   when it is the visible model (or with `objects=["Exploded"]`), with the assembly's parts list
   and balloons on the parts where they are in the exploded view.
-- Running `explode_assembly` again replaces the moves in the same copy. `collapse=true` removes the
-  copy and shows the assembly again; if a drawing shows the copy, it is hidden instead.
+- Running `explode_assembly` again redoes the view from the assembly as it is now, in the same
+  copy. It keeps the `spacing` and the `steps` it was given (so **Explode** after **Board** shows
+  your exploded view again) until you pass a new `spacing`, new `steps` or `auto`.
+  `collapse=true` removes the copy and shows the assembly again; if a drawing shows the copy, it
+  is hidden instead.
 
 Sub-assemblies move as one part. The exploded copy's bill of materials is the assembly's.
+
+### On a board
+
+**`explode_assembly`** with `layout="board"` lays the parts out as a parts overview. It makes a
+second copy, an `App::Part` named `Board` with a link to each part, and a thin plate under them:
+
+- Every part is on its own, sub-assemblies opened up: nine parts in the assembly are nine parts on
+  the board. Identical parts lie next to each other.
+- Each part lies flat: its smallest size becomes its height, and its longest side runs along the
+  board (a shaft modelled upright lies on its side; a plate stays on its face). The result says
+  for each part whether it lies `as modelled` or `on its side`, where it is and how big it is.
+- The parts are in rows, the deepest at the back, with a gap between them and around them of a
+  fifth of the average part size. `spacing` scales the gap (`0` puts the parts edge to edge).
+- The board is in the XY plane under where the assembly is, so the usual views work: **Top** looks
+  straight down on the parts.
+- The plate (`board=false` leaves it out) is drawn in the 3D view and in screenshots, but it is not
+  part of the model: downloads, exports, slicing, the interference check, drawings and the bill of
+  materials leave it out. While the board is shown, a download holds the parts as they lie on it.
+- `create_drawing` draws the board when it is the visible model (or with `objects=["Board"]`), with
+  the assembly's parts list and a balloon on each part.
+- The board and the exploded view take turns: showing one hides the other, and `collapse=true`
+  removes both (and the plate). A board that is shown again keeps its `spacing` and stays with or
+  without its plate until you pass them.
 
 ### Exploded views on drawings
 
@@ -327,8 +392,12 @@ same for the project's model.
   listed under `couplings_not_followed`.
 - Moving parts are not checked for clearance against each other (most move together), only for
   collisions.
-- An exploded copy is a snapshot: if you move the assembly's parts or add parts, run
-  `explode_assembly` again. It doesn't create FreeCAD's own exploded view objects
-  (Assembly_CreateView), and sub-assemblies are not exploded inside.
+- An exploded copy and a board are snapshots: if you move the assembly's parts or add parts, run
+  `explode_assembly` (or click **Explode** or **Board**) again. It doesn't create FreeCAD's own
+  exploded view objects (Assembly_CreateView), and sub-assemblies are not exploded inside (on a
+  board they are opened up).
+- On a board, parts are turned in quarter turns onto their flattest side by their bounding box, and
+  placed in the order of their size. Nothing checks that a part would rest that way, and the layout
+  is for looking at the parts: it is not a nesting for cutting or a print bed.
 - Sub-assemblies are treated as rigid parts by the joints; the interference check and the bill of
   materials look inside them.

@@ -64,11 +64,13 @@ def exportable_objects(ctx: FreeCADContext, mesh_format: bool = False) -> List[A
     Solids first; if there are none, visible shapes with faces (surface models).
     Mesh objects are included when exporting to a mesh format. Assemblies, App::Part
     containers and links count as one object each; the parts inside them are not listed.
+    The plate under a board layout (explode_assembly) is not part of the model.
     """
     doc = ctx.active_doc()
     top = [
         o for o in doc.Objects
         if getattr(o, "Visibility", True)
+        and not getattr(o, "BoardFor", "")
         and (not o.TypeId.startswith(("Sketcher::", "App::")) or o.TypeId in GROUP_TYPES)
         and (ctx.body_of(o) is None or o.TypeId == "PartDesign::Body")
         and not in_container(o)
