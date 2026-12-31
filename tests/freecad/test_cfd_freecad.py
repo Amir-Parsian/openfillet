@@ -1,9 +1,11 @@
 """Flow analysis (analyze_flow, flow_results) on real FreeCAD parts.
 
 The checks of the tool's inputs run everywhere. The analyses need OpenFOAM (an openfoam.com
-release; see docs/cfd.md for installing it) and are skipped without it, as they are in CI, whose
-runner has no package of it. They are compared with textbook values on coarse meshes and take about
-a minute and a half together. Set OPENFILLET_REQUIRE_CFD=1 where they must run."""
+release; see docs/cfd.md for installing it) and are skipped without it. They are compared with
+textbook values on coarse meshes and take about a minute and a half together. Set
+OPENFILLET_REQUIRE_CFD=1 where they must run: without OpenFOAM they then fail instead of being
+skipped. CI does, with conda-forge's package in an environment of its own, which OPENFILLET_OPENFOAM
+points at."""
 
 import json
 import math
@@ -17,7 +19,7 @@ from openfillet.cfd import openfoam, selfcheck
 from openfillet.tools import cfd_tools, fem_tools
 
 HAVE_OPENFOAM = openfoam.find() is not None
-if not HAVE_OPENFOAM and os.environ.get("OPENFILLET_REQUIRE_CFD"):  # where it is installed: never skip
+if not HAVE_OPENFOAM and os.environ.get("OPENFILLET_REQUIRE_CFD"):  # CI installs it: never skip there
     raise RuntimeError("OPENFILLET_REQUIRE_CFD is set but OpenFOAM was not found")
 needs_openfoam = pytest.mark.skipif(not HAVE_OPENFOAM, reason="OpenFOAM is not installed")
 
