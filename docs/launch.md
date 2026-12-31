@@ -17,10 +17,11 @@ topic below, which are not live yet. The plan for finding the first users is in 
 
 ## Repository metadata
 
-The description and topics were set on 2026-12-16, and the website is the PyPI page. **Not live yet**
-(checked on 2026-12-31): the description below and the topic `text-to-cad`. The repository still shows the
-first description ("AI copilot for mechanical CAD: describe a part in plain language ...") and the topic
-`step`. Run the commands at the end of this section, or change both under **About** on the repository's page.
+The topics were set on 2026-12-16, the description below on 2026-12-31, and the website is the PyPI page.
+**Not live yet** (checked on 2026-12-31): the topic `text-to-cad`; the repository still has the topic `step`
+in its place. Run the topics command at the end of this section, or change them under **About** on the
+repository's page. A Claude Code cloud session cannot set either: its GitHub proxy refuses changes to
+repository settings, so run the commands yourself.
 
 **Description** (GitHub allows up to 350 characters; this is 313):
 
