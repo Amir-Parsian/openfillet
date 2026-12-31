@@ -34,6 +34,9 @@ JSON API (all paths under ``/api``)::
     GET    /projects/<id>/results             the last stress or modal analysis (analyze_stress) coloured
                                            on its part for the 3D view: {result: null | {object, title,
                                            unit, lo, hi, peak, positions, indices, values, ...}}; ETag
+    GET    /projects/<id>/physics             the model as rigid bodies for the 3D view's hands-on mode:
+                                           {floor, gravity, bodies, joints, notes}
+                                           (openfillet/dynamics/handson.py)
     POST   /projects/<id>/attachments?name=F  an image (PNG, JPEG, WebP, GIF) or PDF for the next chat
                                            message (raw request body) -> {id, media_type, name, size, ...}
     GET    /projects/<id>/attachments/<aid>   an attachment of the conversation (thumbnails)
@@ -149,6 +152,7 @@ ROUTES: List[Tuple[str, "re.Pattern[str]", str]] = [
         ("GET", r"/api/projects/%s/tree" % _PID, "tree"),
         ("GET", r"/api/projects/%s/properties" % _PID, "properties"),
         ("GET", r"/api/projects/%s/results" % _PID, "results"),
+        ("GET", r"/api/projects/%s/physics" % _PID, "physics"),
         ("POST", r"/api/projects/%s/attachments" % _PID, "attach"),
         ("GET", r"/api/projects/%s/attachments/(?P<aid>[0-9a-f]{24})" % _PID, "attachment"),
         ("POST", r"/api/projects/%s/chat" % _PID, "chat"),
@@ -648,6 +652,9 @@ class Handler(BaseHTTPRequestHandler):
         body = json.dumps({"result": result}, separators=(",", ":")).encode("utf-8")
         self._headers(200, "application/json; charset=utf-8", len(body), headers)
         self.wfile.write(body)
+
+    def h_physics(self, pid: str) -> None:
+        self._json(self.svc.physics(pid))
 
     def h_attach(self, pid: str) -> None:
         if self.headers.get("Content-Length") is None:

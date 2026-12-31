@@ -73,12 +73,51 @@ def solid_outline(solid) -> Dict[str, Any]:
     return {"points": [_xyz(p) for p in points], "rims": rims[:MAX_RIMS]}
 
 
-def read_assembly(ctx: FreeCADContext, asm, density: Optional[float] = None) -> Dict[str, Any]:
-    """The assembly as the simulation takes it (see ``dynamics.scenario``): parts and joints in
-    document coordinates, mm, kg, kg mm^2 and degrees."""
+def part_data(name: str, label: str, items: List[Tuple[Any, Any]], density: Optional[float] = None,
+              static: bool = False, aliases: Optional[List[str]] = None) -> Dict[str, Any]:
+    """One part as the simulation takes it: its mass, centre of gravity and inertia, and the outline of
+    each of its solids. ``items`` are its (object, shape in document coordinates) pairs; an object's
+    material gives its density, and ``density`` (kg/m^3) that of objects without one, which the part
+    then says in ``density_assumed``."""
     from . import materials as mat
     from .assembly_more import _matrix, _vec, combine
 
+    bodies, shapes, weighed, assumed = [], [], True, False
+    for obj, shape in items:
+        try:
+            assigned = mat.object_material(obj)
+        except Exception:
+            assigned = None
+        own = assigned.density if assigned is not None and assigned.density else None
+        rho = own or density
+        for solid in shape.Solids:
+            if rho:
+                inertia = [[mat.inertia_kg_mm2(x, rho) for x in row] for row in _matrix(solid.MatrixOfInertia)]
+                bodies.append((mat.mass_kg(solid.Volume, rho), _vec(solid.CenterOfMass), inertia))
+                assumed = assumed or not own
+            else:
+                weighed = False
+            shapes.append(solid_outline(solid))
+    if len(shapes) > MAX_SHAPES:  # too many to test one by one: one outline around all of them
+        shapes = [{"points": [p for s in shapes for p in s.get("points", [])]}]
+    part: Dict[str, Any] = {"name": name, "label": label, "static": bool(static), "aliases": aliases or [],
+                            "shapes": shapes, "mass": None, "cog": None, "inertia": None}
+    if assumed:
+        part["density_assumed"] = True
+    if weighed and bodies and sum(b[0] for b in bodies) > 0.0:
+        mass, cog, inertia = combine(bodies)
+        part.update(mass=mass, cog=list(cog), inertia=inertia)
+    else:
+        box = None
+        for _obj, shape in items:
+            box = shape.BoundBox if box is None else box.united(shape.BoundBox)
+        part["cog"] = _xyz(box.Center)  # held parts need no mass; this is where forces on them act
+    return part
+
+
+def read_assembly(ctx: FreeCADContext, asm, density: Optional[float] = None) -> Dict[str, Any]:
+    """The assembly as the simulation takes it (see ``dynamics.scenario``): parts and joints in
+    document coordinates, mm, kg, kg mm^2 and degrees."""
     leaves: Dict[str, List[Tuple[Any, Any]]] = {}
     for obj, path, _qty in walk(asm):
         try:
@@ -95,35 +134,9 @@ def read_assembly(ctx: FreeCADContext, asm, density: Optional[float] = None) -> 
         if comp.Name not in leaves:
             without_solid.append(comp.Label)
             continue
-        bodies, shapes, weighed = [], [], True
-        for obj, shape in leaves[comp.Name]:
-            try:
-                assigned = mat.object_material(obj)
-            except Exception:
-                assigned = None
-            rho = assigned.density if assigned is not None and assigned.density else density
-            for solid in shape.Solids:
-                if rho:
-                    inertia = [[mat.inertia_kg_mm2(x, rho) for x in row] for row in _matrix(solid.MatrixOfInertia)]
-                    bodies.append((mat.mass_kg(solid.Volume, rho), _vec(solid.CenterOfMass), inertia))
-                else:
-                    weighed = False
-                shapes.append(solid_outline(solid))
-        if len(shapes) > MAX_SHAPES:  # too many to test one by one: one outline around all of them
-            shapes = [{"points": [p for s in shapes for p in s.get("points", [])]}]
         source = target_of(comp)
-        part: Dict[str, Any] = {"name": comp.Name, "label": comp.Label, "static": comp.Name in grounded,
-                                "aliases": sorted({source.Name, source.Label} - {comp.Name, comp.Label}),
-                                "shapes": shapes, "mass": None, "cog": None, "inertia": None}
-        if weighed and bodies and sum(b[0] for b in bodies) > 0.0:
-            mass, cog, inertia = combine(bodies)
-            part.update(mass=mass, cog=list(cog), inertia=inertia)
-        else:
-            box = None
-            for _obj, shape in leaves[comp.Name]:
-                box = shape.BoundBox if box is None else box.united(shape.BoundBox)
-            part["cog"] = _xyz(box.Center)  # held parts need no mass; this is where forces on them act
-        parts.append(part)
+        parts.append(part_data(comp.Name, comp.Label, leaves[comp.Name], density, comp.Name in grounded,
+                               sorted({source.Name, source.Label} - {comp.Name, comp.Label})))
 
     App = ctx.App
     joints: List[Dict[str, Any]] = []

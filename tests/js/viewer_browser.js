@@ -1,6 +1,7 @@
 // Drives the web app's 3D view in Chromium (Playwright for node) and prints what it saw as JSON.
 //
-//   node tests/js/viewer_browser.js <base url> <project id> <folder for screenshots> [fake|freecad]
+//   node tests/js/viewer_browser.js <base url> <project id> <folder for screenshots>
+//        [fake|freecad|results|handson|nohandson|handson-freecad]
 //
 // Used by tests/test_web_viewer.py (a stand-in engine whose model is a 40 x 30 x 10 box and a
 // cylinder r5 x 10 at (60, 15)) and tests/freecad/test_web_viewer_freecad.py (a real FreeCAD with a
@@ -30,6 +31,9 @@ async function main() {
   try {
     if (scenario === "freecad") await freecad(browser, base, pid, out, r);
     else if (scenario === "results") await results(browser, base, pid, out, r);
+    else if (scenario === "handson") await handson(browser, base, pid, out, r);
+    else if (scenario === "nohandson") await noHandson(browser, base, pid, out, r);
+    else if (scenario === "handson-freecad") await handsonFreecad(browser, base, pid, out, r);
     else await fake(browser, base, pid, out, r);
   } catch (err) {
     r.errors.push(`script: ${err.stack || err}`);
@@ -339,6 +343,186 @@ async function results(browser, base, pid, out, r) {
   shot = await canvas.screenshot({ path: path.join(out, "results-again.png") });
   r.colors.again = await pixel(page, shot, ...hotAt);
   r.again = await V("return v.resultOn && !document.querySelector('.result-panel').hidden");
+  await ctx.close();
+}
+
+/** What hands-on mode shows and has, for the Python tests to look at. */
+function handsOnState(page) {
+  return page.evaluate(() => {
+    const v = document.querySelector("#viewer").copilotViewer;
+    const h = v.interaction;
+    const w = h && h.world;
+    const round = (x, n = 2) => Math.round(x * 10 ** n) / 10 ** n;
+    const panel = document.querySelector(".handson-panel");
+    const pull = document.querySelector(".viewer-pull");
+    const out = { on: v.tools().handsOn, pressed: document.querySelector("#handson-btn").getAttribute("aria-pressed"),
+      projection: v.projection, floor: v.floor, poses: v.poses ? v.poses.size : null, panel: !!panel && !panel.hidden,
+      hint: document.querySelector("#viewer-hint").textContent, selection: v.selection().length };
+    const cam = v.cameraState();
+    out.camera = [...cam.direction, ...cam.center, cam.height].map((x) => round(x, 3));
+    if (!w) return out;
+    out.asleep = w.asleep;
+    out.status = document.querySelector(".ho-status").textContent;
+    out.pull = pull.hidden ? null : pull.textContent;
+    out.newtons = w.hand ? round(w.hand.pull, 4) : null;
+    out.bodies = {};
+    for (const b of w.bodies) out.bodies[b.label] = { at: b.x.map((x) => round(x * 1000)), moves: b.im > 0 };
+    out.speed = round(Math.max(...w.bodies.map((b) => Math.hypot(...b.v))), 4); // m/s, of the fastest
+    out.joints = {};
+    for (const j of w.joints) for (const a of j.list) out.joints[j.label] = { value: round(a.kind === "angle" ? a.value * 180 / Math.PI : a.value * 1000), mode: a.mode, stop: a.atStop };
+    out.rows = [...document.querySelectorAll(".ho-joint-head")].map((e) => e.innerText.replace(/\s+/g, " ").trim());
+    return out;
+  });
+}
+
+/** Helpers for hands-on mode, bound to a page. */
+function handsOnHelpers(page) {
+  const state = () => handsOnState(page);
+  const world = (on) => page.waitForFunction((want) => {
+    const h = document.querySelector("#viewer").copilotViewer.interaction;
+    return want ? !!(h && h.world) : !h;
+  }, on, { timeout: 30000 }).catch(() => {});
+  // until everything lies still (or, with ``test``, until it says so): the page computes in real time
+  const until = async (test = null, ms = 15000) => {
+    const end = Date.now() + ms;
+    let s = await state();
+    while (Date.now() < end && !(test ? test(s) : s.asleep)) {
+      await page.waitForTimeout(100);
+      s = await state();
+    }
+    return s;
+  };
+  // press the mouse at ``from`` and move it to ``to``; the button stays down
+  const drag = async (from, to, steps = 24) => {
+    await page.mouse.move(from[0], from[1]);
+    await page.waitForTimeout(150);
+    await page.mouse.down();
+    for (let i = 1; i <= steps; i++) {
+      await page.mouse.move(from[0] + ((to[0] - from[0]) * i) / steps, from[1] + ((to[1] - from[1]) * i) / steps);
+      await page.waitForTimeout(16);
+    }
+  };
+  return { state, world, until, drag };
+}
+
+/** Hands-on mode with the stand-in engine that weighs its parts (HandsOnBackend in tests/test_web_viewer.py):
+ *  the block (held), a lever hinged on top of it and a loose steel pin. */
+async function handson(browser, base, pid, out, r) {
+  const { page, ctx } = await open(browser, base, pid, r);
+  const { V, at } = helpers(page);
+  const { state, world, until, drag } = handsOnHelpers(page);
+  const pickAt = (p) => V("const e = v.pickTable[v.pickAt(arg[0], arg[1])]; return e ? `${e.obj.name}:${e.kind}${e.index}` : null", p);
+
+  r.before = await state();
+  const top = await V("return v.project([20, 4, 10])");
+  r.pickBefore = await pickAt(top);
+  await page.click("#handson-btn");
+  await world(true);
+  r.entered = await until();
+  await page.screenshot({ path: path.join(out, "handson.png") });
+
+  // -- what is under the pointer: the held base says so, a loose part can be taken
+  let p = await at([20, 4, 10]);
+  await page.mouse.move(p[0], p[1]);
+  await page.waitForTimeout(250);
+  r.hoverBase = { label: await page.locator(".viewer-label").innerText(), cursor: await V("return v.canvas.style.cursor") };
+  p = await at([60, 15, 10]);
+  await page.mouse.move(p[0], p[1]);
+  await page.waitForTimeout(250);
+  r.hoverPin = { label: await page.locator(".viewer-label").innerText(), cursor: await V("return v.canvas.style.cursor") };
+
+  // -- lift the pin: it hangs in the hand, which pulls with its weight; let go and it falls back
+  await drag(p, [p[0], p[1] - 160]);
+  r.lifted = await until((s) => s.bodies.Pin.at[2] > 12 && s.speed < 0.002 && Math.abs(s.newtons - 0.0605) < 0.002, 8000);
+  r.liftedPose = await V("const m = v.poses && v.poses.get('pin.step'); return m ? m[14] : null");
+  await page.screenshot({ path: path.join(out, "handson-pin.png") });
+  await page.mouse.up();
+  r.dropped = await until();
+
+  // -- the lever turns on its hinge as far as its stop, and falls back when it is let go
+  p = await at([36, 15, 14]);
+  const past = await at([-25, 15, 45]); // far beyond where the stop lets it go
+  await drag(p, past, 30);
+  r.leverUp = await until((s) => s.joints.Hinge.stop === -1, 8000);
+  await page.screenshot({ path: path.join(out, "handson-lever.png") });
+  await page.mouse.up();
+  r.leverDown = await until();
+
+  // -- "stays where it is put": the joint's friction holds the lever up
+  await page.selectOption(".ho-mode", "hold");
+  p = await at([36, 15, 14]);
+  await drag(p, past, 30);
+  await until((s) => s.joints.Hinge.stop === -1, 8000);
+  await page.mouse.up();
+  r.leverStays = await until();
+  await page.click(".handson-panel .vp-btn"); // Put back
+  r.putBack = await until((s) => s.asleep && s.joints.Hinge.value > -0.5);
+  await page.selectOption(".ho-mode", "free");
+
+  // -- let go of the base: the block can be lifted, and the lever comes with it
+  await page.click(".ho-check input");
+  r.baseFree = await until();
+  p = await at([20, 4, 10]);
+  await drag(p, [p[0], p[1] - 300], 40);
+  r.blockUp = await until((s) => s.bodies.Block.at[2] > 15 && s.speed < 0.002 && Math.abs(s.newtons - 0.1334) < 0.004, 8000);
+  await page.screenshot({ path: path.join(out, "handson-block.png") });
+  await page.mouse.up();
+  r.blockDown = await until();
+
+  // -- Esc leaves, also from the panel's own controls; everything is drawn where the model has it
+  await page.locator(".ho-strength").focus();
+  await page.keyboard.press("Escape");
+  await world(false);
+  await page.waitForTimeout(200);
+  r.left = await state();
+  r.pickAfter = await pickAt(await V("return v.project([20, 4, 10])"));
+  // -- the key H turns the mode on and off
+  await page.locator("#viewer canvas").focus();
+  await page.keyboard.press("h");
+  await world(true);
+  r.keyOn = await until();
+  await page.keyboard.press("h");
+  await world(false);
+  r.keyOff = await state();
+  await ctx.close();
+}
+
+/** Hands-on mode with a real FreeCAD behind it (tests/freecad/test_handson_freecad.py): a press whose lever
+ *  turns on a hinge between 0 and -50 degrees; its grip is at (104, 30, 47), the hinge at (20, y, 40). */
+async function handsonFreecad(browser, base, pid, out, r) {
+  const { page, ctx } = await open(browser, base, pid, r);
+  const { at } = helpers(page);
+  const { state, world, until, drag } = handsOnHelpers(page);
+  await page.click("#handson-btn");
+  await world(true);
+  r.entered = await until();
+  await page.screenshot({ path: path.join(out, "handson-freecad.png") });
+  const grip = await at([104, 30, 47]);
+  await drag(grip, [grip[0], grip[1] + 120]); // pressed down: it is on its stop already
+  r.pressed = await until((s) => s.newtons > 5, 8000);
+  const past = await at([35, 30, 123]); // round the hinge, beyond where the other stop lets it go
+  for (let i = 1; i <= 30; i++) {
+    await page.mouse.move(grip[0] + ((past[0] - grip[0]) * i) / 30, grip[1] + 120 + ((past[1] - grip[1] - 120) * i) / 30);
+    await page.waitForTimeout(16);
+  }
+  r.lifted = await until((s) => s.joints.Hinge.stop === -1, 8000);
+  await page.screenshot({ path: path.join(out, "handson-freecad-lever.png") });
+  await page.mouse.up();
+  r.released = await until();
+  await page.keyboard.press("Escape");
+  await world(false);
+  r.left = await state();
+  await ctx.close();
+}
+
+/** An engine that cannot weigh the parts: the button says so and the view stays as it is. */
+async function noHandson(browser, base, pid, out, r) {
+  const { page, ctx } = await open(browser, base, pid, r);
+  await page.click("#handson-btn");
+  await page.locator(".toast").first().waitFor({ state: "visible", timeout: 10000 }).catch(() => {});
+  r.toast = await page.evaluate(() => [...document.querySelectorAll(".toast")].map((t) => t.textContent));
+  r.state = await handsOnState(page);
+  r.errors = r.errors.filter((e) => !/501/.test(e)); // the refusal itself, as the browser's console reports it
   await ctx.close();
 }
 

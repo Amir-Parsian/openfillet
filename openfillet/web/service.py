@@ -286,6 +286,13 @@ class FreeCADBackend:
 
         return view_result(ctx)
 
+    def physics(self, ctx: Any) -> Dict[str, Any]:
+        """The model as rigid bodies, joints and a floor for the 3D view's hands-on mode (see
+        openfillet/dynamics/handson.py)."""
+        from ..scene.handson import hands_on
+
+        return hands_on(ctx)
+
     def check_selection(self, ctx: Any, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """Selected objects and elements as {object, label, elements}; ToolError if one does not exist."""
         from ..scene.tessellate import element_counts
@@ -1070,6 +1077,19 @@ class ProjectService:
         get = getattr(self.backend, "results", None)
         if get is None:
             return None
+        try:
+            return self.in_project(rt, lambda: get(rt.ctx))
+        except ToolError as exc:
+            raise StoreError(str(exc), 409)
+
+    def physics(self, pid: str) -> Dict[str, Any]:
+        """What the 3D view simulates in hands-on mode: the model's bodies with their mass and outlines,
+        the joints between them and the floor (see openfillet/dynamics/handson.py). Read from the model
+        each time it is asked for; the model is not changed."""
+        rt = self._rt(pid)
+        get = getattr(self.backend, "physics", None)
+        if get is None:
+            raise StoreError("this engine cannot describe the model for hands-on mode", 501)
         try:
             return self.in_project(rt, lambda: get(rt.ctx))
         except ToolError as exc:
