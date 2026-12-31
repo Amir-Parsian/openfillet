@@ -52,7 +52,8 @@ runs on the user's machine and needs no network:
 | Work | Engine | Code |
 |---|---|---|
 | Geometry, drawings, toolpaths | FreeCAD (OpenCascade, TechDraw, CAM) | `tools/`, `cam/` |
-| Stress of one part or several, yielding, natural frequencies, buckling, vibration and shock, heat transfer, topology optimisation (FEM) | Gmsh and CalculiX, installed programs | `tools/fem.py`, `fem_assembly.py`, `vibration.py`, `heat.py`, `topology.py` |
+| Stress of one part or several, yielding, natural frequencies, buckling, vibration and shock, topology optimisation (FEM) | Gmsh and CalculiX, installed programs | `tools/fem.py`, `fem_assembly.py`, `vibration.py`, `topology.py` |
+| Heat transfer (FEM) | Gmsh and CalculiX, installed programs | `tools/heat.py` |
 | Flow around and through parts (CFD) | OpenFOAM, an installed program | `cfd/` |
 | Rigid-body motion | the `dynamics` package, plain Python | `dynamics/` |
 | Hands-on mode in the 3D view | its own rigid-body engine, plain JavaScript in the page | `web/static/physics.js` |
@@ -455,6 +456,20 @@ it. See [materials.md](materials.md) for the user-facing behaviour.
   global axes) is scaled by density to kg*mm^2; tensors are combined with the parallel-axis theorem
   and diagonalised with a Jacobi solver in plain Python, so all of it is unit-tested without FreeCAD.
 
+### Heat transfer
+`tools/heat_tools.py` registers `analyze_heat` (user guide: [heat.md](heat.md)) and `tools/heat.py` holds
+everything that needs no FreeCAD: the conditions, the CalculiX heat transfer deck (steady, or transient
+with automatic time increments and results at 20 time points), and the heat accounting. It reuses the
+stress analysis's mesh, program runner, plot and stored results (below). Heat loads, convection and
+radiation are written as loads on element faces, which CalculiX integrates over curved faces; areas and
+heat totals use the same three-point rule on the 6-node triangles, so a power in W is applied exactly
+on curved faces too. The heat through a held face is CalculiX's reaction (`RFL`), which leaves out loads
+applied to the held nodes themselves, so those are added back; heat in and out of a steady result must
+agree within 1 % or the direct solver repeats the solve and the result is then refused. The summary is
+stored in a hidden `CopilotHeat` property together with the conditions, which is what
+`analyze_stress(heat_analysis=true)` reads: it writes the same conditions into its coupled
+temperature-displacement step (`heat.Coupled`), so the stress mesh need not match the heat mesh.
+
 ### Stress analysis
 `tools/fem_tools.py` registers `analyze_stress` and `stress_results`; the user guide is [fem.md](fem.md).
 The checks on top of a static result (fatigue, fracture of brittle materials, mesh convergence) are in
@@ -472,16 +487,6 @@ bands (`scene/fem_plot.py`) drawn by the software renderer, with the legend and 
 image. In the web app the tool also keeps the mesh boundary with a value per vertex in `ctx.state`
 (`fem_view`, with the object's `geometry_key`); `GET /results` serves it while the key still matches, and
 the viewer draws it with a banded shader in place of the part's surface, with a legend and a marker.
-
-### Heat transfer analysis
-`tools/heat_tools.py` registers `analyze_heat` and `heat_results`; the user guide is [thermal.md](thermal.md).
-It meshes, runs CalculiX, plots and keeps the result for the 3D view with the stress analysis's functions.
-Everything thermal is in `tools/heat.py`, plain Python: the conditions, a `*HEAT TRANSFER` deck in mm, s,
-tonne and K (power in mW) with `*FILM`, `*RADIATE` and `*DFLUX` on element faces, the readers, and the heat
-flows integrated at the solver's integration points so that heat in and heat out can be compared; a steady
-result that does not balance is refused. A transient analysis is solved with two time-step sizes and
-extrapolated, since CalculiX's time integration is first-order. The summary is stored in a hidden
-`CopilotHeat` property with the same fingerprint.
 
 ### Topology optimisation
 `tools/topology_tools.py` registers `optimize_topology`; the user guide is [topology.md](topology.md). It

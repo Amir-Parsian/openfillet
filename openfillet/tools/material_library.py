@@ -15,8 +15,8 @@ property                        unit       used by
                                            the end of the hardening curve of a plastic analysis
 ``fatigue_strength_mpa``        MPa        measured, fully reversed, at ``fatigue_cycles`` (instead of an estimate)
 ``thermal_expansion_um_m_k``    um/(m K)   thermal stress, shrink fits
-``thermal_conductivity_w_m_k``  W/(m K)    the heat analysis (analyze_heat)
-``specific_heat_j_kg_k``        J/(kg K)   the heat analysis over time: heating and cooling
+``thermal_conductivity_w_m_k``  W/(m K)    heat transfer analysis (analyze_heat) and its thermal stress
+``specific_heat_j_kg_k``        J/(kg K)   heat transfer analysis: warming up and cooling down over time
 ``flexural_strength_mpa``       MPa        wood and boards: the modulus of rupture along the grain (reference)
 ==============================  =========  ====================================================================
 

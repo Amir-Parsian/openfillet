@@ -50,6 +50,16 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   factor, castings that break below 5 % elongation get a note, ductile iron takes the full notch factor in
   fatigue, and materials without cutting data or a typical price make CAM and the cost estimate ask instead of
   guessing. See [docs/materials.md](docs/materials.md).
+- **Heat transfer analysis** (`analyze_heat`, in the `simulation` tool group): how hot a part gets and
+  where, solved with Gmsh and CalculiX like the stress analysis. Heat enters as a power or flux on faces
+  or is generated inside the part; it leaves by convection to air or a liquid, by radiation and through
+  faces held at a temperature. The steady state gives the hottest and coldest points, the heat through
+  every condition with a balance check, the thermal resistance of a heat sink, the largest heat flux and
+  a check against a temperature limit; `analysis: "transient"` follows warming up and cooling down over
+  time and reports when a temperature is reached. The result comes with a colour plot of the temperature
+  (also on the part in the web app's 3D view) and is stored on the part for `stress_results`.
+  `analyze_stress` takes `heat_analysis: true` for the thermal stress of the last steady heat analysis.
+  Thermal conductivity and specific heat come from the material library. See [docs/heat.md](docs/heat.md).
 - **Dynamic simulation of assemblies** (`simulate_dynamics`, loaded with the new `dynamics` tool group): an
   assembly simulated over time as rigid bodies. Masses come from the parts' materials; grounded parts stay
   put, parts joined by fixed joints move as one, and revolute, slider, cylindrical and ball joints move
@@ -94,18 +104,6 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   rigid floor, each with the peak stress and where it is, the safety factor, a colour plot and the response
   curve or time history (optionally as CSV). `stress_results` returns the last result under `vibration`. See
   [docs/vibration.md](docs/vibration.md).
-- **Heat transfer analysis** (`analyze_heat`, `heat_results`, in the new `thermal` tool group): the temperatures
-  of one solid in the steady state or over time, meshed with Gmsh and solved with CalculiX like `analyze_stress`.
-  Faces can be held at a temperature, cooled or heated by convection (a coefficient and an ambient temperature),
-  take a heat flux (a power in W or W/m²) or radiate to their surroundings, and heat can be generated in the
-  solid; faces without a condition are insulated. The result gives the lowest, highest and mean temperature,
-  per condition the faces' mean temperature and the heat flow through them, and the balance of heat in and
-  out (a steady result that does not balance is refused). `analysis: "transient"` follows the part from a
-  starting temperature: a time series with `probes`, the time `until_temperature` is first reached, and whether
-  the end is close to the steady state. A steady problem with nothing to take the heat away is refused with what
-  to add. The temperature plot comes with the result and colours the part in the web app's 3D view. The
-  conductivity and specific heat come from the [material library](docs/materials.md) (for the few
-  materials it has none for, the tool asks). See [docs/thermal.md](docs/thermal.md).
 - **Stress analysis of several parts** (`analyze_assembly_stress`, in the new `assembly_stress` tool group): a linear
   static analysis of several solids together, each with its own material. Parts are joined where their faces
   touch, which is found from the geometry (flat and curved faces, with the touching area): **bonded** by

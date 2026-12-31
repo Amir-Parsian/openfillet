@@ -159,9 +159,14 @@ def test_key_numbers_of_known_and_unknown_tools():
     assert [(n["name"], n["value"]) for n in studies.key_numbers("analyze_stress", bent)] == [
         ("max von Mises stress", 240.0), ("max plastic strain", 0.275)]
     # the other analyses name their own numbers
-    assert studies.key_numbers("analyze_heat", {"max_c": 81.0, "min_c": 20.0, "mean_c": 44.5, "mesh": {"nodes": 9}}) == [
-        {"name": "max temperature", "unit": "°C", "value": 81.0}, {"name": "min temperature", "unit": "°C", "value": 20.0},
-        {"name": "mean temperature", "unit": "°C", "value": 44.5}]
+    sink = {"temperature": {"max_c": 81.0, "min_c": 20.0, "mean_c": 44.5, "max_at": {"point": [0, 0, 0]}},
+            "thermal_resistance": {"k_per_w": 3.73, "rise_k": 56.0, "power_w": 15.0, "to_c": 25.0},
+            "limit": {"max_temperature_c": 90.0, "margin_k": 9.0, "ok": True}, "mesh": {"nodes": 9}}
+    assert [(n["name"], n["unit"], n["value"]) for n in studies.key_numbers("analyze_heat", sink)] == [
+        ("max temperature", "°C", 81.0), ("min temperature", "°C", 20.0), ("mean temperature", "°C", 44.5),
+        ("thermal resistance", "K/W", 3.73), ("margin to the temperature limit", "K", 9.0)]
+    warmed = {"temperature": {"max_c": 60.0, "min_c": 31.0, "mean_c": 40.0}, "heat_stored_j": 512.0}
+    assert [n["name"] for n in studies.key_numbers("analyze_heat", warmed)][-1] == "heat stored"
     shaken = {"stress": {"max_von_mises_mpa": 120.0}, "safety": {"safety_factor": 2.1}, "frequency_hz": 104.7}
     assert [n["name"] for n in studies.key_numbers("analyze_vibration", shaken)] == [
         "max von Mises stress", "safety factor", "worst frequency"]

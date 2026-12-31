@@ -1,778 +1,658 @@
-"""Heat transfer analysis (analyze_heat): conditions, solver input, result readers, heat flows and the
-time series, without FreeCAD.
+"""Heat transfer (analyze_heat): boundary conditions, solver input, heat accounting, results (no FreeCAD needed).
 
 The end-to-end tests at the bottom run the real Gmsh and CalculiX when they are on PATH (a fake object
-stands in for FreeCAD); they are skipped otherwise. tests/freecad/test_heat_freecad.py runs the tool on
-real FreeCAD parts against textbook formulas."""
+stands in for FreeCAD) and compare with textbook solutions; they are skipped otherwise.
+tests/freecad/test_heat_freecad.py runs the tool on real FreeCAD parts."""
 
+import json
 import math
-from array import array
 
 import pytest
 from pytest import approx
 
+from openfillet.agent.toolsets import GROUPS
 from openfillet.tools import ToolError, build_registry
-from openfillet.tools import fem, heat, heat_tools
+from openfillet.tools import fem, fem_tools, heat, heat_tools
 from openfillet.tools import materials as mat
-from test_fem import HAVE_SOLVER, FakeObj, tet_msh
-from test_fem import box  # noqa: F401  (a fixture: a box part without FreeCAD)
+from openfillet.tools.fem_more import FaceTemperature
+from test_fem import HAVE_SOLVER, FakeContext, FakeObj, FakeShape, tet_msh
 
-SIGMA = 5.670374419e-8  # W/(m^2 K^4)
-K_S235 = mat.BY_KEY["steel-s235"].thermal_conductivity_w_m_k  # W/(m K), from the material library
+needs_solver = pytest.mark.skipif(not HAVE_SOLVER, reason="gmsh and ccx are not installed")
+ALU = heat.ThermalMaterial("Aluminium", 167.0, 2700.0, 896.0)
 
 
 def tet():
-    """One 10-node tetrahedron with corners at the origin and 10 mm along x, y and z. Face1 is the plane
-    z = 0, Face2 y = 0, Face4 x = 0 (50 mm^2 each) and Face3 the slanted one (86.6 mm^2)."""
+    """One 10-node tetrahedron with corners at the origin and 10 mm along x, y and z; faces 1 to 4."""
     return fem.read_msh(tet_msh())
 
 
-def field(mesh, f):
-    return {n: f(*mesh.nodes[n]) for n in mesh.used_nodes()}
-
-
-ALU = heat.ThermalMaterial("Aluminium", 167.0, 896.0, 2700.0)
-
-
-# ----------------------------------------------------------------------
-# conditions
-# ----------------------------------------------------------------------
-
-def test_conditions_describe_themselves_and_list_their_faces():
-    cond = heat.Conditions([heat.FixedTemperature([1], 80.0)], [heat.Convection([3, 4], 25.0)],
-                           [heat.HeatFlux([2], power=2.0), heat.HeatFlux([5], flux=5000.0)],
-                           [heat.Radiation([3], 0.9, 30.0)], 1.5)
-    assert cond.faces() == [1, 2, 3, 4, 5]
-    assert cond.describe() == [
-        "Face1: held at 80 °C", "Face3, Face4: convection, 25 W/(m²·K) to 20 °C",
-        "Face2: heat flux, 2 W in total", "Face5: heat flux, 5000 W/m²",
-        "Face3: radiation, emissivity 0.9 to 30 °C", "heat source, 1.5 W generated evenly in the solid"]
-    heat.check_conditions(cond, False)
-    assert heat.face_names(list(range(1, 10)), 3) == "Face1, Face2, Face3 and 6 more"
-
-
-def test_conditions_without_an_answer_are_refused():
-    flux = [heat.HeatFlux([2], power=2.0)]
-    with pytest.raises(ToolError, match="no thermal conditions: give temperatures"):
-        heat.check_conditions(heat.Conditions(), False)
-    # heat in and nothing that takes it out: no steady state; the message says what to add
-    with pytest.raises(ToolError, match="nothing takes the heat away.*Add convection.*5-10.*radiation.*temperatures"):
-        heat.check_conditions(heat.Conditions(heat_flux=flux), False)
-    with pytest.raises(ToolError, match="nothing takes the heat away"):
-        heat.check_conditions(heat.Conditions(heat_source_w=3.0), False)
-    heat.check_conditions(heat.Conditions(heat_flux=flux), True)  # over time it simply warms
-    heat.check_conditions(heat.Conditions(heat_flux=flux, radiation=[heat.Radiation([1], 0.9)]), False)
-    with pytest.raises(ToolError, match=r"temperatures\[2\]: Face1 has two temperatures"):
-        heat.check_conditions(heat.Conditions([heat.FixedTemperature([1], 5), heat.FixedTemperature([1], 9)]), False)
-    with pytest.raises(ToolError, match=r"convection\[1\]: Face1 is held at a temperature"):
-        heat.check_conditions(heat.Conditions([heat.FixedTemperature([1], 5)], [heat.Convection([1], 10)]), False)
-    with pytest.raises(ToolError, match=r"heat_flux\[2\]: Face2 is in two heat_flux entries"):
-        heat.check_conditions(heat.Conditions([heat.FixedTemperature([1], 5)], heat_flux=flux + flux), False)
-    # convection, radiation and a heat flux can share a face
-    heat.check_conditions(heat.Conditions([], [heat.Convection([2], 10)], flux, [heat.Radiation([2], 0.5)]), False)
-
-
-def test_expected_range_and_its_warning():
-    held, air = [heat.FixedTemperature([1], 100.0)], [heat.Convection([2], 10.0, 20.0)]
-    assert heat.expected_range(heat.Conditions(held, air), None) == (20.0, 100.0)
-    assert heat.expected_range(heat.Conditions(held, air), 150.0) == (20.0, 150.0)
-    # heat going in can make it hotter than anything around it, heat taken out colder
-    assert heat.expected_range(heat.Conditions(held, air, [heat.HeatFlux([3], power=1.0)]), None) == (20.0, None)
-    assert heat.expected_range(heat.Conditions(held, air, heat_source_w=-1.0), None) == (None, 100.0)
-    assert heat.expected_range(heat.Conditions(heat_flux=[heat.HeatFlux([3], flux=1.0)]), None) == (None, None)
-    assert heat.range_warnings(19.99, 100.0, (20.0, 100.0), False) == []
-    steady = heat.range_warnings(15.0, 100.0, (20.0, 100.0), False)
-    assert len(steady) == 1 and "5 K below what the conditions allow (the coldest is 20 °C)" in steady[0]
-    assert steady[0].endswith("Use a finer mesh.")
-    over = heat.range_warnings(20.0, 103.0, (20.0, 100.0), True)
-    assert "3 K above" in over[0] and "first moments" in over[0] and "later steps are not affected" in over[0]
-    assert heat.range_warnings(-50.0, 500.0, (None, None), True) == []
-    assert "0.5 W/(m²·K) is unusual" in heat.coefficient_warnings(heat.Conditions([], [heat.Convection([1], 0.5)]))[0]
-    assert heat.coefficient_warnings(heat.Conditions([], [heat.Convection([1], 8.0)])) == []
+@pytest.fixture
+def box(tmp_path, monkeypatch):
+    """A box as a fake FreeCAD object (its BREP comes from Gmsh), 100 x 10 x 10 mm unless told."""
+    def make(lx=100.0, ly=10.0, lz=10.0, solids=1):
+        shape = FakeShape(str(tmp_path), lx, ly, lz, solids)
+        obj = FakeObj("Beam")
+        obj.Shape = shape
+        monkeypatch.setattr(fem_tools, "document_shape", lambda o: shape)
+        return FakeContext(obj), obj
+    return make
 
 
 # ----------------------------------------------------------------------
-# element faces and integration points
+# integration over the (curved) boundary
 # ----------------------------------------------------------------------
 
-def test_boundary_triangles_know_their_element_face():
+def test_flat_triangle_weights_give_its_area_and_the_consistent_shares():
     mesh = tet()
-    # CalculiX numbers a tetrahedron's faces S1 (nodes 1-2-3), S2 (1-4-2), S3 (2-4-3), S4 (3-4-1)
-    assert heat.element_faces(mesh) == [(1, 1), (1, 2), (1, 3), (1, 4)]
-    mesh.tris.append((1, 2, 99, 5, 98, 97))
-    mesh.tri_face.append(9)
-    with pytest.raises(ToolError, match="surface triangle without a volume element"):
-        heat.element_faces(mesh)
+    b = heat.Boundary(mesh)
+    assert b.area([1]) == approx(50.0) and b.area([1, 2, 4]) == approx(150.0)
+    assert b.area([3]) == approx(math.sqrt(3) / 4 * 200)  # the inclined face: equilateral, side 10 sqrt(2)
+    shares = b.nodal_area([1])
+    tri = mesh.tris[0]
+    assert [shares[n] for n in tri[:3]] == approx([0, 0, 0], abs=1e-12)  # corners carry nothing
+    assert [shares[n] for n in tri[3:]] == approx([50 / 3.0] * 3)  # mid-side nodes a third each
 
 
-def test_face_integration_is_exact_for_flat_faces_and_quadratic_fields():
+def test_curved_triangle_is_integrated_as_the_solver_does():
+    # a right triangle whose long side bulges out by 0.1 sqrt(2) at its middle: the area under a
+    # parabola is 2/3 x chord x sagitta more than the straight triangle's
+    nodes = {1: (0.0, 0.0, 0.0), 2: (1.0, 0.0, 0.0), 3: (0.0, 1.0, 0.0),
+             4: (0.5, 0.0, 0.0), 5: (0.6, 0.6, 0.0), 6: (0.0, 0.5, 0.0)}
+    w = heat.tri_weights(nodes, (1, 2, 3, 4, 5, 6))
+    assert sum(w) == approx(0.5 + 2 / 3.0 * math.sqrt(2) * 0.1 * math.sqrt(2))
+    assert len(w) == 3 and all(x > 0 for x in w)
+
+
+def test_every_boundary_triangle_knows_its_element_face():
     mesh = tet()
-    surf = heat.surface(mesh, [1, 3])
-    assert surf.area([1]) == approx(50.0) and surf.area([3]) == approx(math.sqrt(3) / 4 * 200)
-    assert surf.area([2]) == 0 and sorted(surf.tris) == [1, 3]  # only the faces asked for
-    for _w, n in surf.points[surf.tris[1][0]]:
-        assert sum(n) == approx(1.0)
-    # the mean of T = x + 2 y + 3 z over the triangle (0,0), (10,0), (0,10) is its value at the centroid
-    area, mean = surf.mean([1], field(mesh, lambda x, y, z: x + 2 * y + 3 * z))
-    assert area == approx(50.0) and mean == approx(10.0)
-    # and of x^2 it is a^2 / 6
-    assert surf.mean([1], field(mesh, lambda x, y, z: x * x))[1] == approx(100.0 / 6)
-    assert surf.mean([1, 3], field(mesh, lambda x, y, z: 7.0))[1] == approx(7.0)
+    b = heat.Boundary(mesh)
+    for ti, tri in enumerate(mesh.tris):
+        elem, face = b.element_face(ti)
+        assert elem == 1 and 1 <= face <= 4
+        corners = {mesh.tets[0][k] for k in fem._TET_FACES[face - 1]}
+        assert corners == set(tri[:3])
+    assert sorted(b.element_face(ti)[1] for ti in range(4)) == [1, 2, 3, 4]
 
 
-def test_curved_faces_are_integrated_as_the_solver_sees_them():
+def test_nodal_volume_and_internal_heat_add_up():
     mesh = tet()
-    tri = mesh.tris[0]  # Face1, in the plane z = 0
-    for n in tri[3:]:  # bulge its mid-side nodes out of the plane
-        x, y, _z = mesh.nodes[n]
-        mesh.nodes[n] = (x, y, -0.8)
-    got = sum(w for w, _n in heat.tri_points(mesh, tri))
-
-    def point(xi, et):  # the quadratic triangle's surface, for a reference area from many small flat triangles
-        n = heat._tri_shape(xi, et)[0]
-        return tuple(sum(n[i] * mesh.nodes[tri[i]][k] for i in range(6)) for k in range(3))
-
-    m, ref = 60, 0.0
-    for i in range(m):
-        for j in range(m - i):
-            a, b, c = point(i / m, j / m), point((i + 1) / m, j / m), point(i / m, (j + 1) / m)
-            ref += fem.norm(fem._cross(fem._sub(b, a), fem._sub(c, a))) / 2
-            if i + j < m - 1:
-                d = point((i + 1) / m, (j + 1) / m)
-                ref += fem.norm(fem._cross(fem._sub(d, b), fem._sub(c, b))) / 2
-    assert ref > 50.5  # clearly larger than the flat face
-    assert got == approx(ref, rel=2e-3)  # the three-point rule CalculiX uses
-    assert fem.tri_area_normal(mesh, tri)[0] == approx(50.0)  # the flat triangle through the corners misses it
+    shares = heat.nodal_volume(mesh)
+    assert sum(shares.values()) == approx(1000 / 6.0)
+    q = heat.internal_heat(mesh, 3.0)
+    assert sum(q.values()) == approx(3000.0)  # mW
+    assert q[1] < 0 < q[5]  # corners carry a negative share, mid-side nodes a positive one
 
 
-def test_volume_shares_of_straight_and_curved_tetrahedra():
-    mesh = tet()
-    solid = heat.body(mesh)
-    assert solid.volume == approx(1000.0 / 6)
-    # a straight 10-node tetrahedron puts -1/20 of its volume on each corner and 1/5 on each mid-side node
-    assert [solid.shares[n] for n in (1, 2, 3, 4)] == approx([-1000.0 / 120] * 4)
-    assert [solid.shares[n] for n in (5, 6, 7, 8, 9, 10)] == approx([1000.0 / 30] * 6)
-    # the integration-point rule gives the same for it
-    assert heat._straight(mesh.nodes, mesh.tets[0])
-    n, dxi, det, dze = heat._TET_POINTS[0]
-    assert sum(n) == approx(1.0) and sum(dxi) == approx(0.0) and sum(det) == approx(0.0) and sum(dze) == approx(0.0)
-    mid = mesh.tets[0][4]  # the mid-side node of edge 1-2, on the x axis
-    x, y, z = mesh.nodes[mid]
-    mesh.nodes[mid] = (x, y - 1.0, z - 1.0)  # bulge the edge outwards
-    assert not heat._straight(mesh.nodes, mesh.tets[0])
-    volume, shares = heat.tet_shares(mesh, mesh.tets[0])
-    assert volume > 1000.0 / 6 + 5 and sum(shares) == approx(volume)
-    assert heat.body(mesh).volume == approx(volume)
-    # the mean temperature of the solid: T = x has its mean at the centroid, 2.5
-    mesh = tet()
-    nodes = mesh.used_nodes()
-    assert heat.volume_mean(heat.body(mesh), nodes, [mesh.nodes[n][0] for n in nodes]) == approx(2.5)
-    # heat taken up: rho c V dT = 2700 * 896 * 166.7e-9 m^3 * 10 K
-    assert heat.stored_heat_j(ALU, heat.body(mesh), 30.0, 20.0) == approx(2700 * 896 * 1000e-9 / 6 * 10)
-    assert heat.stored_heat_j(heat.ThermalMaterial("x", 1.0), heat.body(mesh), 30.0, 20.0) is None
+def test_a_power_is_spread_as_a_flux_over_the_integrated_area():
+    b = heat.Boundary(tet())
+    assert heat.load_flux(b, heat.HeatLoad([1], power_w=2.0)) == approx(2000.0 / 50.0)  # mW/mm^2
+    assert heat.load_flux(b, heat.HeatLoad([1, 2], power_w=-1.0)) == approx(-10.0)
+    assert heat.load_flux(b, heat.HeatLoad([1], flux_w_m2=1000.0)) == approx(1.0)
+    total = sum(b.nodal_heat([1], None, lambda _t: 40.0).values())
+    assert total == approx(2000.0)
 
 
 # ----------------------------------------------------------------------
 # solver input
 # ----------------------------------------------------------------------
 
-def everything():
+def full_case():
+    return heat.HeatCase([FaceTemperature([1], 80.0)], [heat.HeatLoad([2], power_w=1.5)],
+                         [heat.Convection([3, 4], 12.0, 25.0)], [heat.Radiation([3], 0.85, 22.0)], 0.4)
+
+
+def test_steady_deck_has_every_condition_in_solver_units():
     mesh = tet()
-    cond = heat.Conditions([heat.FixedTemperature([1], 80.0)], [heat.Convection([3], 25.0, 20.0)],
-                           [heat.HeatFlux([2], power=2.0), heat.HeatFlux([4], flux=5000.0)],
-                           [heat.Radiation([3], 0.9, 30.0)], 1.5)
-    return mesh, cond, heat.surface(mesh, cond.faces()), heat.element_faces(mesh), heat.body(mesh)
+    b = heat.Boundary(mesh)
+    deck = heat.heat_deck(mesh, b, ALU, full_case(), start_c=30.0)
+    lines = deck.splitlines()
+    assert "*HEAT TRANSFER, STEADY STATE, SOLVER=ITERATIVE CHOLESKY" in lines
+    assert "*PHYSICAL CONSTANTS, ABSOLUTE ZERO=-273.15, STEFAN BOLTZMANN=5.67037442e-11" in lines
+    assert lines[lines.index("*CONDUCTIVITY") + 1] == "167"
+    assert "*DENSITY" not in lines and "*SPECIFIC HEAT" not in lines  # a steady state does not need them
+    assert lines[lines.index("*INITIAL CONDITIONS, TYPE=TEMPERATURE") + 1] == "Nall,30"
+    assert lines[lines.index("*BOUNDARY") + 1] == "NT1,11,11,80"
+    e2, f2 = b.element_face(mesh.tri_face.index(2))
+    assert lines[lines.index("*DFLUX") + 1] == "%d,S%d,30" % (e2, f2)  # 1500 mW over 50 mm^2
+    film = lines[lines.index("*FILM") + 1:lines.index("*RADIATE")]
+    assert len(film) == 2 and all(row.endswith(",25,0.012") and ",F" in row for row in film)  # W/(m^2 K) x 1e-3
+    e3, f3 = b.element_face(mesh.tri_face.index(3))
+    assert lines[lines.index("*RADIATE") + 1] == "%d,R%d,22,0.85" % (e3, f3)
+    cflux = lines[lines.index("*CFLUX") + 1:lines.index("*FILM")]
+    assert len(cflux) == 10 and sum(float(row.split(",")[2]) for row in cflux) == approx(400.0, rel=1e-6)
+    assert all(row.split(",")[1] == "11" for row in cflux)
+    assert lines[-5:] == ["*EL FILE", "HFL", "*NODE PRINT, NSET=NT1, TOTALS=ONLY", "RFL", "*END STEP"]
+    # CalculiX reads at most 20 characters of a number
+    assert all(len(field) <= 20 for row in lines if not row.startswith("*") for field in row.split(","))
 
 
-def test_steady_deck_and_its_units():
-    mesh, cond, surf, elements, solid = everything()
-    deck = heat.ccx_input(mesh, ALU, cond, surf, elements, solid.volume, 35.0)
-    assert "*ELEMENT, TYPE=C3D10, ELSET=Eall\n1,1,2,3,4,5,6,7,8,10,9\n" in deck
-    assert "*NSET, NSET=NT1\n1,2,3,5,6,7" in deck
-    # W/(m K) is mW/(mm K); a steady state needs no heat capacity
-    assert "*MATERIAL, NAME=MAT\n*CONDUCTIVITY\n167\n*SOLID SECTION, ELSET=Eall, MATERIAL=MAT\n" in deck
-    assert "*SPECIFIC HEAT" not in deck and "*DENSITY" not in deck
-    assert "*PHYSICAL CONSTANTS, ABSOLUTE ZERO=-273.15, STEFAN BOLTZMANN=5.67037442e-11\n" in deck
-    assert "*INITIAL CONDITIONS, TYPE=TEMPERATURE\nNall,35\n*STEP\n*HEAT TRANSFER, STEADY STATE\n" in deck
-    assert "*BOUNDARY\nNT1,11,11,80\n" in deck
-    # 25 W/(m^2 K) is 0.025 mW/(mm^2 K), on face 3 of element 1 with the air at 20
-    assert "*FILM\n1,F3,20,0.025\n" in deck
-    assert "*RADIATE\n1,R3,30,0.9\n" in deck
-    # 2 W on 50 mm^2 is 40 mW/mm^2; 5000 W/m^2 is 5 mW/mm^2; 1.5 W in 166.7 mm^3 is 9 mW/mm^3
-    assert "*DFLUX\n1,S2,40\n1,S4,5\nEall,BF,9\n" in deck
-    assert deck.endswith("*NODE FILE\nNT\n*NODE PRINT, NSET=NT1, TOTALS=ONLY\nRFL\n*END STEP\n")
-    assert heat.flux_mw_mm2(heat.HeatFlux([2], power=-2.0), 50.0) == approx(-40.0)
-    assert heat.STEFAN_BOLTZMANN_MM == approx(5.670374419e-11)
-    # without radiation there are no physical constants, and without held faces no node print
-    plain = heat.Conditions([], [heat.Convection([3], 25.0)], [heat.HeatFlux([2], power=2.0)])
-    deck = heat.ccx_input(mesh, ALU, plain, heat.surface(mesh, plain.faces()), elements)
-    assert "*PHYSICAL CONSTANTS" not in deck and "*NODE PRINT" not in deck and "*BOUNDARY" not in deck
+def test_direct_solver_and_a_case_without_radiation():
+    mesh = tet()
+    case = heat.HeatCase([FaceTemperature([1], 80.0)], [], [heat.Convection([3], 10.0, 20.0)])
+    deck = heat.heat_deck(mesh, heat.Boundary(mesh), ALU, case, direct=True)
+    assert "*HEAT TRANSFER, STEADY STATE\n" in deck and "SOLVER" not in deck
+    assert "PHYSICAL CONSTANTS" not in deck and "*RADIATE" not in deck and "*DFLUX" not in deck
 
 
-def test_transient_deck():
-    mesh, cond, surf, elements, solid = everything()
-    deck = heat.ccx_input(mesh, ALU, cond, surf, elements, solid.volume, 20.0, (100.0, 20, 4), iterative=True)
-    # J/(kg K) is 1e6 mJ/(t K), kg/m^3 is 1e-12 t/mm^3
-    assert "*CONDUCTIVITY\n167\n*SPECIFIC HEAT\n896000000\n*DENSITY\n2.7e-09\n" in deck
-    # 20 fixed increments of 5 s, written every fourth
-    assert "*STEP, INC=30\n*HEAT TRANSFER, DIRECT, SOLVER=ITERATIVE SCALING\n5,100\n" in deck
-    assert "*NODE FILE, FREQUENCY=4\nNT\n*NODE PRINT, NSET=NT1, TOTALS=ONLY, FREQUENCY=4\nRFL\n" in deck
-    assert "*HEAT TRANSFER, DIRECT\n" in heat.ccx_input(mesh, ALU, cond, surf, elements, solid.volume, 20.0,
-                                                        (100.0, 20, 4))
+def test_transient_deck_steps_through_time_and_keeps_evenly_spaced_results():
+    mesh = tet()
+    case = heat.HeatCase([], [], [heat.Convection([1, 2, 3, 4], 20.0, 20.0)])
+    tr = heat.Transient(600.0, 150.0)
+    assert tr.times()[0] == approx(30.0) and tr.times()[-1] == approx(600.0) and len(tr.times()) == heat.TIME_POINTS
+    lines = heat.heat_deck(mesh, heat.Boundary(mesh), ALU, case, tr).splitlines()
+    assert lines[lines.index("*DENSITY") + 1] == "2.7e-09"  # t/mm^3
+    assert lines[lines.index("*SPECIFIC HEAT") + 1] == "896000000"  # mJ/(t K)
+    assert lines[lines.index("*INITIAL CONDITIONS, TYPE=TEMPERATURE") + 1] == "Nall,150"
+    points = lines.index("*TIME POINTS, NAME=TP")
+    assert lines[points + 1].startswith("30,60,90") and lines[points + 3].endswith("570,600")
+    step = lines.index("*HEAT TRANSFER, SOLVER=ITERATIVE CHOLESKY")
+    assert lines[step - 3:step] == ["*CONTROLS, PARAMETERS=TIME INCREMENTATION", ",,,,,,,,,", ",,,,,,1.1,"]
+    assert lines[step + 1] == "0.3,600,0.0003,15"  # first, duration, smallest and largest increment
+    assert "*NODE FILE, TIME POINTS=TP" in lines and "HFL" not in lines
+    with pytest.raises(ToolError, match="density and specific heat"):
+        heat.heat_deck(mesh, heat.Boundary(mesh), heat.ThermalMaterial("x", 1.0), case, tr)
 
 
-def test_deck_refuses_what_is_missing():
-    mesh, cond, surf, elements, solid = everything()
-    with pytest.raises(ToolError, match="needs a thermal conductivity"):
-        heat.ccx_input(mesh, heat.ThermalMaterial("x", 0.0), cond, surf, elements, solid.volume)
-    with pytest.raises(ToolError, match="specific heat and density"):
-        heat.ccx_input(mesh, heat.ThermalMaterial("x", 5.0), cond, surf, elements, solid.volume, 20.0, (10.0, 20, 1))
-    with pytest.raises(ToolError, match="needs a duration"):
-        heat.ccx_input(mesh, ALU, cond, surf, elements, solid.volume, 20.0, (0.0, 20, 1))
-    with pytest.raises(ToolError, match="no volume for the heat source"):
-        heat.ccx_input(mesh, ALU, cond, surf, elements)
-    bad = heat.Conditions([], [heat.Convection([3], 0.0)])
-    with pytest.raises(ToolError, match="coefficient must be positive"):
-        heat.ccx_input(mesh, ALU, bad, heat.surface(mesh, [3]), elements)
-    bad = heat.Conditions([heat.FixedTemperature([1], 5)], radiation=[heat.Radiation([3], 1.5)])
-    with pytest.raises(ToolError, match="emissivity must be above 0 and at most 1"):
-        heat.ccx_input(mesh, ALU, bad, heat.surface(mesh, [1, 3]), elements)
-
-
-def test_time_plan():
-    # (reported steps, sampled times, solver increments, increments per sample)
-    assert heat.time_plan(20, 5000) == (20, 20, 20, 1)
-    assert heat.time_plan(5, 5000) == (5, 20, 20, 1)  # sampled more often than reported
-    assert heat.time_plan(8, 5000) == (8, 24, 24, 1)
-    assert heat.time_plan(50, 5000) == (50, 50, 50, 1)
-    assert heat.time_plan(500, 5000) == (100, 100, 100, 1)  # at most MAX_STEPS
-    assert heat.time_plan(1, 5000)[0] == 2
-    # a large mesh: fewer samples fit the memory, the solver still takes 20 steps
-    assert heat.time_plan(20, 200000) == (10, 10, 20, 2)
-    assert heat.time_plan(4, 150000) == (4, 12, 24, 2)
-    assert heat.time_plan(20, 2000000) == (5, 5, 20, 4)
-
-
-def test_solver_errors_are_reworded_for_heat():
-    with pytest.raises(fem.ProgramError) as info:
-        fem.check_ccx_output("*ERROR in sgi: singular matrix")
-    text = heat.solver_error(str(info.value), False)
-    assert "nothing sets the temperature level" in text and "free to move" not in text
-    with pytest.raises(fem.ProgramError) as info:
-        fem.check_ccx_output("too many cutbacks\nbest solution and residuals are in the frd file")
-    assert "radiation makes it nonlinear" in heat.solver_error(str(info.value), False)
-    assert "use more steps" in heat.solver_error(str(info.value), True)
-    assert heat.solver_error("CalculiX took longer than 300 s", True).endswith("or ask for fewer steps")
-    assert heat.solver_error("CalculiX reported: *ERROR x", False) == "CalculiX reported: *ERROR x"
+def test_coupled_stress_deck_carries_the_heat_case():
+    mesh = tet()
+    steel = fem.ElasticMaterial("Steel", 210000.0, 0.3, 7850.0, 235.0, 12e-6)
+    thermal = heat.Coupled(heat.Boundary(mesh), full_case(), 50.0)
+    deck = fem.ccx_input(mesh, steel, mesh.face_nodes([4]), {}, supports=[fem.Support([4], {1: 0.0, 2: 0.0, 3: 0.0})],
+                         thermal=thermal)
+    lines = deck.splitlines()
+    assert "*COUPLED TEMPERATURE-DISPLACEMENT, STEADY STATE" in lines
+    assert lines[lines.index("*CONDUCTIVITY") + 1] == "50"  # the real conductivity, not the placeholder
+    assert lines[lines.index("*EXPANSION, ZERO=20") + 1] == "1.2e-05"
+    for card in ("*PHYSICAL CONSTANTS, ABSOLUTE ZERO=-273.15, STEFAN BOLTZMANN=5.67037442e-11", "*DFLUX", "*CFLUX",
+                 "*FILM", "*RADIATE", "NT1,11,11,80"):
+        assert card in lines, card
+    assert lines.index("*PHYSICAL CONSTANTS, ABSOLUTE ZERO=-273.15, STEFAN BOLTZMANN=5.67037442e-11") \
+        < lines.index("*MATERIAL, NAME=MAT") < lines.index("*STEP") < lines.index("*DFLUX")
+    assert lines[lines.index("*NODE FILE") + 1] == "U,NT"
+    # without a heat case nothing changes
+    plain = fem.ccx_input(mesh, steel, mesh.face_nodes([4]), {1: [0.0, 0.0, 1.0]})
+    assert "*FILM" not in plain and "COUPLED" not in plain
 
 
 # ----------------------------------------------------------------------
-# reading results
+# what can be solved
 # ----------------------------------------------------------------------
 
-FRD = """    1C
-    2C                             3                                     1
- -1         1 0.00000E+00 0.00000E+00 0.00000E+00
- -1         2 1.00000E+01 0.00000E+00 0.00000E+00
- -1         3 0.00000E+00 1.00000E+01 0.00000E+00
- -3
-    1PSTEP                         1           2           1
-  100CL  101 80.64000000           3                     1    1           1
- -4  NDTEMP      1    1
- -5  T           1    1    0    0
- -1         1 7.55260E+01
- -1         2-1.25000E+01
- -1         3 1.00000E+02
- -3
-    1PSTEP                         2           4           1
-  100CL  102 161.2800000           3                     1    2           1
- -4  DISP        4    1
- -5  D1          1    2    1    0
- -1         1 9.00000E+00 9.00000E+00 9.00000E+00
- -3
- -4  NDTEMP      1    1
- -5  T           1    1    0    0
- -1         1 6.00000E+01
- -1         2-2.00000E+01
- -1         3 1.00000E+02
- -3
- 9999
-"""
+def test_cases_that_cannot_be_solved_say_what_to_give():
+    load = heat.HeatLoad([2], power_w=5.0)
+    with pytest.raises(ToolError, match="somewhere for the heat to go.*analysis='transient'"):
+        heat.check_case(heat.HeatCase([], [load]), False)
+    heat.check_case(heat.HeatCase([], [load]), True, 20.0)  # a transient may heat up for ever
+    with pytest.raises(ToolError, match="nothing heats or cools the part: everything is at 20"):
+        heat.check_case(heat.HeatCase([FaceTemperature([1], 20.0)], [], [heat.Convection([3], 10.0, 20.0)]), False)
+    heat.check_case(heat.HeatCase([FaceTemperature([1], 20.0)], [], [heat.Convection([3], 10.0, 30.0)]), False)
+    with pytest.raises(ToolError, match="it starts at 25 °C and so are its surroundings"):
+        heat.check_case(heat.HeatCase([], [], [heat.Convection([3], 10.0, 25.0)]), True, 25.0)
+    heat.check_case(heat.HeatCase([], [], [heat.Convection([3], 10.0, 25.0)]), True, 90.0)
+    with pytest.raises(ToolError, match="Face1 is held at a temperature and also has convection"):
+        heat.check_case(heat.HeatCase([FaceTemperature([1], 50.0)], [], [heat.Convection([1, 3], 10.0, 20.0)]), False)
+    with pytest.raises(ToolError, match="Face2 has a heat load twice"):
+        heat.check_case(heat.HeatCase([FaceTemperature([1], 50.0)], [load, heat.HeatLoad([2], flux_w_m2=10.0)]), False)
 
 
-def test_read_temperatures_of_every_reported_time():
-    nodes, blocks = heat.read_temperatures(FRD.splitlines())
-    assert nodes == [1, 2, 3]
-    assert [t for t, _v in blocks] == approx([80.64, 161.28])
-    assert list(blocks[0][1]) == approx([75.526, -12.5, 100.0])  # a negative value leaves no space before it
-    assert list(blocks[1][1]) == approx([60.0, -20.0, 100.0])  # other result blocks are skipped
-    assert heat.read_temperatures([]) == ([], [])
-    with pytest.raises(ToolError, match="different sizes"):
-        heat.read_temperatures((FRD.replace(" -1         2-2.00000E+01\n", "")).splitlines())
+def test_solver_messages_become_advice():
+    with pytest.raises(fem.ProgramError, match="nowhere to go"):
+        heat.check_output("*ERROR in spooles: singular matrix")
+    with pytest.raises(fem.ProgramError, match="did not converge"):
+        heat.check_output(" *ERROR: increment size smaller than minimum\n best solution and residuals are in the frd file")
+    with pytest.raises(fem.ProgramError, match=r"CalculiX reported: \*ERROR reading \*FILM"):
+        heat.check_output("*ERROR reading *FILM")
+    with pytest.raises(fem.ProgramError, match="did not finish"):
+        heat.check_output("something else")
+    heat.check_output(" Job finished\n")
 
+
+# ----------------------------------------------------------------------
+# results
+# ----------------------------------------------------------------------
 
 DAT = """
-                        S T E P       1
+ total heat generation for set NT1 and time  0.5000000E+00
 
+        1.000000E+03
 
-                                INCREMENT     2
+ total heat generation for set NT1 and time  0.1000000E+01
 
+        2.666667E+03
 
- total heat generation for set NT1 and time  0.2000000E-01
+ total heat generation for set NT2 and time  0.1000000E+01
 
-        3.618367E+05
-
- total heat generation for set NT2 and time  0.2000000E-01
-
-       -1.500000E+02
-
-                                INCREMENT     4
-
- total heat generation for set NT1 and time  0.4000000E-01
-
-        2.500000E+05
+       -2.500000E+03
 """
 
 
-def test_read_heat_totals_per_set_and_time():
-    totals = heat.read_heat_totals(DAT)
-    assert totals == {"NT1": [(0.02, 361836.7), (0.04, 250000.0)], "NT2": [(0.02, -150.0)]}
+def test_heat_totals_are_the_last_of_each_set():
+    assert heat.read_heat_totals(DAT) == {"NT1": approx(2666.667), "NT2": approx(-2500.0)}
     assert heat.read_heat_totals("") == {}
 
 
-def test_blocks_at_the_wanted_times():
-    blocks = [(0.5, "a"), (1.0, "b"), (1.5, "c"), (2.0, "d"), (2.0000000001, "extra")]
-    assert heat.at_times(blocks, 2.0, 4) == [(0.5, "a"), (1.0, "b"), (1.5, "c"), (2.0, "d")]
-    assert heat.at_times(blocks, 2.0, 2) == [(1.0, "b"), (2.0, "d")]
-    with pytest.raises(ToolError, match=r"no result for 2 s \(it wrote 3 of the 4 time steps\).*stopped early"):
-        heat.at_times(blocks[:3], 2.0, 4)
+def test_frd_temperatures_and_flux():
+    blocks = [("NDTEMP", 10.0, {1: [30.0], 2: [40.0]}), ("FLUX", 10.0, {1: [3.0, 4.0, 0.0]}),
+              ("NDTEMP", 20.0, {1: [35.0], 2: [45.0]}), ("DISP", 20.0, {1: [0.0, 0.0, 0.0]})]
+    assert heat.temperature_blocks(blocks) == [(10.0, {1: 30.0, 2: 40.0}), (20.0, {1: 35.0, 2: 45.0})]
+    assert heat.flux_magnitudes(blocks) == {1: approx(5000.0)}  # 5 mW/mm^2 = 5000 W/m^2
+    assert heat.flux_magnitudes(blocks[:1]) == {}
 
 
-def test_two_time_step_sizes_are_extrapolated():
-    # backward Euler for dT/dt = -T from 1 over one unit of time, with 4 and with 8 steps, against exp(-t)
-    def euler(n, samples=4):
-        dt, t, out = 1.0 / n, 1.0, []
-        for k in range(1, n + 1):
-            t /= 1.0 + dt
-            if k % (n // samples) == 0:
-                out.append((k * dt, array("d", [t, 2 * t])))
-        return out
-
-    coarse, fine = euler(4), euler(8)
-    blocks, diffs = heat.extrapolate(coarse, fine, 1.0)
-    exact = [math.exp(-t) for t, _v in blocks]
-    errors = [abs(v[0] - e) for (_t, v), e in zip(blocks, exact)]
-    assert max(abs(v[0] - e) for (_t, v), e in zip(fine, exact)) > 0.02  # first order: 6 % off at the end
-    assert max(errors) < 0.004  # the extrapolation is ten times closer
-    assert diffs == approx([abs(f[1][1] - c[1][1]) for c, f in zip(coarse, fine)])
-    assert blocks[-1][1][1] == approx(2 * blocks[-1][1][0])
-    with pytest.raises(ToolError, match="4 and 3 time steps"):
-        heat.extrapolate(coarse, fine[:3], 1.0)
-    with pytest.raises(ToolError, match="do not report the same times"):
-        heat.extrapolate(coarse, [(t + 0.01, v) for t, v in fine], 1.0)
+def test_heat_flows_integrate_convection_and_radiation_from_the_temperatures():
+    mesh = tet()
+    b = heat.Boundary(mesh)
+    temps = {n: 60.0 for n in mesh.nodes}
+    case = heat.HeatCase([], [heat.HeatLoad([1], power_w=0.25)], [heat.Convection([2], 100.0, 20.0)],
+                         [heat.Radiation([4], 0.5, 20.0)], internal_heat_w=0.1)
+    rows, balance = heat.heat_flows(b, case, temps, {})
+    by = {r["boundary"].split(" ")[0]: r for r in rows}
+    assert by["0.25"]["heat_w"] == approx(0.25) and by["generated"]["heat_w"] == approx(0.1)
+    assert by["convection"]["heat_w"] == approx(-100.0 * 50e-6 * 40.0)  # h A (T - Tamb), leaving
+    sigma = 5.670374419e-8
+    assert by["radiation"]["heat_w"] == approx(-0.5 * sigma * 50e-6 * (333.15 ** 4 - 293.15 ** 4), rel=1e-4)
+    assert by["convection"]["mean_c"] == 60.0 and by["convection"]["max_c"] == 60.0
+    assert balance["heat_in_w"] == approx(0.35) and balance["ok"] is False  # these temperatures are not a solution
 
 
-def test_time_step_check_names_where_the_steps_are_too_long():
-    blocks = [(t, array("d", [20.0, 20.0 + 10 * t])) for t in (1.0, 2.0, 3.0, 4.0)]  # warms by 40 K
-    info, warnings = heat.time_step_check(blocks, [0.5, 0.3, 0.2, 0.1], 20.0, 20)
-    assert info == {"increments": [20, 40], "largest_difference_k": 0.5,
-                    "method": "solved with 20 and with 40 time steps (backward Euler) and extrapolated from the two"}
-    assert warnings == []  # all within 3 % of the change
-    info, warnings = heat.time_step_check(blocks, [4.0, 2.0, 0.2, 0.1], 20.0, 20)
-    assert len(warnings) == 1 and warnings[0].startswith("In the first 2 s the two time-step sizes differ by up to 4 K")
-    assert "Later values are not affected" in warnings[0] and "note" not in info
-    # before the first reported time: a note, not a warning
-    info, warnings = heat.time_step_check(blocks, [4.0, 2.0, 0.2, 0.1], 20.0, 20, first_reported=4.0)
-    assert warnings == [] and info["note"].startswith("In the first 2 s")
-    info, warnings = heat.time_step_check(blocks, [4.0, 2.0, 2.0, 3.0], 20.0, 20)
-    assert warnings[0].startswith("Over the whole duration") and "Use more steps or a shorter duration" in warnings[0]
+def test_heat_through_a_held_face_includes_what_lands_on_its_own_nodes():
+    """The solver's reaction leaves out the load other conditions put on the held nodes (the edge a held
+    face shares with a heated one): it is added, and the balance uses the reaction as it is."""
+    mesh = tet()
+    b = heat.Boundary(mesh)
+    case = heat.HeatCase([FaceTemperature([1], 20.0)], [heat.HeatLoad([2], power_w=1.0)])
+    nodal = b.nodal_heat([2], None, lambda _t: 1000.0 / 50.0)
+    held = set(mesh.face_nodes([1]))
+    on_held = sum(q for n, q in nodal.items() if n in held)
+    assert on_held == approx(1000.0 / 3.0)  # the mid-side node of the shared edge
+    temps = {n: 20.0 for n in mesh.nodes}
+    rows, balance = heat.heat_flows(b, case, temps, {"NT1": -(1000.0 - on_held)})
+    assert rows[0] == {"boundary": "held: Face1 at 20 °C", "heat_w": approx(-1.0)}
+    assert rows[1]["heat_w"] == approx(1.0)
+    assert balance == {"heat_in_w": approx(1.0), "heat_out_w": approx(1.0), "ok": True}
+    # a reaction that does not match the loads: not balanced
+    assert heat.heat_flows(b, case, temps, {"NT1": -400.0})[1]["ok"] is False
+    # no reaction known (the solver wrote none): the held row has no heat and there is no balance
+    rows, balance = heat.heat_flows(b, case, temps, None)
+    assert "heat_w" not in rows[0] and balance is None
+
+
+def test_field_summary_resistance_and_history():
+    mesh = tet()
+    shares = heat.nodal_volume(mesh)
+    temps = {n: 20.0 + mesh.nodes[n][0] for n in mesh.nodes}  # 20 at x = 0, 30 at x = 10
+    out = heat.field_summary(mesh, temps, shares, 5.0)
+    assert out["max_c"] == 30.0 and out["max_at"]["location_mm"] == [10.0, 0.0, 0.0]
+    assert out["min_c"] == 20.0 and "Face2" in out["min_at"]["faces"]
+    assert out["mean_c"] == approx(22.5)  # the centroid of the tetrahedron is at x = 2.5
+    case = heat.HeatCase([], [heat.HeatLoad([1], power_w=2.0)], [heat.Convection([2], 10.0, 20.0)])
+    rows = [{"boundary": "in", "heat_w": 2.0}, {"boundary": "out", "heat_w": -2.0}]
+    assert heat.resistance(case, rows, 30.0) == {"k_per_w": 5.0, "rise_k": 10.0, "power_w": 2.0, "to_c": 20.0}
+    two = heat.HeatCase([FaceTemperature([3], 50.0)], case.loads, case.convection)
+    assert heat.resistance(two, rows, 60.0) is None  # two different places for the heat to go: no single number
+    steps = [(10.0, {n: 30.0 for n in mesh.nodes}), (20.0, {n: 50.0 for n in mesh.nodes})]
+    table = heat.history(steps, shares, 20.0, heat.Boundary(mesh).nodal_area([1]))
+    assert [r["time_s"] for r in table] == [0.0, 10.0, 20.0] and [r["mean_c"] for r in table] == [20.0, 30.0, 50.0]
+    assert table[2]["faces_mean_c"] == 50.0
+    hit = heat.crossings(table, 40.0)
+    assert hit["hottest_point_s"] == approx(15.0) and hit["mean_s"] == approx(15.0) and hit["faces_mean_s"] == approx(15.0)
+    assert heat.crossings(table, 80.0)["hottest_point_s"] is None
+    assert heat.crossings(table, 20.0)["mean_s"] == 0.0
+    # 2700 kg/m^3 x (1000/6 mm^3) x 896 J/(kg K) x 30 K
+    assert heat.stored_energy_j(ALU, 1000 / 6.0, 50.0, 20.0) == approx(2700 * 1000 / 6.0 * 1e-9 * 896 * 30)
+
+
+def test_case_survives_storing():
+    case = full_case()
+    case.loads.append(heat.HeatLoad([4], flux_w_m2=-250.0, others=True))
+    back = heat.case_from_json(json.loads(json.dumps(case.to_json())))
+    assert back == case and back.describe() == case.describe()
+    assert case.describe() == ["temperature: Face1 at 80 °C", "1.5 W into Face2", "250 W/m² out of the other face (Face4)",
+                               "0.4 W generated inside the part", "convection 12 W/(m²·K) to 25 °C on Face3, Face4",
+                               "radiation (emissivity 0.85) to 22 °C on Face3"]
+    with pytest.raises(ToolError, match="cannot be read"):
+        heat.case_from_json({"convection": [{"faces": [1]}]})
+    assert heat.faces_text(list(range(1, 13))) == "12 faces (Face1, Face2, Face3, Face4, Face5, Face6 and 6 more)"
+    assert heat.faces_text([3, 4, 5], others=True) == "the other 3 faces"
 
 
 # ----------------------------------------------------------------------
-# heat flows and the balance
+# the tool's inputs
 # ----------------------------------------------------------------------
 
-def test_heat_flows_integrate_convection_and_radiation():
-    mesh = tet()
-    temps = field(mesh, lambda x, y, z: 50.0 + 2 * x + y)
-    cond = heat.Conditions([], [heat.Convection([1], 100.0, 20.0)], [heat.HeatFlux([2], power=0.3)],
-                           [heat.Radiation([4], 0.8, 20.0)], 0.1)
-    surf = heat.surface(mesh, cond.faces())
-    rows = heat.heat_flows(mesh, cond, surf, temps, {}, heat.body(mesh))
-    film, rad, flux, source = rows
-    # Face1 (z = 0): the mean of 50 + 2 x + y is 60, so h A (T - Tamb) = 100 * 50e-6 * 40 = 0.2 W leave
-    assert film["kind"] == "convection" and film["faces"] == ["Face1"] and film["area_mm2"] == approx(50.0)
-    assert film["mean_temperature_c"] == approx(60.0) and film["heat_flow_w"] == approx(-0.2)
-    # Face4 (x = 0, the triangle y, z >= 0, y + z <= 10): T = 50 + y, radiating sigma e (T^4 - Tamb^4) per area.
-    # The integral over the face is that of f(y) (10 - y) dy, summed here by the midpoint rule
-    m = 2000
-    total = sum(((50.0 + (i + 0.5) * 10 / m + 273.15) ** 4 - 293.15 ** 4) * (10 - (i + 0.5) * 10 / m)
-                for i in range(m)) * 10 / m * 1e-6  # m^2 K^4
-    assert rad["kind"] == "radiation" and rad["heat_flow_w"] == approx(-SIGMA * 0.8 * total, rel=1e-4)
-    assert rad["mean_temperature_c"] == approx(50.0 + 10 / 3.0, abs=1e-3)
-    # a heat flux and the heat source are what was given
-    assert flux["heat_flow_w"] == approx(0.3) and flux["condition"] == "heat flux, 0.3 W in total"
-    assert source == {"condition": "heat source, generated evenly in the solid", "kind": "heat_source",
-                      "heat_flow_w": 0.1, "_flow_mw": 100.0}
-    assert "per_face" not in film
-    public = heat.public_rows(rows)
-    assert all("_flow_mw" not in r for r in public) and public[0]["heat_flow_w"] == approx(-0.2)
+def test_inputs_become_a_heat_case():
+    case = heat_tools.parse_case({
+        "temperatures": [{"faces": ["Face1"], "temperature": 40}],
+        "heat": [{"faces": ["Face2"], "power": 15}],
+        "convection": [{"faces": ["others"], "coefficient": 10, "ambient": 25}, {"faces": ["Face3"], "coefficient": 50, "ambient": 30}],
+        "radiation": [{"faces": ["Others"], "emissivity": 0.9, "ambient": 25}],
+        "insulated_faces": ["Face6"], "internal_heat": 2}, 6)
+    assert case.temperatures[0].faces == [1] and case.loads[0].power_w == 15 and case.internal_heat_w == 2
+    # 'others': not held, not heated, not insulated, and not the face another convection item names
+    assert case.convection[0].faces == [4, 5] and case.convection[0].others
+    assert case.convection[1].faces == [3] and not case.convection[1].others
+    assert case.radiation[0].faces == [3, 4, 5] and case.radiation[0].describe().endswith("the other 3 faces")
+    everywhere = heat_tools.parse_case({"convection": [{"faces": ["others"], "coefficient": 10, "ambient": 25}]}, 6)
+    assert everywhere.convection[0].faces == [1, 2, 3, 4, 5, 6] and not everywhere.convection[0].others
 
 
-def test_held_face_flow_takes_off_what_other_conditions_put_on_its_nodes():
-    mesh = tet()
-    temps = field(mesh, lambda x, y, z: 80.0)
-    # Face1 is held; Face2 next to it (sharing the edge along x) gets 2 W. CalculiX's total for the held nodes
-    # leaves out the part of the 2 W that lands on the shared nodes, so that part is taken off again
-    cond = heat.Conditions([heat.FixedTemperature([1], 80.0)], [], [heat.HeatFlux([2], power=2.0)])
-    surf = heat.surface(mesh, cond.faces())
-    rows = heat.heat_flows(mesh, cond, surf, temps, {"NT1": -1500.0})
-    held, flux = rows
-    # a uniform flux on a 6-node triangle goes to its mid-side nodes only, a third each: one of the three
-    # (node 5, between corners 1 and 2) lies on the held face
-    assert held["kind"] == "temperature" and held["heat_flow_w"] == approx(-1.5 - 2.0 / 3, rel=1e-3)
-    assert flux["heat_flow_w"] == approx(2.0)
-    # the same for a heat source: each held node's share of the volume
-    cond = heat.Conditions([heat.FixedTemperature([1], 80.0)], heat_source_w=6.0)
-    solid = heat.body(mesh)
-    rows = heat.heat_flows(mesh, cond, heat.surface(mesh, [1]), temps, {"NT1": -1000.0}, solid)
-    on_held = sum(solid.shares[n] for n in mesh.face_nodes([1])) / solid.volume  # -3/20 + 3/5 = 0.45
-    assert on_held == approx(0.45)
-    assert rows[0]["heat_flow_w"] == approx(-1.0 - 6.0 * 0.45, rel=1e-3) and rows[1]["heat_flow_w"] == 6.0
-    # two faces in one condition are also listed one by one
-    cond = heat.Conditions([], [heat.Convection([1, 2], 100.0, 20.0)])
-    rows = heat.heat_flows(mesh, cond, heat.surface(mesh, [1, 2]), temps, {})
-    assert [r["face"] for r in rows[0]["per_face"]] == ["Face1", "Face2"]
-    assert sum(r["heat_flow_w"] for r in rows[0]["per_face"]) == approx(rows[0]["heat_flow_w"], rel=1e-3)
-    many = dict(rows[0], faces=["Face%d" % i for i in range(1, 31)])
-    cut = heat.public_rows([many])[0]
-    assert len(cut["faces"]) == 12 and cut["more_faces"] == 18 and "per_face" not in cut
+@pytest.mark.parametrize("args, message", [
+    ({"heat": [{"faces": ["Face1"], "power": 1, "flux": 2}]}, r"heat\[1\]: give either power \(W in total\) or flux"),
+    ({"heat": [{"faces": ["Face1"]}]}, r"heat\[1\]: give either power"),
+    ({"heat": [{"faces": ["Face9"], "power": 1}]}, r"heat\[1\]: Face9 does not exist; the part has Face1 to Face6"),
+    ({"convection": [{"faces": ["Face1"], "ambient": 20}]}, r"convection\[1\]: give coefficient in W/\(m²·K\): about 5 to 10"),
+    ({"convection": [{"faces": ["Face1"], "coefficient": 10}]}, r"convection\[1\]: give ambient"),
+    ({"convection": [{"faces": ["Face1"], "coefficient": -1, "ambient": 20}]}, "coefficient must be positive"),
+    ({"convection": [{"faces": ["others"], "coefficient": 5, "ambient": 20},
+                     {"faces": ["others"], "coefficient": 5, "ambient": 20}]}, "only one item can take the other faces"),
+    ({"radiation": [{"faces": ["Face1"], "emissivity": 1.5, "ambient": 20}]}, "emissivity must be above 0 and at most 1"),
+    ({"radiation": [{"faces": ["Face1"], "emissivity": 0.5, "ambient": -300}]}, "below absolute zero"),
+    ({"temperatures": [{"faces": ["Face%d" % f for f in range(1, 7)], "temperature": 5}],
+      "convection": [{"faces": ["others"], "coefficient": 5, "ambient": 20}]}, "no faces are left for 'others'"),
+    ({"internal_heat": "a lot"}, "internal_heat: give the power"),
+])
+def test_bad_inputs_are_refused_with_what_to_give(args, message):
+    with pytest.raises(ToolError, match=message):
+        heat_tools.parse_case(args, 6)
 
 
-def test_balance_of_heat_in_and_out():
-    mesh = tet()
-    cond = heat.Conditions([heat.FixedTemperature([1], 80.0)], [heat.Convection([3], 100.0, 20.0)])
-    surf = heat.surface(mesh, cond.faces())
-    temps = field(mesh, lambda x, y, z: 80.0)
-    rows = [{"_flow_mw": 5000.0}, {"_flow_mw": -4990.0}, {"_flow_mw": 0.0}]
-    bal = heat.balance(rows, cond, surf, temps)
-    assert bal == {"heat_in_w": 5.0, "heat_out_w": 4.99, "net_heat_w": 0.01, "error_percent": 0.2, "balanced": True}
-    bal = heat.balance([{"_flow_mw": 5000.0}, {"_flow_mw": -4000.0}], cond, surf, temps)
-    assert bal["balanced"] is False and bal["error_percent"] == 20.0
-    # nothing flows: balanced, and no division by zero
-    assert heat.balance([{"_flow_mw": 0.0}], cond, surf, temps)["balanced"] is True
-    # tiny flows are judged against what the six figures of the result file can hide
-    small = heat.balance([{"_flow_mw": 1e-5}, {"_flow_mw": -2e-5}], cond, surf, temps)
-    assert small["balanced"] is True and small["error_percent"] == 50.0
+def test_a_transient_starts_at_the_ambient_unless_told():
+    conv = heat.Convection([1], 10.0, 35.0)
+    assert heat_tools.initial_temperature({}, heat.HeatCase([], [], [conv])) == 35.0
+    assert heat_tools.initial_temperature({"initial_temperature": 200}, heat.HeatCase([], [], [conv])) == 200.0
+    two = heat.HeatCase([], [], [conv], [heat.Radiation([1], 0.9, 20.0)])
+    assert heat_tools.initial_temperature({}, two) == 20.0  # two ambients: the reference temperature
+    assert heat_tools.initial_temperature({}, heat.HeatCase()) == 20.0
 
 
-def test_extremes_and_summary_line():
-    mesh = tet()
-    temps = field(mesh, lambda x, y, z: 20.0 + 3 * x)
-    ext = heat.extremes(mesh, temps, 5.0, 17.0)
-    assert ext["max_c"] == 50.0 and ext["max_at"]["location_mm"] == [10.0, 0.0, 0.0]
-    assert ext["min_c"] == 20.0 and "Face4" in ext["min_at"]["faces"]
-    with pytest.raises(ToolError, match="no temperatures"):
-        heat.extremes(mesh, {}, 5.0, 17.0)
-    out = dict(ext, analysis="steady", mean_c=27.5,
-               balance={"heat_in_w": 5.0, "heat_out_w": 5.0, "error_percent": 0.002})
-    line = heat.summary_line("Sink", out)
-    assert line.startswith("Sink in the steady state: 20 to 50 °C, coldest (at ")
-    assert line.endswith("mean 27.5 °C; heat in 5 W, out 5 W (balance within 0.002 %).")
-    out.update(analysis="transient", duration_s=60.0, initial_temperature_c=20.0,
-               steady_state={"close": False, "rate_k_per_s": 0.25},
-               until={"temperature_c": 45.0, "at": "probe 2", "reached": True, "time_s": 41.5})
-    line = heat.summary_line("Sink", out)
-    assert line.startswith("Sink after 60 s from 20 °C: 20 to 50 °C")
-    assert line.endswith("heat in 5 W, out 5 W at the end; not steady yet (still changing by up to 0.25 K/s); "
-                         "45 °C first reached at probe 2 after 41.5 s.")
-    out.update(steady_state={"close": True}, until={"temperature_c": 90.0, "at": "anywhere (the hottest point "
-                                                    "of the part)", "reached": False})
-    assert heat.summary_line("Sink", out).endswith("close to the steady state; 90 °C not reached anywhere.")
-
-
-# ----------------------------------------------------------------------
-# probes and the time series
-# ----------------------------------------------------------------------
-
-def test_probes_interpolate_inside_the_mesh():
-    mesh = tet()
-    temps = field(mesh, lambda x, y, z: 5.0 + x * x + 2 * y * z - z)  # quadratic: the elements carry it exactly
-    probes = heat.locate_probes(mesh, [(2.0, 3.0, 1.0), (0.0, 0.0, 10.0), (5.0, 5.0, 0.0)], 5.0)
-    assert [p.value(temps) for p in probes] == approx([5 + 4 + 6 - 1, -5.0, 30.0])
-    assert all(p.note is None and len(p.nodes) == 10 for p in probes)
-    # just outside (rounding, or a curved face): the nearest node; further away: refused
-    near = heat.locate_probes(mesh, [(10.3, 0.0, 0.0)], 5.0)[0]
-    assert near.nodes == (2,) and near.value(temps) == approx(105.0) and "nearest mesh node, 0.3 mm away" in near.note
-    with pytest.raises(ToolError, match=r"probes\[2\] at \[30, 0, 0\] is outside the part \(20 mm from it\)"):
-        heat.locate_probes(mesh, [(1.0, 1.0, 1.0), (30.0, 0.0, 0.0)], 5.0)
-
-
-def test_series_and_the_time_a_temperature_is_reached():
-    mesh = tet()
-    nodes = mesh.used_nodes()
-    probes = heat.locate_probes(mesh, [(10.0, 0.0, 0.0), (0.0, 0.0, 0.0)], 5.0)
-    # warming from 20: the corner at x = 10 leads, T = 20 + t (1 + x / 10)
-    blocks = [(t, array("d", [20.0 + t * (1 + mesh.nodes[n][0] / 10) for n in nodes])) for t in (10.0, 20.0, 30.0)]
-    rows = heat.series(nodes, blocks, 20.0, probes)
-    assert rows[0] == {"time_s": 0.0, "min_c": 20.0, "max_c": 20.0, "probes_c": [20.0, 20.0]}
-    assert rows[2] == {"time_s": 20.0, "min_c": 40.0, "max_c": 60.0, "probes_c": [60.0, 40.0]}
-    assert "probes_c" not in heat.series(nodes, blocks, 20.0, [])[1]
-    cond = heat.Conditions(heat_flux=[heat.HeatFlux([1], power=1.0)])
-    # anywhere: the hottest point reaches 50 after 15 s; at probe 2 (the cold corner) only after 30 s
-    hit = heat.until(rows, 50.0, None, cond)
-    assert hit == {"temperature_c": 50.0, "at": "anywhere (the hottest point of the part)", "reached": True,
-                   "time_s": 15.0}
-    assert heat.until(rows, 50.0, 2, cond) == {"temperature_c": 50.0, "at": "probe 2", "reached": True, "time_s": 30.0}
-    miss = heat.until(rows, 95.0, 1, cond)
-    assert miss["reached"] is False and miss["note"] == "not reached within 30 s: 80 °C at the end"
-    # a target below the start is watched at the coldest point
-    assert heat.until(rows, 10.0, None, cond)["at"].startswith("anywhere (the coldest point")
-    # a face held beyond the target is there from the first moment: say so instead of '0 s'
-    held = heat.Conditions([heat.FixedTemperature([1], 100.0)])
-    jump = heat.until(rows, 50.0, None, held)
-    assert jump["time_s"] == 0.0 and "held at 100 °C is there from the start; give until_probe" in jump["note"]
-    assert heat.until(rows, 50.0, 1, held)["time_s"] == 15.0
-    assert heat.first_crossing([0, 1, 2], [5.0, 3.0, 1.0], 2.0) == approx(1.5)  # falling
-    assert heat.first_crossing([0, 1], [5.0, 5.0], 5.0) == 0 and heat.first_crossing([0, 1], [1.0, 2.0], 5.0) is None
-    assert heat.first_crossing([], [], 5.0) is None
-
-
-def test_steady_state_is_judged_by_the_rate_at_the_end():
-    def run(taus):  # an exponential approach from 20 to 100, followed for ``taus`` time constants
-        times = [taus * k / 20.0 for k in range(1, 21)]
-        return [(t, array("d", [100.0 - 80.0 * math.exp(-t), 100.0])) for t in times], taus
-
-    blocks, duration = run(2.0)
-    early = heat.steady_state(blocks, 20.0, duration)
-    assert early["close"] is False and "not a steady state yet" in early["note"] and early["rate_k_per_s"] > 5
-    blocks, duration = run(8.0)
-    late = heat.steady_state(blocks, 20.0, duration)
-    assert late["close"] is True and "close to the steady state" in late["note"]
-    assert late["largest_change_since_start_k"] == approx(80.0, abs=0.1)
-    # nothing changed at all, or a single block
-    still = [(1.0, array("d", [20.0, 20.0]))]
-    assert heat.steady_state(still, 20.0, 1.0)["close"] is True
-
-
-# ----------------------------------------------------------------------
-# the tools: material, inputs, registry
-# ----------------------------------------------------------------------
-
-def test_thermal_properties_come_from_the_material_library():
-    """The values are the library's (tests/test_material_library.py). Most materials have both; where the
-    library's sources give none, the tool asks for the value."""
-    known = [m for m in mat.MATERIALS if m.thermal_conductivity_w_m_k and m.specific_heat_j_kg_k]
-    assert len(known) > 0.8 * len(mat.MATERIALS)
-    for m in known:
-        props = m.properties()
-        assert props["thermal_conductivity_w_m_k"] == m.thermal_conductivity_w_m_k
-        assert props["specific_heat_j_kg_k"] == m.specific_heat_j_kg_k
-        # a diffusivity between wood's (0.1 mm^2/s) and copper's (115 mm^2/s)
-        tm = heat.ThermalMaterial(m.name, m.thermal_conductivity_w_m_k, m.specific_heat_j_kg_k, m.density)
-        assert 0.05 < tm.diffusivity_mm2_s() < 130, m.key
-    assert heat.ThermalMaterial("x", 1.0).diffusivity_mm2_s() is None
-    copper = heat.ThermalMaterial("Cu", 391.0, 385.0, 8890.0)
-    assert copper.diffusivity_mm2_s() == approx(114.2, rel=0.01)
-
-    # a material the library has no conductivity for: asked for, and taken when given
-    mdf = mat.BY_KEY["mdf"]
-    assert mdf.thermal_conductivity_w_m_k is None
-    with pytest.raises(ToolError, match="has no thermal conductivity.*Pass conductivity_w_m_k"):
-        heat_tools.thermal_material(None, FakeObj(), {"material": "MDF"}, False)
-    m, _ = heat_tools.thermal_material(None, FakeObj(), {"material": "MDF", "conductivity_w_m_k": 0.13}, False)
-    assert (m.name, m.conductivity_w_m_k) == (mdf.name, 0.13)
-    # one with a conductivity and no specific heat: enough for the steady state, asked for over time
-    plate = mat.BY_KEY["al-mic6"]
-    assert plate.thermal_conductivity_w_m_k and plate.specific_heat_j_kg_k is None
-    m, _ = heat_tools.thermal_material(None, FakeObj(), {"material": plate.name}, False)
-    assert m.conductivity_w_m_k == plate.thermal_conductivity_w_m_k
-    with pytest.raises(ToolError, match="needs the specific heat.*pass specific_heat_j_kg_k"):
-        heat_tools.thermal_material(None, FakeObj(), {"material": plate.name}, True)
-
-
-def test_material_from_the_table_and_overrides():
+def test_thermal_material_from_the_table_and_overrides():
     obj = FakeObj(material=("Aluminium 6061-T6", 2700.0))
     m, info = heat_tools.thermal_material(None, obj, {}, False)
-    assert (m.name, m.conductivity_w_m_k, m.specific_heat_j_kg_k, m.density_kg_m3) == ("Aluminium 6061-T6", 167.0,
-                                                                                      896.0, 2700.0)
+    assert (m.conductivity_w_m_k, m.density_kg_m3, m.specific_heat_j_kg_k) == (167, 2700.0, 896)
     assert info == {"name": "Aluminium 6061-T6", "source": "assigned", "conductivity_w_m_k": 167.0}
-    m, info = heat_tools.thermal_material(None, obj, {"material": "304"}, True)
-    assert info == {"name": "Stainless steel 304", "source": "given", "conductivity_w_m_k": 16.2,
-                    "specific_heat_j_kg_k": 500.0, "density_kg_m3": 8000.0}
-    m, _ = heat_tools.thermal_material(None, obj, {"conductivity_w_m_k": 120, "specific_heat_j_kg_k": 880,
-                                                   "density_kg_m3": 2650}, True)
-    assert (m.conductivity_w_m_k, m.specific_heat_j_kg_k, m.density_kg_m3) == (120.0, 880.0, 2650.0)
-    # plastics and wood come with what their values stand for
-    _, info = heat_tools.thermal_material(None, FakeObj(), {"material": "PETG"}, False)
-    assert info["conductivity_w_m_k"] == 0.21 and "3D-printed part with infill conducts less" in info["notes"][0]
-    _, info = heat_tools.thermal_material(None, FakeObj(), {"material": "oak"}, False)
-    assert any("across it" in n for n in info["notes"])
-    # a custom material by its properties only
-    m, info = heat_tools.thermal_material(None, FakeObj(), {"conductivity_w_m_k": 1.4}, False)
-    assert m.name == "Custom" and m.specific_heat_j_kg_k is None and info["source"] == "given"
-
-
-def test_material_errors_say_what_to_pass():
-    with pytest.raises(ToolError, match="has no material. Assign one with set_material.*conductivity_w_m_k"):
+    m, info = heat_tools.thermal_material(None, obj, {"material": "copper"}, True)
+    assert m.conductivity_w_m_k == 388 and info["source"] == "given" and info["specific_heat_j_kg_k"] == 385.0
+    assert info["density_kg_m3"] == 8890.0
+    m, info = heat_tools.thermal_material(None, FakeObj(), {"material": "PLA"}, False)
+    assert m.conductivity_w_m_k == 0.13 and "printed parts with infill conduct less" in info["notes"][-1]
+    m, _ = heat_tools.thermal_material(None, FakeObj(), {"conductivity_w_m_k": 1.4, "specific_heat_j_kg_k": 840,
+                                                         "density_kg_m3": 2500}, True)
+    assert (m.name, m.conductivity_w_m_k, m.density_kg_m3, m.specific_heat_j_kg_k) == ("Custom", 1.4, 2500.0, 840.0)
+    assert m.diffusivity_mm2_s() == approx(1.4 / (2500 * 840) * 1e6)
+    with pytest.raises(ToolError, match="has no material. Assign one with set_material"):
         heat_tools.thermal_material(None, FakeObj(), {}, False)
-    with pytest.raises(ToolError, match=r"with specific_heat_j_kg_k and density_kg_m3"):
-        heat_tools.thermal_material(None, FakeObj(), {}, True)
-    mystery = FakeObj(material=("Mystery", 1500.0))
-    with pytest.raises(ToolError, match="Mystery has no thermal conductivity.*Pass conductivity_w_m_k"):
-        heat_tools.thermal_material(None, mystery, {}, False)
-    with pytest.raises(ToolError, match="needs the specific heat of Mystery: pass specific_heat_j_kg_k"):
-        heat_tools.thermal_material(None, mystery, {"conductivity_w_m_k": 2}, True)
-    with pytest.raises(ToolError, match="needs the density of Custom"):
-        heat_tools.thermal_material(None, FakeObj(), {"conductivity_w_m_k": 2, "specific_heat_j_kg_k": 900}, True)
+    with pytest.raises(ToolError, match=r"MDF has no thermal conductivity.*Pass conductivity_w_m_k"):
+        heat_tools.thermal_material(None, FakeObj(), {"material": "MDF"}, False)
+    heat_tools.thermal_material(None, FakeObj(), {"material": "FR-4"}, False)  # steady: conductivity is enough
+    with pytest.raises(ToolError, match="needs the specific heat of Glass-epoxy laminate.*Pass specific_heat_j_kg_k"):
+        heat_tools.thermal_material(None, FakeObj(), {"material": "FR-4"}, True)
+    # wood and laminates conduct differently along and across: one value is used, and the result says so
+    m, info = heat_tools.thermal_material(None, FakeObj(), {"material": "white oak"}, True)
+    assert m.conductivity_w_m_k == mat.BY_KEY["oak-white"].thermal_conductivity_w_m_k
+    assert "one conductivity in every direction, the library's (across the grain)" in info["notes"][-1]
+    with pytest.raises(ToolError, match="needs the material's density"):
+        heat_tools.thermal_material(None, FakeObj(), {"conductivity_w_m_k": 1.0, "specific_heat_j_kg_k": 800}, True)
 
 
-def test_conditions_are_parsed_from_the_arguments():
-    cond, insulated = heat_tools.parse_conditions({
-        "temperatures": [{"faces": ["Face1"], "temperature": 80}],
-        "convection": [{"faces": ["others"], "coefficient": 8}, {"faces": ["face3", 4], "coefficient": 50, "ambient": 30}],
-        "heat_flux": [{"faces": ["Face2"], "power": 5}],
-        "radiation": [{"faces": ["Others"], "emissivity": 0.9, "ambient": 15}],
-        "insulated_faces": ["Face6"], "heat_source": 2.5}, 8)
-    assert insulated == [6] and cond.heat_source_w == 2.5
-    assert cond.temperatures[0].faces == [1] and cond.temperatures[0].temperature == 80.0
-    # 'others': not held, no heat flux, not insulated, and not in another entry of the same kind
-    assert cond.convection[0].faces == [5, 7, 8] and cond.convection[0].ambient == heat.DEFAULT_AMBIENT
-    assert cond.convection[1].faces == [3, 4] and cond.convection[1].ambient == 30.0
-    assert cond.radiation[0].faces == [3, 4, 5, 7, 8] and cond.radiation[0].ambient == 15.0
-    assert cond.heat_flux[0].power == 5.0 and cond.heat_flux[0].flux is None
-    heat.check_conditions(cond, False)
-
-    def bad(match, **a):
-        with pytest.raises(ToolError, match=match):
-            heat_tools.parse_conditions(a, 6)
-
-    bad("Face9 does not exist; the part has Face1 to Face6", temperatures=[{"faces": ["Face9"], "temperature": 1}])
-    bad("expected face names like Face1", convection=[{"faces": ["top"], "coefficient": 5}])
-    bad(r"temperatures\[1\]: 'others' is for convection and radiation",
-        temperatures=[{"faces": ["others"], "temperature": 1}])
-    bad(r"convection\[1\]: give either face names or \['others'\]", convection=[{"faces": ["others", "Face1"],
-                                                                               "coefficient": 5}])
-    bad("convection: only one entry can take", convection=[{"faces": ["others"], "coefficient": 5}] * 2)
-    bad("no faces are left", temperatures=[{"faces": [1, 2, 3, 4, 5, 6], "temperature": 1}],
-        convection=[{"faces": ["others"], "coefficient": 5}])
-    bad(r"heat_flux\[1\] needs either power", heat_flux=[{"faces": ["Face1"]}])
-    bad(r"heat_flux\[1\] needs either power", heat_flux=[{"faces": ["Face1"], "power": 1, "flux": 2}])
-    bad(r"convection\[1\] needs a coefficient above 0.*5-10 for still air", convection=[{"faces": ["Face1"]}])
-    bad(r"radiation\[1\] needs an emissivity above 0 and at most 1", radiation=[{"faces": ["Face1"],
-                                                                               "emissivity": 1.2}])
-    bad("below absolute zero", temperatures=[{"faces": ["Face1"], "temperature": -300}])
-    bad("Face2 also has a thermal condition", convection=[{"faces": ["Face2"], "coefficient": 5}],
-        insulated_faces=["Face2"])
+def test_the_material_library_has_what_the_heat_analysis_reads():
+    # the common materials of heat sinks, housings and printed parts have a conductivity, a specific heat
+    # and a density, so a steady and a transient analysis need nothing more
+    for key in ("al-6061-t6", "al-6082-t6", "copper-c11000", "brass-c36000", "steel-s235", "ss-304", "ss-316",
+                "ti-6al-4v", "cast-iron-gjl-250", "pla", "petg", "abs", "asa", "pc"):
+        m = mat.BY_KEY[key]
+        assert m.thermal_conductivity_w_m_k and m.specific_heat_j_kg_k and m.density, key
+    # aluminium conducts about ten times better than stainless steel; copper best
+    assert mat.BY_KEY["copper-c11000"].thermal_conductivity_w_m_k > mat.BY_KEY["al-6061-t6"].thermal_conductivity_w_m_k \
+        > 10 * mat.BY_KEY["ss-304"].thermal_conductivity_w_m_k / 1.1
+    assert mat.find_material("6061").describe()["specific_heat_j_kg_k"] == 896
 
 
-def test_registry_entries():
+def test_tool_is_registered_in_the_simulation_group():
     reg = build_registry()
     tool = reg.get("analyze_heat")
-    assert tool.mutates and not tool.risky and not tool.requires_gui
+    assert tool.mutates and "analyze_heat" in GROUPS["simulation"][1]
     props = tool.parameters["properties"]
     assert tool.parameters["required"] == ["object"]
-    assert props["analysis"]["enum"] == ["steady", "transient"] and props["analysis"]["default"] == "steady"
-    assert set(props["convection"]["items"]["properties"]) == {"faces", "coefficient", "ambient"}
-    assert props["convection"]["items"]["required"] == ["faces", "coefficient"]
-    assert set(props["heat_flux"]["items"]["properties"]) == {"faces", "power", "flux"}
-    assert set(props["radiation"]["items"]["properties"]) == {"faces", "emissivity", "ambient"}
-    assert props["mesh"]["default"] == "medium" and props["plot"]["default"] == "temperature"
-    assert {"temperatures", "heat_source", "duration", "initial_temperature", "steps", "probes", "until_temperature",
-            "until_probe", "material", "conductivity_w_m_k", "specific_heat_j_kg_k", "density_kg_m3",
-            "insulated_faces", "view"} <= set(props)
-    # the description gives the coefficients a model needs to pick one
-    assert "5-10 for still air" in tool.description and "500-10000 for water" in tool.description
-    assert "insulated" in tool.description
-    assert not reg.get("heat_results").mutates
-
-    from openfillet.agent.toolsets import GROUPS, ON_REQUEST, group_of
-
-    assert group_of("analyze_heat") == group_of("heat_results") == "thermal"
-    assert "heat transfer" in GROUPS["thermal"][0] and "thermal" in ON_REQUEST
+    assert props["analysis"]["enum"] == ["steady", "transient"] and props["plot"]["enum"] == heat_tools.PLOTS
+    assert "W/(m²·K)" in props["convection"]["items"]["properties"]["coefficient"]["description"]
+    assert "heat_analysis" in reg.get("analyze_stress").parameters["properties"]
+    assert '"heat"' in reg.get("stress_results").description
 
 
-def test_heat_results_without_an_analysis():
-    with pytest.raises(ToolError, match="no heat analysis yet; run analyze_heat"):
-        heat_tools.stored_result(None, FakeObj())
-    with pytest.raises(ToolError, match="cannot be read; run analyze_heat again"):
-        obj = FakeObj(props=["CopilotHeat"])
-        obj.CopilotHeat = "{not json"
-        heat_tools.stored_result(None, obj)
+def test_stored_heat_result_is_read_back_without_its_inputs():
+    obj = FakeObj("Sink")
 
+    class Shape:
+        Volume, Area, Faces = 1000.0, 600.0, [1, 2, 3, 4, 5, 6]
 
-def test_refusals_before_the_solver_is_needed(box):
-    ctx, obj = box(20.0, 50.0, 50.0)
-    held = [{"faces": ["Face1"], "temperature": 100}]
-    base = {"object": "Beam", "material": "S235"}
+        class BoundBox:
+            XLength = YLength = ZLength = 10.0
 
-    def bad(match, **a):
-        with pytest.raises(ToolError, match=match):
-            heat_tools.analyze(ctx, dict(base, **a))
-
-    bad("no thermal conditions")
-    bad("nothing takes the heat away", heat_flux=[{"faces": ["Face1"], "power": 3}])
-    bad("duration belongs to analysis='transient'", temperatures=held, duration=5)
-    bad("until_temperature belongs to analysis='transient'", temperatures=held, until_temperature=50)
-    bad("steps belongs to analysis='transient'", temperatures=held, steps=5)
-    bad("needs duration: how many seconds", temperatures=held, analysis="transient")
-    bad("until_probe 1: give probes", temperatures=held, analysis="transient", duration=5, until_probe=1,
-        until_temperature=50)
-    bad("until_probe goes with until_temperature", temperatures=held, analysis="transient", duration=5,
-        probes=[[1, 1, 1]], until_probe=1)
-    bad("at most 20 probes", temperatures=held, probes=[[1, 1, 1]] * 21)
-    with pytest.raises(ToolError, match="Beam has no material"):
-        heat_tools.analyze(ctx, {"object": "Beam", "temperatures": held})
-    ctx2, _ = box(solids=2)
-    with pytest.raises(ToolError, match="separate solids"):
-        heat_tools.analyze(ctx2, dict(base, temperatures=held))
-
-
-def test_no_solver_fails_with_install_instructions(box, monkeypatch):
-    ctx, _ = box()
-    monkeypatch.setattr(fem, "find_program", lambda program, *a, **k: None if program == "ccx" else "/usr/bin/gmsh")
-    with pytest.raises(ToolError, match="CalculiX \\(ccx\\).*was not found.*conda install -c conda-forge calculix"):
-        heat_tools.analyze(ctx, {"object": "Beam", "material": "S235",
-                                 "temperatures": [{"faces": ["Face1"], "temperature": 100}]})
-
-
-# ----------------------------------------------------------------------
-# end to end with the real Gmsh and CalculiX
-# ----------------------------------------------------------------------
-
-@pytest.mark.skipif(not HAVE_SOLVER, reason="gmsh and ccx are not installed")
-def test_wall_matches_the_series_resistance(box):
-    ctx, obj = box(20.0, 50.0, 50.0)
-    out = heat_tools.analyze(ctx, {"object": "Beam", "material": "S235", "mesh": "coarse",
-                                   "temperatures": [{"faces": ["Face1"], "temperature": 100}],
-                                   "convection": [{"faces": ["Face2"], "coefficient": 500, "ambient": 20}],
-                                   "probes": [[10, 25, 25]]})
-    r = out.data
-    # Q = (T1 - Tamb) / (L / (k A) + 1 / (h A)) = 84 W; the cooled face is at Tamb + Q / (h A) = 87.3
-    q = 80 / (0.02 / (K_S235 * 2.5e-3) + 1 / (500 * 2.5e-3))
-    assert r["min_c"] == approx(20 + q / 1.25, abs=0.01) and r["max_c"] == approx(100.0)
-    assert [row["heat_flow_w"] for row in r["heat_flows"]] == approx([q, -q], rel=1e-3)
-    assert r["balance"]["error_percent"] < 0.01 and "balanced" not in r["balance"]
-    assert r["probes"][0]["temperature_c"] == approx((100 + r["min_c"]) / 2, abs=0.01)  # half-way through
-    assert r["summary"].startswith("Beam in the steady state: %g" % r["min_c"]) and len(out.images) == 1
-    assert r["mesh"]["element_type"].startswith("10-node") and r["time_s"]["total"] > 0
-    # stored on the object, and read back
+    case = heat.HeatCase([], [heat.HeatLoad([1], power_w=5.0)], [heat.Convection([2], 10.0, 25.0)])
+    result = {"object": "Box", "analysis": "steady", "summary": "s", "temperature": {"max_c": 70.0},
+              "time_s": {"total": 1.0}, "plot": "in the image"}
+    heat_tools.store_result(obj, Shape, result, case, ALU)
     assert obj.status["CopilotHeat"] == ["Hidden"]
-    back = heat_tools.stored_result(ctx, obj)
-    assert back["stale"] is False and back["heat_flows"] == r["heat_flows"] and "analysed_at" in back
-    obj.Shape.Volume += 1  # the part changed
-    assert heat_tools.stored_result(ctx, obj)["stale"] is True
+    stored = json.loads(obj.CopilotHeat)
+    assert stored["inputs"]["conductivity_w_m_k"] == 167.0 and "time_s" not in stored and "plot" not in stored
+    got_case, k, data = fem_tools.stored_heat_case(obj, Shape)
+    assert got_case == case and k == 167.0 and data["temperature"] == {"max_c": 70.0}
+    Shape.Volume = 1200.0
+    with pytest.raises(ToolError, match="has changed since its heat analysis"):
+        fem_tools.stored_heat_case(obj, Shape)
+    with pytest.raises(ToolError, match="has no heat analysis yet: run analyze_heat"):
+        fem_tools.stored_heat_case(FakeObj(), Shape)
 
 
-@pytest.mark.skipif(not HAVE_SOLVER, reason="gmsh and ccx are not installed")
-def test_block_cools_like_a_lumped_mass(box):
-    ctx, obj = box(10.0, 10.0, 10.0)
-    tau = 2700.0 * 896.0 * 1e-6 / (20.0 * 6e-4)  # rho c V / (h A) = 201.6 s
-    out = heat_tools.analyze(ctx, {"object": "Beam", "material": "6061", "mesh": "coarse", "plot": "none",
-                                   "analysis": "transient", "duration": tau, "initial_temperature": 100, "steps": 4,
-                                   "convection": [{"faces": ["others"], "coefficient": 20}], "until_temperature": 60})
+# ----------------------------------------------------------------------
+# end to end with the real Gmsh and CalculiX (skipped when they are missing)
+# ----------------------------------------------------------------------
+
+def run(ctx, **args):
+    args.setdefault("object", "Beam")
+    args.setdefault("plot", "none")
+    return heat_tools.analyze(ctx, args)
+
+
+@needs_solver
+def test_bar_conducts_to_a_convecting_end(box):
+    # steel bar 100 x 10 x 10, k = 50: one end at 100 °C, the other cooled with h = 1000 W/(m² K) to 20 °C.
+    # 1D: q = (100 - 20) / (L/k + 1/h) = 80 / (0.002 + 0.001) W/m² = 26667, tip at 20 + q/h = 46.67 °C
+    ctx, obj = box()
+    out = run(ctx, temperatures=[{"faces": ["Face1"], "temperature": 100}], conductivity_w_m_k=50,
+              convection=[{"faces": ["Face2"], "coefficient": 1000, "ambient": 20}], plot="temperature")
     r = out.data
-    for row in r["series"]:
-        assert row["max_c"] == approx(20 + 80 * math.exp(-row["time_s"] / tau), abs=0.1)
-    assert len(r["series"]) == 5 and r["until"]["time_s"] == approx(tau * math.log(2), rel=0.005)
-    assert r["steady_state"]["close"] is False and not out.images
+    assert r["analysis"] == "steady" and r["temperature"]["max_c"] == 100.0
+    assert r["temperature"]["min_c"] == approx(46.667, abs=0.01) and "Face2" in r["temperature"]["min_at"]["faces"]
+    assert r["temperature"]["mean_c"] == approx(73.33, abs=0.02)
+    held, conv = r["heat_flow"]
+    assert held == {"boundary": "held: Face1 at 100 °C", "heat_w": approx(2.6667, rel=1e-3)}
+    assert conv["heat_w"] == approx(-2.6667, rel=1e-3) and conv["mean_c"] == approx(46.67, abs=0.01)
+    assert r["balance"] == {"heat_in_w": approx(2.667, rel=1e-3), "heat_out_w": approx(2.667, rel=1e-3), "ok": True}
+    assert r["heat_flux"]["max_w_m2"] == approx(26667, rel=0.01)
+    assert "thermal_resistance" not in r  # two temperatures the heat can go to
+    assert r["insulated_faces"] == ["Face3", "Face4", "Face5", "Face6"]
+    assert r["material"] == {"name": "Custom", "source": "given", "conductivity_w_m_k": 50.0}
+    assert r["mesh"]["fineness"] == "medium" and r["mesh"]["nodes"] > 500
+    assert r["summary"].startswith("Beam: steady temperature 46.67 to 100 °C") and "2.667 W flows" in r["summary"]
+    assert len(out.images) == 1 and r["plot"].startswith("temperature plot")
+    # stored on the object, and read back by stress_results
+    assert obj.status["CopilotHeat"] == ["Hidden"]
+    back = fem_tools.stored_result(ctx, obj)
+    assert back["stale"] is False and back["temperature"] == r["temperature"] and "inputs" not in back
+    obj.Shape.Volume += 1  # the part changed
+    assert "run analyze_heat again" in fem_tools.stored_result(ctx, obj)["note"]
+
+
+@needs_solver
+def test_power_into_a_face_and_the_thermal_resistance(box):
+    # 2 W into one end, the other end convects (h = 1000) to 20 °C: tip 20 + 2 / (1000 x 1e-4) = 40 °C,
+    # heated end 40 + 2 x 0.1 / (50 x 1e-4) = 80 °C, so 30 K/W from the hottest point to the air
+    ctx, _obj = box()
+    ctx.state["browser_view"] = True
+    r = run(ctx, heat=[{"faces": ["Face1"], "power": 2}], conductivity_w_m_k=50, max_temperature=70,
+            convection=[{"faces": ["Face2"], "coefficient": 1000, "ambient": 20}], report_faces=["Face1"],
+            plot="heat_flux").data
+    assert r["temperature"]["max_c"] == approx(80.0, abs=0.02) and r["temperature"]["min_c"] == approx(40.0, abs=0.02)
+    assert r["thermal_resistance"] == {"k_per_w": approx(30.0, rel=1e-3), "rise_k": approx(60.0, abs=0.02),
+                                       "power_w": approx(2.0), "to_c": 20.0}
+    assert r["heat_flow"][0]["boundary"] == "2 W into Face1" and r["heat_flow"][0]["mean_c"] == approx(80.0, abs=0.02)
+    assert r["faces"] == {"faces": ["Face1"], "mean_c": approx(80.0, abs=0.02), "max_c": approx(80.0, abs=0.02),
+                          "min_c": approx(80.0, abs=0.02)}
+    assert r["limit"]["ok"] is False and r["limit"]["margin_k"] == approx(-10.0, abs=0.02)
+    assert "Limit 70 °C: the part is 10" in r["summary"] and "thermal resistance 30 K/W" in r["summary"]
+    assert r["plot"].startswith("heat flux plot")
+    view = ctx.state[fem_tools.VIEW_STATE]["payload"]
+    assert view["title"] == "Heat flux" and view["lo"] == 0.0 and view["hi"] == approx(20000, rel=0.02)
+    # the temperature in the 3D view is coloured from the coldest point, not from zero
+    run(ctx, heat=[{"faces": ["Face1"], "power": 2}], conductivity_w_m_k=50,
+        convection=[{"faces": ["Face2"], "coefficient": 1000, "ambient": 20}])
+    view = ctx.state[fem_tools.VIEW_STATE]["payload"]
+    assert view["title"] == "Temperature" and view["unit"] == "°C"
+    assert view["lo"] == approx(40.0, abs=0.02) and view["hi"] == approx(80.0, abs=0.02)
+
+
+@needs_solver
+def test_radiation_internal_heat_and_everything_together(box):
+    ctx, _obj = box()
+    # the end radiates (emissivity 0.9) to 20 °C: conduction to it equals what it radiates
+    r = run(ctx, temperatures=[{"faces": ["Face1"], "temperature": 100}], conductivity_w_m_k=50, mesh="coarse",
+            radiation=[{"faces": ["Face2"], "emissivity": 0.9, "ambient": 20}]).data
+    tip = r["temperature"]["min_c"]
+    radiated = 0.9 * 5.670374419e-8 * ((tip + 273.15) ** 4 - 293.15 ** 4) * 1e-4
+    assert radiated == approx(50 * 1e-4 * (100 - tip) / 0.1, rel=0.01)  # = k A (100 - tip) / L
+    assert r["heat_flow"][1]["heat_w"] == approx(-radiated, rel=0.01) and r["balance"]["ok"]
+    assert "every face is taken to see only the surroundings" in r["notes"][0]
+    # 5 W generated inside, both ends at 20 °C: a parabola with 20 + q L² / (8 k) = 32.5 °C in the middle
+    r = run(ctx, temperatures=[{"faces": ["Face1", "Face2"], "temperature": 20}], internal_heat=5,
+            conductivity_w_m_k=50, mesh="coarse").data
+    assert r["temperature"]["max_c"] == approx(32.5, abs=0.05)
+    assert r["temperature"]["max_at"]["location_mm"][0] == approx(50.0, abs=6.0)
+    assert r["heat_flow"] == [{"boundary": "held: Face1, Face2 at 20 °C", "heat_w": approx(-5.0, rel=1e-3)},
+                              {"boundary": "generated inside the part", "heat_w": approx(5.0)}]
+    # a held end, a flux on a side that shares an edge with it, convection and radiation on the rest,
+    # internal heat: what goes in comes out
+    r = run(ctx, temperatures=[{"faces": ["Face1"], "temperature": 60}], heat=[{"faces": ["Face3"], "flux": 2000}],
+            convection=[{"faces": ["others"], "coefficient": 15, "ambient": 25}], internal_heat=0.5,
+            radiation=[{"faces": ["Face4", "Face5", "Face6"], "emissivity": 0.8, "ambient": 25}],
+            material="S235", mesh="coarse").data
+    flows = [row["heat_w"] for row in r["heat_flow"]]
+    assert sum(flows) == approx(0.0, abs=0.005) and r["balance"]["ok"]
+    assert r["heat_flow"][1] == dict(r["heat_flow"][1], boundary="2000 W/m² into Face3", heat_w=approx(2.0, rel=1e-3))
+    assert r["conditions"][3] == "convection 15 W/(m²·K) to 25 °C on the other 4 faces"
+    assert r["material"]["name"] == "Structural steel S235"
+    assert r["material"]["conductivity_w_m_k"] == mat.BY_KEY["steel-s235"].thermal_conductivity_w_m_k
+
+
+@needs_solver
+def test_cube_cools_like_a_lumped_body(box):
+    # a 20 mm aluminium cube at 100 °C in 20 °C air, h = 20: Biot number 0.0004, so it cools as one lump
+    # with time constant rho c V / (h A) = 403 s
+    ctx, _obj = box(20.0, 20.0, 20.0)
+    r = run(ctx, analysis="transient", duration=1200, initial_temperature=100, material="6061",
+            convection=[{"faces": ["others"], "coefficient": 20, "ambient": 20}], target_temperature=50,
+            report_faces=["Face1"]).data
+    tau = 2700 * 896 * 0.02 ** 3 / (20 * 6 * 0.02 ** 2)
+    assert tau == approx(403.2)
+    assert r["analysis"] == "transient" and r["duration_s"] == 1200 and r["initial_temperature_c"] == 100
+    assert r["mesh"]["fineness"] == "coarse"  # the default for a transient
+    table = r["history"]
+    assert len(table) == heat.TIME_POINTS + 1 and table[0] == {"time_s": 0.0, "max_c": 100.0, "min_c": 100.0,
+                                                               "mean_c": 100.0, "faces_mean_c": 100.0}
+    for row in table:
+        assert row["mean_c"] == approx(20 + 80 * math.exp(-row["time_s"] / tau), abs=1.0)  # 80 K in all
+        assert row["max_c"] - row["min_c"] < 0.6 and row["faces_mean_c"] == approx(row["mean_c"], abs=0.3)
+    assert r["reaches"]["temperature_c"] == 50
+    assert r["reaches"]["mean_s"] == approx(-tau * math.log(30 / 80.0), rel=0.04)
+    assert r["reaches"]["hottest_point_s"] >= r["reaches"]["coldest_point_s"]
+    mass = 2700 * 0.02 ** 3
+    assert r["heat_stored_j"] < 0  # it gave heat off
+    assert r["heat_stored_j"] == approx(mass * 896 * (r["temperature"]["mean_c"] - 100), rel=1e-3)
+    assert r["heat_flow"][0]["heat_w"] == approx(-20 * 6 * 0.02 ** 2 * (r["temperature"]["mean_c"] - 20), rel=0.01)
+    assert "balance" not in r and "heat_flux" not in r
+    assert "after 1200 s the temperature is" in r["summary"] and "reaches 50 °C after" in r["summary"]
+    assert r["material"]["specific_heat_j_kg_k"] == 896.0
+
+
+@needs_solver
+def test_heat_soaks_into_a_rod_like_a_semi_infinite_solid(box):
+    # a steel rod at 0 °C whose end is suddenly held at 100 °C: T = 100 erfc(x / (2 sqrt(alpha t))) until the
+    # heat reaches the far end; the heat entering is k A 100 / sqrt(pi alpha t)
+    ctx, _obj = box(100.0, 6.0, 6.0)
+    r = run(ctx, analysis="transient", duration=20, initial_temperature=0, conductivity_w_m_k=50,
+            specific_heat_j_kg_k=480, density_kg_m3=7850, temperatures=[{"faces": ["Face1"], "temperature": 100}],
+            report_faces=["Face2"], target_temperature=1).data
+    alpha = 50.0 / (7850 * 480)  # m²/s
+    assert r["temperature"]["max_c"] == 100.0 and r["temperature"]["min_c"] == approx(0.0, abs=0.05)
+    assert r["history"][-1]["faces_mean_c"] == approx(100 * math.erfc(0.1 / (2 * math.sqrt(alpha * 20))), abs=0.05)
+    stored = 2 * 50 * 100 * math.sqrt(20 / (math.pi * alpha)) * 36e-6  # J: the integral of the heat entering
+    assert r["heat_stored_j"] == approx(stored, rel=0.02)
+    assert r["heat_flow"][0]["heat_w"] == approx(50 * 36e-6 * 100 / math.sqrt(math.pi * alpha * 20), rel=0.03)
+    # the held end is hot at once (within the first kept time); the far end does not reach 1 °C
+    assert r["reaches"]["hottest_point_s"] < 0.05 and r["reaches"]["coldest_point_s"] is None
+    assert "the part starts at" not in " ".join(r.get("notes", []))  # the initial temperature was given
+
+
+@needs_solver
+def test_thermal_stress_of_a_heat_analysis(box):
+    ctx, obj = box()
+    with pytest.raises(ToolError, match="has no heat analysis yet: run analyze_heat"):
+        fem_tools.analyze(ctx, {"object": "Beam", "fixed_faces": ["Face1"], "material": "S235", "heat_analysis": True})
+    temps = [{"faces": ["Face1"], "temperature": 20}, {"faces": ["Face2"], "temperature": 120}]
+    run(ctx, temperatures=temps, material="S235", mesh="coarse")
+    stress = {"object": "Beam", "fixed_faces": ["Face1"], "material": "S235", "mesh": "coarse", "plot": "none"}
+    a = fem_tools.analyze(ctx, dict(stress, heat_analysis=True, plot="temperature"))
+    b = fem_tools.analyze(ctx, dict(stress, temperatures=temps)).data
+    # the free end grows by alpha x the mean rise x the length = 12e-6 x 50 x 100
+    assert a.data["displacement"]["max_displacement_mm"] == approx(0.06, rel=0.02)
+    assert a.data["displacement"]["max_displacement_mm"] == approx(b["displacement"]["max_displacement_mm"], rel=1e-4)
+    assert a.data["stress"]["max_von_mises_mpa"] == approx(b["stress"]["max_von_mises_mpa"], rel=1e-3)
+    assert a.data["temperature"] == {"min_c": 20.0, "max_c": 120.0} and len(a.images) == 1
+    assert a.data["loads"] == ["heat analysis: temperature: Face1 at 20 °C", "heat analysis: temperature: Face2 at 120 °C"]
+    assert "stress-free at 20 °C" in a.data["notes"][-1]
+    # a heat load with convection and radiation: the stress step finds the same temperatures again
+    h = run(ctx, heat=[{"faces": ["Face2"], "power": 2}], material="S235", mesh="coarse",
+            convection=[{"faces": ["others"], "coefficient": 30, "ambient": 20}],
+            radiation=[{"faces": ["others"], "emissivity": 0.8, "ambient": 20}]).data
+    s = fem_tools.analyze(ctx, dict(stress, heat_analysis=True)).data
+    assert s["temperature"]["max_c"] == approx(h["temperature"]["max_c"], abs=0.01)
+    assert s["temperature"]["min_c"] == approx(h["temperature"]["min_c"], abs=0.01)
+    assert s["displacement"]["max_displacement_mm"] > 0 and len(s["loads"]) == 3
+    both = fem_tools.stored_result(ctx, obj)
+    assert both["heat"]["temperature"] == h["temperature"] and "stress" in both and "inputs" not in both["heat"]
+    # what does not go with it
+    for extra, message in (({"temperature_change": 50}, "heat_analysis already gives the temperatures"),
+                           ({"analysis": "modal"}, "heat_analysis belongs to a static analysis"),
+                           ({"large_deflection": True}, "large_deflection does not go with")):
+        with pytest.raises(ToolError, match=message):
+            fem_tools.analyze(ctx, dict(stress, heat_analysis=True, **extra))
+    run(ctx, analysis="transient", duration=10, initial_temperature=90, material="S235",
+        convection=[{"faces": ["others"], "coefficient": 30, "ambient": 20}])
+    with pytest.raises(ToolError, match="needs a steady heat analysis"):
+        fem_tools.analyze(ctx, dict(stress, heat_analysis=True))
+
+
+@needs_solver
+def test_what_the_tool_refuses(box):
+    ctx, _obj = box()
+    conv = [{"faces": ["others"], "coefficient": 10, "ambient": 20}]
+    for args, message in (
+            ({"heat": [{"faces": ["Face1"], "power": 2}], "material": "S235"}, "needs somewhere for the heat to go"),
+            ({"convection": conv, "material": "S235"}, "nothing heats or cools the part"),
+            ({"convection": conv, "heat": [{"faces": ["Face1"], "power": 2}]}, "Beam has no material"),
+            ({"convection": conv, "heat": [{"faces": ["Face1"], "power": 2}], "material": "S235", "duration": 5},
+             "duration belongs to analysis='transient'"),
+            ({"convection": conv, "analysis": "transient", "material": "S235", "initial_temperature": 80},
+             "a transient analysis needs duration"),
+            ({"convection": conv, "analysis": "transient", "material": "S235", "initial_temperature": 80,
+              "duration": 10, "plot": "heat_flux"}, "plot='heat_flux' is for a steady analysis"),
+            ({"convection": conv, "analysis": "transient", "material": "FR-4", "initial_temperature": 80,
+              "duration": 10}, "needs the specific heat of Glass-epoxy laminate")):
+        with pytest.raises(ToolError, match=message):
+            run(ctx, **args)
+    ctx, obj = box(solids=2)
+    with pytest.raises(ToolError, match="2 separate solids"):
+        run(ctx, convection=conv, heat=[{"faces": ["Face1"], "power": 2}], material="S235")
+    obj.TypeId = "Mesh::Feature"
+    with pytest.raises(ToolError, match="is a mesh; heat analysis needs a solid"):
+        run(ctx, convection=conv, heat=[{"faces": ["Face1"], "power": 2}], material="S235")

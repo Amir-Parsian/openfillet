@@ -213,9 +213,13 @@ installing anything else.
   - vibration, shock and drop: how much a part moves and whether it holds when it is shaken over a
     range of frequencies, hit by a shock pulse or dropped on a floor, with damping. See
     [docs/vibration.md](docs/vibration.md).
-  - heat transfer: how hot a part gets, where and how fast, with heat sources, faces held at a
-    temperature, convection and radiation; final temperatures or a run over time. See
-    [docs/thermal.md](docs/thermal.md).
+  - heat transfer (FEA): how hot does the part get? Heat sources (power or flux on faces, or generated
+    inside the part), cooling by air or liquid (convection), radiation and faces held at a temperature;
+    the steady state, or warming up and cooling down over time; the hottest and coldest points, the heat
+    through every condition with its balance, the thermal resistance of a heat sink, a check against a
+    temperature limit, the time to reach a temperature, and a colour temperature plot (also on the part
+    in the web app's 3D view); the thermal stress of the result with the stress analysis. See
+    [docs/heat.md](docs/heat.md).
   - topology optimisation: where material can be removed from a part while it stays stiff under its
     loads; the result is a mesh to remodel from, with a stress check of it. See
     [docs/topology.md](docs/topology.md).
@@ -335,9 +339,9 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
 - Topology optimisation: one load case, stiffness as the only goal, no manufacturing constraints
   (draw direction, overhangs); the result is a mesh to remodel, not an editable solid
   ([topology optimisation](docs/topology.md#limits)).
-- Heat transfer: the air or liquid around the part (convection coefficients are inputs), radiation
-  between faces that see each other, several parts with contact resistance, properties that change
-  with temperature ([heat transfer](docs/thermal.md#limits)).
+- Heat transfer: one solid of one material with constant properties; the convection coefficient is
+  your estimate (the flow analysis does not compute it), radiation goes to the surroundings only, and
+  joints have no contact resistance ([heat transfer](docs/heat.md#limits)).
 - Flow analysis: steady, incompressible flow of one fluid only: no heat, free surfaces, moving parts or
   supersonic flow; the drag of smooth rounded shapes at high Reynolds numbers comes out too low; a flow
   through a part needs the fluid's volume as a solid; run on Linux only so far
@@ -354,11 +358,12 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
 
 **Check before you make a part.** The manufacturing checks are heuristics that catch common mistakes; they
 don't promise that a part will print or machine ([docs/dfm.md](docs/dfm.md)). Mass assumes a uniform, solid
-material. The stress, vibration and heat analyses are design checks rather than certifications: they
-idealise supports, joints and materials, and the fatigue check is an estimate from typical values. They
-need Gmsh and CalculiX ([docs/fem.md](docs/fem.md)). The flow analysis is an estimate on a coarse mesh with
-a turbulence model, good for comparing shapes; it needs OpenFOAM ([docs/cfd.md](docs/cfd.md)). Check
-dimensions yourself.
+material. The stress and vibration analyses are design checks rather than certifications: they idealise
+supports, joints and materials, and the fatigue check is an estimate from typical values. They need Gmsh and
+CalculiX ([docs/fem.md](docs/fem.md)). The heat transfer analysis uses the same two programs and depends on
+the convection coefficient you assume ([docs/heat.md](docs/heat.md)). The flow analysis is an estimate on a
+coarse mesh with a turbulence model, good for comparing shapes; it needs OpenFOAM
+([docs/cfd.md](docs/cfd.md)). Check dimensions yourself.
 
 **Still changing.** Settings, tool names and the MCP surface may change before 1.0; the
 [changelog](CHANGELOG.md) will say when they do.
@@ -525,8 +530,8 @@ Some examples:
   [vibration](docs/vibration.md))
 - *"The bracket is bolted at the two holes and carries 800 N at the end. Where can I remove half the
   material?"* (see [topology optimisation](docs/topology.md))
-- *"The heat sink gets 15 W on its base in still air at 25 °C: how hot does it get, and how long until
-  it is within 5 degrees of that?"* (see [heat transfer](docs/thermal.md))
+- *"The underside takes 15 W from an LED and the rest cools in 25 °C air: how hot does it get? Add fins
+  until it stays under 70 °C."* (see [heat transfer](docs/heat.md))
 - *"How much drag does the housing have in air at 60 km/h?"* / *"12 L/min of water goes in at the big port:
   what is the pressure drop, and how much comes out of each outlet?"* (see [flow analysis](docs/cfd.md))
 - *"Export the body as STEP and STL to ~/exports."*

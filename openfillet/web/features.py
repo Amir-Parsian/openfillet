@@ -359,15 +359,15 @@ FEATURES: Tuple[Feature, ...] = (
        "superposition response curve transmissibility fea fem motor unbalance vehicle",
        "analyze_vibration",
        "Shake the bracket at 2 g along Z from 10 to 500 Hz: where does it resonate and does it hold?"),
-    _f("heat", "Heat transfer analysis (temperatures)", "Inspect",
-       "Find how hot a part gets and where, in the steady state or over time: temperatures coloured on the part, "
-       "the heat through each face, and how long it takes to warm up or cool down.",
-       "heat transfer thermal temperature hot cool cooling heatsink heat sink fin fins convection conduction "
-       "radiation emissivity ambient air fan water heat flux power watts dissipate heater chip led electronics "
-       "enclosure steady state transient warm up cool down time constant how long insulated conductivity "
-       "specific heat fea fem calculix simulation",
-       "analyze_heat heat_results",
-       "This heat sink gets 15 W on its base and sits in still air at 25 °C: how hot does it get?"),
+    _f("heat", "Heat transfer (FEA)", "Inspect",
+       "Find how hot a part gets and where: heat sources, cooling by air or liquid, radiation and held "
+       "temperatures, in the steady state or over time, coloured on the part.",
+       "heat transfer thermal analysis temperature hot cool cooling heating heatsink heat sink fin conduction "
+       "convection radiation emissivity ambient air fan water flux power watt dissipate chip led motor heater "
+       "thermal resistance k/w steady state transient warm up cool down time constant how long overheat soften "
+       "melt insulation insulated internal heat generation joule calculix fea simulation",
+       "analyze_heat stress_results",
+       "The bottom face takes 15 W from a chip and the rest cools in 25 °C air: how hot does it get?"),
     _f("stress-assembly", "Stress analysis of several parts", "Inspect",
        "Check parts together under a load, each with its own material: bonded where they touch, or in contact "
        "(free to lift off and slide, with friction); the force every joint carries.",

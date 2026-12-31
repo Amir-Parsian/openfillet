@@ -1,1045 +1,708 @@
-"""Heat transfer analysis without FreeCAD: thermal conditions, solver input, results.
+"""Heat transfer analysis (FEA) without FreeCAD: boundary conditions, solver input, results.
 
-The ``analyze_heat`` tool (:mod:`openfillet.tools.heat_tools`) meshes the part exactly like
-``analyze_stress`` (Gmsh, 10-node tetrahedra, every face numbered like FreeCAD's ``FaceN``; see
-:mod:`openfillet.tools.fem`). Everything thermal happens here, in plain Python, so it can be tested
-without FreeCAD:
+``analyze_heat`` (:mod:`openfillet.tools.heat_tools`) meshes the part exactly as ``analyze_stress``
+does (:mod:`openfillet.tools.fem`: Gmsh, 10-node tetrahedra, one physical surface per CAD face) and
+solves the temperature field with CalculiX. What is specific to heat is here, in plain Python:
 
-1. **Conditions** (:class:`Conditions`): faces held at a temperature, faces cooled or heated by a fluid
-   (convection), heat into faces (a power or a flux), faces radiating to their surroundings and heat
-   generated evenly in the solid. Faces without a condition are insulated. :func:`check_conditions`
-   refuses what has no answer (a steady state with nothing that fixes the temperature level).
-2. **Solver input** (:func:`ccx_input`): a CalculiX ``*HEAT TRANSFER`` step, steady or transient, with
-   ``*BOUNDARY`` (degree of freedom 11) for held temperatures and ``*FILM``, ``*RADIATE`` and ``*DFLUX``
-   on element faces. :func:`element_faces` finds each boundary triangle's tetrahedron and its face
-   number in CalculiX's numbering (S1: nodes 1-2-3, S2: 1-4-2, S3: 2-4-3, S4: 3-4-1).
-3. **Results**: :func:`read_temperatures` reads the nodal temperatures of every reported time from the
-   ``.frd`` file and :func:`read_heat_totals` the heat the held faces supply from the ``.dat`` file.
-   :func:`heat_flows` integrates the convection and radiation of the computed field over the faces with
-   the solver's own integration points, so heat in and heat out can be compared (:func:`balance`): a
-   solution that does not balance is not reported. A transient analysis is solved twice, with time
-   steps of one size and of half that size, and the two are extrapolated (:func:`extrapolate`), which
-   makes the first-order time integration of CalculiX second-order and gives an error estimate.
+1. **Boundary conditions** (:class:`HeatCase`): faces held at a temperature, heat entering or leaving
+   through faces (a total power in W or a flux in W/m^2), convection to a fluid (film coefficient and
+   fluid temperature), radiation to the surroundings (emissivity and their temperature) and heat
+   generated inside the part. Faces with none of these are insulated.
+2. **Solver input** (:func:`heat_deck`): a CalculiX ``*HEAT TRANSFER`` step, steady state or transient
+   (implicit, with automatic time increments and results at evenly spaced times). Surface loads are
+   element-face loads (``*DFLUX``, ``*FILM``, ``*RADIATE``), which CalculiX integrates over the curved
+   faces; :class:`Boundary` finds each boundary triangle's element face and integrates the same way
+   (3 Gauss points on the 6-node triangle), so a power given in W is applied exactly.
+3. **Results**: nodal temperatures per time (:func:`temperature_blocks`), the heat through every
+   boundary condition with an energy balance (:func:`heat_flows`), and what the model reports
+   (:func:`field_summary`, :func:`history`, :func:`crossings`).
 
-Units. CalculiX has no units of its own; the deck is written in mm, s, tonne and K, the system that
-goes with a mesh in mm (and with N and MPa in the stress analysis). Energy is then mJ and power mW:
-
-==================  ===================  ==========================
-quantity            the user's unit      in the deck
-==================  ===================  ==========================
-conductivity        1 W/(m K)            1 mW/(mm K)
-film coefficient    1 W/(m^2 K)          1e-3 mW/(mm^2 K)
-heat flux           1 W/m^2              1e-3 mW/mm^2
-power               1 W                  1e3 mW
-specific heat       1 J/(kg K)           1e6 mJ/(t K)
-density             1 kg/m^3             1e-12 t/mm^3
-Stefan-Boltzmann    5.670374e-8 SI       5.670374e-11 mW/(mm^2 K^4)
-==================  ===================  ==========================
-
-Temperatures are in degrees C, with absolute zero at -273.15 for radiation.
+Units in the solver input: mm, s, tonne and temperatures in degrees C, so power is in mW. A
+conductivity in W/(m K) is the same number in mW/(mm K); a flux of 1 W/m^2 is 1e-3 mW/mm^2, a film
+coefficient of 1 W/(m^2 K) is 1e-3 mW/(mm^2 K) and a specific heat of 1 J/(kg K) is 1e6 mJ/(t K).
 """
 
 from __future__ import annotations
 
 import math
 import re
-from array import array
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from . import fem
+from .fem_more import FaceTemperature, temperature_sets
 from .registry import ToolError
 
-Vec = Tuple[float, float, float]
+ABSOLUTE_ZERO = -273.15  # degrees C
+STEFAN_BOLTZMANN = 5.670374419e-11  # mW/(mm^2 K^4): 5.670374419e-8 W/(m^2 K^4)
+W_M2 = 1e-3  # 1 W/m^2 (and 1 W/(m^2 K)) in mW/mm^2 (and mW/(mm^2 K))
+J_KG_K = 1e6  # 1 J/(kg K) in mJ/(t K)
 
-W_TO_MW = 1000.0
-W_M2K_TO_MW_MM2K = 1e-3  # film coefficient
-W_M2_TO_MW_MM2 = 1e-3  # heat flux
-J_KGK_TO_MJ_TK = 1e6  # specific heat
-STEFAN_BOLTZMANN_W_M2_K4 = 5.670374419e-8
-STEFAN_BOLTZMANN_MM = STEFAN_BOLTZMANN_W_M2_K4 * W_M2_TO_MW_MM2  # mW/(mm^2 K^4)
-ABSOLUTE_ZERO_C = -273.15
+# A transient step: CalculiX chooses the time increments between these bounds. Starting at a 2000th of
+# the duration and growing by at most 10 % per increment follows the fast change right after the start
+# and takes about 75 increments in all, within about 1 % of the exact cooling of a lumped body.
+TIME_POINTS = 20  # results are kept at this many evenly spaced times
+FIRST_INCREMENT = 2000.0  # duration / this
+LARGEST_INCREMENT = 40.0  # duration / this
+INCREMENT_GROWTH = 1.1
+MAX_INCREMENTS = 100000
+BALANCE_TOLERANCE = 0.01  # heat in and out of a steady result may differ by this share
 
-DEFAULT_AMBIENT = 20.0  # degrees C
-DEFAULT_INITIAL = 20.0
-DEFAULT_STEPS = 20  # reported times of a transient analysis
-MAX_STEPS = 100
-MIN_INCREMENTS = 20  # the fewest time steps the solver takes (twice as many in the second run)
-MAX_FIELD_VALUES = 2000000  # reported steps x nodes read back from one transient run
-MAX_PROBES = 20
-BALANCE_TOLERANCE = 0.01  # heat in and heat out of a steady state may differ by this share
-FRD_DIGITS = 5e-6  # temperatures in the .frd file have six significant figures
-STEADY_SHARE = 0.05  # "close to steady state": see steady_state()
-TIME_STEP_SHARE = 0.03  # of the temperature change: where two time-step sizes differ more, a warning
-OTHERS = "others"  # in a condition's faces: every face that has no condition of its own
+Flux = Callable[[float], float]
 
 
 # ----------------------------------------------------------------------
-# material and conditions
+# what is asked
 # ----------------------------------------------------------------------
+
+def faces_text(faces: Sequence[int], others: bool = False) -> str:
+    """'Face1, Face2', shortened for long lists; 'the other 12 faces' for the 'others' shorthand."""
+    if others:
+        return "the other %d faces" % len(faces) if len(faces) != 1 else "the other face (Face%d)" % faces[0]
+    names = ["Face%d" % f for f in faces]
+    if len(names) > 8:
+        return "%d faces (%s and %d more)" % (len(names), ", ".join(names[:6]), len(names) - 6)
+    return ", ".join(names)
+
 
 @dataclass(frozen=True)
 class ThermalMaterial:
     name: str
     conductivity_w_m_k: float
-    specific_heat_j_kg_k: Optional[float] = None
     density_kg_m3: Optional[float] = None
+    specific_heat_j_kg_k: Optional[float] = None
 
     def diffusivity_mm2_s(self) -> Optional[float]:
-        if not self.specific_heat_j_kg_k or not self.density_kg_m3:
+        if not self.density_kg_m3 or not self.specific_heat_j_kg_k:
             return None
         return self.conductivity_w_m_k / (self.density_kg_m3 * self.specific_heat_j_kg_k) * 1e6
 
 
-def face_names(faces: Sequence[int], limit: int = 6) -> str:
-    names = ["Face%d" % f for f in faces]
-    if len(names) <= limit:
-        return ", ".join(names)
-    return "%s and %d more" % (", ".join(names[:limit]), len(names) - limit)
-
-
 @dataclass
-class FixedTemperature:
-    """Faces held at a temperature (degrees C)."""
+class HeatLoad:
+    """Heat through faces: a total ``power_w`` shared evenly over them, or a ``flux_w_m2``. Positive
+    enters the part."""
 
     faces: List[int]
-    temperature: float
+    power_w: Optional[float] = None
+    flux_w_m2: Optional[float] = None
+    others: bool = False
 
     def describe(self) -> str:
-        return "held at %g °C" % self.temperature
+        where = faces_text(self.faces, self.others)
+        if self.power_w is not None:
+            return "%g W %s %s" % (abs(self.power_w), "into" if self.power_w >= 0 else "out of", where)
+        return "%g W/m² %s %s" % (abs(self.flux_w_m2 or 0.0), "into" if (self.flux_w_m2 or 0.0) >= 0 else "out of", where)
 
 
 @dataclass
 class Convection:
-    """Faces that exchange heat with a fluid at ``ambient`` degrees C: ``coefficient`` W/(m^2 K)."""
-
     faces: List[int]
-    coefficient: float
-    ambient: float = DEFAULT_AMBIENT
+    coefficient_w_m2_k: float
+    ambient_c: float
+    others: bool = False
 
     def describe(self) -> str:
-        return "convection, %g W/(m²·K) to %g °C" % (self.coefficient, self.ambient)
-
-
-@dataclass
-class HeatFlux:
-    """Heat into faces: ``power`` W in total, spread evenly, or ``flux`` W/m^2 (negative: out)."""
-
-    faces: List[int]
-    power: Optional[float] = None
-    flux: Optional[float] = None
-
-    def describe(self) -> str:
-        if self.power is not None:
-            return "heat flux, %g W in total" % self.power
-        return "heat flux, %g W/m²" % (self.flux or 0.0)
+        return "convection %g W/(m²·K) to %g °C on %s" % (self.coefficient_w_m2_k, self.ambient_c,
+                                                         faces_text(self.faces, self.others))
 
 
 @dataclass
 class Radiation:
-    """Faces radiating to surroundings at ``ambient`` degrees C with ``emissivity`` (0 to 1)."""
-
     faces: List[int]
     emissivity: float
-    ambient: float = DEFAULT_AMBIENT
+    ambient_c: float
+    others: bool = False
 
     def describe(self) -> str:
-        return "radiation, emissivity %g to %g °C" % (self.emissivity, self.ambient)
+        return "radiation (emissivity %g) to %g °C on %s" % (self.emissivity, self.ambient_c,
+                                                            faces_text(self.faces, self.others))
 
 
 @dataclass
-class Conditions:
-    temperatures: List[FixedTemperature] = field(default_factory=list)
-    convection: List[Convection] = field(default_factory=list)
-    heat_flux: List[HeatFlux] = field(default_factory=list)
-    radiation: List[Radiation] = field(default_factory=list)
-    heat_source_w: float = 0.0  # generated evenly in the whole solid
+class HeatCase:
+    """Everything that heats or cools the part."""
 
-    def face_conditions(self) -> List[Any]:
-        return list(self.temperatures) + list(self.convection) + list(self.heat_flux) + list(self.radiation)
+    temperatures: List[FaceTemperature] = field(default_factory=list)
+    loads: List[HeatLoad] = field(default_factory=list)
+    convection: List[Convection] = field(default_factory=list)
+    radiation: List[Radiation] = field(default_factory=list)
+    internal_heat_w: float = 0.0
 
     def faces(self) -> List[int]:
-        """Every face with a condition (the others are insulated)."""
-        return sorted({f for c in self.face_conditions() for f in c.faces})
-
-    def describe(self) -> List[str]:
-        out = ["%s: %s" % (face_names(c.faces), c.describe()) for c in self.face_conditions()]
-        if self.heat_source_w:
-            out.append("heat source, %g W generated evenly in the solid" % self.heat_source_w)
+        out: List[int] = []
+        for item in list(self.temperatures) + list(self.loads) + list(self.convection) + list(self.radiation):
+            out += [f for f in item.faces if f not in out]
         return out
 
+    def sink_temperatures(self) -> List[float]:
+        """The temperatures heat can leave to (or come from): fixed faces and the surroundings."""
+        return ([t.temperature for t in self.temperatures] + [c.ambient_c for c in self.convection]
+                + [r.ambient_c for r in self.radiation])
 
-def check_conditions(cond: Conditions, transient: bool) -> None:
-    """Refuse conditions that contradict each other or have no answer."""
-    held = set()
-    for k, ft in enumerate(cond.temperatures, 1):
-        for f in ft.faces:
-            if f in held:
-                raise ToolError("temperatures[%d]: Face%d has two temperatures" % (k, f))
-            held.add(f)
-    for name, items in (("convection", cond.convection), ("heat_flux", cond.heat_flux),
-                        ("radiation", cond.radiation)):
-        seen = set()
-        for k, item in enumerate(items, 1):
-            for f in item.faces:
-                if f in held:
-                    raise ToolError("%s[%d]: Face%d is held at a temperature (temperatures), so %s on it would "
-                                    "change nothing. Give a face either a temperature or %s"
-                                    % (name, k, f, name.replace("_", " "), name.replace("_", " ")))
-                if f in seen:
-                    raise ToolError("%s[%d]: Face%d is in two %s entries; give each face one"
-                                    % (name, k, f, name))
-                seen.add(f)
-    if not (cond.face_conditions() or cond.heat_source_w):
-        raise ToolError("no thermal conditions: give temperatures (faces held at a temperature), convection "
-                        "(faces cooled or heated by air or a liquid), heat_flux (heat into faces), radiation or "
-                        "heat_source (heat generated in the part)")
-    if not transient and not (cond.temperatures or cond.convection or cond.radiation):
-        raise ToolError("nothing takes the heat away: a steady state needs something that sets the temperature "
-                        "level, or the part warms (or cools) without end. Add convection on the faces in air or "
-                        "liquid (coefficient about 5-10 W/(m²·K) for still air, 25-250 for forced air, 500-10000 "
-                        "for water), radiation, or temperatures for faces held at a known temperature. Or run "
-                        "analysis='transient' to see how fast it warms")
+    def heat_input_w(self) -> float:
+        """The power given outright (heat loads and internal heat), W; fluxes need the mesh."""
+        return sum(ld.power_w or 0.0 for ld in self.loads) + self.internal_heat_w
+
+    def describe(self) -> List[str]:
+        out = ["temperature: " + t.describe() for t in self.temperatures]
+        out += [ld.describe() for ld in self.loads]
+        if self.internal_heat_w:
+            out.append("%g W generated inside the part" % self.internal_heat_w)
+        return out + [c.describe() for c in self.convection] + [r.describe() for r in self.radiation]
+
+    def to_json(self) -> Dict[str, Any]:
+        """A plain form that :func:`case_from_json` reads back (kept with the stored result, so
+        analyze_stress can solve the same temperatures for the thermal stress)."""
+        return {
+            "temperatures": [{"faces": t.faces, "temperature": t.temperature} for t in self.temperatures],
+            "loads": [{"faces": ld.faces, "power_w": ld.power_w, "flux_w_m2": ld.flux_w_m2, "others": ld.others}
+                      for ld in self.loads],
+            "convection": [{"faces": c.faces, "coefficient_w_m2_k": c.coefficient_w_m2_k, "ambient_c": c.ambient_c,
+                            "others": c.others} for c in self.convection],
+            "radiation": [{"faces": r.faces, "emissivity": r.emissivity, "ambient_c": r.ambient_c,
+                           "others": r.others} for r in self.radiation],
+            "internal_heat_w": self.internal_heat_w,
+        }
 
 
-def expected_range(cond: Conditions, initial: Optional[float]) -> Tuple[Optional[float], Optional[float]]:
-    """The lowest and highest temperature the part can have: without heat going in, nothing gets hotter
-    than the hottest of the surroundings, held faces and (transient) starting temperature, and without
-    heat taken out nothing gets colder than the coldest. None where there is no such bound."""
-    levels = [ft.temperature for ft in cond.temperatures] + [c.ambient for c in cond.convection] \
-        + [r.ambient for r in cond.radiation]
-    if initial is not None:
-        levels.append(initial)
-    if not levels:
-        return None, None
-    fluxes = [(hf.power if hf.power is not None else hf.flux) or 0.0 for hf in cond.heat_flux] \
-        + [cond.heat_source_w]
-    heated = any(q > 0 for q in fluxes)
-    cooled = any(q < 0 for q in fluxes)
-    return (None if cooled else min(levels)), (None if heated else max(levels))
+def case_from_json(data: Dict[str, Any]) -> HeatCase:
+    try:
+        return HeatCase(
+            [FaceTemperature([int(f) for f in t["faces"]], float(t["temperature"]))
+             for t in data.get("temperatures") or []],
+            [HeatLoad([int(f) for f in ld["faces"]], ld.get("power_w"), ld.get("flux_w_m2"), bool(ld.get("others")))
+             for ld in data.get("loads") or []],
+            [Convection([int(f) for f in c["faces"]], float(c["coefficient_w_m2_k"]), float(c["ambient_c"]),
+                        bool(c.get("others"))) for c in data.get("convection") or []],
+            [Radiation([int(f) for f in r["faces"]], float(r["emissivity"]), float(r["ambient_c"]),
+                       bool(r.get("others"))) for r in data.get("radiation") or []],
+            float(data.get("internal_heat_w") or 0.0))
+    except (KeyError, TypeError, ValueError):
+        raise ToolError("the stored heat analysis cannot be read; run analyze_heat again")
 
 
-# ----------------------------------------------------------------------
-# the mesh: element faces and integration points
-# ----------------------------------------------------------------------
-
-def element_faces(mesh: fem.Mesh) -> List[Tuple[int, int]]:
-    """For every boundary triangle: (element number, CalculiX face number 1 to 4) of the tetrahedron it
-    belongs to. Elements are numbered from 1 in the order of ``mesh.tets``, as the decks write them."""
-    owner: Dict[Tuple[int, ...], Tuple[int, int]] = {}
-    for ti, t in enumerate(mesh.tets):
-        for fi, (a, b, c) in enumerate(fem._TET_FACES):
-            owner[tuple(sorted((t[a], t[b], t[c])))] = (ti + 1, fi + 1)
-    out: List[Tuple[int, int]] = []
-    for tri in mesh.tris:
-        hit = owner.get(tuple(sorted(tri[:3])))
-        if hit is None:
-            raise ToolError("the mesh has a surface triangle without a volume element behind it; mesh the part "
-                            "again (another mesh setting), and check that it is one valid solid (check_geometry)")
-        out.append(hit)
-    return out
-
-
-def _tri_shape(xi: float, et: float) -> Tuple[Tuple[float, ...], Tuple[float, ...], Tuple[float, ...]]:
-    """Shape functions of a 6-node triangle (a, b, c, ab, bc, ca) and their derivatives along xi, eta."""
-    l1, l2, l3 = 1.0 - xi - et, xi, et
-    n = (l1 * (2 * l1 - 1), l2 * (2 * l2 - 1), l3 * (2 * l3 - 1), 4 * l1 * l2, 4 * l2 * l3, 4 * l3 * l1)
-    dxi = (-(4 * l1 - 1), 4 * l2 - 1, 0.0, 4 * (l1 - l2), 4 * l3, -4 * l3)
-    det = (-(4 * l1 - 1), 0.0, 4 * l3 - 1, -4 * l2, 4 * l2, 4 * (l1 - l3))
-    return n, dxi, det
-
-
-# CalculiX integrates face loads of a 10-node tetrahedron at these three points (weight 1/6 each)
-_TRI_POINTS = [_tri_shape(xi, et) for xi, et in ((1 / 6.0, 1 / 6.0), (2 / 3.0, 1 / 6.0), (1 / 6.0, 2 / 3.0))]
-
-
-def tri_points(mesh: fem.Mesh, tri: Sequence[int]) -> List[Tuple[float, Tuple[float, ...]]]:
-    """The integration points of a boundary triangle: (weight in mm^2, the six shape function values).
-    The triangle is curved through its mid-side nodes, as the solver sees it."""
-    p = [mesh.nodes[n] for n in tri[:6]]
-    out = []
-    for n, dxi, det in _TRI_POINTS:
-        a = [sum(dxi[i] * p[i][k] for i in range(6)) for k in range(3)]
-        b = [sum(det[i] * p[i][k] for i in range(6)) for k in range(3)]
-        out.append((fem.norm(fem._cross(a, b)) / 6.0, n))
-    return out
+def check_case(case: HeatCase, transient: bool, initial_c: Optional[float] = None) -> None:
+    """Refuse cases that cannot be solved or that ask for nothing, with what to give instead."""
+    fixed = {f for t in case.temperatures for f in t.faces}
+    for what, items in (("a heat load", case.loads), ("convection", case.convection),
+                        ("radiation", case.radiation)):
+        seen: set = set()
+        for item in items:
+            both = sorted(fixed & set(item.faces))
+            if both:
+                raise ToolError("Face%d is held at a temperature and also has %s: a face held at a temperature "
+                                "takes whatever heat that needs, so give one or the other" % (both[0], what))
+            twice = sorted(seen & set(item.faces))
+            if twice:
+                raise ToolError("Face%d has %s twice; give each face once" % (twice[0], what))
+            seen.update(item.faces)
+    sinks = case.sink_temperatures()
+    driven = bool(case.internal_heat_w) or any((ld.power_w or ld.flux_w_m2) for ld in case.loads)
+    if not transient:
+        if not sinks:
+            raise ToolError("a steady state needs somewhere for the heat to go: hold a face at a temperature "
+                            "(temperatures), or give convection or radiation to the surroundings. Without one "
+                            "the part heats up for ever: analysis='transient' with a duration shows how fast")
+        if not driven and max(sinks) - min(sinks) < 1e-9:
+            raise ToolError("nothing heats or cools the part: everything is at %g °C. Give a heat load (heat, "
+                            "internal_heat) or a second temperature" % sinks[0])
+        return
+    start = fem.REFERENCE_TEMPERATURE if initial_c is None else initial_c
+    if not driven and all(abs(t - start) < 1e-9 for t in sinks):
+        raise ToolError("nothing heats or cools the part: it starts at %g °C and so are its surroundings. Give "
+                        "initial_temperature (a hot part cooling down), a heat load, or another temperature"
+                        % start)
 
 
 @dataclass
-class Surface:
-    """The integration points of the boundary triangles on the faces that carry a condition."""
+class Coupled:
+    """A heat case solved in the same step as the stress (``thermal`` of :func:`fem.ccx_input`), for the
+    thermal stress of its temperatures."""
 
-    mesh: fem.Mesh
-    tris: Dict[int, List[int]] = field(default_factory=dict)  # face number -> indices into mesh.tris
-    points: Dict[int, List[Tuple[float, Tuple[float, ...]]]] = field(default_factory=dict)  # by triangle index
+    boundary: "Boundary"
+    case: HeatCase
+    conductivity_w_m_k: float
+
+
+@dataclass(frozen=True)
+class Transient:
+    duration_s: float
+    initial_c: float
+    points: int = TIME_POINTS
+
+    def times(self) -> List[float]:
+        return [self.duration_s * (k + 1) / self.points for k in range(self.points)]
+
+
+# ----------------------------------------------------------------------
+# the boundary: element faces and integration
+# ----------------------------------------------------------------------
+
+def _shape(xi: float, eta: float) -> Tuple[Tuple[float, ...], Tuple[float, ...], Tuple[float, ...]]:
+    """Shape functions of the 6-node triangle (corners, then the mid-sides of 1-2, 2-3, 3-1) and their
+    derivatives along the two natural coordinates."""
+    l1, l2, l3 = 1.0 - xi - eta, xi, eta
+    n = (l1 * (2 * l1 - 1), l2 * (2 * l2 - 1), l3 * (2 * l3 - 1), 4 * l1 * l2, 4 * l2 * l3, 4 * l3 * l1)
+    dxi = (1 - 4 * l1, 4 * l2 - 1, 0.0, 4 * (l1 - l2), 4 * l3, -4 * l3)
+    deta = (1 - 4 * l1, 0.0, 4 * l3 - 1, -4 * l2, 4 * l2, 4 * (l1 - l3))
+    return n, dxi, deta
+
+
+# The 3-point rule CalculiX uses on the faces of 10-node tetrahedra (weight 1/6 each).
+_GAUSS = tuple(_shape(xi, eta) for xi, eta in ((1 / 6.0, 1 / 6.0), (2 / 3.0, 1 / 6.0), (1 / 6.0, 2 / 3.0)))
+GAUSS_N = tuple(g[0] for g in _GAUSS)
+
+
+def tri_weights(nodes: Dict[int, fem.Vec], tri: Sequence[int]) -> Tuple[float, ...]:
+    """The area each of the three Gauss points of a (curved) 6-node triangle stands for, mm^2."""
+    p = [nodes[n] for n in tri]
+    out = []
+    for _n, dxi, deta in _GAUSS:
+        ax = ay = az = bx = by = bz = 0.0
+        for i in range(6):
+            x, y, z = p[i]
+            d, e = dxi[i], deta[i]
+            ax += d * x
+            ay += d * y
+            az += d * z
+            bx += e * x
+            by += e * y
+            bz += e * z
+        cx, cy, cz = ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx
+        out.append(math.sqrt(cx * cx + cy * cy + cz * cz) / 6.0)
+    return tuple(out)
+
+
+class Boundary:
+    """The mesh boundary prepared for heat loads: the triangles of each CAD face, the element face
+    each one is (for CalculiX's face loads) and its Gauss weights (for areas and heat totals)."""
+
+    def __init__(self, mesh: fem.Mesh) -> None:
+        self.mesh = mesh
+        self.by_face: Dict[int, List[int]] = {}
+        for i, f in enumerate(mesh.tri_face):
+            self.by_face.setdefault(f, []).append(i)
+        self._weights: Dict[int, Tuple[float, ...]] = {}
+        self._owner: Optional[Dict[Tuple[int, ...], Tuple[int, int]]] = None
+
+    def tris(self, faces: Iterable[int]) -> List[int]:
+        out: List[int] = []
+        for f in faces:
+            out += self.by_face.get(f, [])
+        return out
+
+    def weights(self, ti: int) -> Tuple[float, ...]:
+        w = self._weights.get(ti)
+        if w is None:
+            w = self._weights[ti] = tri_weights(self.mesh.nodes, self.mesh.tris[ti])
+        return w
+
+    def element_face(self, ti: int) -> Tuple[int, int]:
+        """(element number, face number 1-4 of that element) of a boundary triangle, as CalculiX counts."""
+        if self._owner is None:
+            wanted = {tuple(sorted(t[:3])) for t in self.mesh.tris}
+            owner: Dict[Tuple[int, ...], Tuple[int, int]] = {}
+            for ei, t in enumerate(self.mesh.tets, 1):
+                for fi, (a, b, c) in enumerate(fem._TET_FACES, 1):
+                    key = tuple(sorted((t[a], t[b], t[c])))
+                    if key in wanted:
+                        owner[key] = (ei, fi)
+            self._owner = owner
+        hit = self._owner.get(tuple(sorted(self.mesh.tris[ti][:3])))
+        if hit is None:
+            raise ToolError("the mesh has a surface triangle without a volume element behind it; mesh again "
+                            "(another mesh fineness), and check the part with check_geometry")
+        return hit
 
     def area(self, faces: Iterable[int]) -> float:
-        """Area in mm^2, as the solver integrates it."""
-        return sum(w for f in faces for i in self.tris.get(f, ()) for w, _n in self.points[i])
+        """Area of the faces as the solver integrates it (curved faces included), mm^2."""
+        return sum(sum(self.weights(ti)) for ti in self.tris(faces))
 
-    def triangles(self, faces: Iterable[int]) -> List[int]:
-        return [i for f in faces for i in self.tris.get(f, ())]
-
-    def mean(self, faces: Iterable[int], temps: Dict[int, float]) -> Tuple[float, float]:
-        """(area in mm^2, area-weighted mean temperature) of faces."""
-        area = total = 0.0
+    def nodal_heat(self, faces: Iterable[int], temps: Optional[Dict[int, float]], flux: Flux) -> Dict[int, float]:
+        """The heat each node of the faces receives (mW) from a flux (mW/mm^2 into the part) that may
+        depend on the surface temperature: the consistent load vector, integrated like the solver."""
+        out: Dict[int, float] = {}
         tris = self.mesh.tris
-        for i in self.triangles(faces):
-            t = tris[i]
-            for w, n in self.points[i]:
-                area += w
-                total += w * sum(n[k] * temps[t[k]] for k in range(6))
-        return area, (total / area if area > 0 else 0.0)
+        for ti in self.tris(faces):
+            tri = tris[ti]
+            w = self.weights(ti)
+            tn = [temps[n] for n in tri] if temps is not None else None
+            for g in range(3):
+                shape = GAUSS_N[g]
+                tg = sum(shape[i] * tn[i] for i in range(6)) if tn is not None else 0.0
+                q = flux(tg) * w[g]
+                for i in range(6):
+                    out[tri[i]] = out.get(tri[i], 0.0) + q * shape[i]
+        return out
+
+    def nodal_area(self, faces: Iterable[int]) -> Dict[int, float]:
+        """Each node's share of the faces' area: sum(share x T) / area is the mean temperature."""
+        return self.nodal_heat(faces, None, lambda _t: 1.0)
 
 
-def surface(mesh: fem.Mesh, faces: Iterable[int]) -> Surface:
-    wanted = set(faces)
-    out = Surface(mesh)
-    for i, (tri, f) in enumerate(zip(mesh.tris, mesh.tri_face)):
-        if f in wanted:
-            out.tris.setdefault(f, []).append(i)
-            out.points[i] = tri_points(mesh, tri)
+def nodal_volume(mesh: fem.Mesh) -> Dict[int, float]:
+    """Each node's share of the volume (a 10-node tetrahedron's corners carry -1/20 of it each, its
+    mid-side nodes 1/5): sum(share x T) / volume is the mean temperature of the part."""
+    out: Dict[int, float] = {}
+    for t in mesh.tets:
+        v = fem.tet_volume(mesh, t)
+        for k, node in enumerate(t):
+            out[node] = out.get(node, 0.0) + v * (-0.05 if k < 4 else 0.2)
     return out
 
 
-_GA, _GB = 0.1381966011250105, 0.5854101966249685  # the four-point rule of a tetrahedron (weight 1/24 each)
+def load_flux(boundary: Boundary, load: HeatLoad) -> float:
+    """A heat load's flux in mW/mm^2 (a power is shared evenly over its faces)."""
+    if load.power_w is not None:
+        area = boundary.area(load.faces)
+        if area <= 0:
+            raise ToolError("the mesh has no area on %s" % faces_text(load.faces))
+        return load.power_w * 1000.0 / area
+    return (load.flux_w_m2 or 0.0) * W_M2
 
 
-def _tet_shape(xi: float, et: float, ze: float) -> Tuple[Tuple[float, ...], ...]:
-    """Shape functions of a 10-node tetrahedron in CalculiX's node order, and their derivatives."""
-    l1, l2, l3, l4 = 1.0 - xi - et - ze, xi, et, ze
-    n = (l1 * (2 * l1 - 1), l2 * (2 * l2 - 1), l3 * (2 * l3 - 1), l4 * (2 * l4 - 1),
-         4 * l1 * l2, 4 * l2 * l3, 4 * l3 * l1, 4 * l1 * l4, 4 * l2 * l4, 4 * l3 * l4)
-    d1 = -(4 * l1 - 1)
-    dxi = (d1, 4 * l2 - 1, 0.0, 0.0, 4 * (l1 - l2), 4 * l3, -4 * l3, -4 * l4, 4 * l4, 0.0)
-    det = (d1, 0.0, 4 * l3 - 1, 0.0, -4 * l2, 4 * l2, 4 * (l1 - l3), -4 * l4, 0.0, 4 * l4)
-    dze = (d1, 0.0, 0.0, 4 * l4 - 1, -4 * l2, 0.0, -4 * l3, 4 * (l1 - l4), 4 * l2, 4 * l3)
-    return n, dxi, det, dze
-
-
-_TET_POINTS = [_tet_shape(*p) for p in ((_GA, _GA, _GA), (_GB, _GA, _GA), (_GA, _GB, _GA), (_GA, _GA, _GB))]
-_STRAIGHT_SHARES = (-0.05,) * 4 + (0.2,) * 6  # of a straight-sided tetrahedron's volume, per node
-
-
-def _straight(nodes: Dict[int, Vec], tet: Sequence[int]) -> bool:
-    """True when every mid-side node sits in the middle of its edge (most tetrahedra: all but those on
-    curved faces)."""
-    for k, (a, b) in enumerate(fem._TET_EDGES):
-        pa, pb, pm = nodes[tet[a]], nodes[tet[b]], nodes[tet[4 + k]]
-        for i in range(3):
-            if abs(pa[i] + pb[i] - 2.0 * pm[i]) > 1e-9 * (abs(pa[i]) + abs(pb[i]) + 1.0):
-                return False
-    return True
-
-
-def tet_shares(mesh: fem.Mesh, tet: Sequence[int]) -> Tuple[float, Tuple[float, ...]]:
-    """(volume in mm^3, each node's share of it: the integral of its shape function), as the solver
-    integrates a 10-node tetrahedron (four points, curved through its mid-side nodes)."""
-    if _straight(mesh.nodes, tet):
-        v = fem.tet_volume(mesh, tet)
-        return v, tuple(v * s for s in _STRAIGHT_SHARES)
-    p = [mesh.nodes[n] for n in tet[:10]]
-    volume = 0.0
-    shares = [0.0] * 10
-    for n, dxi, det, dze in _TET_POINTS:
-        a = [sum(dxi[i] * p[i][k] for i in range(10)) for k in range(3)]
-        b = [sum(det[i] * p[i][k] for i in range(10)) for k in range(3)]
-        c = [sum(dze[i] * p[i][k] for i in range(10)) for k in range(3)]
-        w = abs(fem._dot(a, fem._cross(b, c))) / 24.0
-        volume += w
-        for i in range(10):
-            shares[i] += w * n[i]
-    return volume, tuple(shares)
-
-
-@dataclass
-class Body:
-    """The solid as the solver integrates it: its volume and each node's share of it (for heat
-    generated evenly in the solid)."""
-
-    volume: float = 0.0  # mm^3
-    shares: Dict[int, float] = field(default_factory=dict)
-
-
-def body(mesh: fem.Mesh) -> Body:
-    out = Body()
-    for tet in mesh.tets:
-        v, shares = tet_shares(mesh, tet)
-        out.volume += v
-        for n, s in zip(tet, shares):
-            out.shares[n] = out.shares.get(n, 0.0) + s
-    return out
+def radiation_flux(emissivity: float, ambient_c: float) -> Flux:
+    t4 = (ambient_c - ABSOLUTE_ZERO) ** 4
+    return lambda t: emissivity * STEFAN_BOLTZMANN * (t4 - (t - ABSOLUTE_ZERO) ** 4)
 
 
 # ----------------------------------------------------------------------
 # solver input
 # ----------------------------------------------------------------------
 
-def time_plan(steps: int, nodes: int) -> Tuple[int, int, int, int]:
-    """(reported steps, sampled times, solver increments, increments per sample) of a transient analysis.
-    The solver takes at least MIN_INCREMENTS time steps; the temperatures are read back at ``samples``
-    equally spaced times (a multiple of the reported steps, MIN_INCREMENTS or more where the memory budget
-    of MAX_FIELD_VALUES allows), so that the time a temperature is reached is found between close samples
-    even when few steps are reported."""
-    limit = max(5, MAX_FIELD_VALUES // max(1, nodes))
-    steps = max(2, min(int(steps), MAX_STEPS, limit))
-    per = max(1, min(int(math.ceil(MIN_INCREMENTS / float(steps))), limit // steps))
-    samples = steps * per
-    every = int(math.ceil(MIN_INCREMENTS / float(samples)))
-    return steps, samples, samples * every, every
+def constants_lines(case: HeatCase) -> List[str]:
+    if not case.radiation:
+        return []
+    return ["*PHYSICAL CONSTANTS, ABSOLUTE ZERO=%s, STEFAN BOLTZMANN=%s" % (fem._fmt(ABSOLUTE_ZERO),
+                                                                          fem._fmt(STEFAN_BOLTZMANN))]
 
 
-def flux_mw_mm2(hf: HeatFlux, area_mm2: float) -> float:
-    """A heat flux condition's flux in the deck's unit."""
-    if hf.power is not None:
-        if area_mm2 <= 0:
-            raise ToolError("the faces of a heat flux have no area")
-        return hf.power * W_TO_MW / area_mm2
-    return (hf.flux or 0.0) * W_M2_TO_MW_MM2
+def load_lines(boundary: Boundary, case: HeatCase) -> List[str]:
+    """The heat loads of a step: fluxes, internal heat, convection and radiation (not the fixed
+    temperatures, which go with the step's *BOUNDARY)."""
+    fmt = fem._fmt
+    out: List[str] = []
+    rows = []
+    for load in case.loads:
+        q = load_flux(boundary, load)
+        if q:
+            rows += ["%d,S%d,%s" % (boundary.element_face(ti) + (fmt(q),)) for ti in boundary.tris(load.faces)]
+    if rows:
+        out += ["*DFLUX"] + rows
+    if case.internal_heat_w:
+        out.append("*CFLUX")
+        for node, q in sorted(internal_heat(boundary.mesh, case.internal_heat_w).items()):
+            if q:
+                out.append("%d,11,%s" % (node, fmt(q)))
+    rows = []
+    for conv in case.convection:
+        tail = "%s,%s" % (fmt(conv.ambient_c), fmt(conv.coefficient_w_m2_k * W_M2))
+        rows += ["%d,F%d,%s" % (boundary.element_face(ti) + (tail,)) for ti in boundary.tris(conv.faces)]
+    if rows:
+        out += ["*FILM"] + rows
+    rows = []
+    for rad in case.radiation:
+        tail = "%s,%s" % (fmt(rad.ambient_c), fmt(rad.emissivity))
+        rows += ["%d,R%d,%s" % (boundary.element_face(ti) + (tail,)) for ti in boundary.tris(rad.faces)]
+    if rows:
+        out += ["*RADIATE"] + rows
+    return out
 
 
-def _fmt(x: float) -> str:
-    return "%.9g" % x
+def internal_heat(mesh: fem.Mesh, power_w: float) -> Dict[int, float]:
+    """Nodal heat (mW) of a power generated evenly in the volume."""
+    shares = nodal_volume(mesh)
+    volume = sum(shares.values())
+    if volume <= 0:
+        raise ToolError("the mesh has no volume")
+    scale = power_w * 1000.0 / volume
+    return {n: s * scale for n, s in shares.items()}
 
 
-def ccx_input(mesh: fem.Mesh, material: ThermalMaterial, cond: Conditions, surf: Surface,
-              elements: Sequence[Tuple[int, int]], volume_mm3: float = 0.0, initial: float = DEFAULT_INITIAL,
-              transient: Optional[Tuple[float, int, int]] = None, iterative: bool = False) -> str:
-    """A CalculiX heat transfer deck (C3D10 elements): steady state, or with ``transient`` = (duration
-    in s, increments, increments per output) a transient step with fixed time increments from a uniform
-    ``initial`` temperature. ``elements`` is :func:`element_faces`; ``volume_mm3`` the volume the heat
-    source is spread over (:func:`body`). ``iterative`` solves the equations with CalculiX's built-in
-    iterative solver, which is much faster for the many small solves of a transient step."""
-    if not material.conductivity_w_m_k or material.conductivity_w_m_k <= 0:
-        raise ToolError("the material needs a thermal conductivity (conductivity_w_m_k)")
-    out: List[str] = ["** written by OpenFillet (analyze_heat); units mm, s, t, K: power in mW, conductivity in "
-                      "mW/(mm K), film coefficient in mW/(mm^2 K), specific heat in mJ/(t K)", "*NODE, NSET=Nall"]
+def heat_deck(mesh: fem.Mesh, boundary: Boundary, material: ThermalMaterial, case: HeatCase,
+              transient: Optional[Transient] = None, start_c: float = fem.REFERENCE_TEMPERATURE,
+              direct: bool = False) -> str:
+    """A CalculiX input deck for the temperature field: steady state, or with ``transient`` the
+    temperatures over time from a uniform initial temperature. ``start_c`` is where a steady solution
+    starts iterating (it matters only with radiation). ``direct`` uses CalculiX's direct equation
+    solver instead of its iterative one (slower on large meshes; the fallback)."""
+    fmt = fem._fmt
+    out: List[str] = ["** written by OpenFillet (analyze_heat); units mm, s, t, mW, degrees C", "*NODE, NSET=Nall"]
     nodes = mesh.nodes
     for nid in mesh.used_nodes():
         p = nodes[nid]
-        out.append("%d,%s,%s,%s" % (nid, _fmt(p[0]), _fmt(p[1]), _fmt(p[2])))
+        out.append("%d,%s,%s,%s" % (nid, fmt(p[0]), fmt(p[1]), fmt(p[2])))
     out.append("*ELEMENT, TYPE=C3D10, ELSET=Eall")
     for i, t in enumerate(mesh.tets, 1):
         out.append("%d,%s" % (i, ",".join(str(n) for n in t)))
-    tsets = temperature_sets(mesh, cond)
-    for name, _t, ns in tsets:
+    sets = temperature_sets(mesh.face_nodes, case.temperatures)
+    for name, _t, ns in sets:
         fem._nset(out, name, ns)
-    out += ["*MATERIAL, NAME=MAT", "*CONDUCTIVITY", _fmt(material.conductivity_w_m_k)]
+    out += constants_lines(case)
+    out += ["*MATERIAL, NAME=MAT", "*CONDUCTIVITY", fmt(material.conductivity_w_m_k)]
     if transient is not None:
-        if not material.specific_heat_j_kg_k or not material.density_kg_m3:
-            raise ToolError("a transient analysis needs the material's specific heat and density")
-        out += ["*SPECIFIC HEAT", _fmt(material.specific_heat_j_kg_k * J_KGK_TO_MJ_TK),
-                "*DENSITY", _fmt(material.density_kg_m3 * fem.KG_M3_TO_T_MM3)]
-    out.append("*SOLID SECTION, ELSET=Eall, MATERIAL=MAT")
-    if cond.radiation:
-        out.append("*PHYSICAL CONSTANTS, ABSOLUTE ZERO=%s, STEFAN BOLTZMANN=%s"
-                   % (_fmt(ABSOLUTE_ZERO_C), _fmt(STEFAN_BOLTZMANN_MM)))
-    out += ["*INITIAL CONDITIONS, TYPE=TEMPERATURE", "Nall,%s" % _fmt(initial)]
-    solver = ", SOLVER=ITERATIVE SCALING" if iterative else ""
-    every = 1
-    if transient is None:
-        out += ["*STEP", "*HEAT TRANSFER, STEADY STATE" + solver]
+        if not material.density_kg_m3 or not material.specific_heat_j_kg_k:
+            raise ToolError("a transient heat analysis needs the material's density and specific heat")
+        out += ["*DENSITY", fmt(material.density_kg_m3 * fem.KG_M3_TO_T_MM3),
+                "*SPECIFIC HEAT", fmt(material.specific_heat_j_kg_k * J_KG_K)]
+    out += ["*SOLID SECTION, ELSET=Eall, MATERIAL=MAT", "*INITIAL CONDITIONS, TYPE=TEMPERATURE",
+            "Nall,%s" % fmt(transient.initial_c if transient is not None else start_c)]
+    solver = "" if direct else ", SOLVER=ITERATIVE CHOLESKY"
+    if transient is not None:
+        times = transient.times()
+        out.append("*TIME POINTS, NAME=TP")
+        for k in range(0, len(times), 8):
+            out.append(",".join(fmt(t) for t in times[k:k + 8]))
+        first = transient.duration_s / FIRST_INCREMENT
+        out += ["*STEP, INC=%d" % MAX_INCREMENTS,
+                "*CONTROLS, PARAMETERS=TIME INCREMENTATION", ",,,,,,,,,", ",,,,,,%s," % fmt(INCREMENT_GROWTH),
+                "*HEAT TRANSFER" + solver,
+                "%s,%s,%s,%s" % (fmt(first), fmt(transient.duration_s), fmt(first / 1000.0),
+                                 fmt(transient.duration_s / LARGEST_INCREMENT))]
     else:
-        duration, increments, every = transient
-        if not duration > 0 or increments < 1:
-            raise ToolError("a transient analysis needs a duration in seconds")
-        out += ["*STEP, INC=%d" % (increments + 10), "*HEAT TRANSFER, DIRECT" + solver,
-                "%s,%s" % (_fmt(duration / increments), _fmt(duration))]
-    if tsets:
+        out += ["*STEP, INC=1000", "*HEAT TRANSFER, STEADY STATE" + solver]
+    if sets:
         out.append("*BOUNDARY")
-        for name, t, _ns in tsets:
-            out.append("%s,11,11,%s" % (name, _fmt(t)))
-    tri_of = surf.triangles
-    if cond.convection:
-        out.append("*FILM")
-        for c in cond.convection:
-            if not c.coefficient > 0:
-                raise ToolError("a convection coefficient must be positive")
-            h = _fmt(c.coefficient * W_M2K_TO_MW_MM2K)
-            for i in tri_of(c.faces):
-                out.append("%d,F%d,%s,%s" % (elements[i][0], elements[i][1], _fmt(c.ambient), h))
-    if cond.radiation:
-        out.append("*RADIATE")
-        for r in cond.radiation:
-            if not 0.0 < r.emissivity <= 1.0:
-                raise ToolError("an emissivity must be above 0 and at most 1")
-            for i in tri_of(r.faces):
-                out.append("%d,R%d,%s,%s" % (elements[i][0], elements[i][1], _fmt(r.ambient), _fmt(r.emissivity)))
-    flux_lines: List[str] = []
-    for hf in cond.heat_flux:
-        q = _fmt(flux_mw_mm2(hf, surf.area(hf.faces)))
-        for i in tri_of(hf.faces):
-            flux_lines.append("%d,S%d,%s" % (elements[i][0], elements[i][1], q))
-    if cond.heat_source_w:
-        if volume_mm3 <= 0:
-            raise ToolError("the solid has no volume for the heat source")
-        flux_lines.append("Eall,BF,%s" % _fmt(cond.heat_source_w * W_TO_MW / volume_mm3))
-    if flux_lines:
-        out += ["*DFLUX"] + flux_lines
-    frequency = ", FREQUENCY=%d" % every if transient is not None else ""
-    out += ["*NODE FILE" + frequency, "NT"]
-    for name, _t, _ns in tsets:
-        out += ["*NODE PRINT, NSET=%s, TOTALS=ONLY%s" % (name, frequency), "RFL"]
+        for name, t, _ns in sets:
+            out.append("%s,11,11,%s" % (name, fmt(t)))
+    out += load_lines(boundary, case)
+    if transient is not None:
+        out += ["*NODE FILE, TIME POINTS=TP", "NT"]
+    else:
+        out += ["*NODE FILE", "NT", "*EL FILE", "HFL"]
+    for name, _t, _ns in sets:
+        out += ["*NODE PRINT, NSET=%s, TOTALS=ONLY" % name, "RFL"]
     out.append("*END STEP")
     return "\n".join(out) + "\n"
 
 
-def temperature_sets(mesh: fem.Mesh, cond: Conditions) -> List[Tuple[str, float, List[int]]]:
-    """(set name, temperature, nodes) per held temperature; a node on two keeps the first."""
-    taken: set = set()
-    out = []
-    for i, ft in enumerate(cond.temperatures, 1):
-        ns = [n for n in mesh.face_nodes(ft.faces) if n not in taken]
-        taken.update(ns)
-        out.append(("NT%d" % i, ft.temperature, ns))
-    return out
-
-
-def solver_error(message: str, transient: bool) -> str:
-    """CalculiX's errors (worded for a stress analysis in :func:`fem.check_ccx_output`) as they read for
-    a heat analysis."""
-    if "free to move" in message:
-        return ("the solver could not find the temperatures (singular conduction matrix): nothing sets the "
-                "temperature level of the part, or of a piece of it. Add convection, radiation or a face held at "
-                "a temperature, and if the part is made of separate solids, fuse them so heat can pass")
-    if "did not converge" in message:
-        return ("the heat solution did not converge (radiation makes it nonlinear). Check the emissivities and "
-                "temperatures, add convection on the radiating faces if the real part has it%s"
-                % (", or use more steps" if transient else ", or run analysis='transient' to see where it goes"))
-    if "took longer than" in message and transient:
-        return message + ", or ask for fewer steps"
-    return message
+def check_output(output: str) -> None:
+    """Raise a ToolError the model can act on when CalculiX reports an error in a heat analysis."""
+    low = output.lower()
+    if "singular" in low or "zero pivot" in low or "too small pivot" in low:
+        raise fem.ProgramError("the solver found no unique temperature (singular matrix): the heat has "
+                               "nowhere to go. Hold a face at a temperature, or give convection or radiation")
+    if "increment size smaller than minimum" in low or "too many cutbacks" in low \
+            or "best solution and residuals are in the frd file" in low:
+        raise fem.ProgramError("the heat solution did not converge. Check the inputs for values far out of "
+                               "range (a flux in W/m², a coefficient in W/(m²·K), temperatures in °C); with "
+                               "radiation and a large heat load the part may have no steady temperature within "
+                               "reach, so try analysis='transient'")
+    errors = [ln.strip() for ln in output.splitlines() if "*ERROR" in ln.upper()]
+    if errors:
+        raise fem.ProgramError("CalculiX reported: %s" % "; ".join(errors[:3])[:600])
+    if "job finished" not in low:
+        tail = "\n".join(output.strip().splitlines()[-6:])
+        raise fem.ProgramError("CalculiX did not finish: %s" % tail[-800:])
 
 
 # ----------------------------------------------------------------------
-# reading results
+# results
 # ----------------------------------------------------------------------
 
-def read_temperatures(lines: Iterable[str]) -> Tuple[List[int], List[Tuple[float, array]]]:
-    """The nodal temperatures of an ASCII ``.frd`` file, one block per reported time: (node numbers,
-    [(time, temperatures in the same order)]). ``lines`` may be the open file: large transient results
-    are read without holding the whole file in memory."""
-    nodes: List[int] = []
-    blocks: List[Tuple[float, array]] = []
-    value = 0.0
-    state = 0  # 0: outside, 1: in the header of a temperature block, 2: in its rows
-    ids: Optional[List[int]] = None
-    vals = array("d")
-    for line in lines:
-        if state == 2:
-            if line.startswith(" -1"):
-                body = line.rstrip()
-                width = len(body) - 15
-                if width <= 0:
-                    parts = body.split()
-                    nid, v = int(parts[1]), float(parts[2])
-                else:
-                    nid, v = int(body[3:3 + width]), float(body[3 + width:3 + width + 12])
-                if ids is not None:
-                    ids.append(nid)
-                vals.append(v)
-                continue
-            if line.startswith(" -3"):
-                if ids is not None:
-                    nodes = ids
-                elif len(vals) != len(nodes):
-                    raise ToolError("CalculiX wrote temperature results of different sizes")
-                blocks.append((value, vals))
-                state = 0
-            continue
-        if line.startswith("  100C"):  # "  100CL  101 20.1600000  2051 ...": the time of the block that follows
-            try:
-                value = float(line[12:24])
-            except ValueError:
-                parts = line.split()
-                value = float(parts[2]) if len(parts) > 2 else 0.0
-        elif line.startswith(" -4"):
-            parts = line.split()
-            state = 1 if len(parts) > 1 and parts[1] == "NDTEMP" else 0
-        elif state == 1 and line.startswith(" -5"):
-            ids = [] if not nodes else None
-            vals = array("d")
-            state = 2
-    return nodes, blocks
+def temperature_blocks(blocks: Sequence[Tuple[str, float, Dict[int, List[float]]]]) -> List[Tuple[float, Dict[int, float]]]:
+    """(time, {node: temperature in degrees C}) of every temperature block of a ``.frd`` file."""
+    return [(value, {n: v[0] for n, v in data.items() if v}) for name, value, data in blocks if name == "NDTEMP"]
 
 
-def at_times(blocks: Sequence[Tuple[float, Any]], duration: float, samples: int) -> List[Tuple[float, Any]]:
-    """The entries of ``blocks`` ((time, anything) in time order) at the ``samples`` equally spaced times
-    up to ``duration``; an error when CalculiX did not write one of them (it stopped early)."""
-    out: List[Tuple[float, Any]] = []
-    k = 0
-    for j in range(1, samples + 1):
-        want = duration * j / samples
-        while k < len(blocks) and blocks[k][0] < want - 1e-6 * duration:
-            k += 1
-        if k >= len(blocks) or abs(blocks[k][0] - want) > 1e-6 * duration:
-            raise ToolError("CalculiX wrote no result for %g s (it wrote %d of the %d time steps): the transient "
-                            "solution stopped early. Try fewer steps, a shorter duration or another mesh setting"
-                            % (want, len(out), samples))
-        out.append((want, blocks[k][1]))
-    return out
+def flux_magnitudes(blocks: Sequence[Tuple[str, float, Dict[int, List[float]]]]) -> Dict[int, float]:
+    """The size of the heat flux at each node, W/m^2 (the last flux block)."""
+    for name, _value, data in reversed(list(blocks)):
+        if name == "FLUX":
+            return {n: fem.norm(v[:3]) / W_M2 for n, v in data.items() if len(v) >= 3}
+    return {}
 
 
-_TOTAL = re.compile(r"total heat generation for set (\S+) and time\s+(\S+)", re.I)
+_TOTAL = re.compile(r"total heat generation for set (\S+) and time\s+(\S+)")
 
 
-def read_heat_totals(text: str) -> Dict[str, List[Tuple[float, float]]]:
-    """The totals of the nodal heat flow (RFL) a ``.dat`` file lists per node set: {set name in upper
-    case: [(time, mW)]} in the order printed. For a set of held nodes this is the heat that flows from
-    them into the elements."""
-    out: Dict[str, List[Tuple[float, float]]] = {}
+def read_heat_totals(text: str) -> Dict[str, float]:
+    """The heat CalculiX reports entering through each fixed-temperature node set (mW), from the
+    ``.dat`` file; the last value of each set (the end of the step)."""
+    out: Dict[str, float] = {}
     lines = text.splitlines()
-    for k, line in enumerate(lines):
+    for i, line in enumerate(lines):
         m = _TOTAL.search(line)
         if not m:
             continue
-        try:
-            when = float(m.group(2))
-        except ValueError:
-            when = 0.0
-        for nxt in lines[k + 1:k + 4]:
-            vals = nxt.split()
-            if vals:
+        for nxt in lines[i + 1:i + 4]:
+            parts = nxt.split()
+            if parts:
                 try:
-                    out.setdefault(m.group(1).upper(), []).append((when, float(vals[0])))
+                    out[m.group(1).upper()] = float(parts[0])
                 except ValueError:
                     pass
                 break
     return out
 
 
-def extrapolate(coarse: List[Tuple[float, array]], fine: List[Tuple[float, array]],
-                duration: float) -> Tuple[List[Tuple[float, array]], List[float]]:
-    """Two transient solutions at the same reported times, the second with time steps half as long,
-    combined into one that is closer than either: CalculiX steps in time with the backward Euler rule,
-    whose error is proportional to the step, so 2 x fine - coarse cancels it (Richardson extrapolation).
-    Returns (the blocks, per block the largest difference between the two solutions in K): the error of
-    the finer solution, and more than that of the result where the temperatures change smoothly."""
-    if len(coarse) != len(fine) or not fine:
-        raise ToolError("CalculiX wrote %d and %d time steps for the two transient runs; they should be equal"
-                        % (len(coarse), len(fine)))
-    out: List[Tuple[float, array]] = []
-    diffs: List[float] = []
-    for (tc, c), (tf, f) in zip(coarse, fine):
-        if abs(tc - tf) > 1e-6 * max(duration, 1e-30) or len(c) != len(f):
-            raise ToolError("the two transient runs do not report the same times (%g s and %g s)" % (tc, tf))
-        x = array("d", [2.0 * b - a for a, b in zip(c, f)])
-        diffs.append(max(abs(b - a) for a, b in zip(c, f)))
-        out.append((tf, x))
-    return out, diffs
+def _surface(boundary: Boundary, faces: Sequence[int], temps: Dict[int, float]) -> Dict[str, float]:
+    """Mean (by area), highest and lowest temperature of faces."""
+    shares = boundary.nodal_area(faces)
+    area = sum(shares.values())
+    vals = [temps[n] for n in shares if n in temps]
+    if area <= 0 or not vals:
+        return {}
+    return {"mean_c": round(sum(s * temps[n] for n, s in shares.items() if n in temps) / area, 2),
+            "max_c": round(max(vals), 2), "min_c": round(min(vals), 2)}
 
 
-def time_step_check(blocks: Sequence[Tuple[float, array]], diffs: Sequence[float], initial: float,
-                    increments: int, first_reported: float = 0.0) -> Tuple[Dict[str, Any], List[str]]:
-    """What the two transient runs say about the time steps: ({"increments", "largest_difference_k",
-    "method"}, warnings). The difference counts against the largest change of temperature since the
-    start; where it is more than TIME_STEP_SHARE of that, the times up to there are named as less
-    accurate: in a warning, or in a note when they all lie before the first reported time."""
-    changed = max((abs(v - initial) for _t, vals in blocks for v in (min(vals), max(vals))), default=0.0)
-    worst = max(diffs) if diffs else 0.0
-    info: Dict[str, Any] = {
-        "increments": [increments, 2 * increments], "largest_difference_k": fem.sig(worst, 3),
-        "method": "solved with %d and with %d time steps (backward Euler) and extrapolated from the two"
-                  % (increments, 2 * increments)}
-    warnings: List[str] = []
-    limit = TIME_STEP_SHARE * changed
-    late = [k for k, d in enumerate(diffs) if d > limit and d > 0.01]
-    if late:
-        until = blocks[late[-1]][0]
-        whole = late[-1] == len(diffs) - 1
-        text = ("%s the two time-step sizes differ by up to %.2g K (of a change of %.3g K): the temperatures "
-                "change faster there than the time steps follow, so the values %s are less accurate. %s"
-                % ("Over the whole duration" if whole else "In the first %g s" % until, worst, changed,
-                   "" if whole else "up to that time",
-                   "Use more steps or a shorter duration." if whole else
-                   "Later values are not affected; for the first moments run a shorter duration."))
-        text = text.replace("values  are", "values are")
-        if until < first_reported - 1e-9:
-            info["note"] = text
-        else:
-            warnings.append(text)
-    return info, warnings
+def heat_flows(boundary: Boundary, case: HeatCase, temps: Dict[int, float],
+               totals: Optional[Dict[str, float]]) -> Tuple[List[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    """The heat through every boundary condition (W, positive into the part) with the temperature of
+    its faces, and the balance of heat in and out.
 
-
-# ----------------------------------------------------------------------
-# heat flows and the energy balance
-# ----------------------------------------------------------------------
-
-def heat_flows(mesh: fem.Mesh, cond: Conditions, surf: Surface, temps: Dict[int, float],
-               supplied_mw: Dict[str, float], solid: Optional[Body] = None) -> List[Dict[str, Any]]:
-    """One row per condition: its faces, their area and mean temperature and the heat flow through them
-    in W, positive into the part.
-
-    Convection and radiation are integrated from the temperatures at the solver's own integration points
-    (three per boundary triangle), a heat flux and the heat source are as given, and a held face's flow is
-    what CalculiX reports for its nodes (``supplied_mw``: set name -> mW from :func:`read_heat_totals`)
-    less what the other conditions put straight on those nodes: CalculiX leaves that out of its total,
-    and with it the heat in and out balance to the solver's accuracy (:func:`balance`)."""
-    tris = mesh.tris
-    direct: Dict[int, float] = {}  # node -> mW put on it by the distributed conditions (into the part)
-    held = {n for _name, _t, ns in temperature_sets(mesh, cond) for n in ns}
+    Fluxes, convection and radiation are integrated here from the temperatures. The heat through faces
+    held at a temperature is the solver's reaction (``totals``, from :func:`read_heat_totals`), which
+    leaves out what other loads put directly on the same nodes (the edge a held face shares with a
+    heated one), so that is added. Without ``totals`` (a transient step) those rows have no heat and
+    there is no balance."""
+    mesh = boundary.mesh
+    sets = temperature_sets(mesh.face_nodes, case.temperatures)
+    held: Dict[int, int] = {n: i for i, (_name, _t, ns) in enumerate(sets) for n in ns}
+    direct = [0.0] * len(sets)  # heat other loads put on each fixed set's own nodes
+    free = 0.0  # and on all other nodes
     rows: List[Dict[str, Any]] = []
+    later: List[Dict[str, Any]] = []
 
-    def spread(tri: Sequence[int], n: Sequence[float], q: float) -> None:
-        for k in range(6):
-            if tri[k] in held:
-                direct[tri[k]] = direct.get(tri[k], 0.0) + q * n[k]
+    def account(nodal: Dict[int, float]) -> float:
+        nonlocal free
+        total = 0.0
+        for n, q in nodal.items():
+            total += q
+            i = held.get(n)
+            if i is None:
+                free += q
+            else:
+                direct[i] += q
+        return total
 
-    def row(c: Any, kind: str, per_face: Dict[int, float]) -> Dict[str, Any]:
-        area, mean = surf.mean(c.faces, temps)
-        out: Dict[str, Any] = {"condition": c.describe(), "kind": kind, "faces": ["Face%d" % f for f in c.faces],
-                               "area_mm2": fem.sig(area), "mean_temperature_c": round(mean, 3),
-                               "heat_flow_w": fem.sig(sum(per_face.values()) / W_TO_MW),
-                               "_flow_mw": sum(per_face.values())}
-        if len(c.faces) > 1:
-            out["per_face"] = [{"face": "Face%d" % f, "mean_temperature_c": round(surf.mean([f], temps)[1], 3),
-                                "heat_flow_w": fem.sig(per_face.get(f, 0.0) / W_TO_MW)} for f in c.faces]
-        return out
-
-    for c in cond.convection:
-        h = c.coefficient * W_M2K_TO_MW_MM2K
-        per_face: Dict[int, float] = {}
-        for f in c.faces:
-            total = 0.0
-            for i in surf.tris.get(f, ()):
-                tri = tris[i]
-                for w, n in surf.points[i]:
-                    q = -h * w * (sum(n[k] * temps[tri[k]] for k in range(6)) - c.ambient)
-                    total += q
-                    spread(tri, n, q)
-            per_face[f] = total
-        rows.append(row(c, "convection", per_face))
-    for r in cond.radiation:
-        per_face = {}
-        amb4 = (r.ambient - ABSOLUTE_ZERO_C) ** 4
-        for f in r.faces:
-            total = 0.0
-            for i in surf.tris.get(f, ()):
-                tri = tris[i]
-                for w, n in surf.points[i]:
-                    t_abs = sum(n[k] * temps[tri[k]] for k in range(6)) - ABSOLUTE_ZERO_C
-                    q = -r.emissivity * STEFAN_BOLTZMANN_MM * w * (t_abs ** 4 - amb4)
-                    total += q
-                    spread(tri, n, q)
-            per_face[f] = total
-        rows.append(row(r, "radiation", per_face))
-    for hf in cond.heat_flux:
-        flux = flux_mw_mm2(hf, surf.area(hf.faces))
-        per_face = {}
-        for f in hf.faces:
-            total = 0.0
-            for i in surf.tris.get(f, ()):
-                tri = tris[i]
-                for w, n in surf.points[i]:
-                    total += flux * w
-                    spread(tri, n, flux * w)
-            per_face[f] = total
-        rows.append(row(hf, "heat_flux", per_face))
-    if cond.heat_source_w and solid is not None and solid.volume > 0:
-        q = cond.heat_source_w * W_TO_MW / solid.volume
-        for n in held:
-            if n in solid.shares:
-                direct[n] = direct.get(n, 0.0) + q * solid.shares[n]
-    held_rows = []
-    for (name, _t, ns), ft in zip(temperature_sets(mesh, cond), cond.temperatures):
-        flow = supplied_mw.get(name.upper(), 0.0) - sum(direct.get(n, 0.0) for n in ns)
-        area, mean = surf.mean(ft.faces, temps)
-        held_rows.append({"condition": ft.describe(), "kind": "temperature",
-                          "faces": ["Face%d" % f for f in ft.faces], "area_mm2": fem.sig(area),
-                          "mean_temperature_c": round(mean, 3), "heat_flow_w": fem.sig(flow / W_TO_MW),
-                          "_flow_mw": flow})
-    rows = held_rows + rows
-    if cond.heat_source_w:
-        rows.append({"condition": "heat source, generated evenly in the solid", "kind": "heat_source",
-                     "heat_flow_w": fem.sig(cond.heat_source_w), "_flow_mw": cond.heat_source_w * W_TO_MW})
-    return rows
-
-
-def balance(rows: Sequence[Dict[str, Any]], cond: Conditions, surf: Surface,
-            temps: Dict[int, float]) -> Dict[str, Any]:
-    """Heat in, heat out and their difference: {"heat_in_w", "heat_out_w", "net_heat_w", "error_percent",
-    "balanced"}. In a steady state the two must be equal; ``balanced`` allows 1 % of the heat that
-    flows, plus what the six significant figures of the temperatures in the result file can hide."""
-    flows = [r["_flow_mw"] for r in rows]
+    for load in case.loads:
+        q = load_flux(boundary, load)
+        row = {"boundary": load.describe(), "heat_w": fem.sig(account(boundary.nodal_heat(load.faces, None, lambda _t: q)) / 1000.0)}
+        row.update(_surface(boundary, load.faces, temps))
+        later.append(row)
+    if case.internal_heat_w:
+        later.append({"boundary": "generated inside the part",
+                      "heat_w": fem.sig(account(internal_heat(mesh, case.internal_heat_w)) / 1000.0)})
+    for conv in case.convection:
+        h, ambient = conv.coefficient_w_m2_k * W_M2, conv.ambient_c
+        row = {"boundary": conv.describe(),
+               "heat_w": fem.sig(account(boundary.nodal_heat(conv.faces, temps, lambda t: h * (ambient - t))) / 1000.0)}
+        row.update(_surface(boundary, conv.faces, temps))
+        later.append(row)
+    for rad in case.radiation:
+        row = {"boundary": rad.describe(),
+               "heat_w": fem.sig(account(boundary.nodal_heat(rad.faces, temps,
+                                                             radiation_flux(rad.emissivity, rad.ambient_c))) / 1000.0)}
+        row.update(_surface(boundary, rad.faces, temps))
+        later.append(row)
+    reaction = 0.0
+    known = totals is not None
+    for i, (name, _t, _ns) in enumerate(sets):
+        ft = case.temperatures[int(name[2:]) - 1]
+        row: Dict[str, Any] = {"boundary": "held: " + ft.describe()}
+        value = (totals or {}).get(name.upper())
+        if value is None:
+            known = False
+        else:
+            reaction += value
+            row["heat_w"] = fem.sig((value - direct[i]) / 1000.0)
+        rows.append(row)
+    rows += later
+    if not known:
+        return rows, None
+    residual = reaction + free  # zero when the solver's temperatures balance the loads
+    flows = [r["heat_w"] for r in rows if "heat_w" in r]
     heat_in = sum(q for q in flows if q > 0)
     heat_out = -sum(q for q in flows if q < 0)
-    through = max(heat_in, heat_out)
-    scale = max((abs(t) for t in temps.values()), default=0.0) + 1.0
-    floor = 0.0  # mW the rounding of the temperatures can make of the convection and radiation
-    for c in cond.convection:
-        floor += c.coefficient * W_M2K_TO_MW_MM2K * surf.area(c.faces) * FRD_DIGITS * scale
-    for r in cond.radiation:
-        floor += 4.0 * r.emissivity * STEFAN_BOLTZMANN_MM * (scale - ABSOLUTE_ZERO_C) ** 3 * surf.area(r.faces) \
-            * FRD_DIGITS * scale
-    net = heat_in - heat_out
-    out: Dict[str, Any] = {"heat_in_w": fem.sig(heat_in / W_TO_MW), "heat_out_w": fem.sig(heat_out / W_TO_MW),
-                           "net_heat_w": fem.sig(net / W_TO_MW)}
-    out["error_percent"] = fem.sig(abs(net) / through * 100.0, 2) if through > 0 else 0.0
-    out["balanced"] = abs(net) <= BALANCE_TOLERANCE * through + floor
-    return out
+    scale = max(heat_in, heat_out) * 1000.0
+    balance = {"heat_in_w": fem.sig(heat_in), "heat_out_w": fem.sig(heat_out),
+               "ok": bool(scale <= 0 or abs(residual) <= BALANCE_TOLERANCE * scale)}
+    return rows, balance
 
 
-def public_rows(rows: Sequence[Dict[str, Any]], limit: int = 12) -> List[Dict[str, Any]]:
-    """The rows as the result gives them: without the working values, and with long face lists cut."""
-    out = []
-    for r in rows:
-        r = {k: v for k, v in r.items() if not k.startswith("_")}
-        faces = r.get("faces")
-        if faces and len(faces) > limit:
-            r["faces"] = faces[:limit]
-            r["more_faces"] = len(faces) - limit
-            r.pop("per_face", None)
-        out.append(r)
-    return out
-
-
-# ----------------------------------------------------------------------
-# summaries
-# ----------------------------------------------------------------------
-
-def extremes(mesh: fem.Mesh, temps: Dict[int, float], size: float, diagonal: float) -> Dict[str, Any]:
-    """The lowest and highest temperature with their location and faces."""
-    if not temps:
+def field_summary(mesh: fem.Mesh, temps: Dict[int, float], shares: Dict[int, float], size: float) -> Dict[str, Any]:
+    """Highest and lowest temperature with where they are, and the mean over the volume."""
+    used = [n for n in mesh.used_nodes() if n in temps]
+    if not used:
         raise ToolError("CalculiX wrote no temperatures")
+    hot = max(used, key=lambda n: temps[n])
+    cold = min(used, key=lambda n: temps[n])
     faces_of = fem.node_faces(mesh)
-    grid = fem.NodeGrid({nid: mesh.nodes[nid] for nid in faces_of}, max(size, diagonal / 200.0))
-    lo = min(temps, key=lambda n: temps[n])
-    hi = max(temps, key=lambda n: temps[n])
-    return {"max_c": round(temps[hi], 3), "max_at": fem._where(mesh, hi, faces_of, grid),
-            "min_c": round(temps[lo], 3), "min_at": fem._where(mesh, lo, faces_of, grid)}
-
-
-def volume_mean(solid: Body, nodes: Sequence[int], values: Sequence[float]) -> float:
-    """The mean temperature of the solid (volume-weighted)."""
-    shares = solid.shares
-    total = sum(shares.get(n, 0.0) * v for n, v in zip(nodes, values))
-    return total / solid.volume if solid.volume > 0 else 0.0
-
-
-def stored_heat_j(material: ThermalMaterial, solid: Body, mean_c: float, initial: float) -> Optional[float]:
-    """The heat the part has taken up since the start (negative: given off), in J."""
-    if not material.specific_heat_j_kg_k or not material.density_kg_m3:
-        return None
-    return material.density_kg_m3 * material.specific_heat_j_kg_k * solid.volume * 1e-9 * (mean_c - initial)
-
-
-def _spot(where: Dict[str, Any]) -> str:
-    faces = where.get("faces") or where.get("nearest_faces") or []
-    if not faces:
-        return ""
-    return " (%s%s)" % ("inside, near " if "nearest_faces" in where else "at ", ", ".join(faces[:3]))
-
-
-def summary_line(label: str, out: Dict[str, Any]) -> str:
-    """The result in one sentence."""
-    span = "%g to %g °C, coldest%s, hottest%s, mean %g °C" % (
-        out["min_c"], out["max_c"], _spot(out["min_at"]), _spot(out["max_at"]), out["mean_c"])
-    bal = out.get("balance") or {}
-    if out.get("analysis") == "transient":
-        text = "%s after %g s from %g °C: %s" % (label, out["duration_s"], out["initial_temperature_c"], span)
-        if "heat_in_w" in bal:
-            text += "; heat in %g W, out %g W at the end" % (bal["heat_in_w"], bal["heat_out_w"])
-        steady = out.get("steady_state") or {}
-        text += "; close to the steady state" if steady.get("close") else \
-            "; not steady yet (still changing by up to %g K/s)" % steady.get("rate_k_per_s", 0.0)
-        hit = out.get("until")
-        if hit:
-            where = "" if hit["at"].startswith("anywhere") else " at %s" % hit["at"]
-            text += "; %g °C %s" % (hit["temperature_c"], (
-                "first reached%s after %g s" % (where, hit["time_s"]) if hit.get("reached")
-                else "not reached%s" % (where or " anywhere")))
-        return text + "."
-    text = "%s in the steady state: %s" % (label, span)
-    if "heat_in_w" in bal:
-        text += "; heat in %g W, out %g W (balance within %.2g %%)" % (
-            bal["heat_in_w"], bal["heat_out_w"], bal.get("error_percent", 0.0))
-    return text + "."
-
-
-def coefficient_warnings(cond: Conditions) -> List[str]:
-    """A warning for convection coefficients far outside what air and liquids give."""
-    odd = [c.coefficient for c in cond.convection if c.coefficient < 1.0 or c.coefficient > 20000.0]
-    if not odd:
-        return []
-    return ["A convection coefficient of %g W/(m²·K) is unusual: still air gives about 5-10, forced air 25-250, "
-            "water 500-10000. Check the value and its unit." % odd[0]]
-
-
-def range_warnings(lowest: float, highest: float, bounds: Tuple[Optional[float], Optional[float]],
-                   transient: bool) -> List[str]:
-    """Warnings for temperatures outside what the conditions allow (see :func:`expected_range`): the
-    sign of a mesh too coarse for a sudden change of temperature."""
-    lo, hi = bounds
-    span = max((hi if hi is not None else highest) - (lo if lo is not None else lowest), 1e-9)
-    under = lo - lowest if lo is not None else 0.0
-    over = highest - hi if hi is not None else 0.0
-    worst = max(under, over)
-    if worst <= max(0.005 * span, 0.01):
-        return []
-    text = ("The temperatures go %.2g K %s what the conditions allow (%s %g °C): the mesh is too coarse for how "
-            "sharply the temperature changes there" % (
-                worst, "below" if under >= over else "above", "the coldest is" if under >= over else "the hottest is",
-                lo if under >= over else hi))
-    if transient:
-        text += (" in the first moments after a face's temperature or flux jumps. Use a finer mesh, or a longer "
-                 "duration; the later steps are not affected")
-    else:
-        text += ". Use a finer mesh"
-    return [text + "."]
-
-
-# ----------------------------------------------------------------------
-# probes
-# ----------------------------------------------------------------------
-
-@dataclass
-class Probe:
-    point: Vec
-    nodes: Tuple[int, ...]  # the nodes its temperature is interpolated from
-    weights: Tuple[float, ...]
-    note: Optional[str] = None
-
-    def value(self, temps: Dict[int, float]) -> float:
-        return sum(w * temps[n] for n, w in zip(self.nodes, self.weights))
-
-
-def _barycentric(p: Sequence[float], a: Vec, b: Vec, c: Vec, d: Vec) -> Optional[Tuple[float, float, float, float]]:
-    ab, ac, ad, ap = fem._sub(b, a), fem._sub(c, a), fem._sub(d, a), fem._sub(p, a)
-    det = fem._dot(ab, fem._cross(ac, ad))
-    if abs(det) < 1e-30:
-        return None
-    l2 = fem._dot(ap, fem._cross(ac, ad)) / det
-    l3 = fem._dot(ab, fem._cross(ap, ad)) / det
-    l4 = fem._dot(ab, fem._cross(ac, ap)) / det
-    return 1.0 - l2 - l3 - l4, l2, l3, l4
-
-
-def locate_probes(mesh: fem.Mesh, points: Sequence[Sequence[float]], size: float) -> List[Probe]:
-    """Where each point lies in the mesh: the tetrahedron that holds it and the weights of its ten nodes
-    (quadratic interpolation). A point just outside the mesh (on a curved face) takes the nearest node; one
-    further than an element away is refused."""
-    best: List[Tuple[float, Optional[int], Tuple[float, ...]]] = [(-math.inf, None, ()) for _ in points]
-    nodes = mesh.nodes
-    for ti, tet in enumerate(mesh.tets):
-        a, b, c, d = nodes[tet[0]], nodes[tet[1]], nodes[tet[2]], nodes[tet[3]]
-        lo = [min(a[k], b[k], c[k], d[k]) for k in range(3)]
-        hi = [max(a[k], b[k], c[k], d[k]) for k in range(3)]
-        for k, p in enumerate(points):
-            if best[k][0] >= 0.0:
-                continue
-            if any(p[i] < lo[i] - 1e-9 or p[i] > hi[i] + 1e-9 for i in range(3)):
-                continue
-            bary = _barycentric(p, a, b, c, d)
-            if bary is not None and min(bary) > best[k][0]:
-                best[k] = (min(bary), ti, bary)
-    out: List[Probe] = []
     grid: Optional[fem.NodeGrid] = None
-    for k, p in enumerate(points):
-        inside, ti, bary = best[k]
-        point = (float(p[0]), float(p[1]), float(p[2]))
-        if ti is not None and inside >= -1e-6:
-            l1, l2, l3, l4 = bary
-            weights = (l1 * (2 * l1 - 1), l2 * (2 * l2 - 1), l3 * (2 * l3 - 1), l4 * (2 * l4 - 1),
-                       4 * l1 * l2, 4 * l2 * l3, 4 * l3 * l1, 4 * l1 * l4, 4 * l2 * l4, 4 * l3 * l4)
-            out.append(Probe(point, tuple(mesh.tets[ti]), weights))
-            continue
-        if grid is None:
-            grid = fem.NodeGrid({n: nodes[n] for n in mesh.used_nodes()}, max(size, 1e-6))
-        near = grid.nearest(point)
-        dist = math.sqrt(fem._dist2(nodes[near], point)) if near is not None else math.inf
-        if near is None or dist > size:
-            raise ToolError("probes[%d] at [%s] is outside the part (%.3g mm from it). Give points inside the "
-                            "solid or on its surface, in the document's global coordinates (mm)"
-                            % (k + 1, ", ".join("%g" % c for c in point), dist))
-        out.append(Probe(point, (near,), (1.0,), "taken at the nearest mesh node, %.2g mm away" % dist))
+    if hot not in faces_of or cold not in faces_of:
+        grid = fem.NodeGrid({n: mesh.nodes[n] for n in faces_of}, size)
+    out: Dict[str, Any] = {"max_c": round(temps[hot], 2), "min_c": round(temps[cold], 2),
+                           "mean_c": round(mean_temperature(temps, shares), 2)}
+    out["max_at"] = fem._where(mesh, hot, faces_of, grid)
+    out["min_at"] = fem._where(mesh, cold, faces_of, grid)
     return out
 
 
-# ----------------------------------------------------------------------
-# transient results
-# ----------------------------------------------------------------------
+def mean_temperature(temps: Dict[int, float], shares: Dict[int, float]) -> float:
+    volume = sum(shares.values())
+    return sum(s * temps[n] for n, s in shares.items() if n in temps) / volume if volume > 0 else 0.0
 
-def series(nodes: Sequence[int], blocks: Sequence[Tuple[float, array]], initial: float,
-           probes: Sequence[Probe]) -> List[Dict[str, Any]]:
-    """The time series: the start (everything at ``initial``) and one row per reported time with the
-    lowest and highest temperature and the probes' temperatures."""
-    index = {n: i for i, n in enumerate(nodes)}
-    slots = [[(index[n], w) for n, w in zip(p.nodes, p.weights)] for p in probes]
-    rows: List[Dict[str, Any]] = [{"time_s": 0.0, "min_c": round(initial, 3), "max_c": round(initial, 3)}]
-    if probes:
-        rows[0]["probes_c"] = [round(initial, 3) for _ in probes]
-    for when, vals in blocks:
-        row: Dict[str, Any] = {"time_s": fem.sig(when, 6), "min_c": round(min(vals), 3), "max_c": round(max(vals), 3)}
-        if probes:
-            row["probes_c"] = [round(sum(w * vals[i] for i, w in slot), 3) for slot in slots]
+
+def resistance(case: HeatCase, rows: Sequence[Dict[str, Any]], max_c: float) -> Optional[Dict[str, Any]]:
+    """The thermal resistance from the hottest point to the surroundings, K/W, when that is one
+    number: heat is only put in, and everything it can leave to is at one temperature."""
+    sinks = case.sink_temperatures()
+    flows = [r["heat_w"] for r in rows if "heat_w" in r]
+    power = sum(q for q in flows if q > 0)
+    if not sinks or max(sinks) - min(sinks) > 1e-9 or power <= 0 or max_c <= sinks[0]:
+        return None
+    if case.internal_heat_w < 0 or any((ld.power_w or ld.flux_w_m2 or 0.0) < 0 for ld in case.loads):
+        return None
+    return {"k_per_w": fem.sig((max_c - sinks[0]) / power), "rise_k": round(max_c - sinks[0], 2),
+            "power_w": fem.sig(power), "to_c": sinks[0]}
+
+
+def history(steps: Sequence[Tuple[float, Dict[int, float]]], shares: Dict[int, float], initial_c: float,
+            face_shares: Optional[Dict[int, float]] = None) -> List[Dict[str, float]]:
+    """One row per kept time, from the start: highest, lowest and mean temperature of the part, and
+    the mean of the reported faces."""
+    rows: List[Dict[str, float]] = [{"time_s": 0.0, "max_c": round(initial_c, 2), "min_c": round(initial_c, 2),
+                                     "mean_c": round(initial_c, 2)}]
+    area = sum(face_shares.values()) if face_shares else 0.0
+    if area > 0:
+        rows[0]["faces_mean_c"] = round(initial_c, 2)
+    for time, temps in steps:
+        vals = [temps[n] for n in shares if n in temps]
+        if not vals:
+            continue
+        row = {"time_s": fem.sig(time, 5), "max_c": round(max(vals), 2), "min_c": round(min(vals), 2),
+               "mean_c": round(mean_temperature(temps, shares), 2)}
+        if area > 0 and face_shares:
+            row["faces_mean_c"] = round(sum(s * temps[n] for n, s in face_shares.items() if n in temps) / area, 2)
         rows.append(row)
     return rows
 
 
-def first_crossing(times: Sequence[float], values: Sequence[float], target: float) -> Optional[float]:
-    """The first time ``values`` reaches ``target`` (from either side), interpolated linearly between the
-    samples; None when it never does."""
-    if not values:
-        return None
-    if values[0] == target:
-        return times[0]
-    for k in range(1, len(values)):
-        a, b = values[k - 1] - target, values[k] - target
-        if b == 0 or (a < 0) != (b < 0):
-            return times[k - 1] + (times[k] - times[k - 1]) * (a / (a - b))
-    return None
-
-
-def until(rows: Sequence[Dict[str, Any]], target: float, probe: Optional[int], cond: Conditions) -> Dict[str, Any]:
-    """When ``target`` degrees C is first reached: at probe number ``probe`` (from 1), or anywhere in the
-    part (its hottest point when the target is above the starting temperature, its coldest when below)."""
-    times = [r["time_s"] for r in rows]
-    start = rows[0]["max_c"]
-    out: Dict[str, Any] = {"temperature_c": target}
-    if probe is not None:
-        values = [r["probes_c"][probe - 1] for r in rows]
-        out["at"] = "probe %d" % probe
-    else:
-        rising = target >= start
-        values = [r["max_c" if rising else "min_c"] for r in rows]
-        out["at"] = "anywhere (the %s point of the part)" % ("hottest" if rising else "coldest")
-        jump = [ft.temperature for ft in cond.temperatures
-                if (ft.temperature >= target if rising else ft.temperature <= target)]
-        if jump and target != start:
-            out.update({"reached": True, "time_s": 0.0,
-                        "note": "a face held at %g °C is there from the start; give until_probe to follow a "
-                                "point of the part instead" % jump[0]})
-            return out
-    when = first_crossing(times, values, target)
-    out["reached"] = when is not None
-    if when is not None:
-        out["time_s"] = fem.sig(when, 4)
-    else:
-        out["note"] = "not reached within %g s: %g °C at the end" % (times[-1], values[-1])
+def crossings(rows: Sequence[Dict[str, float]], target_c: float) -> Dict[str, Any]:
+    """When the highest, the mean and the lowest temperature of the part first reach ``target_c``
+    (seconds, between the kept times by a straight line; None when they do not within the duration)."""
+    out: Dict[str, Any] = {"temperature_c": target_c}
+    keys = [("max_c", "hottest_point_s"), ("mean_c", "mean_s"), ("min_c", "coldest_point_s")]
+    if rows and "faces_mean_c" in rows[0]:
+        keys.append(("faces_mean_c", "faces_mean_s"))
+    for key, name in keys:
+        out[name] = None
+        for a, b in zip(rows, rows[1:]):
+            va, vb = a[key] - target_c, b[key] - target_c
+            if va == 0:
+                out[name] = a["time_s"]
+                break
+            if va * vb < 0 or vb == 0:
+                out[name] = fem.sig(a["time_s"] + (b["time_s"] - a["time_s"]) * va / (va - vb), 4)
+                break
     return out
 
 
-def steady_state(blocks: Sequence[Tuple[float, array]], initial: float, duration: float) -> Dict[str, Any]:
-    """Whether the end of a transient analysis is close to the steady state: the temperatures' rate of
-    change at the end (the largest anywhere, over the last reported step), carried on for another
-    ``duration``, must be less than STEADY_SHARE of the largest change since the start. For an
-    exponential approach that means within about 1 % of the final temperatures."""
-    when, last = blocks[-1]
-    if len(blocks) > 1:
-        before_t, before = blocks[-2]
-        step = max(abs(last[i] - before[i]) for i in range(len(last)))
-    else:
-        before_t = 0.0
-        step = max(abs(v - initial) for v in last)
-    changed = max(abs(v - initial) for v in last)
-    dt = when - before_t
-    rate = step / dt if dt > 0 else 0.0
-    close = rate * duration <= STEADY_SHARE * changed or changed < 1e-6
-    out: Dict[str, Any] = {"close": bool(close), "rate_k_per_s": fem.sig(rate, 3),
-                           "largest_change_since_start_k": fem.sig(changed, 3)}
-    if close:
-        out["note"] = "at the end the temperatures hardly change any more: this is close to the steady state"
-    else:
-        out["note"] = ("at the end the temperatures still change by up to %.3g K per second: not a steady state "
-                       "yet. Run longer, or analysis='steady' for the final temperatures" % rate)
-    return out
+def stored_energy_j(material: ThermalMaterial, volume_mm3: float, mean_c: float, initial_c: float) -> float:
+    """Heat the part has taken up since the start (negative: given off), J. ``volume_mm3`` is the
+    part's own volume: a coarse mesh's straight-sided elements hold a little less on curved parts."""
+    return ((material.density_kg_m3 or 0.0) * volume_mm3 * 1e-9 * (material.specific_heat_j_kg_k or 0.0)
+            * (mean_c - initial_c))

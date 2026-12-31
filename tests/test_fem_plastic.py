@@ -11,7 +11,7 @@ from itertools import product
 import pytest
 from pytest import approx
 
-from openfillet.tools import build_registry, fem, fem_plastic, fem_relief, fem_tools
+from openfillet.tools import build_registry, fem, fem_plastic, fem_relief, fem_tools, heat, heat_tools
 from openfillet.tools import materials as mat
 from openfillet.tools.registry import ToolError
 from test_fem import HAVE_SOLVER, FakeObj, bar_solution, tet_msh
@@ -721,6 +721,13 @@ def test_refusals_come_before_anything_is_meshed(box):  # noqa: F811
         assert ("leave out %s" % key) in refused(inertia_relief=True, **{key: value})
     assert "inertia_relief does not go with large_deflection" in refused(inertia_relief=True, large_deflection=True)
     assert "inertia_relief does not go with temperature_change" in refused(inertia_relief=True, temperature_change=40)
+    # the thermal stress of a heat analysis is elastic and needs supports: not with either of the two
+    assert "has no heat analysis yet" in refused(plasticity=True, heat_analysis=True, **held)
+    case = heat.HeatCase([heat.FaceTemperature([1], 20.0), heat.FaceTemperature([2], 120.0)], [], [], [], 0.0)
+    heat_tools.store_result(_obj, _obj.Shape, {"analysis": "steady"}, case, heat.ThermalMaterial("Steel", 50.0))
+    assert "plasticity does not go with heat_analysis" in refused(plasticity=True, heat_analysis=True, **held)
+    message = refused(inertia_relief=True, heat_analysis=True, loads=[])
+    assert "inertia_relief does not go with temperature_change, temperatures or heat_analysis" in message
     assert "inertia relief (the part's mass balances the loads) needs a density" in refused(
         inertia_relief=True, material=None, youngs_modulus_gpa=210, poisson_ratio=0.3)
     assert "gravity_direction must not be [0, 0, 0]" in refused(gravity_direction=[0, 0, 0], **held)

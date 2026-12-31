@@ -133,6 +133,52 @@ def test_stress_runs_are_kept_as_studies_and_rerun_after_a_change(web, App):  # 
     assert fresh.results(pid) is None
 
 
+@needs_solver
+def test_a_heat_run_is_a_study_with_its_own_numbers(web, App):  # noqa: F811
+    svc, worker, provider, new_service = web
+    pid = svc.create_project("Wall")["id"]
+    # 50 W into one side of a steel wall, the other side cooled by a liquid: one-dimensional conduction
+    setup = {"object": "Wall", "mesh": "coarse", "max_temperature": 90,
+             "heat": [{"faces": ["Face1"], "power": 50}],
+             "convection": [{"faces": ["Face2"], "coefficient": 500, "ambient": 20}]}
+    made, _, first = tools(svc, worker, provider, pid,
+                           ("create_primitive", {"kind": "box", "length": 20, "width": 50, "height": 50, "label": "Wall"}),
+                           ("set_material", {"objects": ["Wall"], "material": "S235"}),
+                           ("analyze_heat", dict(setup, view="top")))
+    name = made["created"]["name"]
+    k, area, film = 53.0, 2.5e-3, 1 / (500 * 2.5e-3)  # W/(m K), m^2, K/W
+
+    def hottest(length_m):
+        return 20 + 50 * (film + length_m / (k * area))
+
+    study, = svc.studies(pid)
+    assert (study["tool"], study["name"], study["target"]) == ("analyze_heat", "Heat: Wall", name)
+    assert study["summary"] == first["summary"] and study["stale"] is False and study["view"] == "results"
+    numbers = {n["name"]: (n["value"], n["unit"]) for n in study["numbers"]}
+    assert numbers["max temperature"] == (first["temperature"]["max_c"], "°C")
+    assert numbers["max temperature"][0] == pytest.approx(hottest(0.02), abs=0.02)  # 67.55 °C
+    assert numbers["min temperature"][0] == pytest.approx(20 + 50 * film, abs=0.02)  # 60 °C at the cooled side
+    assert numbers["thermal resistance"] == (first["thermal_resistance"]["k_per_w"], "K/W")
+    assert numbers["margin to the temperature limit"] == (first["limit"]["margin_k"], "K")
+    assert svc.results(pid)["object"] == name  # the temperatures colour the part in the 3D view
+    stored = json.loads(document(App, svc, pid).CopilotStudies)["studies"][0]["arguments"]
+    assert stored["heat"] == setup["heat"] and "view" not in stored
+
+    # a wall twice as thick: the study is stale, and a rerun puts the new temperature beside the old one
+    assert svc.run_command(pid, "set_property", {"object": name, "property": "Length", "value": "40"})["changed"]
+    assert svc.studies(pid)[0]["stale"] is True and svc.results(pid) is None
+    res = svc.run_command(pid, "simulation_studies", {"action": "rerun", "study": "stale"})
+    reran, = res["result"]["reran"]
+    top = {n["name"]: n for n in reran["numbers"]}["max temperature"]
+    assert top["old"] == pytest.approx(hottest(0.02), abs=0.02) and top["new"] == pytest.approx(hottest(0.04), abs=0.02)
+    assert "max temperature %s → %s °C" % (studies.show_number(top["old"]), studies.show_number(top["new"])) \
+        in reran["changes"]
+    assert svc.studies(pid)[0]["stale"] is False and svc.results(pid)["object"] == name
+    # the part's own stored result is the rerun's, for stress_results and for the thermal stress
+    kept = tools(svc, worker, provider, pid, ("stress_results", {"object": name}))[0]
+    assert kept["stale"] is False and kept["temperature"]["max_c"] == top["new"]
+
+
 def test_a_dynamics_run_is_kept_for_playback_and_as_a_study(web, App):  # noqa: F811
     import Part
 

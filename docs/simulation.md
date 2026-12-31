@@ -12,7 +12,7 @@ which one fits a question and how they work together.
 | Does it survive a load that repeats a million times? | `analyze_stress` with `fatigue`, or `fatigue_check` | [Fatigue](fem.md#fatigue), [hand calculations](engineering.md) |
 | Do these parts hold together, glued, welded or pressed on each other? | `analyze_assembly_stress` | [Several parts](fem-assembly.md) |
 | What happens when it is shaken, hit or dropped? | `analyze_vibration` | [Vibration, shock and drop](vibration.md) |
-| How hot does it get, where, and how fast? | `analyze_heat` | [Heat transfer](thermal.md) |
+| How hot does it get, where, and how fast? Is the heat sink enough? | `analyze_heat` | [Heat transfer](heat.md) |
 | How does the mechanism move? Which forces, which motor torque? | `simulate_dynamics` | [Dynamic simulation](dynamics.md) |
 | Do the parts collide anywhere over a joint's range? (no time, no forces) | `motion_study` | [Assemblies](assemblies.md#motion-studies) |
 | Where can I remove material and keep the part stiff? | `optimize_topology` | [Topology optimisation](topology.md) |
@@ -27,8 +27,8 @@ which one fits a question and how they work together.
   [Loads for a stress analysis](dynamics.md#loads-for-a-stress-analysis) and
   [Moving parts](fem.md#moving-parts-inertia-relief).
 - **From heat to stress.** `analyze_heat` finds the temperatures of a part that is heated or cooled;
-  `analyze_stress` takes face temperatures (`temperatures`) and gives the stress of the uneven
-  expansion. See [Heat transfer](thermal.md) and the inputs of [stress analysis](fem.md#inputs).
+  `analyze_stress` with `heat_analysis` gives the stress of the uneven expansion at those temperatures.
+  See [Heat transfer](heat.md) and the inputs of [stress analysis](fem.md#inputs).
 - **From a stress analysis to fatigue.** `analyze_stress` checks a repeating load on every point of
   the part (`fatigue`); `fatigue_check` does the same by hand from a known stress.
 - **From resonance to amplitude.** A modal analysis says where the natural frequencies are;

@@ -90,9 +90,12 @@ KEY_NUMBERS: Dict[str, Tuple[Tuple[str, str, str], ...]] = {
         ("max temperature", "°C", "temperature.max_c"),
     ),
     "analyze_heat": (
-        ("max temperature", "°C", "max_c"),
-        ("min temperature", "°C", "min_c"),
-        ("mean temperature", "°C", "mean_c"),
+        ("max temperature", "°C", "temperature.max_c"),
+        ("min temperature", "°C", "temperature.min_c"),
+        ("mean temperature", "°C", "temperature.mean_c"),
+        ("thermal resistance", "K/W", "thermal_resistance.k_per_w"),
+        ("margin to the temperature limit", "K", "limit.margin_k"),
+        ("heat stored", "J", "heat_stored_j"),
     ),
     "analyze_vibration": (
         ("max von Mises stress", "MPa", "stress.max_von_mises_mpa"),
