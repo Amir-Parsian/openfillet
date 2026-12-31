@@ -35,6 +35,30 @@ your FreeCAD uses, run this in its Python console:
 import os; print(os.path.join(App.getUserAppDataDir(), "Mod"))
 ```
 
+The add-on and the [desktop app](install.md) are installed, updated and removed separately; you can have
+either one or both.
+
+## Update or remove the add-on
+
+Installed with the Addon Manager: open **Tools → Addon manager**, select **OpenFillet**, click **Update**
+or **Uninstall**, and restart FreeCAD. If you no longer want it offered, also remove the repository from
+*Custom repositories* in **Preferences → Addon Manager**.
+
+Installed with git: update with `git pull` in the `openfillet` folder inside your Mod folder, and remove
+the add-on by deleting that folder. For example on Linux with FreeCAD 1.1:
+
+```bash
+git -C ~/.local/share/FreeCAD/v1-1/Mod/openfillet pull      # update
+rm -rf ~/.local/share/FreeCAD/v1-1/Mod/openfillet           # remove
+```
+
+Removing the add-on keeps what you made with it. To delete that too:
+
+- The folder `openfillet` in FreeCAD's user data folder (the folder that holds `Mod`) has the add-on's
+  settings and the MCP server's token.
+- Projects are in the folder the desktop app uses too, and API keys are in your system's secure storage:
+  see [Delete your settings, projects and keys](install.md#4-delete-your-settings-projects-and-keys).
+
 ## Use the panel
 
 1. Open the panel: **Tools → OpenFillet** (in any workbench), or switch to the **OpenFillet** workbench.

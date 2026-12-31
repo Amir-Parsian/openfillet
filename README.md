@@ -139,6 +139,10 @@ installing anything else.
     clearances, motion studies that find the first colliding step (with an animated GIF), exploded
     views and drawings, bill of materials, mass, centre of gravity and inertia, removing, replacing and
     patterning parts, holes in mating parts that don't line up
+  - dynamic simulation: an assembly over time as rigid bodies under gravity, motors, springs, dampers
+    and forces, with joint limits and friction, a floor and contact between parts; joint forces, motor
+    torque, power and work, events with their times, a CSV of every sample and an animated GIF
+    ([docs/dynamics.md](docs/dynamics.md))
   - files: STEP, IGES, BREP, STL, OBJ and 3MF import/export
   - meshes: measure imported STL/OBJ/3MF/PLY meshes (volume, watertightness), repair them, convert
     them to editable solids, scale and combine them ([guide](docs/meshes.md))
@@ -183,10 +187,15 @@ installing anything else.
     peak von Mises stress and deflection with where they are, the safety factor against yield and a
     colour stress plot (also on the part in the web app's 3D view), solved with Gmsh and CalculiX like
     FreeCAD's FEM workbench; natural frequencies and mode shapes with a resonance check against a motor's
-    speed; linear buckling factors. See [docs/fem.md](docs/fem.md).
+    speed; linear buckling factors; a fatigue check for loads that repeat (safety factor and estimated
+    life), a fracture check for brittle materials such as cast iron, a mesh-convergence check with a
+    warning when the peak sits in a sharp inside corner, and large deflections for thin parts that bend
+    a lot. See [docs/fem.md](docs/fem.md).
   - hand calculations: ISO 286 fits and press fits (holding torque, shrink temperature), tolerance
-    stack-ups (worst case and RSS), bearing life (ISO 281), shaft strength, DIN 6885 keys with the keyway
-    cut into the shaft or hub, beams and timing belt drives. See [docs/engineering.md](docs/engineering.md).
+    stack-ups (worst case and RSS), bearing life (ISO 281), shaft strength, fatigue under repeated loads
+    (endurance limit, notch factors, safety factor and life in cycles, also from a stress analysis), DIN 6885
+    keys with the keyway cut into the shaft or hub, beams and timing belt drives. See
+    [docs/engineering.md](docs/engineering.md).
   - view: screenshots for vision models (rendered on the server when FreeCAD runs without its GUI)
   - escape hatch: `run_python` (asks for your approval) and `inspect_api` for FreeCAD API lookup
 - **Works with both FreeCAD workflows.** Tools detect Part (CSG) versus PartDesign (Body and feature
@@ -261,17 +270,19 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
   cylinders, freeform pockets ([feature recognition](docs/feature-recognition.md#limits)).
 - Sheet metal: flanges on a flange's side edges, forms other than embosses, ribs, louvres and extruded
   holes, unfolding parts with rounded edges ([sheet metal](docs/sheet-metal.md#limits)).
-- Assemblies: time- or force-based simulation (motion studies step the joints) and FreeCAD's own
-  exploded-view objects ([assemblies](docs/assemblies.md#limits)).
+- Assemblies: FreeCAD's own exploded-view objects ([assemblies](docs/assemblies.md#limits)).
+- Dynamic simulation: flexible parts, gears, belts and screws, contact in holes and hollows (parts collide
+  as their convex hulls) ([dynamic simulation](docs/dynamics.md#limits)).
 - Design variants: features switched on or off per variant; variants change parameter values only
   ([variants](docs/variants.md#limits)).
 - Standard parts: threads on screws and nuts (plain shanks and bores), inch set screws and lock nuts,
   bevel and worm gears; bearings and T-slot profiles are simplified inside ([standard parts](docs/standard-parts.md#limits)).
-- Stress analysis: one solid at a time, linear elastic: no contact, plasticity or fatigue; buckling is
-  linear (buckling factors, no post-buckling); modal analysis without damping or amplitudes
-  ([stress analysis](docs/fem.md#limits)).
-- Hand calculations: fatigue, shaft deflection between bearings, angular contact and tapered bearings,
-  V-belts and chains ([engineering calculations](docs/engineering.md#limits)).
+- Stress analysis: one solid at a time, elastic material: no contact or plasticity; fatigue is a
+  stress-life estimate for one load that repeats; buckling is linear (buckling factors, no
+  post-buckling); modal analysis without damping or amplitudes ([stress analysis](docs/fem.md#limits)).
+- Hand calculations: fatigue of welds, plastics and printed parts, shaft deflection between bearings,
+  angular contact and tapered bearings, V-belts and chains
+  ([engineering calculations](docs/engineering.md#limits)).
 - CNC: setups on the part's sides (only top and bottom), countersinks and chamfers other than 45 degrees, 3D
   surfaces (only flat floors and vertical walls), more than one end mill per program
   ([CAM](docs/cam.md#limits)).
@@ -281,8 +292,9 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
 
 **Check before you make a part.** The manufacturing checks are heuristics that catch common mistakes; they
 don't promise that a part will print or machine ([docs/dfm.md](docs/dfm.md)). Mass assumes a uniform, solid
-material. The stress analysis is linear and elastic, a design check rather than a certification, and needs
-Gmsh and CalculiX ([docs/fem.md](docs/fem.md)). Check dimensions yourself.
+material. The stress analysis assumes an elastic material and its fatigue check is an estimate from typical
+values: a design check rather than a certification. It needs Gmsh and CalculiX
+([docs/fem.md](docs/fem.md)). Check dimensions yourself.
 
 **Still changing.** Settings, tool names and the MCP surface may change before 1.0; the
 [changelog](CHANGELOG.md) will say when they do.
@@ -314,7 +326,8 @@ The installer uses pipx or uv if you have one, otherwise a private environment o
 `openfillet` on your PATH (on Windows also in the Start menu). It needs Python 3.8 or newer, uv, or
 FreeCAD's own Python. If no FreeCAD is found, it offers to install the official release: the AppImage
 on Linux, FreeCAD.app in `~/Applications` on macOS (or Homebrew), a per-user install on Windows (or
-winget). Options, uninstalling and what goes where: [docs/install.md](docs/install.md).
+winget). What goes where and the installer's options: [docs/install.md](docs/install.md). To update, run
+the installer again; to remove OpenFillet, see [Uninstall](docs/install.md#uninstall).
 
 With pipx or uv, install it yourself:
 
@@ -437,6 +450,8 @@ Some examples:
 - *"Assemble the housing, bearing and shaft: bearing flush in the housing bore, shaft through the
   bearing. Then check for collisions and write a bill of materials to bom.csv."* (see
   [Assemblies](docs/assemblies.md))
+- *"Let the arm fall onto its stop: how fast does it hit, and what torque would a motor need to lift it
+  back in half a second?"* (see [dynamic simulation](docs/dynamics.md))
 - *"Check the bracket for FDM printing and fix what would fail."* (see [manufacturing checks](docs/dfm.md))
 - *"Fix the two bolt holes and hang 200 N from the end of the arm: will it hold in PLA? Thicken it until the
   safety factor is 2."* (see [stress analysis](docs/fem.md))

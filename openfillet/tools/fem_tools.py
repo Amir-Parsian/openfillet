@@ -1,7 +1,7 @@
 """Structural analysis tools: analyze_stress and stress_results.
 
-``analyze_stress`` runs a linear static (or, with analysis='modal', a natural frequency) finite
-element analysis of one solid: the part is exported
+``analyze_stress`` runs a static (or, with analysis='modal', a natural frequency, or with
+analysis='buckling' a linear buckling) finite element analysis of one solid: the part is exported
 as BREP, meshed in 10-node tetrahedra by Gmsh and solved by CalculiX (``ccx``), the mesher and
 solver of FreeCAD's FEM workbench, run directly so that no analysis objects are added to the
 document. Everything between the programs (mesh reading, loads, solver input, results) lives in
@@ -10,12 +10,15 @@ document. Everything between the programs (mesh reading, loads, solver input, re
 The result summary is stored on the analysed object (``CopilotStress``, or ``CopilotModes`` for a
 modal analysis: hidden JSON strings) so ``stress_results`` can report it later, and says when the
 part has changed since. In the web app the coloured result is also kept for the 3D view
-(:func:`view_result`). See docs/fem.md.
+(:func:`view_result`). A static analysis can add a fatigue check, a fracture check for brittle
+materials and a mesh-convergence check (:mod:`openfillet.tools.fem_checks`), and can include large
+deflections. See docs/fem.md.
 """
 
 from __future__ import annotations
 
 import base64
+import dataclasses
 import datetime
 import json
 import os
@@ -23,9 +26,11 @@ import shutil
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import fem
+from . import fem_checks
 from . import fem_more
 from . import materials as mat
 from .fc import FreeCADContext, document_shape, element_index, parse_subelements
@@ -129,9 +134,12 @@ def _quantity(material: Any, name: str, unit: str) -> Optional[float]:
 
 
 def library_mechanics(material: Any) -> Dict[str, Optional[float]]:
-    """Young's modulus (MPa), Poisson's ratio and yield strength (MPa) of a FreeCAD library material."""
+    """Young's modulus (MPa), Poisson's ratio and the yield, tensile and compressive strengths (MPa) of a
+    FreeCAD library material."""
     return {"e": _quantity(material, "YoungsModulus", "MPa"), "nu": _quantity(material, "PoissonRatio", ""),
-            "yield": _quantity(material, "YieldStrength", "MPa")}
+            "yield": _quantity(material, "YieldStrength", "MPa"),
+            "tensile": _quantity(material, "UltimateTensileStrength", "MPa"),
+            "compressive": _quantity(material, "CompressiveStrength", "MPa")}
 
 
 def _library_material(uuid: Optional[str]) -> Any:
@@ -173,11 +181,12 @@ def elastic_material(ctx: FreeCADContext, obj: Any, a: Dict[str, Any]) -> Tuple[
             builtin = mat.BY_NAME.get(assigned.name)
             if builtin is None and assigned.stored_in == "ShapeMaterial":
                 library = _library_material(_shape_material_uuid(obj.Document, assigned.owner))
-    e = nu = yld = alpha = None
+    e = nu = yld = alpha = uts = ucs = None
     if builtin is not None:
         alpha = builtin.thermal_expansion_um_m_k * 1e-6 if builtin.thermal_expansion_um_m_k else None
         e = builtin.youngs_modulus_gpa * 1000.0 if builtin.youngs_modulus_gpa else None
         nu, yld = builtin.poisson_ratio, builtin.yield_strength_mpa
+        uts, ucs = builtin.tensile_strength_mpa, builtin.compressive_strength_mpa
         if builtin.note:
             notes.append(builtin.note)
         if builtin.category == "wood":
@@ -189,12 +198,17 @@ def elastic_material(ctx: FreeCADContext, obj: Any, a: Dict[str, Any]) -> Tuple[
     elif library is not None:
         mech = library_mechanics(library)
         e, nu, yld = mech["e"], mech["nu"], mech["yield"]
+        uts, ucs = mech.get("tensile"), mech.get("compressive")
     if a.get("youngs_modulus_gpa") is not None:
         e = float(a["youngs_modulus_gpa"]) * 1000.0
     if a.get("poisson_ratio") is not None:
         nu = float(a["poisson_ratio"])
     if a.get("yield_strength_mpa") is not None:
         yld = float(a["yield_strength_mpa"])
+    if a.get("tensile_strength_mpa") is not None:
+        uts = float(a["tensile_strength_mpa"])
+    if a.get("compressive_strength_mpa") is not None:
+        ucs = float(a["compressive_strength_mpa"])
     if a.get("expansion_um_m_k") is not None:
         alpha = float(a["expansion_um_m_k"]) * 1e-6
     if name is None and e is None:
@@ -211,12 +225,22 @@ def elastic_material(ctx: FreeCADContext, obj: Any, a: Dict[str, Any]) -> Tuple[
     fem.material_check(e, nu)
     if yld is not None and yld <= 0:
         yld = None
+    uts = uts if uts and uts > 0 else None
+    ucs = ucs if ucs and ucs > 0 else None
+    if yld and uts and uts < yld:
+        raise ToolError("the tensile strength (%g MPa) is below the yield strength (%g MPa); check the values"
+                        % (uts, yld))
     label = name or "Custom"
-    em = fem.ElasticMaterial(label, e, nu, density, yld, alpha)
+    # measured fatigue data belong to the table's own strength, not to a given one
+    own = builtin is not None and a.get("tensile_strength_mpa") is None
+    em = fem.ElasticMaterial(label, e, nu, density, yld, alpha, uts, ucs,
+                             builtin.category if builtin is not None else "", builtin.key if own else "")
     info: Dict[str, Any] = {"name": label, "source": source or "given", "youngs_modulus_gpa": fem.sig(e / 1000.0),
                             "poisson_ratio": nu}
     if yld:
         info["yield_strength_mpa"] = fem.sig(yld)
+    if uts and (not yld or a.get("fatigue") is not None):  # only where it is used: fracture of brittle materials, fatigue
+        info["tensile_strength_mpa"] = fem.sig(uts)
     if density:
         info["density_kg_m3"] = fem.sig(density)
     if alpha and a.get("temperature_change"):
@@ -443,6 +467,40 @@ def parse_rotation(item: Dict[str, Any]) -> Tuple[float, Tuple[float, float, flo
     return rpm, axis, point
 
 
+def parse_fatigue(item: Any, material: fem.ElasticMaterial) -> Optional[Dict[str, Any]]:
+    """The fatigue check's inputs, checked against the material before anything is meshed."""
+    if item is None:
+        return None
+    if item.get("stress_ratio") is None:
+        raise ToolError("fatigue: give stress_ratio, the smallest load of a cycle divided by the largest: -1 when "
+                        "the load reverses fully (a rotating shaft, vibration), 0 when it is applied and removed, "
+                        "0.5 when it varies between half and all of the given load")
+    spec: Dict[str, Any] = {"stress_ratio": float(item["stress_ratio"])}
+    if not -1.0 <= spec["stress_ratio"] < 1.0:
+        raise ToolError("fatigue: stress_ratio must be from -1 (fully reversed) to below 1; give the loads at "
+                        "their largest and the ratio for the other end of the cycle")
+    if item.get("cycles") is not None:
+        spec["cycles"] = float(item["cycles"])
+        if spec["cycles"] < 1:
+            raise ToolError("fatigue: cycles must be at least 1")
+    for key in ("surface", "reliability", "endurance_limit_mpa", "factor"):
+        if item.get(key) is not None:
+            spec[key] = item[key]
+    # raises when the material cannot be estimated, with what to pass instead
+    fem_checks.fatigue_strength(material.category, material.tensile_strength_mpa, material.yield_strength_mpa,
+                                spec.get("endurance_limit_mpa"), spec.get("surface"),
+                                float(spec.get("factor") or 1.0), spec.get("reliability"), material.key)
+    return spec
+
+
+def check_limits(fineness: fem.Fineness) -> fem.Fineness:
+    """Node and time limits for a convergence check's finer mesh: those of the next finer setting."""
+    names = list(fem.FINENESS)
+    nxt = fem.FINENESS[names[min(names.index(fineness.name) + 1, len(names) - 1)]]
+    return dataclasses.replace(fineness, max_nodes=nxt.max_nodes, mesh_timeout=nxt.mesh_timeout,
+                               solve_timeout=nxt.solve_timeout)
+
+
 def solid_of(obj: Any) -> Any:
     if obj.TypeId.startswith("Mesh::") or (getattr(obj, "Shape", None) is None and hasattr(obj, "Mesh")):
         raise ToolError("%s is a mesh; stress analysis needs a solid. Convert it with mesh_to_solid first" % obj.Label)
@@ -562,7 +620,11 @@ def _plot(sol: fem.Solution, kind: str, view: str, summary: Dict[str, Any], mate
              "LOADS: %s" % " ".join("FACE%d" % f for ld in loads for f in ld.faces)[:70]]
     sf = summary.get("safety", {}).get("safety_factor")
     if sf is not None and kind != "displacement":
-        lines.append("YIELD %s MPa  SAFETY FACTOR %s" % (fem_label(material.yield_strength_mpa or 0), fem_label(sf)))
+        if material.yield_strength_mpa:
+            lines.append("YIELD %s MPa  SAFETY FACTOR %s" % (fem_label(material.yield_strength_mpa), fem_label(sf)))
+        else:
+            lines.append("TENSILE STRENGTH %s MPa  SAFETY FACTOR %s" % (
+                fem_label(material.tensile_strength_mpa or 0), fem_label(sf)))
     return _render(sol.mesh, values, view, title, unit, peak_text, lines)
 
 
@@ -600,12 +662,32 @@ def _summary_line(label: str, out: Dict[str, Any]) -> str:
         text += " (at a fixed face"
         away = s.get("away_from_supports")
         text += "; %g MPa away from the supports)" % away["max_von_mises_mpa"] if away else ")"
+    if s.get("at_sharp_corner") or (s.get("away_from_supports") or {}).get("at_sharp_corner"):
+        text += " (at a sharp inside corner: the value depends on the mesh)"
     text += ", max displacement %g mm" % d["max_displacement_mm"]
-    if sf.get("safety_factor") is not None:
+    if sf.get("safety_factor") is not None and "yield_strength_mpa" in sf:
         text += ", safety factor %g against yield (%g MPa)" % (sf["safety_factor"], sf["yield_strength_mpa"])
         if sf["safety_factor"] < 1:
             text += ": the part yields"
-    return text + "."
+    elif sf.get("safety_factor") is not None:
+        text += ", safety factor %g against fracture (brittle; tensile strength %g MPa)" % (
+            sf["safety_factor"], sf["tensile_strength_mpa"])
+        if sf["safety_factor"] < 1:
+            text += ": the part cracks"
+    text += "."
+    if out.get("large_deflection"):
+        text += " Large deflections included."
+    fatigue = out.get("fatigue")
+    if fatigue:
+        text += " Fatigue: %s" % fatigue["verdict"]
+        away = fatigue.get("away_from_supports")
+        if away:
+            text += " (at a fixed face; away from the supports it %s)" % away["verdict"]
+        text += "."
+    conv = out.get("convergence")
+    if conv:
+        text += " Mesh: %s." % conv["verdict"].split(":")[0]
+    return text
 
 
 def _modal_line(label: str, out: Dict[str, Any]) -> str:
@@ -631,6 +713,9 @@ def _buckling_line(label: str, out: Dict[str, Any]) -> str:
 def _solve(ccx: str, workdir: str, deck: str, fineness: fem.Fineness, deadline: float,
            threads: int) -> Tuple[str, float]:
     """Run CalculiX on ``deck``; (its output, seconds)."""
+    for old in ("job.frd", "job.dat"):  # never read an earlier run's results
+        if os.path.isfile(os.path.join(workdir, old)):
+            os.remove(os.path.join(workdir, old))
     with open(os.path.join(workdir, "job.inp"), "w") as fh:
         fh.write(deck)
     timeout = max(10.0, min(fineness.solve_timeout, deadline - time.monotonic() + 30.0))
@@ -679,7 +764,18 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
                         "temperatures), not both")
     modes = int(a.get("modes") or (fem.DEFAULT_BUCKLING_MODES if buckling else fem.DEFAULT_MODES))
     excitation = a.get("excitation_hz")
+    nonlinear = bool(a.get("large_deflection"))
+    converge = bool(a.get("check_convergence"))
+    for given, option in ((nonlinear, "large_deflection"), (converge, "check_convergence"),
+                          (a.get("fatigue") is not None, "fatigue")):
+        if given and (modal or buckling):
+            raise ToolError("%s belongs to a static analysis; leave it out of a %s analysis"
+                            % (option, kind_of_analysis))
+    if nonlinear and face_temps:
+        raise ToolError("large_deflection does not go with temperatures (faces held at temperatures); use "
+                        "temperature_change for the whole part, or leave large_deflection out")
     material, mat_info = elastic_material(ctx, obj, a)
+    fatigue = parse_fatigue(a.get("fatigue"), material)
     if (gravity is not None or rotation is not None or modal) and not material.density_kg_m3:
         raise ToolError("%s needs a density: assign a material with set_material or pass material"
                         % ("a modal analysis" if modal else "gravity" if gravity else "rotation"))
@@ -704,12 +800,15 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
     workdir = tempfile.mkdtemp(prefix="openfillet_fem_")
     keep = bool(os.environ.get("OPENFILLET_FEM_KEEP"))
     temperature = (fem.REFERENCE_TEMPERATURE, fem.REFERENCE_TEMPERATURE + dtemp) if dtemp is not None else None
-    reactions: List[List[float]] = []
-    try:
-        brep = os.path.join(workdir, "part.brep")
-        shape.exportBrep(brep)
-        mesh, size, mesh_time = _mesh(gmsh, workdir, brep, nfaces, size, fineness, deadline, refine,
-                                      refine_edges, refine_points)
+    brep = os.path.join(workdir, "part.brep")
+
+    def solve_on(size: float, limits: fem.Fineness, deadline: float) -> SimpleNamespace:
+        """Mesh with elements of ``size`` and solve; everything the result is made from."""
+        r = SimpleNamespace(reactions=[], reaction=None, frd={}, solve_time=0.0, applied=[0.0, 0.0, 0.0],
+                            scale=None, freqs=[], masses={}, shapes=[], factors=[])
+        r.mesh, r.size, r.mesh_time = _mesh(gmsh, workdir, brep, nfaces, size, limits, deadline, refine,
+                                            refine_edges, refine_points)
+        mesh = r.mesh
         fem.check_face_numbers(mesh, [(float(f.Area), _xyz(f.CenterOfMass)) for f in shape.Faces], diagonal)
         missing = [f for f in support_faces + [f for ld in loads for f in ld.faces] +
                    [f for sp in springs for f in sp.faces] + [f for ft in face_temps for f in ft.faces]
@@ -724,62 +823,110 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
                     sup.values = {dof: 0.0}
                 else:
                     sup.normal = fem.symmetry_normal(mesh, sup.faces)
-        inclined = any(sup.normal is not None for sup in supports)
-        spring_deck = None
+        r.inclined = any(sup.normal is not None for sup in supports)
+        r.spring_deck = None
         if springs:
-            spring_deck = fem_more.spring_deck(
+            r.spring_deck = fem_more.spring_deck(
                 mesh.nodes, lambda fs: [t for t, f in zip(mesh.tris, mesh.tri_face) if f in set(fs)],
                 lambda t: fem.tri_area_normal(mesh, t), springs, max(mesh.nodes) + 1, len(mesh.tets) + 1)
         plain = all(sup.kind == "fixed" for sup in supports) and len(supports) == 1
         fixed_nodes = fem.support_nodes(mesh, supports)
         general = None if plain and temperature is None and not buckling and not springs and not face_temps \
             else supports
-        solve_time = 0.0
         if modal:
-            _out, solve_time = _solve(ccx, workdir, fem.ccx_input(mesh, material, fixed_nodes, {}, modes,
-                                                                  supports=general, springs=spring_deck),
-                                      fineness, deadline, threads)
-            freqs, masses = fem.read_eigen(_read(workdir, "job.dat"))
-            shapes = fem.mode_shapes(fem.read_frd_blocks(_read(workdir, "job.frd")))
-        else:
-            forces, applied = fem.nodal_loads(mesh, loads)
-            if gravity is not None:
-                forces, weight = fem.body_loads(mesh, material.density_kg_m3 or 0.0, gravity, forces)
-                applied = [applied[k] + weight[k] for k in range(3)]
-            if rotation is not None:
-                forces, spin = fem.centrifugal_loads(mesh, material.density_kg_m3 or 0.0, rotation[0], rotation[1],
-                                                     rotation[2], forces)
-                applied = [applied[k] + spin[k] for k in range(3)]
-            scale = fem.load_scale(forces, applied)
-            deck = fem.ccx_input(mesh, material, fixed_nodes, forces, supports=general, temperature=temperature,
-                                 buckling=modes if buckling else 0, springs=spring_deck,
-                                 face_temperatures=face_temps)
-            if buckling:
-                _out, solve_time = _solve(ccx, workdir, deck, fineness, deadline, threads)
-                factors = fem.read_buckling(_read(workdir, "job.dat"))
-                shapes = fem.mode_shapes(fem.read_frd_blocks(_read(workdir, "job.frd")))
+            _out, r.solve_time = _solve(ccx, workdir, fem.ccx_input(mesh, material, fixed_nodes, {}, modes,
+                                                                    supports=general, springs=r.spring_deck),
+                                        limits, deadline, threads)
+            r.freqs, r.masses = fem.read_eigen(_read(workdir, "job.dat"))
+            r.shapes = fem.mode_shapes(fem.read_frd_blocks(_read(workdir, "job.frd")))
+            return r
+        forces, applied = fem.nodal_loads(mesh, loads)
+        if gravity is not None:
+            forces, weight = fem.body_loads(mesh, material.density_kg_m3 or 0.0, gravity, forces)
+            applied = [applied[k] + weight[k] for k in range(3)]
+        if rotation is not None:
+            forces, spin = fem.centrifugal_loads(mesh, material.density_kg_m3 or 0.0, rotation[0], rotation[1],
+                                                 rotation[2], forces)
+            applied = [applied[k] + spin[k] for k in range(3)]
+        r.applied, r.scale = applied, fem.load_scale(forces, applied)
+        deck = fem.ccx_input(mesh, material, fixed_nodes, forces, supports=general, temperature=temperature,
+                             buckling=modes if buckling else 0, springs=r.spring_deck,
+                             face_temperatures=face_temps, nonlinear=nonlinear)
+        if buckling:
+            _out, r.solve_time = _solve(ccx, workdir, deck, limits, deadline, threads)
+            r.factors = fem.read_buckling(_read(workdir, "job.dat"))
+            r.shapes = fem.mode_shapes(fem.read_frd_blocks(_read(workdir, "job.frd")))
+            return r
+        for attempt in range(2):
+            _out, took = _solve(ccx, workdir, deck, limits, deadline, threads)
+            r.solve_time += took
+            frd = fem.read_frd(_read(workdir, "job.frd"))
+            if r.spring_deck is not None:  # the springs' ground nodes are not part of the solid
+                frd = {k: {n: v for n, v in d.items() if n not in r.spring_deck.ground} for k, d in frd.items()}
+            r.frd = frd
+            dat = _read(workdir, "job.dat")
+            r.reactions = fem.read_reaction_list(dat) if dat else []
+            r.reaction = fem.support_reaction(r.reactions[-1] if r.reactions else None, forces,
+                                              fixed_nodes) if dat else None
+            if moved or r.inclined or fem.balanced(r.reaction, applied, scale=r.scale):
+                break  # moved faces: the supports take whatever force moving them needs
+            if attempt == 1:
+                raise ToolError("the solver's result does not balance the loads (support reaction %s N for "
+                                "loads of %s N), so it cannot be trusted. Try mesh='coarse' or 'fine' "
+                                "(another mesh), and check that the part is one valid solid "
+                                "(check_geometry)" % ([fem.sig(c) for c in r.reaction or []],
+                                                      [fem.sig(c) for c in applied]))
+        return r
+
+    convergence: Optional[Dict[str, Any]] = None
+    try:
+        shape.exportBrep(brep)
+        run = solve_on(size, fineness, deadline)
+        if converge:
+            # the same analysis with smaller elements: the finer result is the one reported
+            first = run
+            sol1 = fem.solution(first.mesh, first.frd, first.reaction)
+            before = fem_checks.peaks(sol1.von_mises, sol1.displacement,
+                                      fem.near_supports(first.mesh, clamp_faces, first.size, diagonal))
+            limits = check_limits(fineness)
+            try:
+                run = solve_on(first.size / fem_checks.CONVERGENCE_RATIO, limits,
+                               time.monotonic() + limits.mesh_timeout + limits.solve_timeout)
+            except ToolError as exc:
+                run = first
+                convergence = {"verdict": "not checked: the finer mesh could not be solved (%s)"
+                                          % str(exc).split(". ")[0]}
             else:
-                for attempt in range(2):
-                    _out, took = _solve(ccx, workdir, deck, fineness, deadline, threads)
-                    solve_time += took
-                    frd = fem.read_frd(_read(workdir, "job.frd"))
-                    if spring_deck is not None:  # the springs' ground nodes are not part of the solid
-                        frd = {k: {n: v for n, v in d.items() if n not in spring_deck.ground} for k, d in frd.items()}
-                    dat = _read(workdir, "job.dat")
-                    reactions = fem.read_reaction_list(dat) if dat else []
-                    reaction = fem.support_reaction(reactions[-1] if reactions else None, forces,
-                                                    fixed_nodes) if dat else None
-                    if moved or inclined or fem.balanced(reaction, applied, scale=scale):
-                        break  # moved faces: the supports take whatever force moving them needs
-                    if attempt == 1:
-                        raise ToolError("the solver's result does not balance the loads (support reaction %s N for "
-                                        "loads of %s N), so it cannot be trusted. Try mesh='coarse' or 'fine' "
-                                        "(another mesh), and check that the part is one valid solid "
-                                        "(check_geometry)" % ([fem.sig(c) for c in reaction or []],
-                                                              [fem.sig(c) for c in applied]))
+                run.mesh_time += first.mesh_time
+                run.solve_time += first.solve_time
+                ratio = first.size / run.size
+                if ratio < 1.15:  # the node limit made the second mesh no finer than the first
+                    convergence = {"verdict": "not checked: a finer mesh would need more than %d nodes. Use "
+                                              "refine_faces where the stress peaks instead" % limits.max_nodes}
+                else:
+                    sol2 = fem.solution(run.mesh, run.frd, run.reaction)
+                    # the same band around the supports for both meshes, so the same region is compared
+                    after = fem_checks.peaks(sol2.von_mises, sol2.displacement,
+                                             fem.near_supports(run.mesh, clamp_faces, first.size, diagonal))
+                    away = bool((before["at_support"] or after["at_support"])
+                                and before["stress_away"] is not None and after["stress_away"] is not None)
+                    key = "stress_away" if away else "stress"
+                    convergence = fem_checks.convergence(before[key], after[key], before["displacement"],
+                                                         after["displacement"], fem.sig(ratio, 2), away)
+                    # the stresses compared: away from the supports they are taken outside the coarser
+                    # mesh's band on both meshes, so they can differ a little from the result's own
+                    convergence["compared_stress_mpa"] = fem.sig(after[key])
+                    convergence["coarser_mesh"] = {
+                        "element_size_mm": fem.sig(first.size, 3), "nodes": len(first.mesh.used_nodes()),
+                        "compared_stress_mpa": fem.sig(before[key]),
+                        "max_displacement_mm": fem.sig(before["displacement"])}
     finally:
         if not keep:
             shutil.rmtree(workdir, ignore_errors=True)
+    mesh, size, mesh_time, solve_time = run.mesh, run.size, run.mesh_time, run.solve_time
+    freqs, masses, shapes, factors = run.freqs, run.masses, run.shapes, run.factors
+    frd, reaction, reactions, applied, scale = run.frd, run.reaction, run.reactions, run.applied, run.scale
+    spring_deck, inclined = run.spring_deck, run.inclined
 
     result: Dict[str, Any] = {"object": obj.Name}
     if obj.Label != obj.Name:
@@ -812,12 +959,31 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
         sol = fem.solution(mesh, frd, reaction)
         min_dim = min(bb.XLength, bb.YLength, bb.ZLength)
         summary = fem.summarize(sol, material, clamp_faces, applied, size, diagonal, min_dim, scale=scale,
-                                report_faces=report_faces)
+                                report_faces=report_faces, nonlinear=nonlinear)
+        if nonlinear:
+            summary["large_deflection"] = True
+            summary.setdefault("notes", []).append(
+                "large deflections: equilibrium is found on the deformed shape. The loads keep their direction "
+                "(a pressure does not turn with the surface), and a part that buckles may not show it here: "
+                "run analysis='buckling' for slender or thin parts in compression")
+        if fatigue:
+            summary["fatigue"] = fem.fatigue_summary(
+                sol, material, fatigue, fem.near_supports(mesh, clamp_faces, size, diagonal), size, diagonal)
+            if nonlinear:
+                summary["fatigue"]["notes"].append("with large deflections the stress does not grow in exact "
+                                                   "proportion to the load, as the stress ratio assumes")
+        if convergence is not None:
+            corner = summary["stress"].get("at_sharp_corner") or (
+                summary["stress"].get("away_from_supports") or {}).get("at_sharp_corner")
+            if corner and "converged" in convergence:
+                convergence = fem_checks.at_sharp_corner(convergence, corner)
+            summary["convergence"] = convergence
         result["summary"] = _summary_line(obj.Label, summary)
         result.update(summary)
         holders = [sup.describe() for sup in supports] + [sp.describe() for sp in springs]
         if len(holders) > 1 or moved or springs:
-            per = reactions[:-1] if len(reactions) > len(holders) else []
+            # a large-deflection step prints them for every load increment: the last ones count
+            per = reactions[-(len(holders) + 1):-1] if len(reactions) > len(holders) else []
             if len(per) == len(holders):
                 rows = [{"support": name, "force_n": [fem.sig(c) for c in r]} for name, r in zip(holders, per)]
                 rows = [row for row, sup in zip(rows, list(supports) + [None] * len(springs))
@@ -1041,6 +1207,20 @@ def register(reg: ToolRegistry) -> None:
         "axis": vec3("Rotation axis direction (default [0, 0, 1])"),
         "point": vec3("A point on the axis (default the origin)"),
     }, required=["rpm"])
+    fatigue_item = dict(object_schema({
+        "stress_ratio": num("Smallest load of a cycle divided by the largest: -1 fully reversed (a rotating shaft, "
+                            "vibration), 0 applied and removed, 0.5 between half and all of the given loads.",
+                            minimum=-1.0, maximum=0.99),
+        "cycles": num("Load cycles the part must survive; leave out for an unlimited life.", minimum=1),
+        "surface": enum("Surface finish where the stress is highest (default %s)." % fem_checks.DEFAULT_SURFACE,
+                        list(fem_checks.SURFACES)),
+        "reliability": enum("Reliability in percent (default %s; 50: the mean of the test data)."
+                            % fem_checks.DEFAULT_RELIABILITY, list(fem_checks.RELIABILITIES)),
+        "endurance_limit_mpa": num("The material's fully reversed fatigue strength from a data sheet, instead of "
+                                   "the estimate from its tensile strength (needed for plastics).", minimum=0.001),
+        "factor": num("Further reduction of the endurance limit for size, temperature, corrosion or welds "
+                      "(default 1).", minimum=0.01, maximum=1.0),
+    }, required=["stress_ratio"]), description="Static: also check fatigue under the loads repeated as cycles.")
 
     @reg.tool(
         "analyze_stress",
@@ -1068,8 +1248,15 @@ def register(reg: ToolRegistry) -> None:
         and uncertain loads); iterate with mesh 'coarse', confirm with 'medium' or 'fine'. Excitation
         in Hz is rpm / 60; to fix a resonance, stiffen or lighten the part to move the first natural
         frequency well above it. Run buckling too for slender or thin parts in compression (factor at
-        least 3). The result is stored: stress_results answers follow-up questions without solving again.
-        Linear elastic, small deformation, no contact: a design check, not a certification.
+        least 3). A brittle material (grey cast iron: a tensile strength, no yield point) gets its
+        safety factor against fracture from the principal stresses. For a load that repeats, fatigue
+        adds a stress-life check: the safety factor for the wanted cycles and the estimated life.
+        check_convergence solves again on a finer mesh and says whether the peak stress is
+        mesh-independent or a singularity: use it before a number decides something.
+        large_deflection solves thin or slender parts that bend a lot (the result warns when a linear
+        analysis is not enough). The result is stored: stress_results answers follow-up questions
+        without solving again.
+        Elastic material (no plasticity) and no contact: a design check, not a certification.
         """,
         {
             "object": string("Object name or label of the solid to analyse."),
@@ -1110,6 +1297,16 @@ def register(reg: ToolRegistry) -> None:
             "youngs_modulus_gpa": num("Optional Young's modulus in GPa (for materials without one).", minimum=0.0001),
             "poisson_ratio": num("Optional Poisson's ratio.", minimum=-0.99, maximum=0.499),
             "yield_strength_mpa": num("Optional yield strength in MPa, for the safety factor.", minimum=0.001),
+            "tensile_strength_mpa": num("Optional tensile strength in MPa: for fatigue, and for the safety factor "
+                                        "of a brittle material (one without a yield strength).", minimum=0.001),
+            "compressive_strength_mpa": num("Optional compressive strength in MPa of a brittle material.",
+                                            minimum=0.001),
+            "fatigue": fatigue_item,
+            "check_convergence": boolean("Static: solve again with elements %g times smaller and report how much "
+                                         "the peak stress and the displacement change. Slower."
+                                         % fem_checks.CONVERGENCE_RATIO, default=False),
+            "large_deflection": boolean("Static: include large deflections (geometric nonlinearity). Slower.",
+                                        default=False),
             "mesh": enum("Mesh fineness: coarse (fast check, seconds), medium (default), fine (closer stresses "
                          "at fillets and holes, minutes).", list(fem.FINENESS), default=fem.DEFAULT_FINENESS),
             "plot": enum("Picture to return: von Mises stress (default), displacement, temperature (with "
@@ -1134,8 +1331,9 @@ def register(reg: ToolRegistry) -> None:
         "stress_results",
         """
         The last analyze_stress result stored on an object (saved in the document): stresses,
-        displacement, safety factor, supports, loads, material and mesh (and the last modal analysis
-        under "modal"), with stale=true when the part has changed since. Use it to answer follow-up questions without solving again.
+        displacement, safety factor, fatigue and convergence checks, supports, loads, material and mesh
+        (and the last modal and buckling analyses under "modal" and "buckling"), with stale=true when the
+        part has changed since. Use it to answer follow-up questions without solving again.
         """,
         {"object": string("Object name or label.")},
         required=["object"],

@@ -535,6 +535,22 @@ dialog.settings-dialog[open] { display: flex; }
 .st-fields, .st-behaviour { display: flex; flex-direction: column; gap: 10px; padding: 16px 20px; min-width: 0; }
 .st-row { display: flex; gap: 8px; align-items: center; }
 .st-row input { flex: 1; }
+/* the Model field: free text, plus the list "Fetch models" brought */
+.st-combo { position: relative; flex: 1; min-width: 0; display: flex; }
+.st-combo.has-list input { padding-right: 32px; }
+.st-combo-toggle {
+  position: absolute; right: 1px; top: 1px; bottom: 1px; width: 30px; border: 0; padding: 0; background: transparent;
+  color: var(--muted); cursor: pointer; border-radius: 0 5px 5px 0;
+}
+.st-combo-toggle:hover { color: var(--text); }
+.st-model-list { left: 0; right: 0; max-height: 220px; overflow-y: auto; overscroll-behavior: contain; }
+.st-model-list li {
+  padding: 6px 10px; border-radius: 5px; cursor: pointer; overflow-wrap: anywhere;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px;
+}
+.st-model-list li.active { background: var(--accent-soft); }
+.st-model-list li[aria-selected="true"] { font-weight: 600; }
+.st-model-list li.empty { cursor: default; color: var(--muted); font-family: inherit; }
 .st-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: end; }
 .st-actions { justify-content: space-between; margin-top: 4px; }
 .st-advanced { border: 1px solid var(--border); border-radius: 6px; padding: 8px 12px; }
@@ -542,6 +558,7 @@ dialog.settings-dialog[open] { display: flex; }
 .st-advanced[open] { display: flex; flex-direction: column; gap: 10px; }
 .st-advanced[open] summary { margin-bottom: 2px; }
 #st-result.ok { color: var(--ok); }
+#st-result.warn { color: var(--warn); }
 #st-result { overflow-wrap: anywhere; }
 .st-tools {
   list-style: none; margin: 0; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px;

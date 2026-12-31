@@ -27,7 +27,8 @@
 |---|---|---|
 | `llm` | stdlib | Neutral `Message` model; one adapter per wire protocol; every request passes the consent gate for remote services (`consent.py`, see [addon-index.md](addon-index.md)) |
 | `drawing2d` | stdlib | 2D geometry, DXF and SVG readers and writers (no FreeCAD) |
-| `tools` | `llm.types`, `drawing2d`; FreeCAD imported lazily | Registry, validation, FreeCAD tool modules |
+| `tools` | `llm.types`, `drawing2d`, `dynamics`; FreeCAD imported lazily | Registry, validation, FreeCAD tool modules |
+| `dynamics` | stdlib | Rigid-body simulation: bodies, joints, springs, contact, the time stepper; assemblies as plain data in, reports out (no FreeCAD) |
 | `agent` | `llm`, `tools` | UI-agnostic loop with event callbacks and an executor hook |
 | `scene` | `tools`; FreeCAD imported lazily | The model as named triangles, colours, software renderer, PNG; the page's design tree and properties |
 | `gui` | everything; Qt | Panel, settings, commands; projects, ribbon, properties and search in the panel ([addon-panel.md](addon-panel.md)) |
@@ -199,6 +200,18 @@ assembly tools skip and drawings and screenshots use like any other object. `cre
 `exploded` draws the copy in its isometric view and keeps the trails (in view coordinates) in the
 page's drawing settings for the built-in export.
 
+`simulate_dynamics` (`tools/dynamics_tools.py`, user guide [dynamics.md](dynamics.md)) reads the assembly
+into plain data (each part's mass, centre of gravity and inertia, the points of each solid's surface, each
+joint's point, axis, position and limits) and hands it to the `dynamics` package, which never sees
+FreeCAD: `scenario.py` builds the simulation from that description and the tool's arguments and writes
+the report, `engine.py` steps it, `collide.py` finds contacts between convex hulls, balls and circular
+edges. The stepper works on positions: forces move the bodies, then joints and contacts put them back
+where they may be, with the directions of those corrections taken at the start of the step (which is
+what keeps the energy of a pendulum from drifting), and velocities follow from the change in position.
+A joint's locked directions and its motor, stop, friction or stiff spring are solved together as one
+small system per joint. The tool changes nothing in the document; for frames it places the parts and
+puts them back, like `motion_study`.
+
 `tools/assembly_import.py` holds `import_assembly`; the matching of identical solids (principal axes of
 inertia, checked on the vertices) is plain Python in `tools/body_match.py`.
 
@@ -369,6 +382,8 @@ the code that reads and writes an object's material. `tools/material_tools.py` r
 
 ### Stress analysis
 `tools/fem_tools.py` registers `analyze_stress` and `stress_results`; the user guide is [fem.md](fem.md).
+The checks on top of a static result (fatigue, fracture of brittle materials, mesh convergence) are in
+`tools/fem_checks.py`, plain Python like the rest.
 No FEM workbench objects are made: their API changed between FreeCAD 0.21, 1.0 and 1.1, and they would
 show in the design tree, exports and mass properties. Instead the solid is exported as BREP, Gmsh (`.geo`
 script, one physical surface per `FaceN`) writes a second-order tetrahedral mesh and CalculiX solves an

@@ -31,6 +31,7 @@ _MODULES = (
     "assembly_motion",
     "assembly_import",
     "assembly_more",
+    "dynamics_tools",
     "python_tools",
     "print_tools",
     "fem_tools",
@@ -39,6 +40,7 @@ _MODULES = (
     "bolt_calc",
     "modeling_extra",
     "engineering_calc",
+    "fatigue",
 )
 
 

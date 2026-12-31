@@ -78,42 +78,44 @@ On FreeCAD 1.0 and newer, every material in FreeCAD's own library can be named t
 Typical room-temperature values for solid material: good for mass estimates and first-pass analysis,
 not certified minimums.
 
-| Material | Density kg/m³ | E GPa | ν | Yield MPa | α µm/(m·K) | Also matches |
-|---|---:|---:|---:|---:|---:|---|
-| Aluminium 6061-T6 | 2700 | 68.9 | 0.33 | 276 | 23.6 | 6061, 6061-T6, 6061-T651, AA6061, EN AW-6061 |
-| Aluminium 6082-T6 | 2700 | 70 | 0.33 | 260 | 24 | 6082, 6082-T6, AA6082, EN AW-6082, AlSi1MgMn |
-| Aluminium 7075-T6 | 2810 | 71.7 | 0.33 | 503 | 23.6 | 7075, 7075-T6, 7075-T651, AA7075, EN AW-7075 |
-| Structural steel S235 | 7850 | 210 | 0.3 | 235 | 12 | S235, S235JR, S235J0, S235J2, St37 |
-| Structural steel S355 | 7850 | 210 | 0.3 | 355 | 12 | S355, S355JR, S355J0, S355J2, St52 |
-| Carbon steel 1018 / C15 | 7870 | 205 | 0.29 | 370 ¹ | 11.5 | 1018, AISI 1018, C15, C15E, 1.0401 |
-| Stainless steel 304 | 8000 | 193 | 0.29 | 215 ² | 17.2 | 304, 304L, 1.4301, 1.4307, A2, 18/8 |
-| Stainless steel 316 | 8000 | 193 | 0.3 | 205 ² | 15.9 | 316, 316L, 1.4401, 1.4404, A4 |
-| Brass C36000 (free-cutting) | 8500 | 97 | 0.31 | 310 ³ | 20.5 | C36000, CuZn36Pb3, CW603N, CuZn39Pb3, CW614N |
-| Copper C11000 (Cu-ETP) | 8890 | 115 | 0.31 | 69 ² | 17 | C11000, Cu-ETP, CW004A, C101 |
-| Titanium Ti-6Al-4V (Grade 5) | 4430 | 113.8 | 0.342 | 880 | 8.6 | Ti-6Al-4V, Ti6Al4V, Ti64, Grade 5 |
-| Grey cast iron EN-GJL-250 | 7200 | 110 | 0.26 | — ⁴ | 11 | EN-GJL-250, GJL-250, GG25, FC250 |
-| Neodymium magnet NdFeB (sintered) | 7500 | 160 | 0.24 | | | NdFeB, neodymium, N35, N42, N45, N52, rare earth magnet |
-| ABS | 1040 | 2.3 | 0.35 | 40 | 90 | ABS |
-| PLA | 1240 | 3.6 | 0.36 | 60 | 68 | PLA, polylactic acid |
-| PETG | 1270 | 2 | | 50 | | PETG, PET-G |
-| ASA | 1070 | 2.3 | | | | ASA |
-| Nylon PA12 | 1010 | 1.5 | 0.4 | 45 | | PA12, nylon 12, polyamide 12 |
-| Polycarbonate (PC) | 1200 | 2.4 | 0.37 | 65 | 65 | PC, polycarbonate, Makrolon, Lexan |
-| Acetal POM-C (copolymer) | 1410 | 2.8 | 0.35 | 65 | 110 | POM, POM-C, Hostaform, Ultraform |
-| PEEK | 1300 | 3.7 | 0.4 | 100 | 45 | PEEK |
-| Oak (white) | 755 | 12.3 ⁵ | 0.369 ⁵ | | | white oak |
-| Pine (Scots) | 550 | 10.1 ⁵ | | | | Scots pine, European redwood |
-| MDF | 750 | | | | | MDF, medium-density fibreboard |
+| Material | Density kg/m³ | E GPa | ν | Yield MPa | Tensile MPa | α µm/(m·K) | Also matches |
+|---|---:|---:|---:|---:|---:|---:|---|
+| Aluminium 6061-T6 | 2700 | 68.9 | 0.33 | 276 | 310 | 23.6 | 6061, 6061-T6, 6061-T651, AA6061, EN AW-6061 |
+| Aluminium 6082-T6 | 2700 | 70 | 0.33 | 260 | 310 | 24 | 6082, 6082-T6, AA6082, EN AW-6082, AlSi1MgMn |
+| Aluminium 7075-T6 | 2810 | 71.7 | 0.33 | 503 | 572 | 23.6 | 7075, 7075-T6, 7075-T651, AA7075, EN AW-7075 |
+| Structural steel S235 | 7850 | 210 | 0.3 | 235 | 360 | 12 | S235, S235JR, S235J0, S235J2, St37 |
+| Structural steel S355 | 7850 | 210 | 0.3 | 355 | 470 | 12 | S355, S355JR, S355J0, S355J2, St52 |
+| Carbon steel 1018 / C15 | 7870 | 205 | 0.29 | 370 ¹ | 440 | 11.5 | 1018, AISI 1018, C15, C15E, 1.0401 |
+| Stainless steel 304 | 8000 | 193 | 0.29 | 215 ² | 505 | 17.2 | 304, 304L, 1.4301, 1.4307, A2, 18/8 |
+| Stainless steel 316 | 8000 | 193 | 0.3 | 205 ² | 515 | 15.9 | 316, 316L, 1.4401, 1.4404, A4 |
+| Brass C36000 (free-cutting) | 8500 | 97 | 0.31 | 310 ³ | 385 | 20.5 | C36000, CuZn36Pb3, CW603N, CuZn39Pb3, CW614N |
+| Copper C11000 (Cu-ETP) | 8890 | 115 | 0.31 | 69 ² | 220 | 17 | C11000, Cu-ETP, CW004A, C101 |
+| Titanium Ti-6Al-4V (Grade 5) | 4430 | 113.8 | 0.342 | 880 | 950 | 8.6 | Ti-6Al-4V, Ti6Al4V, Ti64, Grade 5 |
+| Grey cast iron EN-GJL-250 | 7200 | 110 | 0.26 | — ⁴ | 250 | 11 | EN-GJL-250, GJL-250, GG25, FC250 |
+| Neodymium magnet NdFeB (sintered) | 7500 | 160 | 0.24 | | | | NdFeB, neodymium, N35, N42, N45, N52, rare earth magnet |
+| ABS | 1040 | 2.3 | 0.35 | 40 | | 90 | ABS |
+| PLA | 1240 | 3.6 | 0.36 | 60 | | 68 | PLA, polylactic acid |
+| PETG | 1270 | 2 | | 50 | | | PETG, PET-G |
+| ASA | 1070 | 2.3 | | | | | ASA |
+| Nylon PA12 | 1010 | 1.5 | 0.4 | 45 | | | PA12, nylon 12, polyamide 12 |
+| Polycarbonate (PC) | 1200 | 2.4 | 0.37 | 65 | | 65 | PC, polycarbonate, Makrolon, Lexan |
+| Acetal POM-C (copolymer) | 1410 | 2.8 | 0.35 | 65 | | 110 | POM, POM-C, Hostaform, Ultraform |
+| PEEK | 1300 | 3.7 | 0.4 | 100 | | 45 | PEEK |
+| Oak (white) | 755 | 12.3 ⁵ | 0.369 ⁵ | | | | white oak |
+| Pine (Scots) | 550 | 10.1 ⁵ | | | | | Scots pine, European redwood |
+| MDF | 750 | | | | | | MDF, medium-density fibreboard |
 
 ¹ cold-drawn bar (hot-rolled about 220 MPa) · ² annealed · ³ half-hard rod · ⁴ brittle, no yield
-point; tensile strength 250 MPa · ⁵ along the grain, at 12 % moisture
+point; compressive strength 840 MPa · ⁵ along the grain, at 12 % moisture
 
 Plastics are solid material: 3D-printed parts with infill weigh less, and SLS-printed PA12 is about
 930 kg/m³. Wood varies by about 10 %. The tools repeat these caveats when they apply.
 
 The stress analysis ([fem.md](fem.md)) takes E, ν and the yield strength from this table (or from FreeCAD's
-library for its materials). Where ν is missing it assumes a typical value and says so; materials without
-a yield strength get no safety factor, and MDF, which has no E here, needs `youngs_modulus_gpa`.
+library for its materials). Where ν is missing it assumes a typical value and says so. The tensile
+strength is used for the fatigue check, and for the safety factor of a brittle material: grey cast iron
+has no yield point and is checked against fracture instead. Materials with neither strength get no
+safety factor, and MDF, which has no E here, needs `youngs_modulus_gpa`.
 
 Sources (also cited in `openfillet/tools/materials.py`): ASM Aerospace Specification Metals / MatWeb
 data sheets; Aalco and EN 755-2 (6082); EN 1993-1-1 and EN 10025-2 (structural steel); AZoM and ASTM

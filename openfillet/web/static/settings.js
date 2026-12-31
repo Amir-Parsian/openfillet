@@ -23,12 +23,15 @@
   let draft = null; // the settings being edited
   let current = -1; // index of the profile in the form
   let busy = false;
+  let shown = []; // the models in the open list
+  let active = -1; // index in `shown` of the highlighted one
 
   const dialog = $("#settings-dialog");
   const f = {
     form: $("#settings-form"), list: $("#st-profiles"), add: $("#st-add"), addMenu: $("#st-add-menu"),
     duplicate: $("#st-duplicate"), remove: $("#st-remove"), name: $("#st-name"), kind: $("#st-kind"),
-    url: $("#st-url"), model: $("#st-model"), modelList: $("#st-model-list"), fetch: $("#st-fetch"),
+    url: $("#st-url"), model: $("#st-model"), modelList: $("#st-model-list"), modelToggle: $("#st-model-toggle"),
+    fetch: $("#st-fetch"),
     key: $("#st-key"), keyRemove: $("#st-key-remove"), keyNote: $("#st-key-note"), keyEnv: $("#st-key-env"),
     maxTokens: $("#st-max-tokens"), window: $("#st-window"), stream: $("#st-stream"), options: $("#st-options"),
     headers: $("#st-headers"), test: $("#st-test"), isDefault: $("#st-default"), result: $("#st-result"),
@@ -158,7 +161,7 @@
     f.kind.value = p.kind;
     f.url.value = p.base_url;
     f.model.value = p.model;
-    f.modelList.textContent = "";
+    refreshModelPicker();
     f.keyEnv.value = p.api_key_env;
     f.maxTokens.value = p.max_tokens;
     f.window.value = p.context_window || 0;
@@ -311,14 +314,114 @@
     }
   }
 
-  const fetchModels = () => probe(f.fetch, "/api/settings/models", ({ models }) => {
+  // ------------------------------------------------------------------
+  // the Model field: any text, or one of the models "Fetch models" listed
+  // ------------------------------------------------------------------
+  // The list is the page's own: a <datalist> shows only the entries that match the text already in the
+  // field, so a preset's model name hid every model the endpoint really has.
+  const fetched = () => (current >= 0 && draft && draft.profiles[current].fetched_models) || [];
+  const listOpen = () => !f.modelList.hidden;
+
+  function refreshModelPicker() {
+    closeModels();
+    const any = fetched().length > 0;
+    f.modelToggle.hidden = !any;
+    f.model.parentElement.classList.toggle("has-list", any);
+  }
+
+  /** The list belongs to the server it came from: a new base URL or protocol drops it. */
+  function forgetModels() {
+    delete draft.profiles[current].fetched_models;
+    refreshModelPicker();
+  }
+
+  function setActive(index) {
+    active = index;
+    [...f.modelList.children].forEach((li, i) => li.classList.toggle("active", i === index));
+    const li = index >= 0 ? f.modelList.children[index] : null;
+    if (li) {
+      f.model.setAttribute("aria-activedescendant", li.id);
+      // not scrollIntoView: that would scroll the dialog too
+      if (li.offsetTop < f.modelList.scrollTop) f.modelList.scrollTop = li.offsetTop;
+      else if (li.offsetTop + li.offsetHeight > f.modelList.scrollTop + f.modelList.clientHeight) {
+        f.modelList.scrollTop = li.offsetTop + li.offsetHeight - f.modelList.clientHeight;
+      }
+    } else f.model.removeAttribute("aria-activedescendant");
+  }
+
+  /** Open the list: every fetched model, or with `filter` only those that contain that text. */
+  function openModels(filter) {
     const { h } = deps;
+    const all = fetched();
+    if (!all.length) return;
+    const text = (filter || "").toLowerCase();
+    const value = f.model.value.trim();
+    shown = text ? all.filter((m) => m.toLowerCase().includes(text)) : all;
     f.modelList.textContent = "";
-    for (const m of models) f.modelList.append(h("option", { value: m }));
-    setResult(models.length
-      ? `${models.length} models available. Type in the Model field to pick one.`
-      : "The endpoint lists no models.", models.length ? "ok" : "");
+    shown.forEach((m, i) => {
+      f.modelList.append(h("li", { role: "option", id: `st-model-option-${i}`, text: m,
+        "aria-selected": String(m === value),
+        onmousedown: (e) => e.preventDefault(), // the field keeps the focus
+        onmousemove: () => { if (active !== i) setActive(i); },
+        onclick: () => pickModel(m) }));
+    });
+    if (!shown.length) {
+      f.modelList.append(h("li", { class: "empty", role: "presentation", onmousedown: (e) => e.preventDefault(),
+        text: `None of the ${all.length} models here contains “${filter}”.` }));
+    }
+    f.modelList.hidden = false;
+    f.modelList.scrollTop = 0;
+    f.model.setAttribute("aria-expanded", "true");
+    setActive(shown.indexOf(value));
+  }
+
+  function closeModels() {
+    f.modelList.hidden = true;
+    f.modelList.textContent = "";
+    shown = [];
+    active = -1;
+    f.model.setAttribute("aria-expanded", "false");
+    f.model.removeAttribute("aria-activedescendant");
+  }
+
+  function pickModel(model) {
+    f.model.value = model;
+    draft.profiles[current].model = model;
+    closeModels();
+    renderList();
+    if (f.result.classList.contains("warn")) setResult(""); // "... is not one of them" no longer holds
+  }
+
+  function modelKey(e) {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      if (!fetched().length) return;
+      e.preventDefault();
+      if (!listOpen()) { openModels(""); return; }
+      if (!shown.length) return;
+      const step = e.key === "ArrowDown" ? 1 : -1;
+      setActive(active < 0 ? (step > 0 ? 0 : shown.length - 1) : (active + step + shown.length) % shown.length);
+    } else if (e.key === "Enter" && listOpen()) {
+      e.preventDefault(); // not "Save"
+      if (active >= 0) pickModel(shown[active]);
+      else closeModels();
+    } else if (e.key === "Escape" && listOpen()) {
+      e.preventDefault(); // close the list, not the dialog
+      e.stopPropagation();
+      closeModels();
+    }
+  }
+
+  const fetchModels = () => probe(f.fetch, "/api/settings/models", ({ models }) => {
+    const p = draft.profiles[current];
+    p.fetched_models = models;
+    refreshModelPicker();
+    const count = models.length === 1 ? "1 model" : `${models.length} models`;
+    if (!models.length) setResult("The endpoint lists no models.");
+    else if (p.model && !models.includes(p.model)) {
+      setResult(`${count} available; “${p.model}” is not one of them. Pick one from the list.`, "warn");
+    } else setResult(`${count} available. Pick one from the list.`, "ok");
     f.model.focus();
+    openModels("");
   });
 
   const testConnection = () => probe(f.test, "/api/settings/test", (res) => {
@@ -504,14 +607,27 @@
         renderList();
       });
     }
+    f.model.addEventListener("input", () => openModels(f.model.value.trim()));
+    f.model.addEventListener("keydown", modelKey);
+    f.model.addEventListener("click", () => { if (!listOpen()) openModels(""); });
+    f.model.addEventListener("blur", closeModels);
+    f.modelToggle.addEventListener("mousedown", (e) => e.preventDefault()); // no blur, which would close the list first
+    f.modelToggle.addEventListener("click", () => {
+      if (listOpen()) closeModels();
+      else { f.model.focus(); openModels(""); }
+    });
+    // Esc with the list open closes the list only (where the key event does not reach the page first)
+    dialog.addEventListener("cancel", (e) => { if (listOpen()) { e.preventDefault(); closeModels(); } });
     // a new base URL or protocol can move the profile to another server, which drops its saved key
     f.url.addEventListener("input", () => {
       draft.profiles[current].base_url = f.url.value.trim();
+      forgetModels();
       fillKey();
       renderList();
     });
     f.kind.addEventListener("change", () => {
       draft.profiles[current].kind = f.kind.value;
+      forgetModels();
       fillKey();
       renderList();
     });

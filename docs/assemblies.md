@@ -10,6 +10,7 @@ them in a bill of materials. Ask in plain language, for example:
 - *"Write a bill of materials to bom.csv."*
 - *"Limit the lid's hinge to 0 to 110 degrees. Does it open that far without hitting the hinge?"*
 - *"Show the assembly exploded and make an exploded drawing with balloons."*
+- *"Let the lid fall shut: how fast does it hit the stop?"* (see [Dynamic simulation](dynamics.md))
 - *"Import gearbox.step as an assembly; how many of each part are there?"*
 
 It uses FreeCAD's Assembly workbench (FreeCAD 1.0 and newer), so the result is an ordinary FreeCAD
@@ -313,7 +314,8 @@ same for the project's model.
 - A motion study drives its joints at evenly spaced values; it doesn't simulate time,
   forces or contact, and it doesn't stop parts at a collision: they pass through each other, and the
   result says from which step. Collisions between steps are not seen, so use enough steps for thin
-  parts.
+  parts. For motion over time under gravity, motors, springs and contact, see
+  [Dynamic simulation](dynamics.md).
 - Through gears and belts a motion study follows coupled parts whose axes are parallel, bevel
   gears whose axes meet, and crossed helical gears, worm drives and hypoid gears whose axes cross
   without meeting. A `gears` joint between crossed axes is taken as crossed helical gears meshing

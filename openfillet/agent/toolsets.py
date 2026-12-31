@@ -55,8 +55,12 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
                  ("slice_for_print",)),
     "cam": ("CNC milling and routing toolpaths and G-code (grbl, LinuxCNC, Mach3/4, Marlin) with machining time",
             ("generate_toolpaths",)),
-    "simulation": ("FEA: will a part hold (stress, deflection, safety factor), vibration, buckling, thermal stress",
+    "simulation": ("FEA: will a part hold (stress, deflection, safety factor, fatigue), vibration, buckling, "
+                   "thermal stress",
                    ("analyze_stress", "stress_results")),
+    "dynamics": ("simulating an assembly over time as rigid bodies: gravity, motors, springs, dampers, forces, "
+                 "joint limits and friction, a floor and contact; joint forces, motor torque and power",
+                 ("simulate_dynamics",)),
     "variants": ("design variants and configurations: parameter tables and sweeps, each checked, measured and "
                  "exported; best variant, goal seek",
                  ("run_variants", "goal_seek")),
@@ -65,16 +69,16 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
                 ("estimate_cost", "estimate_assembly_cost", "shop_rates")),
     "shaping": ("draft, split, offset a solid, compression springs",
                 ("draft", "split", "offset_solid", "spring")),
-    "engineering": ("hand calculations: ISO fits and press fits, tolerance stacks, bearing life, shafts, keys and "
-                    "keyways, beams, timing belts",
-                    ("fit_calc", "tolerance_stack", "bearing_life", "shaft_check", "key_check", "beam_calc",
-                     "belt_drive")),
+    "engineering": ("hand calculations: ISO fits and press fits, tolerance stacks, bearing life, shafts, fatigue "
+                    "under repeated loads, keys and keyways, beams, timing belts",
+                    ("fit_calc", "tolerance_stack", "bearing_life", "shaft_check", "fatigue_check", "key_check",
+                     "beam_calc", "belt_drive")),
 }
 
 
 # Groups that wait for ``load_tools`` with every tool set (see the module's docstring).
 ON_REQUEST: Tuple[str, ...] = ("drawings", "assemblies", "standard_parts", "sheet_metal", "printing", "simulation",
-                               "threads", "variants", "cam", "costing", "recognition", "engineering")
+                               "threads", "variants", "cam", "costing", "recognition", "engineering", "dynamics")
 
 
 def group_of(tool: str) -> str:

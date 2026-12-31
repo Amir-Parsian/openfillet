@@ -21,7 +21,7 @@ READ_ONLY = {
     "get_document_info", "get_object_details", "get_topology", "get_selection", "measure", "check_geometry",
     "check_printability", "check_manufacturability", "mass_properties", "capture_view", "get_drawing_info",
     "check_interference", "inspect_api", "stress_results",
-    "fit_calc", "tolerance_stack", "bearing_life", "shaft_check", "beam_calc", "belt_drive",
+    "fit_calc", "tolerance_stack", "bearing_life", "shaft_check", "beam_calc", "belt_drive", "fatigue_check",
     "recognize_features",
     "bolt_joint",
     "assembly_properties",
@@ -33,6 +33,7 @@ NOT_UNDONE_WRITERS = {
     "estimate_cost", "estimate_assembly_cost",
     "generate_toolpaths",
     "shop_rates",
+    "simulate_dynamics",
 }
 # Tools that reach beyond the document and local files (run code or another program).
 OPEN_WORLD = {"run_python", "slice_for_print", "analyze_stress"}
