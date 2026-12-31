@@ -93,6 +93,20 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   again in the 3D view, renamed, deleted and run again, one or all stale ones, with the old and new numbers
   side by side ("safety factor 2.1 → 1.6"). The sidebar's buttons work without a model service, and each is
   one undo step.
+- `simulate_dynamics` follows couplings: gears (spur, helical, bevel, crossed helical, worm, hypoid, trains and
+  planetary trains), belts, rack and pinion, and screws tie their joints together by the ratio, pass torque both
+  ways and feel each other's inertia. `couplings` reports what each transmits over time (peak, RMS, end): the
+  torque or force it puts into each joint, and the tooth force at the pitch radius, the belt pull or the thread
+  force. Where the pitch radii say where the teeth touch (parallel gears, a planet in its ring, a rack) the
+  bearings carry the tooth force. A second motor on a coupled joint is refused with the reason. Couplings are
+  ideal: no losses, no backlash.
+- `simulate_dynamics` holds distance joints (between vertices, straight edges and flat faces), parallel,
+  perpendicular and angle joints, and reports the force and moment they carry. A distance joint on a round face or
+  an origin element is refused by name.
+- `simulate_dynamics` `loads_on` (with `loads_at`): every force and moment on one part at the moment of its
+  largest joint force, or at a given time, in the part's own coordinates, with the part's acceleration and a check
+  that they balance (`part_loads`), and the same as `analyze_stress_arguments`: loads with the joints' faces,
+  gravity, rotation and inertia relief. See [Loads for a stress analysis](docs/dynamics.md#loads-for-a-stress-analysis).
 
 ### Changed
 

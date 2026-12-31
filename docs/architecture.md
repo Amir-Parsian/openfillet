@@ -212,6 +212,17 @@ A joint's locked directions and its motor, stop, friction or stiff spring are so
 small system per joint. The tool changes nothing in the document; for frames it places the parts and
 puts them back, like `motion_study`.
 
+Gears, belts, racks and screws are equations between joint coordinates (`Coupling`), read from the same
+rows `motion_study` builds (`assembly_motion.coupling_equations`); a screw's two coordinates come from a
+measuring joint without locked directions between screw and nut. A coupling and the joints it reaches
+are solved as one system (`_Group`), since they cannot agree one after the other; where the pitch radii
+say where the teeth touch, the coupling acts as a pair of forces there instead of torques in the joints.
+Before a run, `World.conflicts` looks for driven joints that the couplings leave no freedom (the rank of
+the constraint rows in the bodies' velocities). Distance, parallel, perpendicular and angle joints are
+`Mate`s: rows on a point of one body against a point, line or plane of the other. `loads.py` watches one
+part during the run and writes what acted on it in one step, in the part's own coordinates, as
+`part_loads` and as arguments for `analyze_stress`.
+
 `tools/assembly_import.py` holds `import_assembly`; the matching of identical solids (principal axes of
 inertia, checked on the vertices) is plain Python in `tools/body_match.py`.
 
