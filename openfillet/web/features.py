@@ -300,6 +300,20 @@ FEATURES: Tuple[Feature, ...] = (
        "3d print printing printable printability fdm sla resin overhang support orientation wall thickness "
        "bridge slicer dfm", "check_printability",
        "Check the part for FDM printing and fix what would fail."),
+    _f("print-plan", "Make a part efficient to 3D print", "Inspect",
+       "The best way up, the slicer settings for a fast, strong or fine print, and the design changes that save "
+       "support, filament and time, with what each saves.",
+       "3d print printing efficient efficiency optimise optimize optimization faster cheaper stronger less "
+       "filament material support orientation layer height walls infill brim warping plan ready prepare "
+       "teardrop chamfer", "plan_print",
+       "Make this part efficient to 3D print in PETG: best orientation, settings and design changes."),
+    _f("print-guidelines", "Design rules for 3D printing", "Inspect",
+       "Wall thickness, hole sizes, fits and clearances, overhangs, bridges, warping and strength for your "
+       "process, material and nozzle.",
+       "3d print printing design rules guidelines best practice practices dfam wall thickness clearance "
+       "tolerance fit hole overhang bridge warping strength layer pla petg abs asa tpu nylon resin sla fdm",
+       "print_guidelines",
+       "What are the design rules for a part printed in PETG with a 0.4 mm nozzle?"),
     _f("machinability", "Check for CNC, sheet metal or moulding", "Inspect",
        "Find sharp internal corners, deep pockets, odd hole sizes, undercuts, missing draft and tight bends.",
        "cnc mill milling machining machinable machinability manufacturability dfm undercut corner radius drill "
@@ -351,6 +365,15 @@ FEATURES: Tuple[Feature, ...] = (
        "large deflection nonlinear",
        "analyze_stress stress_results",
        "Fix the bottom face, put 500 N down on the top face and check the safety factor."),
+    _f("heat", "Heat transfer (FEA)", "Inspect",
+       "Find how hot a part gets and where: heat sources, cooling by air or liquid, radiation and held "
+       "temperatures, in the steady state or over time, coloured on the part.",
+       "heat transfer thermal analysis temperature hot cool cooling heating heatsink heat sink fin conduction "
+       "convection radiation emissivity ambient air fan water flux power watt dissipate chip led motor heater "
+       "thermal resistance k/w steady state transient warm up cool down time constant how long overheat soften "
+       "melt insulation insulated internal heat generation joule calculix fea simulation",
+       "analyze_heat stress_results",
+       "The bottom face takes 15 W from a chip and the rest cools in 25 °C air: how hot does it get?"),
     _f("flow", "Flow analysis (CFD)", "Inspect",
        "Air or water flowing around a part (drag, lift, wind load) or through one (pressure drop, how the flow "
        "divides), with a picture of the flow. Needs OpenFOAM installed.",

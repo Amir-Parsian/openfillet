@@ -10,19 +10,6 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
-- **Assemblies: Explode, Board and Assemble.** The ribbon of the app and of the FreeCAD add-on has an
-  Assembly group: **Explode** shows the assembly's parts moved apart along their joints, **Board** shows
-  them separated, lying flat side by side on a board, and **Assemble** shows the assembly again. The
-  buttons are there when a part of an assembly is selected, and with nothing selected when the model has
-  one assembly; the view that is shown stays pressed, and each click is one undo step.
-- `explode_assembly` `layout="board"` (copilot and MCP): the parts overview behind the Board button. Every
-  part lies on its own (sub-assemblies opened up, identical parts next to each other), turned onto its
-  flattest side, in rows on a plate; `spacing` scales the gaps and `board=false` leaves the plate out. The
-  plate is shown in the 3D view and in screenshots but is not exported, and `create_drawing` draws the
-  board with the parts list and balloons. See
-  [docs/assemblies.md](docs/assemblies.md#exploded-views-and-parts-on-a-board).
-- `openfillet explode FILE.FCStd [--board | --assemble]`: the same from the command line, with `--image`
-  for a picture and `--save` for the document; `/explode`, `/board` and `/assemble` in `openfillet chat`.
 - **Hands-on mode** in the app's 3D view (the **Hands-on** button, or H): the parts get their weight and
   lie on a floor under gravity, and you handle them with the mouse. Drag a part to lift it, carry it, push
   another with it or let it drop; a part on a joint moves as the joint lets it, as far as its limits (press
@@ -63,6 +50,16 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   factor, castings that break below 5 % elongation get a note, ductile iron takes the full notch factor in
   fatigue, and materials without cutting data or a typical price make CAM and the cost estimate ask instead of
   guessing. See [docs/materials.md](docs/materials.md).
+- **Heat transfer analysis** (`analyze_heat`, in the `simulation` tool group): how hot a part gets and
+  where, solved with Gmsh and CalculiX like the stress analysis. Heat enters as a power or flux on faces
+  or is generated inside the part; it leaves by convection to air or a liquid, by radiation and through
+  faces held at a temperature. The steady state gives the hottest and coldest points, the heat through
+  every condition with a balance check, the thermal resistance of a heat sink, the largest heat flux and
+  a check against a temperature limit; `analysis: "transient"` follows warming up and cooling down over
+  time and reports when a temperature is reached. The result comes with a colour plot of the temperature
+  (also on the part in the web app's 3D view) and is stored on the part for `stress_results`.
+  `analyze_stress` takes `heat_analysis: true` for the thermal stress of the last steady heat analysis.
+  Thermal conductivity and specific heat come from the material library. See [docs/heat.md](docs/heat.md).
 - **Dynamic simulation of assemblies** (`simulate_dynamics`, loaded with the new `dynamics` tool group): an
   assembly simulated over time as rigid bodies. Masses come from the parts' materials; grounded parts stay
   put, parts joined by fixed joints move as one, and revolute, slider, cylindrical and ball joints move
@@ -74,6 +71,19 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   their times, energy and a time series; `csv` writes every sample, `frames` an image and `path` an
   animated GIF. The document is left as it was. The simulation is a new pure-Python package,
   `openfillet.dynamics`. See [docs/dynamics.md](docs/dynamics.md).
+- **Assemblies: Explode, Board and Assemble.** The ribbon of the app and of the FreeCAD add-on has an
+  Assembly group: **Explode** shows the assembly's parts moved apart along their joints, **Board** shows
+  them separated, lying flat side by side on a board, and **Assemble** shows the assembly again. The
+  buttons are there when a part of an assembly is selected, and with nothing selected when the model has
+  one assembly; the view that is shown stays pressed, and each click is one undo step.
+- `explode_assembly` `layout="board"` (copilot and MCP): the parts overview behind the Board button. Every
+  part lies on its own (sub-assemblies opened up, identical parts next to each other), turned onto its
+  flattest side, in rows on a plate; `spacing` scales the gaps and `board=false` leaves the plate out. The
+  plate is shown in the 3D view and in screenshots but is not exported, and `create_drawing` draws the
+  board with the parts list and balloons. See
+  [docs/assemblies.md](docs/assemblies.md#exploded-views-and-parts-on-a-board).
+- `openfillet explode FILE.FCStd [--board | --assemble]`: the same from the command line, with `--image`
+  for a picture and `--save` for the document; `/explode`, `/board` and `/assemble` in `openfillet chat`.
 - Fatigue: `fatigue_check` (engineering group) estimates whether a metal part survives a load that repeats, by the
   stress-life method: the endurance limit from the tensile strength, surface, size and reliability, the fatigue
   notch factor (shoulder fillets, keyways, retaining ring grooves, or a given Kt), the safety factor with the mean
@@ -109,6 +119,21 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   running a model: one line per check and a verdict to paste into a report. The file is not changed.
 - Benchmark tasks: an `expression_drives` check can hold `python` checks, which run on the model after the
   parameter change (for example, that holes moved with an edge).
+- **Efficient 3D printing** (`plan_print` and `print_guidelines`, in the `printing` tool group). Ask the
+  copilot to make a part efficient to print, or to print it faster, stronger or with less filament.
+  `plan_print` compares the print orientations by support, time and filament and picks one for the goal
+  (`balanced`, `fast`, `strong` with a load direction, or `fine`); gives the slicer settings for the goal
+  and material (layer height, walls, infill, supports on the bed or everywhere, a brim for tall parts,
+  small feet and materials that warp); and lists design changes with the faces and edges involved and what
+  each saves: ceilings and long bridges, horizontal holes (with the teardrop that replaces them), fillets
+  on the bed, thin pins printed upright, sharp footprint corners, a part with no flat base, a part too big
+  for the printer. Its `slice_arguments` go straight into `slice_for_print`. `print_guidelines` returns the
+  design rules of printing as numbers for a process, material and nozzle (walls, holes, fits, overhangs,
+  first layer, warping, strength, time and material), which the copilot reads before it models a part for
+  printing. FDM and resin. See [docs/print-design.md](docs/print-design.md).
+- `slice_for_print` takes `walls` (perimeters) and `brim` (width in mm) and passes them to PrusaSlicer, the
+  OrcaSlicer family and CuraEngine. Its rough estimate without a slicer now follows the layer height and
+  the nozzle (thicker layers print faster) and the wall count.
 
 ### Changed
 
@@ -126,6 +151,10 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   magnet should not carry load.
 - The package's description and keywords (PyPI, the FreeCAD Addon Manager) and the README's opening say
   "AI CAD copilot" and "text-to-CAD", so the project is found by those searches.
+- `explode_assembly` run again without `steps` or `auto` keeps the moves the exploded view was made with
+  and redoes them from the assembly as it is now, and without `spacing` it keeps the view's spacing.
+  Before, it replaced them with the automatic explode at spacing 1; `auto=true` and `spacing=1` still do
+  that.
 - A shorter fixed prompt, about 1,150 tokens less (for a 32k context window, 15.1k of the 16.4k allowed instead of
   16.3k): the working rules for drawings, stress analysis and assemblies moved from the system prompt into the
   descriptions of those tools, which load on request, and the `load_tools` group list is shorter. The
@@ -134,15 +163,16 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   uninstall, then what the installer does. Uninstalling is now step by step with commands for each system: how to
   tell which way the installer chose, the Start menu and PATH entries, FreeCAD, and your settings, projects, cache
   and API keys. [The add-on's page](docs/addon-panel.md) says how to update and remove the add-on.
-- `explode_assembly` run again without `steps` or `auto` keeps the moves the exploded view was made with
-  and redoes them from the assembly as it is now, and without `spacing` it keeps the view's spacing.
-  Before, it replaced them with the automatic explode at spacing 1; `auto=true` and `spacing=1` still do
-  that.
 
 ### Fixed
 
-- Undo after `explode_assembly` `collapse=true` shows the exploded view alone again. Before, the assembly
-  stayed visible on top of it.
+- `simulate_dynamics`: a mechanism with a motor at a speed, or a joint with `initial_speed`, now starts with all its
+  parts at the speeds its joints make them move at. Before, the parts of a closed loop (a four-bar, a slider-crank),
+  and of any chain in which a light part moves a heavy one, started too slowly and were jerked to speed in the first
+  steps: a four-bar with its crank at 360 deg/s started with about a sixth too little kinetic energy, and one with a
+  heavy coupler with almost none, which showed in the motor's torque and work and in the joint forces at the start.
+  Where no such speeds exist (a joint driven from a dead point of its mechanism), `notes` now says that the speeds
+  at the start are an estimate.
 - FreeCAD 1.0: redoing the removal of linked objects left the document broken, and FreeCAD crashed when the
   document was closed. In the add-on it happened after collapsing an exploded view (`explode_assembly` with
   `collapse`), then **Undo**, then **Redo** or **Redo turn**; `edit_part` with `remove`, `explode_assembly` run
@@ -151,6 +181,8 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   `add_part` already does when it creates a link. The copilot's undo and redo and **Undo turn** / **Redo turn**
   treat the pair as one step; FreeCAD's own Edit menu takes two. Newer FreeCAD versions did not have the problem
   and keep one step. The app's Undo and Redo were not affected: they use saved versions.
+- Undo after `explode_assembly` `collapse=true` shows the exploded view alone again. Before, the assembly
+  stayed visible on top of it.
 - On FreeCAD 26, changing a parameter in a document that was opened from a file (a project you come back to) left
   the model as it was, while `set_parameters`, `run_variants` and `goal_seek` reported the new value. They now mark
   what depends on the spreadsheet before recomputing.
@@ -171,6 +203,8 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   gone is reported with a `problem` instead of the value 0, and `add_dimensions` places it anew (`replaced`).
 - A change of the model is no longer rolled back with "the operation produced invalid features (Dimension…: 2d
   reference is a Line)" when it renumbers the view edge a hole callout points at.
+- `check_printability` no longer reports a face that is exactly at the overhang limit as an overhang. Rounding in
+  the face's normal put a 45° chamfer a hair over 45°, so the fix the check itself proposes failed the check.
 
 ## [0.5.0] - 2026-12-29
 
