@@ -17,7 +17,7 @@ import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from . import variant_more as vm
-from .fc import FreeCADContext, r
+from .fc import FreeCADContext, r, recompute_from_sheet
 from .registry import ToolError, ToolRegistry, array, boolean, enum, num, string
 
 TABLE = "Variants"
@@ -516,7 +516,7 @@ def register(reg: ToolRegistry) -> None:
             for p in used:
                 v = values_of[name].get(p)
                 params.set(cells[p], cell_value(v) if v else original[p])
-            doc.recompute()
+            recompute_from_sheet(doc, params)
 
         try:
             for name in chosen:
@@ -547,7 +547,7 @@ def register(reg: ToolRegistry) -> None:
         finally:
             for p in used:
                 params.set(cells[p], original[p])
-            doc.recompute()
+            recompute_from_sheet(doc, params)
             if apply_name is not None:
                 apply(apply_name)
         if apply_name is not None:
@@ -644,7 +644,7 @@ def _goal(ctx: FreeCADContext, reg: ToolRegistry, a: Dict[str, Any], doc, params
     def f(x: float):
         text = fmt_number(x)
         params.set(cell, cell_value((text + " " + unit) if unit else text))
-        doc.recompute()
+        recompute_from_sheet(doc, params)
         errors, _warnings = check(ctx, doc, objs, before_bad)
         if errors:
             return None
@@ -654,7 +654,7 @@ def _goal(ctx: FreeCADContext, reg: ToolRegistry, a: Dict[str, Any], doc, params
         found = vm.goal_seek(f, float(g["start"]), float(g["stop"]), target, tol)
     finally:
         params.set(cell, original)
-        doc.recompute()
+        recompute_from_sheet(doc, params)
     value = fmt_number(found["value"])
     out: Dict[str, Any] = {"goal": {"parameter": p, "quantity": q, "target": target, "tolerance": tol,
                                     "value": value + (" " + unit if unit else ""), "result": r(found["result"], 6),
