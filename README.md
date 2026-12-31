@@ -323,7 +323,8 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
 don't promise that a part will print or machine ([docs/dfm.md](docs/dfm.md)). Mass assumes a uniform, solid
 material. The stress analysis assumes an elastic material and its fatigue check is an estimate from typical
 values: a design check rather than a certification. It needs Gmsh and CalculiX
-([docs/fem.md](docs/fem.md)). The flow analysis is an estimate on a coarse mesh with a turbulence model, good
+([docs/fem.md](docs/fem.md)). The heat transfer analysis uses the same two programs and depends on the
+convection coefficient you assume ([docs/heat.md](docs/heat.md)). The flow analysis is an estimate on a coarse mesh with a turbulence model, good
 for comparing shapes; it needs OpenFOAM ([docs/cfd.md](docs/cfd.md)). Check dimensions yourself.
 
 **Still changing.** Settings, tool names and the MCP surface may change before 1.0; the
@@ -568,7 +569,7 @@ With an MCP client, the client decides what it sends to its own model: the tool 
 reads them, the document summary and the copilot's prompt.
 
 **The computing happens on your computer.** The model decides what to do and explains the results, but it
-does not work them out: geometry, drawings, stress and flow analysis, dynamic simulation, slicing, toolpaths and the
+does not work them out: geometry, drawings, stress, heat and flow analysis, dynamic simulation, slicing, toolpaths and the
 calculations are computed by FreeCAD and the programs their guides name (Gmsh and CalculiX, OpenFOAM, your
 slicer),
 on your machine and without a network. Only the conversation with the model goes out, and with a local
