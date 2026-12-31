@@ -202,7 +202,9 @@ textbook solutions (they are the project's tests):
   are melting and other phase changes.
 - **No air or liquid flow.** Convection is the coefficient you give, the same over each group of faces.
   Real coefficients vary over a surface, and air between close fins is warmer than the ambient: closely
-  spaced fins cool less than this analysis says. Use a lower coefficient for them.
+  spaced fins cool less than this analysis says. Use a lower coefficient for them. The
+  [flow analysis](cfd.md) gives the speed of the fluid along a part, which helps to choose a coefficient,
+  but it computes no heat transfer itself.
 - **Radiation goes to the surroundings only.** Every face is taken to see only surroundings at the
   ambient temperature. Faces that face each other (between fins, inside a cavity) exchange little net
   heat, so radiation from them is overestimated; sunlight and other sources are a `heat` flux.

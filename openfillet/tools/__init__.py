@@ -36,6 +36,7 @@ _MODULES = (
     "print_tools",
     "fem_tools",
     "heat_tools",
+    "cfd_tools",
     "cam_tools",
     "cost_tools",
     "bolt_calc",

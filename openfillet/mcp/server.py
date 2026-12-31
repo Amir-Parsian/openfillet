@@ -66,8 +66,8 @@ CHANGES_STATE = frozenset({"manage_document", "set_appearance", "set_view", "und
 # run_variants replaces the files of a variant when it runs again.
 DESTRUCTIVE = frozenset({"delete_objects", "run_python", "manage_document", "run_variants"})
 # Tools that run a program outside FreeCAD (an installed slicer; Gmsh and CalculiX for analyze_stress and
-# analyze_heat), beyond the document and local files.
-RUNS_PROGRAMS = frozenset({"slice_for_print", "analyze_stress", "analyze_heat"})
+# analyze_heat; OpenFOAM for analyze_flow), beyond the document and local files.
+RUNS_PROGRAMS = frozenset({"slice_for_print", "analyze_stress", "analyze_heat", "analyze_flow"})
 _TITLE_WORDS = {"api": "API", "python": "Python", "gdt": "GD&T"}
 
 
