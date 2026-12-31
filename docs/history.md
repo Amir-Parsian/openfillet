@@ -39,7 +39,8 @@ are stored once, so undoing and redoing costs no space.
 Each project has a `history/` folder:
 
 ```
-history/versions.json   the versions, the current one, the redo stack, turn marks, pending notes
+history/versions.json   the versions, the current one, the redo stack, turn marks, pending notes,
+                        other fingerprints of the same models
 history/<hash>.FCStd    the model of one or more versions
 history/<hash>.png      its thumbnail (192×144, skipped if it takes longer than 1.5 s to render)
 ```
@@ -53,7 +54,29 @@ rewrites without a real change:
 - the objects' "touched" flags
 - the shapes' BREP files, which gain a triangulation once a shape is shown; a geometric signature of
   each shape replaces them (its type, the counts of solids, faces and edges, volume, area, bounding
-  box and vertices)
+  box and vertices; the box is measured on a copy without the triangulation, because FreeCAD
+  otherwise measures the triangles, which are smaller than a curved face)
+
+FreeCAD also doesn't write a model back as it read it. A rotation comes back from its axis and
+angle, which can change its last digit; a sketch gets another attacher engine; an element map gets
+other numbers; dependencies are listed in another order. Which of these happen depends on the
+FreeCAD version. In FreeCAD 1.0 and 26, a model with an assembly or a body always has one (in the
+XZ plane of its origin), and so do many parts turned to an odd angle. A version that was loaded
+from its file therefore gets another fingerprint at its next save than the document that made it
+had.
+
+The history doesn't try to list these differences. Whenever a version is loaded (by undo, redo or
+a restore, or when a project is opened again and its file still is the current version), the app
+lets FreeCAD save a copy of the document and notes that copy's fingerprint in `versions.json`
+(`same`) as one more of the same model. A later save is then no change. The copy is deleted and
+the model file isn't written. If an object of the version is missing from the copy, this FreeCAD
+couldn't load the whole model (an assembly in a FreeCAD without the Assembly workbench, say), and
+nothing is noted: the next save is a change. Without this, the first save after an undo became a
+version named *Changes not yet in the history*, which emptied the redo stack.
+
+A model file that has none of the current version's fingerprints when its project is opened was
+changed elsewhere, for example in FreeCAD itself. It becomes a version of its own at the next change
+or undo.
 
 Versions form a tree. Each version's `parent` is the version it was made from.
 

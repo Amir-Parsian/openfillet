@@ -33,9 +33,13 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   from a density and viscosity. The result says whether the flow settled and warns about what limits it;
   `keep_case` keeps the case for ParaView. It runs **OpenFOAM** (the openfoam.com releases, v1912 or newer),
   which is installed separately and found on its own (`OPENFILLET_OPENFOAM` points at another place); tested
-  on Linux with v1912. Before its first analysis an installation's solver must get a flow with a known answer
-  right: a build that computes wrongly, as conda-forge's openfoam 2412 package does, is refused. The case writer, the readers and the force and flow calculations are a new pure-Python package,
-  `openfillet.cfd`. See [docs/cfd.md](docs/cfd.md).
+  on Linux with v1912 (Ubuntu 24.04's package) and v2412 (openfoam.com's package and conda-forge's). Before
+  its first analysis an installation's solver must get a flow with a known answer right: a build that
+  computes wrongly is refused. conda-forge's openfoam 2412 package does so with ordinary solver settings (it
+  transposes a temporary field wrongly, which puts a quarter too much viscous drag on a flow); the solver
+  settings keep the velocity gradient (`cache { grad(U); }`), which avoids the fault, so that package passes
+  the check and can be used. The case writer, the readers and the force and flow calculations are a new
+  pure-Python package, `openfillet.cfd`. See [docs/cfd.md](docs/cfd.md).
 - **Material library**: the built-in material table grows from 24 to 104 materials in 17 categories (wrought
   and cast aluminium, carbon, alloy and stainless steels, grey and ductile cast irons, copper alloys, titanium,
   nickel alloys, magnesium, zinc, lead, tungsten alloy, engineering and printing plastics, rubbers, G-10 and
@@ -240,6 +244,12 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   16.3k): the working rules for drawings, stress analysis and assemblies moved from the system prompt into the
   descriptions of those tools, which load on request, and the `load_tools` group list is shorter. The
   `standard_parts` group now names the power transmission parts it holds.
+- More room for the conversation with a small context window, about 1,750 tokens: for a 32k window (a local
+  model) the fixed prompt is 14.4k of the 16.4k allowed instead of 16.1k. With such a window, and with the lean
+  tool set, the material and mass tools (new group `materials`), `loft` and `sweep` (group `shaping`) and
+  `suppress_feature` and `set_tip` (group `sketch_rework`) now load on request like the other specialised
+  tools; larger windows keep them in every request. The system prompt no longer repeats what the descriptions
+  of `hole`, `add_standard_part`, `add_text` and `sheet_metal` say.
 - The install page ([docs/install.md](docs/install.md)) is in the order you need it: install and start, update,
   uninstall, then what the installer does. Uninstalling is now step by step with commands for each system: how to
   tell which way the installer chose, the Start menu and PATH entries, FreeCAD, and your settings, projects, cache
@@ -247,6 +257,14 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Fixed
 
+- Web and desktop app: **Redo did nothing after Undo** in a project with an assembly, a PartDesign body or a part
+  turned to an odd angle, and after a restart the first Undo in such a project changed nothing. FreeCAD saves such a
+  model differently once it has loaded it from its file (the last digit of a rotation, a sketch's attacher engine,
+  the numbers in an element map), and the version history took that for a change of yours: it recorded a version
+  named *Changes not yet in the history*, which emptied the redo stack. The history now looks at how FreeCAD saves a
+  version it has loaded and takes both for the same model. Drawing an assembly in the 3D view no longer counts as a
+  change either (FreeCAD measured the bounding box of a part's triangles once it had them). See
+  [docs/history.md](docs/history.md#how-it-works).
 - `simulate_dynamics`: a mechanism with a motor at a speed, or a joint with `initial_speed`, now starts with all its
   parts at the speeds its joints make them move at. Before, the parts of a closed loop (a four-bar, a slider-crank),
   and of any chain in which a light part moves a heavy one, started too slowly and were jerked to speed in the first

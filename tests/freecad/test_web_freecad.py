@@ -737,6 +737,107 @@ def test_version_history_undo_redo_and_restore(web, plate_step, App):
     assert round(volume_of(fresh.export_model(pid, "brep")[0]), 3) == round(drilled, 3)
 
 
+def tools(svc, worker, provider, pid, text, *calls):
+    """One copilot request that makes these tool calls, one after the other; each must succeed."""
+    provider.script = [[ToolCall("t%d" % i, name, args)] for i, (name, args) in enumerate(calls)] + ["Done."]
+    ends = [e for e in chat(svc, worker, pid, text) if e["kind"] == "tool_end"]
+    assert [e["state"] for e in ends] == ["ok"] * len(calls), [e["result"] for e in ends]
+
+
+def versions(svc, pid):
+    return [(v["id"], v["label"]) for v in svc.history(pid)["versions"]]
+
+
+def test_redo_after_undo_in_an_assembly(web, App):
+    """FreeCAD does not write an assembly back as it read it (the rotation of its origin's XZ plane gets
+    another last digit), and the viewer leaves a triangulation on the parts that links show. Neither is a
+    change by the user: after Undo has loaded a version from its file, Redo still has its step."""
+    from openfillet.tools import assembly_api
+
+    svc, worker, provider, new_service = web
+    pid = svc.create_project("Stand")["id"]
+    rt = svc._rt(pid)
+    if not svc.in_project(rt, lambda: assembly_api.solver_available(App.ActiveDocument)):
+        pytest.skip("this FreeCAD has no Assembly workbench")
+    tools(svc, worker, provider, pid, "stand a pin on a block",
+          ("create_primitive", {"kind": "box", "length": 10, "width": 10, "height": 10, "label": "Block"}),
+          ("create_primitive", {"kind": "cylinder", "radius": 4, "height": 10, "position": [30, 0, 0], "label": "Pin"}),
+          ("create_assembly", {}),
+          ("add_part", {"source": "Block"}),
+          ("add_part", {"source": "Pin"}),
+          ("add_joint", {"type": "fixed", "a": "Block_1:Face6", "b": "Pin_1:Face2", "orientation": "opposed",
+                         "offset": 2, "label": "Seat"}))
+    tools(svc, worker, provider, pid, "raise the pin", ("edit_joint", {"joint": "Seat", "offset": 5}))
+    history = [(3, "raise the pin"), (2, "stand a pin on a block"), (1, "New project")]
+
+    def pin(service=svc):
+        """How high the pin stands above the block, and that the history has no version more."""
+        assert versions(service, pid) == history
+        z = service.in_project(service._rt(pid), lambda: App.ActiveDocument.getObject("Pin_1").Placement.Base.z)
+        return round(z - 10, 6)
+
+    assert pin() == 5
+    res = svc.undo(pid)
+    assert res["undone"] == 1 and res["version"]["id"] == 2 and pin() == 2
+    svc.tree(pid)
+    svc.mesh(pid)  # the page draws the model it got
+    res = svc.redo(pid)
+    assert res["redone"] == 1 and res["version"]["id"] == 3 and not res["history"]["can_redo"] and pin() == 5
+    # as often as the user likes, and a request that changes nothing keeps the redo step
+    assert svc.undo(pid)["version"]["id"] == 2 and svc.undo(pid)["version"]["id"] == 1
+    assert svc.redo(pid)["version"]["id"] == 2 and pin() == 2
+    tools(svc, worker, provider, pid, "do the parts collide?", ("check_interference", {}))
+    assert svc.history(pid)["can_redo"] and svc.redo(pid)["version"]["id"] == 3 and pin() == 5
+    # a restarted server loads the model from its file as well: its first Undo steps back
+    svc.worker.call(svc.backend.close_document, rt.doc_name)
+    fresh = new_service()
+    assert fresh.undo(pid)["version"]["id"] == 2 and pin(fresh) == 2
+    assert fresh.redo(pid)["redone"] == 1 and pin(fresh) == 5
+
+
+def test_undo_and_redo_of_what_freecad_writes_differently(web, App):
+    """The same without an assembly: a part turned to an odd angle (the last digit of its rotation) and a
+    body (its origin, its sketch's attacher, the numbers in its element map) are saved differently once
+    FreeCAD has loaded them. Here the server restarts first, so the model is loaded from the file that the
+    document which made it has saved."""
+    svc, worker, provider, new_service = web
+    pid = svc.create_project("Pad")["id"]
+    tools(svc, worker, provider, pid, "a pad and a turned cylinder",
+          ("create_body", {"label": "Pad"}),
+          ("create_sketch", {"body": "Pad", "plane": "XY", "geometry": [
+              {"type": "rectangle", "center": [0, 0], "centered": True, "width": 20, "height": 10}]}),
+          ("extrude", {"profile": "Sketch", "length": 5}),
+          ("create_primitive", {"kind": "cylinder", "radius": 3, "height": 10, "position": [40, 0, 0], "label": "Peg"}),
+          ("transform_object", {"object": "Peg", "rotation_axis": [1, 2, 3], "rotation_angle": 37.3}))
+    tools(svc, worker, provider, pid, "a box",
+          ("create_primitive", {"kind": "box", "length": 5, "width": 5, "height": 5, "position": [60, 0, 0],
+                                "label": "Box"}))
+    history = [(3, "a box"), (2, "a pad and a turned cylinder"), (1, "New project")]
+    svc.worker.call(svc.backend.close_document, svc._rt(pid).doc_name)
+    fresh = new_service()
+    with open(svc.store.model_path(pid), "rb") as fh:
+        saved = fh.read()
+
+    def labels():
+        assert versions(fresh, pid) == history
+        return [n["label"] for n in fresh.tree(pid)["objects"]]
+
+    assert labels() == ["Pad", "Peg", "Box"]
+    with open(svc.store.model_path(pid), "rb") as fh:
+        assert fh.read() == saved  # looking at a project does not write its model
+    assert fresh.undo(pid)["version"]["id"] == 2 and labels() == ["Pad", "Peg"]
+    fresh.mesh(pid)
+    assert fresh.redo(pid)["redone"] == 1 and labels() == ["Pad", "Peg", "Box"]
+    assert fresh.undo(pid)["version"]["id"] == 2 and fresh.undo(pid)["version"]["id"] == 1 and labels() == []
+    assert fresh.redo(pid)["version"]["id"] == 2 and fresh.redo(pid)["version"]["id"] == 3
+    # a restored version is the same model as the one it came from: they share its file
+    res = fresh.restore_version(pid, 2)
+    assert res["restored"] and res["version"]["id"] == 4 and res["version"]["parent"] == 3
+    folder = os.path.join(fresh.store.project_dir(pid), "history")
+    assert len([n for n in os.listdir(folder) if n.endswith(".FCStd")]) == 3
+    assert fresh.undo(pid)["version"]["id"] == 3 and fresh.redo(pid)["version"]["id"] == 4
+
+
 def test_mesh_ribbon_commands_measure_repair_and_convert(web, tmp_path, App):
     """An uploaded STL: the ribbon measures it, repairs it and converts it to a solid that STEP can hold."""
     import Mesh

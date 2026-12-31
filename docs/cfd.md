@@ -165,6 +165,7 @@ use other file formats and are not supported; the error says so when one is foun
 |--------|---------|
 | Debian and Ubuntu releases that have the package (Ubuntu 24.04 does, 26.04 does not) | `sudo apt install openfoam` |
 | Other Linux, WSL | The packages on [openfoam.com](https://www.openfoam.com/download) (`openfoam2412` and the like) |
+| Linux on x86-64, with conda | `conda create -n openfoam -c conda-forge openfoam`, then set `OPENFILLET_OPENFOAM` to that environment's folder (`conda env list` shows it) |
 | macOS | `brew install gerlero/openfoam/openfoam` |
 | Windows | The installer on [openfoam.com](https://www.openfoam.com/download) (its own MSYS shell is used to run it) |
 
@@ -172,14 +173,26 @@ OpenFillet looks for the solver on the PATH, for a launcher such as `openfoam241
 installation folders, newest release first. If yours is somewhere else, set the environment variable
 `OPENFILLET_OPENFOAM` to its folder (the one that contains `etc/bashrc`) before starting FreeCAD or the app.
 
-**Do not use conda-forge's `openfoam` package.** Its build of release 2412 runs, but its `simpleFoam` computes
-wrongly: in a plain duct it puts 22 % too much viscous drag on the flow and returns a lopsided solution, so a
-laminar pipe's pressure drop comes out 13 to 16 % too high. (The release's source and the package's other
-solvers are right; it is that build.) OpenFillet refuses it, as it would any build with this fault: see
-[The solver is checked first](#the-solver-is-checked-first).
+**conda-forge's `openfoam` package** (release 2412, for Linux on x86-64) can be used, but only with the solver
+settings OpenFillet writes. With ordinary settings its `simpleFoam` computes wrongly: in a plain duct it puts
+about a quarter too much viscous drag on the flow and returns a lopsided solution, and a pipe's pressure drop
+comes out 17 to 24 % too high. The fault is in that build's code for transposing a temporary field in place,
+which the viscous term of the momentum equation does to the velocity gradient. OpenFillet's settings make the
+solver keep that gradient (`cache { grad(U); }` in `system/fvSolution`), so that nothing temporary is
+transposed. The build then makes the meshes and gives the numbers of openfoam.com's own v2412, digit for digit,
+in every case compared (laminar and turbulent, around a part and through one), and it passes the check below.
+If you run a case by hand with this build, a kept one (`keep_case`) or your own, leave that entry in. The
+package also installs into the environment FreeCAD runs from (`conda install -c conda-forge openfoam`), where
+OpenFillet finds it by itself, but conda may then pick an older FreeCAD to fit it.
 
-The analyses in this guide were run and are tested with OpenFOAM v1912 on Linux (Ubuntu 24.04's package), the
-only correct build they have been run with. Newer releases use the same files and must pass the same check
+On builds that are right without it the entry changes nothing: laminar flows and flows around a part come out
+the same to the last digit, and a turbulent flow through a passage, whose first iteration differs, within
+0.001 % in its pressures and flows. The solver takes about 15 % less time with it.
+
+The analyses in this guide are tested on Linux with three builds: Ubuntu 24.04's package (v1912), openfoam.com's
+v2412 package for Ubuntu 24.04 and conda-forge's 2412. On the same mesh they solve a settled flow to the same
+numbers within 0.001 %. The mesher of v2412 cuts some parts a little differently from that of v1912, which
+moved the results compared by up to 0.3 %. Other releases use the same files and must pass the same check
 before they are used, but their results have not been compared with these. The macOS and Windows ways of
 starting OpenFOAM follow those installations' documentation and have unit tests for the command lines, but
 have not been run against a real installation; please report what you find.
@@ -187,12 +200,14 @@ have not been run against a real installation; please report what you find.
 ### The solver is checked first
 
 An OpenFOAM build can mesh and run like any other and still compute wrongly (the conda-forge package above
-does), and nothing in its output says so. So the first analysis of a session gives the installation's
-`simpleFoam` a flow whose answer is known exactly: a liquid moving slowly along a square duct of box cells.
-Where that flow no longer changes along the duct, every cell must be in balance between the pressure gradient
-and the viscous pull of its neighbours, and the flow must look the same from either pair of walls. A correct
-build meets both to a fraction of a percent, whatever its release. A build that is off by more than 5 % is
-refused with the reason, and no analysis is run with it. The check takes about a second.
+does, with ordinary settings), and nothing in its output says so. So the first analysis of a session gives
+the installation's `simpleFoam` a flow whose answer is known exactly: a liquid moving slowly along a square
+duct of box cells. Where that flow no longer changes along the duct, every cell must be in balance between the
+pressure gradient and the viscous pull of its neighbours, and the flow must look the same from either pair of
+walls. A correct build meets both to a fraction of a percent, whatever its release. A build that is off by
+more than 5 % is refused with the reason, and no analysis is run with it. The check takes about a second. It
+runs with the settings the analyses use, so a build that needs them to be right, as conda-forge's does,
+passes, and one they do not help is refused.
 
 ## Accuracy
 
@@ -243,7 +258,7 @@ measurement or a handbook value for a similar shape.
   automatically.
 - **One processor core**, so large meshes are slow; `fine` can take an hour.
 - **OpenFOAM must be installed**, an openfoam.com release (v1912 or newer) whose solver passes the check;
-  only v1912 has been run with these analyses.
+  only v1912 and v2412 have been run with these analyses.
 
 ## Where the code is
 

@@ -34,10 +34,10 @@ INSTALL_HELP = (
     "OpenFOAM, the flow solver, was not found. It is a separate free program (FreeCAD does not include it). "
     "Install the openfoam.com release, v1912 or newer, then run the analysis again: on Debian and Ubuntu "
     "'sudo apt install openfoam' where the release has that package (Ubuntu 24.04 does, 26.04 does not); "
-    "otherwise, on other Linux systems and in WSL: the packages on openfoam.com (not conda-forge's openfoam "
-    "package, whose solver fails this tool's check); macOS: "
+    "otherwise, on other Linux systems and in WSL: the packages on openfoam.com, or with conda (Linux on "
+    "x86-64) 'conda create -n openfoam -c conda-forge openfoam' and %s set to that environment's folder; macOS: "
     "'brew install gerlero/openfoam/openfoam'; Windows: the installer on openfoam.com. If it is installed "
-    "somewhere else, set the %s environment variable to its folder (the one with etc/bashrc)." % ENV_VAR)
+    "somewhere else, set the %s environment variable to its folder (the one with etc/bashrc)." % (ENV_VAR, ENV_VAR))
 
 # Sourcing etc/bashrc needs bash; "$1" is the script, the rest the program and its arguments. The
 # script reads its caller's arguments as settings of its own, so they are put aside while it runs.

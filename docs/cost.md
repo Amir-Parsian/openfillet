@@ -139,8 +139,10 @@ What this shows, plainly:
   is unchanged. A profile whose declared context window is small (a local model: 32k tokens by
   default) gets it whatever the setting says, when every tool definition would take more than half of
   that window. The lean set also defers a few groups that the full set keeps: imported meshes, text and
-  logos, the cutting files and manufacturing checks, and reworking sketches and features (re-attach,
-  offset, trim, reorder).
+  logos, the cutting files and manufacturing checks, materials and mass properties, loft and sweep with
+  the other shaping tools, and reworking sketches and features (re-attach, offset, trim, reorder,
+  suppress, set the tip). What stays in every request of a small window is the system prompt and the
+  tools for looking at a model, sketching, the basic features, holes, import and export.
 - **Specialised groups on request.** Some groups wait for `load_tools` with the full tool set too
   (`ON_REQUEST` in `openfillet/agent/toolsets.py`: drawings, assemblies, standard parts, external threads,
   sheet metal, slicing for printing, stress analysis and the other analyses (several parts, vibration,

@@ -531,9 +531,14 @@ Python that is unit-tested with a stand-in for the programs:
   with the reason.
 - `selfcheck.py` does not take an installation's word for it: before the first analysis its `simpleFoam`
   solves slow flow along a square duct of box cells, where every cell's balance of pressure gradient and
-  viscous forces is known exactly. A build that misses it by more than 5 % is refused (conda-forge's
-  openfoam 2412 is 22 % off, with a lopsided solution, though it runs without an error). Checked once per
-  installation and session; about a second.
+  viscous forces is known exactly. A build that misses it by more than 5 % is refused. Checked once per
+  installation and session; about a second. The check found conda-forge's openfoam 2412, which ran without
+  an error and was far off, with a lopsided solution: that build transposes a temporary tensor field
+  wrongly, as the momentum equation's viscous term does with the velocity gradient. `case.py`'s solver
+  settings therefore keep the gradient (`cache { grad(U); }` in `fvSolution`), which is then not a
+  temporary; the build passes and matches openfoam.com's v2412 digit for digit, and builds that were right
+  give the numbers they gave (a turbulent passage within 0.001 %). The check runs with the same settings, so
+  it remains the guard for the next build.
 - `analysis.py` runs the solver in batches of 50 iterations. After each batch `results.py` reads the mesh
   and the fields and works out the force on the part or the pressures and flows at the openings; the run
   stops when the last three values agree within 1 %, at the iteration limit or at the time limit, and an
@@ -1125,6 +1130,14 @@ Guidelines:
 - Accept object names *or* labels (`ctx.get`), and sub-elements as `Face3` / `Edge7`.
 - Set `risky=True` for anything that can cause harm outside the document; `requires_gui=True` for
   operations that need a 3D view the user looks at (the FreeCAD GUI, or the web app's browser viewer).
+- Mind the fixed prompt. Every request carries the system prompt and the definition of every tool that
+  is not waiting for `load_tools`, and `tests/test_context_size.py` limits both: all of it for a large
+  context window, and half of a 32k window for a local model. Put a specialised tool in a group in
+  `agent/toolsets.py` (in `ON_REQUEST` when most conversations never need it). Say how to use it in its
+  description, which is only sent once the group is loaded. In the system prompt, one sentence on when
+  to load the group is enough; don't repeat there what the description says. When the test fails, make
+  room (move a rarely used tool into a group, remove wording that is said twice) rather than raising
+  the limit.
 
 ## Adding a provider
 
