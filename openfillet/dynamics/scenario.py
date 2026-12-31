@@ -713,6 +713,10 @@ class Scenario:
                          "speeds, so the speeds at the start are an estimate and the mechanism may be jerked in the "
                          "first steps. The usual cause is a joint driven from a position where it cannot move the "
                          "mechanism (a dead point): start a little away from it, or drive another joint")
+        if rec.unsettled:
+            notes.append("in %d of the %d steps the joints did not come to agree, so the forces, torques and energy "
+                         "there are an estimate. The usual cause is a mechanism that cannot move the way it is driven "
+                         "(it locks, or a driven joint pushes it against a stop)" % (rec.unsettled, rec.substeps))
         if notes:
             out["notes"] = notes[:12]
         return out
