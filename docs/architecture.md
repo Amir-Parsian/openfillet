@@ -51,13 +51,13 @@ runs on the user's machine and needs no network:
 | Work | Engine | Code |
 |---|---|---|
 | Geometry, drawings, toolpaths | FreeCAD (OpenCascade, TechDraw, CAM) | `tools/`, `cam/` |
-| Stress, natural frequencies, buckling (FEM) | Gmsh and CalculiX, installed programs | `tools/fem.py` |
+| Stress, yielding, natural frequencies, forced vibration, buckling, heat transfer (FEM) | Gmsh and CalculiX, installed programs | `tools/fem*.py` |
 | Rigid-body motion | the `dynamics` package, plain Python | `dynamics/` |
 | Slicing | an installed slicer | `slicing/` |
 | Hand calculations, standard sizes, cost, manufacturability | plain Python on tables with their sources | `tools/` |
 
 Only the conversation with the model needs a network, and with a local model not even that. An analysis
-OpenFillet does not have yet (CFD, heat transfer, ...) follows the same rules:
+OpenFillet does not have yet (CFD, electromagnetics, ...) follows the same rules:
 
 - **A solver computes it, not the model.** Plain Python where that is enough (as `dynamics` is), otherwise
   an established program the user installs (as CalculiX is), run by absolute path, without a shell and
