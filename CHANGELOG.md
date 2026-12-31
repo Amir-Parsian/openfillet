@@ -108,6 +108,16 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   showed only names that matched the text already in the field, so a profile whose model is not installed (a new
   Ollama profile, for example) offered nothing to pick. The note under the field says when the profile's model is not
   one of the fetched ones.
+- Drawings follow later changes of the model on FreeCAD 1.0 (and in the FreeCAD window on later versions). Before,
+  a view could stay one change behind, or stop at the first of two changes made in a row; the dimensions were
+  measured before TechDraw had finished, so `get_drawing_info` showed the size before the change beside a hole
+  position after it; and the positions of holes that a change hid behind material read 0, because FreeCAD 1.0 gives
+  hidden edges no centre point. The drawing tools now wait for TechDraw's background work, project a view again if
+  it shows an older model, and put the dimensions that `add_dimensions` placed back on their landmarks: overall
+  sizes, hole positions, and hole callouts with the text the holes call for now. A dimension whose edge or vertex is
+  gone is reported with a `problem` instead of the value 0, and `add_dimensions` places it anew (`replaced`).
+- A change of the model is no longer rolled back with "the operation produced invalid features (Dimension…: 2d
+  reference is a Line)" when it renumbers the view edge a hole callout points at.
 
 ## [0.5.0] - 2026-12-29
 
