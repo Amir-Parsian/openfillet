@@ -41,8 +41,11 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
                        ("add_standard_part", "fasten", "hardware_pocket")),
     "meshes": ("imported STL/OBJ/3MF/PLY meshes: repair, convert to a solid, scale and combine",
                ("repair_mesh", "mesh_to_solid", "edit_mesh")),
-    "sketch_rework": ("re-attach, offset or trim sketches; reorder a Body's features",
-                      ("reattach_sketch", "offset_sketch", "trim_sketch", "reorder_feature")),
+    "sketch_rework": ("re-attach, offset or trim sketches; suppress or reorder a Body's features, move its tip",
+                      ("reattach_sketch", "offset_sketch", "trim_sketch", "reorder_feature", "suppress_feature",
+                       "set_tip")),
+    "materials": ("assign a material; mass, centre of mass and inertia; look up material properties",
+                  ("set_material", "mass_properties", "list_materials")),
     "text_and_logos": ("engraved or embossed text and SVG/DXF logos, on flat faces and cylinders", ("add_text",)),
     "sheet_metal": ("bent sheet metal (flanges, hems, jogs, forms, clinch hardware), flat pattern DXF and press "
                     "brake sheet, unfolding imported bent parts",
@@ -71,8 +74,8 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
     "costing": ("rough manufacturing cost per part, batch or assembly (3D printing, CNC, sheet metal, moulding, "
                 "finishes), comparing processes; the shop's own rates",
                 ("estimate_cost", "estimate_assembly_cost", "shop_rates")),
-    "shaping": ("draft, split, offset a solid, compression springs",
-                ("draft", "split", "offset_solid", "spring")),
+    "shaping": ("loft, sweep, draft, split, offset a solid, compression springs",
+                ("loft", "sweep", "draft", "split", "offset_solid", "spring")),
     "rendering": ("pictures for show: the appearance library, environments, rendering",
                   ("list_appearances", "set_environment", "render_image")),
     "engineering": ("hand calculations: ISO fits and press fits, tolerance stacks, bearing life, shafts, fatigue "

@@ -4,7 +4,8 @@ Every change to the model (a copilot turn, a ribbon command, an imported file, a
 ``model.FCStd`` and then records it here as a *version*::
 
     <project>/history/
-        versions.json       the versions, which one is current, the redo stack, turn marks, notes
+        versions.json       the versions, which one is current, the redo stack, turn marks, notes,
+                            and other fingerprints of the versions' models
         <hash>.FCStd        the model of one or more versions (identical models share one file)
         <hash>.png          its thumbnail, when one could be rendered
 
@@ -13,6 +14,15 @@ FreeCAD writes the save time into Document.xml, so the fingerprint leaves that o
 files hold the triangulation of a shape once it was shown, so with FreeCAD the fingerprint uses a
 geometric signature of the shapes instead (see FreeCADBackend.geometry_signature). Saving a model
 that did not change therefore makes no new version, and a restored model shares its file.
+
+FreeCAD does not write a model back as it read it: a rotation comes back from its axis and angle with
+another last digit, a sketch with another attacher engine, an element map with other numbers. So a
+version that was loaded from its file (by undo, redo or a restore, or when the project is opened
+again) is saved with another fingerprint than the document that made it had. The history does not
+try to list such differences. When a version is loaded, it looks at what FreeCAD writes then
+(:meth:`ModelHistory.reloaded`) and from then on takes both fingerprints for the same model.
+Without this, the first save after an undo looked like a change by the user: it became a version
+of its own and emptied the redo stack.
 
 Versions form a tree: each one has the version it was made from as its ``parent``. Undo goes to the
 parent of the current version and pushes the current one on the redo stack; redo pops it again. A
@@ -51,6 +61,7 @@ DEFAULT_MAX_BYTES = 1024 * 1024 * 1024
 MAX_LABEL = 300
 MAX_NOTES = 20
 MAX_MARKS = 2000
+MAX_SAME = 1000
 
 # FreeCAD writes these on every save; they are not part of the model
 _VOLATILE = re.compile(rb'(<Property name="(?:LastModifiedDate|LastModifiedBy|LastModifiedTime)"[^>]*>\s*<String value=")'
@@ -110,6 +121,18 @@ def fingerprint(path: str, geometry: Optional[bytes] = None) -> str:
     return h.hexdigest()
 
 
+_OBJECT = re.compile(rb'<Object type="([^"]*)" name="([^"]*)"')
+
+
+def _objects(path: str) -> Optional[set]:
+    """The objects (type, name) that a model file declares, or None when it is not a FreeCAD file."""
+    try:
+        with zipfile.ZipFile(path) as z:
+            return set(_OBJECT.findall(z.read("Document.xml")))
+    except (zipfile.BadZipFile, OSError, KeyError, RuntimeError, ValueError):
+        return None
+
+
 class ModelHistory:
     """The versions of one project's model. Thread-safe; every change is written to disk at once."""
 
@@ -150,6 +173,8 @@ class ModelHistory:
             data.setdefault("versions", [])
             data.setdefault("marks", [])
             data.setdefault("notes", [])
+            if not isinstance(data.get("same"), dict):
+                data["same"] = {}  # fingerprint -> the hash it stands for (see reloaded)
             # versions whose file went missing cannot be restored: forget them
             data["versions"] = [v for v in data["versions"] if os.path.isfile(self.blob_path(v.get("hash", "")))]
             ids = {v["id"] for v in data["versions"]}
@@ -243,6 +268,58 @@ class ModelHistory:
             return result
 
     # ------------------------------------------------------------------
+    # one model, several fingerprints
+    # ------------------------------------------------------------------
+    def _same(self, digest: str) -> str:
+        """The fingerprint that stands for ``digest`` and every other fingerprint of the same model."""
+        return self._load()["same"].get(digest, digest)
+
+    def _digest(self, geometry: Optional[Callable[[], Optional[bytes]]]) -> str:
+        return self._same(fingerprint(self.model_path, geometry() if geometry is not None else None))
+
+    def holds_current(self, geometry: Optional[Callable[[], Optional[bytes]]] = None) -> bool:
+        """Whether the model file is the current version (``geometry`` as for :meth:`record`)."""
+        with self.lock:
+            cur = self._find(self._load()["current"])
+            return (cur is not None and os.path.isfile(self.model_path)
+                    and self._digest(geometry) == self._same(cur["hash"]))
+
+    def reloaded(self, vid: Any, save_copy: Callable[[str], Any],
+                 geometry: Optional[Callable[[], Optional[bytes]]] = None) -> None:
+        """The open document was just loaded from the file of version ``vid``. FreeCAD does not write a
+        model back as it read it, so look at what it writes now (``save_copy(path)`` saves the document
+        to ``path``): that fingerprint is one of this version's model from now on. Unless an object of
+        the version is missing there: this FreeCAD could not load the whole model, and its next save
+        is a change."""
+        with self.lock:
+            data = self._load()
+            v = self._find(vid)
+            if v is None:
+                return
+            os.makedirs(self.dir, exist_ok=True)
+            tmp = os.path.join(self.dir, "reloaded.%s%s" % (uuid.uuid4().hex[:6], self.ext))
+            try:
+                save_copy(tmp)
+                other = self._same(fingerprint(tmp, geometry() if geometry is not None else None))
+                before, after = _objects(self.blob_path(v["hash"])), _objects(tmp)
+            finally:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+            keep = self._same(v["hash"])
+            if other == keep or (before is not None and after is not None and not before <= after):
+                return
+            same = data["same"]
+            for k, target in same.items():  # what the other one stood for goes with it
+                if target == other:
+                    same[k] = keep
+            same[other] = keep
+            for k in list(same)[:-MAX_SAME]:
+                del same[k]
+            self._save()
+
+    # ------------------------------------------------------------------
     # recording
     # ------------------------------------------------------------------
     def record(self, source: str, label: str, thumbnail: Optional[Callable[[], Optional[bytes]]] = None,
@@ -259,9 +336,9 @@ class ModelHistory:
             data = self._load()
             if not os.path.isfile(self.model_path):
                 return None
-            digest = fingerprint(self.model_path, geometry() if geometry is not None else None)
+            digest = self._digest(geometry)
             cur = self._find(data["current"])
-            if cur is not None and cur["hash"] == digest and not force:
+            if cur is not None and self._same(cur["hash"]) == digest and not force:
                 return None
             os.makedirs(self.dir, exist_ok=True)
             blob = self.blob_path(digest)
@@ -314,6 +391,8 @@ class ModelHistory:
         ids = {v["id"] for v in data["versions"]}
         data["redo"] = [i for i in data["redo"] if i in ids]
         data["marks"] = [m for m in data["marks"] if m.get("before") in ids][-MAX_MARKS:]
+        kept = {self._same(v["hash"]) for v in data["versions"]}
+        data["same"] = {k: target for k, target in data["same"].items() if target in kept}
         used = {v["hash"] for v in data["versions"]}
         for name in os.listdir(self.dir):
             stem, ext = os.path.splitext(name)

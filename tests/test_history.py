@@ -177,6 +177,73 @@ def test_unrecorded_changes_are_kept_before_undo(web):
     assert model(web, pid) == ["tool:rib", "stray"]
 
 
+def rewriting(backend):
+    """Make the fake backend write a document that it loaded from a file differently from one it made
+    itself: the same objects, other bytes. FreeCAD does that too (see openfillet/web/history.py)."""
+    open_document, save = backend.open_document, backend.save
+
+    def opened(path, label):
+        loaded = os.path.exists(path)
+        name = open_document(path, label)
+        backend.docs[name]["loaded"] = loaded
+        return name
+
+    def saved():
+        doc = backend.docs[backend.active]
+        if not doc.get("loaded"):
+            return save()
+        backend.record()
+        with open(doc["path"], "w") as fh:
+            json.dump(doc["objects"], fh, indent=1)
+
+    backend.open_document, backend.save = opened, saved
+
+
+def test_a_version_loaded_from_its_file_is_saved_differently(web):
+    """What a version is saved as once it was loaded from its file is no change by the user: after Undo,
+    Redo still has its step and a request that changes nothing makes no version. The same after a
+    restart, which loads the model from its file as well."""
+    c = web.client
+    rewriting(web.backend)
+    pid = new_project(c)
+    add(web, pid, "rib")
+    add(web, pid, "boss")
+
+    def step(how):
+        res = c.json("POST", "/api/projects/%s/%s" % (pid, how))[1]
+        assert [v["label"] for v in history(c, pid)["versions"]] == ["add a boss", "add a rib", "New project"]
+        return res.get("version", {}).get("id"), model(web, pid)
+
+    assert step("undo") == (2, ["tool:rib"])
+    assert step("redo") == (3, ["tool:rib", "tool:boss"])
+    assert step("undo") == (2, ["tool:rib"]) and step("undo") == (1, []) and step("redo") == (2, ["tool:rib"])
+    web.provider.script = ["Nothing to change."]
+    c.chat(pid, "just looking")
+    assert history(c, pid)["can_redo"]
+    web.httpd.app.service = web.new_service()
+    assert step("redo") == (3, ["tool:rib", "tool:boss"])
+
+    # a project whose model was last saved by the document that made it, opened again
+    pid = new_project(c, "Second")
+    add(web, pid, "rib")
+    add(web, pid, "boss")
+    web.httpd.app.service = web.new_service()
+    assert step("undo") == (2, ["tool:rib"]) and step("redo") == (3, ["tool:rib", "tool:boss"])
+    # restoring a version makes one that shares its file
+    assert c.json("POST", "/api/projects/%s/history/2/restore" % pid)[1]["version"]["id"] == 4
+    folder = os.path.join(web.store.project_dir(pid), "history")
+    assert len([n for n in os.listdir(folder) if n.endswith(".FCStd")]) == 3
+
+    # a model that was changed while the server was down is still a change
+    with open(web.store.model_path(pid), "w") as fh:
+        json.dump(["tool:rib", "from elsewhere"], fh)
+    web.httpd.app.service = web.new_service()
+    res = c.json("POST", "/api/projects/%s/undo" % pid)[1]
+    assert res["from"]["label"] == "Changes not yet in the history" and res["version"]["id"] == 4
+    assert c.json("POST", "/api/projects/%s/redo" % pid)[1]["redone"] == 1
+    assert model(web, pid) == ["tool:rib", "from elsewhere"]
+
+
 def test_history_refused_while_the_copilot_works(web):
     c = web.client
     pid = new_project(c)
@@ -343,10 +410,12 @@ def test_conversation_archive_migrates_old_projects(tmp_path):
 # the history store itself
 # ----------------------------------------------------------------------
 
-def fcstd(path, objects, saved="2026-01-01T00:00:00Z", touched=False):
+def fcstd(path, objects, saved="2026-01-01T00:00:00Z", touched=False, reloaded=False):
+    """A model file. ``reloaded``: as FreeCAD writes the same model after loading it (another last digit)."""
     doc = ('<Document><Properties><Property name="LastModifiedDate" type="App::PropertyString" status="16777216">\n'
-           '<String value="%s"/>\n</Property></Properties><Objects>%s</Objects></Document>'
-           % (saved, "".join('<Object name="%s"%s/>' % (o, ' Touched="1"' if touched else "") for o in objects)))
+           '<String value="%s"/>\n</Property></Properties><Objects>%s</Objects><Q0 v="0.707106781186547%d"/></Document>'
+           % (saved, "".join('<Object type="Part::Feature" name="%s"%s/>' % (o, ' Touched="1"' if touched else "")
+                             for o in objects), 6 if reloaded else 5))
     if touched:
         doc = doc.replace('status="16777216"', 'status="16777217"')
     buf = io.BytesIO()
@@ -411,3 +480,100 @@ def test_history_dedupes_and_prunes(tmp_path):
     hist.record("turn", "big", limits={"max_bytes": size})
     assert [v["id"] for v in hist.listing()["versions"]] == [7]
     assert ModelHistory(folder).current()["id"] == 7  # saved on disk
+
+
+def test_history_knows_a_version_as_freecad_saves_it_after_loading_it(tmp_path):
+    folder = str(tmp_path)
+    model_path = os.path.join(folder, "model.FCStd")
+    hist = ModelHistory(folder)
+    fcstd(model_path, ["Box"])
+    box = hist.record("initial", "box")
+    fcstd(model_path, ["Box", "Cut"])
+    hist.record("turn", "cut")
+    objects = {1: ["Box"], 2: ["Box", "Cut"]}
+
+    def load(vid, how=None):
+        """What the service does: the version's file becomes the model and FreeCAD opens it. The history
+        looks at a copy as FreeCAD saves it now, which is also what a later save makes of the model."""
+        hist.write_model(vid)
+        hist.reloaded(vid, lambda path: fcstd(path, objects[vid], saved="2027-01-01T00:00:00Z", reloaded=True))
+        if how:
+            hist.moved(vid, how)
+        return lambda: fcstd(model_path, objects[vid], saved="2027-01-02T00:00:00Z", reloaded=True)
+
+    # without that knowledge, the file FreeCAD saves is a change
+    hist.write_model(1)
+    hist.moved(1, "undo")
+    assert hist.holds_current()
+    fcstd(model_path, ["Box"], reloaded=True)
+    assert not hist.holds_current() and fingerprint(model_path) != box["hash"]
+    # a FreeCAD that lost an object while loading the version does not show how the version is saved
+    hist.reloaded(1, lambda path: fcstd(path, [], reloaded=True))
+    fcstd(model_path, [], reloaded=True)
+    assert not hist.holds_current()
+    # one that loaded it all does, also if it added an object of its own
+    save = load(1)
+    assert hist.holds_current()  # (still the version's own file)
+    save()
+    assert hist.holds_current() and hist.record("command", "nothing") is None and hist.can_redo()
+    assert len(os.listdir(hist.dir)) == 3  # the index and two versions: the copies are gone
+    hist.reloaded(1, lambda path: fcstd(path, ["Box", "Origin"], reloaded=True))
+    fcstd(model_path, ["Box", "Origin"], reloaded=True)
+    assert hist.record("command", "nothing") is None
+    load(2, "redo")()
+    assert hist.record("command", "nothing") is None and hist.current()["id"] == 2
+    fcstd(model_path, ["Box", "Cut"])  # and the file of the document that made the version still is it
+    assert hist.holds_current() and hist.record("command", "nothing") is None
+
+    # a restored version shares the file of the one it came from
+    load(1)()
+    restored = hist.record("restore", "back to the box", force=True)
+    assert restored["id"] == 3 and restored["hash"] == box["hash"] and restored["parent"] == 2
+    assert len([n for n in os.listdir(hist.dir) if n.endswith(".FCStd")]) == 2
+    # a real change is a version as before, and another ModelHistory reads what this one learned
+    fcstd(model_path, ["Box", "Hole"], reloaded=True)
+    assert ModelHistory(folder).record("turn", "hole")["id"] == 4
+    hist = ModelHistory(folder)
+    load(2)()
+    assert hist.record("restore", "the cut again", force=True)["id"] == 5
+    load(1, "undo")()
+    assert hist.record("command", "nothing") is None
+
+    # the knowledge goes with the versions it is about
+    with open(hist.index_path) as fh:
+        assert len(json.load(fh)["same"]) == 3
+    fcstd(model_path, ["Other"])
+    hist.record("turn", "other", limits={"max_versions": 2})
+    fcstd(model_path, ["Another"])
+    hist.record("turn", "another", limits={"max_versions": 2})
+    with open(hist.index_path) as fh:
+        assert json.load(fh)["same"] == {}
+
+
+def test_history_with_a_version_made_by_saving_a_loaded_one(tmp_path):
+    """Histories from before this was known hold versions named "Changes not yet in the history" that are
+    a loaded version saved again. Undo and Redo step through them like through any version."""
+    folder = str(tmp_path)
+    model_path = os.path.join(folder, "model.FCStd")
+    hist = ModelHistory(folder)
+    fcstd(model_path, ["Box"])
+    hist.record("initial", "box")
+    fcstd(model_path, ["Box"], reloaded=True)
+    again = hist.record("command", "Changes not yet in the history")
+    assert again["id"] == 2 and again["parent"] == 1
+
+    def load(vid, how):
+        hist.write_model(vid)
+        hist.reloaded(vid, lambda path: fcstd(path, ["Box"], reloaded=True))
+        hist.moved(vid, how)
+        fcstd(model_path, ["Box"], saved="2027-01-02T00:00:00Z", reloaded=True)  # the next save
+
+    load(1, "undo")  # version 1 is saved as the file of version 2 once it was loaded
+    assert hist.record("command", "Changes not yet in the history") is None and hist.can_redo()
+    load(2, "redo")
+    assert hist.record("command", "Changes not yet in the history") is None and hist.current()["id"] == 2
+    assert [v["id"] for v in hist.listing()["versions"]] == [2, 1]
+    # restoring version 1 from there still makes a version, as every restore does
+    hist.write_model(1)
+    hist.reloaded(1, lambda path: fcstd(path, ["Box"], reloaded=True))
+    assert hist.record("restore", "Restored version 1: box", force=True)["id"] == 3
