@@ -26,6 +26,7 @@ from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence, Tu
 
 from ..tools import standards
 from ..tools.materials import MATERIALS
+from .appearance_library import APPEARANCES
 from ..tools.registry import ToolError, ToolOutput
 
 # Tools the ribbon runs directly for the selection, without the copilot. Nothing here runs code; only
@@ -37,8 +38,10 @@ COMMAND_TOOLS = ("fillet", "chamfer", "shell", "hole", "extrude", "pocket", "mea
 # ... and the web Properties panel's edits and the feature commands of the web ribbon and design tree
 COMMAND_TOOLS += ("set_property", "suppress_feature", "reorder_feature", "set_tip", "reattach_sketch")
 COMMAND_TOOLS += ("slice_for_print",)  # the web ribbon's Slice command
-# commands that change the model outside an undo step (a colour is kept on the object)
-NO_UNDO_COMMANDS = ("set_appearance",)
+COMMAND_TOOLS += ("set_environment",)  # the 3D view's Environment menu
+# commands that change the model outside an undo step (a colour or an appearance is kept on the object, the
+# environment with the document)
+NO_UNDO_COMMANDS = ("set_appearance", "set_environment")
 
 HOLE_SIZES = list(standards.SIZES)
 HOLE_SIZES_INCH = list(getattr(standards, "INCH_SIZES", ()))  # '1/4-20 UNC', '#10-32 UNF', ...
@@ -50,6 +53,7 @@ HOLE_SIZE_GROUPS = (
     ("Inch, extra fine (UNEF)", [s for s in HOLE_SIZES_INCH if s.endswith(" UNEF")]),
 )
 MATERIAL_NAMES = [m.name for m in MATERIALS]
+APPEARANCE_NAMES = [a.name for a in APPEARANCES if a.category != "Ground"]
 
 COLOURS = (
     ("Red", (0.84, 0.24, 0.22)), ("Orange", (0.93, 0.55, 0.18)), ("Yellow", (0.95, 0.8, 0.25)),
@@ -400,6 +404,15 @@ def command_groups(a: Analysis, face_info: Optional[Callable[[str, str], Optiona
                 None if any(o.shown for o in objs) else "Show the part in the 3D view to colour it",
                 tool="set_appearance", form=Form("Colour", names(labels), (
                     Field("color", "Colour", "colour", _remembered(r, "colour", "color", [0.25, 0.48, 0.85])),))),
+        Command("appearance", "Appearance", "appearance",
+                "Give %s a look for show: wood, metal, plastic, glass" % names(labels),
+                None if any(o.shown for o in objs) else "Show the part in the 3D view to change its appearance",
+                tool="set_appearance", form=Form("Appearance", names(labels), (
+                    Field("appearance", "Appearance", "text", _remembered(r, "appearance", "appearance", ""),
+                          choices=tuple(APPEARANCE_NAMES), placeholder="for example Oak, Brushed aluminium or Glossy plastic",
+                          required="Choose an appearance"),),
+                    note="A look for the 3D view and rendered pictures. It does not change the material. Plastics, "
+                         "paints and glass keep the part's colour.")),
         Command("mass", "Mass", "mass", "Mass, volume and centre of mass of %s (needs a material)" % names(labels),
                 solid_why, tool="mass_properties", kind="result"),
         Command("delete", "Delete", "remove", "Delete %s from the model" % names(labels), None, tool="delete_objects",
@@ -549,6 +562,8 @@ def command_args(command: str, a: Analysis, v: Dict[str, Any]) -> Dict[str, Any]
         return {"objects": objects, "material": v["material"]}
     if command == "colour":
         return {"objects": objects, "color": v["color"]}
+    if command == "appearance":
+        return {"objects": objects, "appearance": v["appearance"]}
     if command == "mass":
         return {"objects": objects}
     if command == "delete":
@@ -748,6 +763,9 @@ def done_message(command: Command, result: Any, labels: Sequence[str]) -> str:
                                                      names(labels), mass_text)
     if command.id == "colour":
         return "Colour changed."
+    if command.id == "appearance" and isinstance(result, dict):
+        looks = sorted(set(str(x) for x in (result.get("appearance") or {}).values()))
+        return "%s: %s." % (names(labels), names(looks)) if looks else "Appearance changed."
     if command.id == "delete" and isinstance(result, dict):
         return "Deleted %s." % names([str(n) for n in result.get("deleted") or []])
     created = result.get("created") if isinstance(result, dict) else None

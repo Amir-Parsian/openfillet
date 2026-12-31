@@ -24,6 +24,7 @@
     pocket: '<path d="M1.8 4h4.1v4.8h4.2V4h4.1v10.1H1.8z"/><path d="M8 1.6v4.6M6.3 4.5 8 6.2l1.7-1.7"/>',
     material: '<path d="M2.5 2.5h11v11h-11z"/><path d="M2.5 7.6 7.6 2.5M2.5 12.7 12.7 2.5M7.4 13.5l6.1-6.1"/>',
     colour: '<path d="M8 1.8s4.6 5.1 4.6 8.2a4.6 4.6 0 0 1-9.2 0C3.4 6.9 8 1.8 8 1.8z"/>',
+    appearance: '<circle cx="8" cy="8" r="6"/><path d="M4.2 6.2a4.2 4.2 0 0 1 3-2.4" opacity=".45"/><path d="M3.2 11.6c2.4-1.5 7.2-1.5 9.6 0M2.3 9c3.2-1.6 8.2-1.6 11.4 0" opacity=".45"/>',
     mass: '<path d="M4.3 6h7.4l1.8 8h-11z"/><circle cx="8" cy="3.7" r="1.7"/>',
     remove: '<path d="M2.6 4.2h10.8M6.2 4.2V2.4h3.6v1.8M3.9 4.2l.7 9.6h6.8l.7-9.6M6.6 6.8v4.6M9.4 6.8v4.6"/>',
     measure: '<path d="M1.6 11.4 11.4 1.6l3 3-9.8 9.8z"/><path d="M4.4 8.6l1.5 1.5M6.6 6.4l1.5 1.5M8.8 4.2l1.5 1.5"/>',
@@ -332,6 +333,7 @@
     const solids = objs.every((o) => o.solid || o.mesh);
     const solidWhy = solids ? null : "Only solids and meshes have a material and mass";
     const material = (host.info().commands || {}).materials || [];
+    const appearances = (host.info().commands || {}).appearances || [];
     out.push({ name: "Part", commands: [
       { id: "material", tool: "set_material", label: "Material", icon: "material", why: solidWhy,
         title: `Assign a material to ${names(labels)} (for mass and drawings)`,
@@ -349,6 +351,19 @@
       form: { title: "Colour", subtitle: names(labels), fields: [
         { name: "color", label: "Colour", type: "colour", value: (r.colour || {}).color || [0.25, 0.48, 0.85] }],
       args: (v) => ({ objects: partNames, color: v.color }), done: () => {} } },
+      { id: "appearance", tool: "set_appearance", label: "Appearance", icon: "appearance", why: objs.some((o) => o.shown)
+        ? null : "Show the part in the 3D view to change its appearance",
+      title: `Give ${names(labels)} a look for show: wood, metal, plastic, glass`,
+      form: { title: "Appearance", subtitle: names(labels), fields: [
+        { name: "appearance", label: "Appearance", type: "text", value: (r.appearance || {}).appearance || "",
+          list: appearances, placeholder: "for example Oak, Brushed aluminium or Glossy plastic",
+          required: "Choose an appearance" }],
+      note: "A look for the 3D view and rendered pictures. It does not change the material. Plastics, paints and glass keep the part's colour.",
+      args: (v) => ({ objects: partNames, appearance: v.appearance }),
+      done: (res) => {
+        const looks = Array.from(new Set(Object.values(res.result.appearance || {}))).sort();
+        host.toast(looks.length ? `${names(labels)}: ${names(looks)}.` : "Appearance changed.", "ok");
+      } } },
       { id: "mass", tool: "mass_properties", label: "Mass", icon: "mass", why: solidWhy,
         title: `Mass, volume and centre of mass of ${names(labels)} (needs a material)`,
         result: () => ({ objects: partNames }) },

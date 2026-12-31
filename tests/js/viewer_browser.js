@@ -30,6 +30,7 @@ async function main() {
   try {
     if (scenario === "freecad") await freecad(browser, base, pid, out, r);
     else if (scenario === "results") await results(browser, base, pid, out, r);
+    else if (scenario === "looks") await looks(browser, base, pid, out, r);
     else await fake(browser, base, pid, out, r);
   } catch (err) {
     r.errors.push(`script: ${err.stack || err}`);
@@ -339,6 +340,99 @@ async function results(browser, base, pid, out, r) {
   shot = await canvas.screenshot({ path: path.join(out, "results-again.png") });
   r.colors.again = await pixel(page, shot, ...hotAt);
   r.again = await V("return v.resultOn && !document.querySelector('.result-panel').hidden");
+  await ctx.close();
+}
+
+/** The colours at many points of a PNG screenshot (each the mean of 3 x 3 pixels), read back through a canvas. */
+async function colours(page, png, points) {
+  return page.evaluate(async ([data, pts]) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${data}`;
+    await img.decode();
+    const c = document.createElement("canvas");
+    c.width = img.width;
+    c.height = img.height;
+    const g = c.getContext("2d");
+    g.drawImage(img, 0, 0);
+    return pts.map(([x, y]) => {
+      const d = g.getImageData(Math.round(x) - 1, Math.round(y) - 1, 3, 3).data;
+      const sum = [0, 0, 0];
+      for (let i = 0; i < d.length; i += 4) for (let k = 0; k < 3; k++) sum[k] += d[i + k];
+      return sum.map((s) => Math.round(s / 9));
+    });
+  }, [png.toString("base64"), points]);
+}
+
+/** Appearances and environments (LooksBackend in tests/test_web_viewer.py: an oak block, a chrome pin and a
+ *  red see-through cover): the Environment menu, and the picture of the 3D view at a lattice of points, which
+ *  the Python test compares with what openfillet/scene/render.py draws for the same camera. */
+async function looks(browser, base, pid, out, r) {
+  const { page, ctx } = await open(browser, base, pid, r);
+  const { V } = helpers(page);
+  const canvas = page.locator("#viewer canvas");
+  const state = () => V(`return { env: v.env.id, floor: v.floorShown(), shadow: v.shadow.on, grid: !!v.grid,
+    surfaces: v.objects.map((o) => o.surface.name), gl: v.gl.getError() }`);
+  const buttons = () => page.evaluate(() => ({ edges: document.querySelector("#edges-btn").disabled,
+    grid: document.querySelector("#grid-btn").disabled, title: document.querySelector("#grid-btn").title }));
+  const picture = async (name) => {
+    await page.waitForFunction(() => !document.querySelector(".toast"), null, { timeout: 10000 }).catch(() => {});
+    await page.mouse.move(5, 5); // nothing under the pointer is highlighted
+    await page.waitForTimeout(300);
+    const shot = await canvas.screenshot({ path: path.join(out, `${name}.png`) });
+    const size = await V("return [v.canvas.width, v.canvas.height]");
+    const points = [];
+    for (let j = 1; j < 16; j++) for (let i = 1; i < 20; i++) points.push([(size[0] * i) / 20, (size[1] * j) / 16]);
+    const named = {};
+    for (const [key, p] of Object.entries({ block: [12, 8, 10], pin: [60, 15, 10], cover: [20, 15, 30] })) {
+      named[key] = (await colours(page, shot, [await V("return v.project(arg)", p)]))[0];
+    }
+    return { camera: await V("return v.cameraState()"), size, points, colours: await colours(page, shot, points), named };
+  };
+  r.plain = await state();
+  r.plainButtons = await buttons();
+
+  // the menu: Plain, the ready-made environments, and a way to describe one
+  await page.click("#env-btn");
+  r.menu = await page.evaluate(() => [...document.querySelectorAll("#env-menu button")].map((b) => ({
+    text: b.innerText.replace(/\s+/g, " ").trim(), checked: b.getAttribute("aria-checked") })));
+  await page.click('#env-menu button:has-text("Studio")');
+  await page.waitForFunction(() => document.querySelector("#viewer").copilotViewer.env.id === "studio", null, { timeout: 15000 })
+    .catch(() => {});
+  r.studio = await state();
+  r.studioButtons = await buttons();
+  r.studioPicture = await picture("studio");
+
+  await page.click("#env-btn");
+  r.menuStudio = await page.evaluate(() => [...document.querySelectorAll('#env-menu button[aria-checked="true"]')]
+    .map((b) => b.innerText.replace(/\s+/g, " ").trim()));
+  await page.click('#env-menu button:has-text("Dark showroom")');
+  await page.waitForFunction(() => document.querySelector("#viewer").copilotViewer.env.id === "showroom", null, { timeout: 15000 })
+    .catch(() => {});
+  r.showroom = await state();
+  r.showroomPicture = await picture("showroom");
+
+  // from below there is no floor to look at; in perspective the picture is still drawn without errors
+  await V("v.setView('bottom', true)");
+  await page.waitForTimeout(600);
+  await V("v.setProjection('perspective'); v.setView('iso', true)");
+  await page.waitForTimeout(600);
+  await canvas.screenshot({ path: path.join(out, "showroom-perspective.png") });
+  r.perspective = await state();
+
+  // one's own: the request goes to the message box
+  await page.click("#env-btn");
+  await page.click('#env-menu button:has-text("Describe your own")');
+  r.describe = await page.evaluate(() => ({ text: document.querySelector("#input").value,
+    focused: document.activeElement === document.querySelector("#input"), menu: document.querySelector("#env-menu").hidden }));
+
+  // back to plain: the grid and the edges again
+  await page.click("#env-btn");
+  await page.click('#env-menu button:has-text("Plain")');
+  await page.waitForFunction(() => document.querySelector("#viewer").copilotViewer.env.id === "plain", null, { timeout: 15000 })
+    .catch(() => {});
+  await page.waitForTimeout(300);
+  r.back = await state();
+  r.backButtons = await buttons();
   await ctx.close();
 }
 

@@ -22,6 +22,7 @@ _MODULES = (
     "dfm_tools",
     "material_tools",
     "view_tools",
+    "render_tools",
     "io_tools",
     "mesh_tools",
     "drawing_tools",

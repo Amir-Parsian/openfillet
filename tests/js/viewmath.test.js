@@ -226,3 +226,11 @@ test("section plane helpers", () => {
   close(VM.dot(a, [0, 0, 1]), 0);
   close(VM.len(VM.cross(a, b)), 1);
 });
+
+test("the noise of surface patterns is the one of openfillet/scene/shading.py", () => {
+  // tests/test_appearance.py pins noise_table() to the same bytes
+  const t = VM.noiseTable();
+  assert.equal(t.length, 65536);
+  assert.equal(Buffer.from(t.slice(0, 8)).toString("hex"), "62410c640fcc9562");
+  assert.equal(Buffer.from(t.slice(65528)).toString("hex"), "63634760c29e2ffe");
+});

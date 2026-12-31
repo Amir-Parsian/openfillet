@@ -69,6 +69,9 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
                 ("estimate_cost", "estimate_assembly_cost", "shop_rates")),
     "shaping": ("draft, split, offset a solid, compression springs",
                 ("draft", "split", "offset_solid", "spring")),
+    "rendering": ("pictures for show: the library of surface appearances (wood, metal, plastic, glass, paint), the "
+                  "environment (backdrop, lights, floor, shadows; ready-made or described) and rendered pictures",
+                  ("list_appearances", "set_environment", "render_image")),
     "engineering": ("hand calculations: ISO fits and press fits, tolerance stacks, bearing life, shafts, fatigue "
                     "under repeated loads, keys and keyways, beams, timing belts",
                     ("fit_calc", "tolerance_stack", "bearing_life", "shaft_check", "fatigue_check", "key_check",
@@ -78,7 +81,8 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
 
 # Groups that wait for ``load_tools`` with every tool set (see the module's docstring).
 ON_REQUEST: Tuple[str, ...] = ("drawings", "assemblies", "standard_parts", "sheet_metal", "printing", "simulation",
-                               "threads", "variants", "cam", "costing", "recognition", "engineering", "dynamics")
+                               "threads", "variants", "cam", "costing", "recognition", "engineering", "dynamics",
+                               "rendering")
 
 
 def group_of(tool: str) -> str:

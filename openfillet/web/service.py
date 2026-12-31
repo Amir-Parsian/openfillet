@@ -47,6 +47,8 @@ from ..llm.types import DocumentBlock, ImageBlock, Message, TextBlock, ToolResul
 from ..scene.ribbon import COMMAND_TOOLS, NO_UNDO_COMMANDS, CommandError, describe_command, execute_command, prepare_command
 from ..tools import standards
 from ..tools.materials import MATERIALS
+from ..scene.environment import presets_public
+from ..scene.ribbon import APPEARANCE_NAMES
 from ..tools.registry import ToolError, truncate
 from ..untrusted import clean, quote
 from .attachments import AttachmentStore, block_meta
@@ -104,7 +106,10 @@ at the drawing.
 The user can pick faces and edges in the viewer. Picked elements arrive as "User selection" in \
 <freecad_context> (get_selection returns them too); "these edges" or "this face" means them. \
 capture_view renders the model on the server (view "current" is the user's camera when they sent \
-the message), and set_view turns the user's viewer. set_appearance colours show in the viewer.
+the message), and set_view turns the user's viewer. set_appearance colours and appearances show in \
+the viewer, and so does the environment of set_environment (the user can also pick one from the \
+viewer's Environment menu). render_image pictures appear in the chat; with a path they are also \
+saved in the project folder (for example "renders/lamp.png").
 """
 
 ENVIRONMENT_PROMPT = _INTRO_WEB + _PROMPT_BODY
@@ -782,7 +787,8 @@ class ProjectService:
             # for the command ribbon's forms
             "commands": {"tools": list(COMMAND_TOOLS), "hole_sizes": list(standards.SIZES),
                          "hole_sizes_inch": list(standards.INCH_SIZES),
-                         "materials": [m.name for m in MATERIALS]},
+                         "materials": [m.name for m in MATERIALS], "appearances": list(APPEARANCE_NAMES),
+                         "environments": presets_public()},
         }
 
     def _settings_warning(self) -> str:

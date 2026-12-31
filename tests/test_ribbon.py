@@ -50,7 +50,7 @@ def test_nothing_selected():
 
 def test_edges():
     a, gs = groups([{"object": "Box", "elements": ["Edge1", "Edge3"]}])
-    assert ids(gs) == {"Edges": ["fillet", "chamfer"], "Part": ["material", "colour", "mass", "delete"],
+    assert ids(gs) == {"Edges": ["fillet", "chamfer"], "Part": ["material", "colour", "appearance", "mass", "delete"],
                        "Inspect": ["measure"], "Copilot": ["ask"]}
     assert rb.summary(a) == "Block · 2 edges" and why(gs, "fillet") is None
     fillet = rb.find_command(gs, "fillet")
@@ -160,6 +160,15 @@ def test_parts():
                                                                     "material": "PLA"}
     assert rb.command_args("mass", a, {}) == {"objects": ["Box", "Pad", "Pin", "Cut"]}
     assert rb.command_args("colour", a, {"color": [1, 0, 0]})["color"] == [1, 0, 0]
+    # an appearance from the library: a look for show, next to the colour
+    look = rb.find_command(gs, "appearance")
+    assert (look.tool, look.form.fields[0].name) == ("set_appearance", "appearance")
+    assert {"Oak", "Brushed aluminium", "Glossy plastic", "Glass"} <= set(look.form.fields[0].choices)
+    assert "Asphalt" not in look.form.fields[0].choices  # floors are for environments
+    assert rb.command_args("appearance", a, {"appearance": "Oak"}) == {"objects": ["Box", "Pad", "Pin", "Cut"],
+                                                                        "appearance": "Oak"}
+    with pytest.raises(ToolError, match="^Choose an appearance.$"):
+        rb.check_values(look.form, {"appearance": ""})
     assert rb.find_command(gs, "ask").menu[0] == "Fuse these parts into one."
     a, gs = groups([{"object": "Box", "elements": ["Face1"]}, {"object": "Pad", "elements": ["Edge2"]}])
     assert rb.command_args("measure", a, {}) == {"a": "Box:Face1", "b": "Pad:Edge2"}
@@ -221,6 +230,9 @@ def test_done_messages():
                                                          "objects": [{"mass_g": 12.34}]}, ["Box"]) == \
         "PLA (1,240 kg/m³) assigned to Box, 12.3 g."
     assert rb.done_message(cmd("shell", "Shell"), {}, []) == "Shell done."
+    assert rb.done_message(cmd("appearance", "Appearance"), {"updated": ["Box"], "appearance": {"Box": "Oak"}},
+                           ["Block"]) == "Block: Oak."
+    assert rb.done_message(cmd("appearance", "Appearance"), {"updated": ["Box"]}, ["Block"]) == "Appearance changed."
 
 
 # ----------------------------------------------------------------------

@@ -9,7 +9,7 @@ from typing import Any, Dict, List
 from .drawing_pages import drawing_summary
 from .fc import PREPARE_SUFFIX, FreeCADContext, center_of, global_placement, r, rv
 from .io_tools import resolve_in_root
-from .registry import ToolError, ToolRegistry, array, boolean, enum, integer, string, vec3
+from .registry import ToolError, ToolRegistry, array, boolean, enum, integer, num, string, vec3
 from .units import quantity_text
 
 _HELPER_TYPES = {"App::Origin", "App::Line", "App::Plane", "App::Point", "App::LocalCoordinateSystem"}
@@ -463,40 +463,81 @@ def register(reg: ToolRegistry) -> None:
     # ------------------------------------------------------------------
     @reg.tool(
         "set_appearance",
-        "Show or hide objects, or set their color or transparency.",
+        """
+        How objects look: show or hide them, their color or transparency, or an appearance for show
+        from the library (a look, not an engineering material: set_material is that). An appearance
+        brings its own colour, gloss and pattern: Oak, Walnut, Brushed aluminium, Chrome, Gold, Glass,
+        Carbon fibre, Concrete, ...; plastics, paints, rubber and glass ("Glossy plastic", "Matte paint")
+        take the color you give, so a red button is appearance "Glossy plastic" with a red color.
+        """,
         {
             "objects": array({"type": "string"}, "Object names or labels."),
             "visible": boolean("Show or hide."),
             "color": array({"type": "number"}, "RGB color with components 0-1, e.g. [0.8, 0.2, 0.2].", minItems=3, maxItems=3),
             "transparency": integer("0 (opaque) to 100.", minimum=0, maximum=100),
+            "appearance": string("A look from the appearance library, e.g. Oak, Brushed aluminium, Glossy plastic, "
+                                 "Glass; near names are understood. Default removes it."),
+            "roughness": num("Change the appearance's gloss: 0 mirror-like to 1 matte.", minimum=0, maximum=1),
+            "metallic": num("Change how metallic it is: 0 or 1, rarely between.", minimum=0, maximum=1),
+            "pattern_scale": num("Size of the appearance's pattern (wood grain, weave, tiles): 2 is twice as coarse.",
+                                 minimum=0.05, maximum=50),
+            "grain": enum("Direction of the grain, brushing or layers; auto follows the part's longest side.",
+                          ["auto", "x", "y", "z"]),
+            "glow": num("How strongly the surface glows in its colour: 0 not, 1-2 a lit lamp or button.",
+                        minimum=0, maximum=4),
         },
         required=["objects"],
         category="view",
     )
     def set_appearance(ctx: FreeCADContext, a: Dict[str, Any]):
-        from ..scene.appearance import store_appearance
+        from ..scene import appearance_library as library
+        from ..scene.appearance import store_appearance, store_look, stored_appearance, stored_look
 
+        entry = library.find_appearance(a["appearance"]) if a.get("appearance") is not None else None
+        changes = {k: a[k] for k in library.OVERRIDES if a.get(k) is not None}
         changed = []
+        looks: Dict[str, str] = {}
         for n in a["objects"]:
             obj = ctx.get(n)
             if a.get("visible") is not None:
                 obj.Visibility = a["visible"]
+            # A Body is drawn as one solid, so what is asked for one of its features goes to the Body.
+            body = ctx.body_of(obj)
+            target = body if body is not None else obj
             vo = getattr(obj, "ViewObject", None)
+            color, transparency = a.get("color"), a.get("transparency")
+            if entry is not None or changes:
+                previous = stored_look(target)
+                base = entry or library.find_appearance(previous["name"] if previous else library.DEFAULT_NAME)
+                spec = library.make_spec(base, previous, **changes)
+                if entry is not None:
+                    # the appearance's own colour, unless it takes any colour and the object has one already
+                    was = library.find_appearance(previous["name"]) if previous else None
+                    own = (was is None or was.tintable) and (vo is not None or stored_appearance(target)[0] is not None)
+                    if color is None and not (entry.tintable and own):
+                        color = entry.color
+                    if transparency is None:
+                        transparency = entry.transparency
+                store_look(target, None if spec == {"name": library.DEFAULT_NAME} else spec)
+                looks[target.Name] = library.describe(spec)
             if vo is not None:
-                if a.get("color") is not None and hasattr(vo, "ShapeColor"):
-                    vo.ShapeColor = tuple(float(c) for c in a["color"])
-                if a.get("transparency") is not None and hasattr(vo, "Transparency"):
-                    vo.Transparency = int(a["transparency"])
-            elif a.get("color") is not None or a.get("transparency") is not None:
-                # No GUI: keep the colour on the object (the web viewer and capture_view use it). A Body is
-                # drawn as one solid, so a feature's colour goes to its Body.
-                body = ctx.body_of(obj)
-                target = body if body is not None else obj
-                store_appearance(target, a.get("color"), a.get("transparency"))
+                views = [vo] + ([target.ViewObject] if target is not obj and getattr(target, "ViewObject", None) else [])
+                for view in views if entry is not None else [vo]:
+                    if color is not None and hasattr(view, "ShapeColor"):
+                        view.ShapeColor = tuple(float(c) for c in color)
+                    if transparency is not None and hasattr(view, "Transparency"):
+                        view.Transparency = int(transparency)
+            elif color is not None or transparency is not None:
+                # No GUI: keep the colour on the object (the web viewer and capture_view use it).
+                store_appearance(target, color, transparency)
+            if vo is None or looks.get(target.Name):
                 obj = target
             if obj.Name not in changed:
                 changed.append(obj.Name)
-        return {"updated": changed}
+        out: Dict[str, Any] = {"updated": changed}
+        if looks:
+            out["appearance"] = looks
+        return out
 
     # ------------------------------------------------------------------
     @reg.tool(

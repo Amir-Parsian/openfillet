@@ -166,6 +166,11 @@
             <button type="button" id="section-btn" class="vbtn" aria-pressed="false" title="Cut the model with a section plane">Section</button>
             <button type="button" id="measure-btn" class="vbtn" aria-pressed="false" title="Measure in the view: distances, lengths, radii, angles (M)">Measure</button>
             <div class="split">
+              <button type="button" id="env-btn" class="vbtn" aria-haspopup="true" aria-expanded="false"
+                      title="What the model is shown in: lights, backdrop, floor and shadows">Environment ▾</button>
+              <div id="env-menu" class="menu env-menu" role="menu" hidden></div>
+            </div>
+            <div class="split">
               <button type="button" id="objects-btn" class="vbtn" aria-haspopup="true" aria-expanded="false"
                       title="Show or hide objects in this view (the model does not change)">Objects ▾</button>
               <div id="objects-menu" class="menu objects-menu" hidden></div>
