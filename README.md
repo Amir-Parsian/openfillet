@@ -184,6 +184,8 @@ installing anything else.
     made parts, bought standard parts with price breaks, sheet metal nested on stock sheets and fitting
     labour, with the largest costs; quote sheets (.md, .csv) to share, and costs in the bill of
     materials; an estimate, not a quote. See [docs/part-cost.md](docs/part-cost.md).
+  - simulation: which analysis answers which question, and how they work together, is in
+    [docs/simulation.md](docs/simulation.md)
   - stress analysis (FEA): will the part hold? Fixed, sliding, symmetry (at any angle), moved and
     elastic (spring) faces; forces, pressures, torques, moments, remote and bearing loads, its own
     weight, spinning, heating and faces held hot or cold; mesh refinement at faces, edges and points;

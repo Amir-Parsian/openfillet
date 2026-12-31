@@ -137,6 +137,8 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   iteration history and a colour plot; in the web app the shape is coloured by its stress in the 3D view. One
   load case, stiffness only, no manufacturing constraints: the result is a shape to remodel from and verify
   with `analyze_stress`. See [docs/topology.md](docs/topology.md).
+- A guide to the analyses: which one answers which question and how they work together
+  ([docs/simulation.md](docs/simulation.md)).
 
 ### Changed
 
