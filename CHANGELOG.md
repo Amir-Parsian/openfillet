@@ -142,6 +142,12 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   16.3k): the working rules for drawings, stress analysis and assemblies moved from the system prompt into the
   descriptions of those tools, which load on request, and the `load_tools` group list is shorter. The
   `standard_parts` group now names the power transmission parts it holds.
+- More room for the conversation with a small context window, about 1,750 tokens: for a 32k window (a local
+  model) the fixed prompt is 14.4k of the 16.4k allowed instead of 16.1k. With such a window, and with the lean
+  tool set, the material and mass tools (new group `materials`), `loft` and `sweep` (group `shaping`) and
+  `suppress_feature` and `set_tip` (group `sketch_rework`) now load on request like the other specialised
+  tools; larger windows keep them in every request. The system prompt no longer repeats what the descriptions
+  of `hole`, `add_standard_part`, `add_text` and `sheet_metal` say.
 - The install page ([docs/install.md](docs/install.md)) is in the order you need it: install and start, update,
   uninstall, then what the installer does. Uninstalling is now step by step with commands for each system: how to
   tell which way the installer chose, the Start menu and PATH entries, FreeCAD, and your settings, projects, cache

@@ -68,6 +68,9 @@ def test_small_context_window_gets_the_specialised_tools_on_request():
     names = {s.name for s in specs}
     assert "load_tools" in names and "create_primitive" in names
     assert not names & {"create_drawing", "add_joint", "export_2d", "check_printability"}
+    # tools that few conversations need wait in a group too, with a small window only (see below)
+    rare = {"mass_properties", "set_material", "list_materials", "loft", "sweep", "suppress_feature", "set_tip"}
+    assert not names & rare and rare <= {t for g in GROUPS for t in GROUPS[g][1]}
     tokens = agent._fixed_tokens(specs)
     assert tokens < OLLAMA_WINDOW // 2, "the fixed prompt for a 32k window grew to ~%d tokens" % tokens
     # a window with room for every tool, or an unknown one, keeps them all but the groups on request
@@ -75,7 +78,7 @@ def test_small_context_window_gets_the_specialised_tools_on_request():
     for window in (200000, 0):
         specs = full_agent([], window)[0].tool_specs()
         names = {s.name for s in specs}
-        assert {"check_printability", "export_2d"} <= names and not names & on_request
+        assert {"check_printability", "export_2d"} | rare <= names and not names & on_request
         load = [s for s in specs if s.name == "load_tools"][0]
         assert set(load.parameters["properties"]["groups"]["items"]["enum"]) == set(ON_REQUEST)
 
@@ -111,6 +114,28 @@ def test_small_context_window_loads_a_tool_group_when_the_model_asks():
     assert agent.run("draw the part on a sheet").status == "done"
     assert "create_drawing" not in seen[0] and "load_tools" in seen[0]
     assert "create_drawing" in seen[1] and "add_joint" not in seen[1]
+
+
+def test_small_context_window_serves_a_waiting_tool_the_model_calls_by_name():
+    """The system prompt names tools that wait in a group (mass_properties). A model that calls one
+    without load_tools is served, and the conversation has the group's definitions from the next turn on."""
+    call = ToolCall("c1", "mass_properties", {"objects": ["Box"]})
+    script = [("", [call], STOP_TOOL_USE), ("ok", [], STOP_END), ("ok", [], STOP_END)]
+    agent, provider = full_agent(script, OLLAMA_WINDOW)
+    seen = []
+    generate = provider.generate
+
+    def record(request, on_event=None, cancel=None):
+        seen.append({t.name for t in request.tools})
+        return generate(request, on_event, cancel)
+
+    provider.generate = record
+    assert agent.run("what does it weigh?").status == "done"
+    result = agent.messages[2].content[0]
+    assert isinstance(result, ToolResult) and "unknown tool" not in result.text
+    assert "mass_properties" not in seen[0] and "load_tools" in seen[0]
+    assert agent.run("and in steel?").status == "done"
+    assert {"mass_properties", "set_material", "list_materials"} <= seen[2] and "loft" not in seen[2]
 
 
 def test_tool_descriptions_carry_no_source_indentation():
