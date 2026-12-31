@@ -33,6 +33,10 @@ The integration tests need a Python that can import FreeCAD. The simplest is the
 from conda-forge: `conda create -n fc -c conda-forge freecad pytest`. If you can't run them, say so in the pull
 request: CI runs them on FreeCAD 1.0 and the latest version.
 
+The tests of the stress, heat and flow analyses are skipped where their solvers are not installed. CI installs
+them and runs these tests too: CalculiX and Gmsh beside FreeCAD (add `calculix gmsh` to the command above),
+OpenFOAM in an environment of its own, as [docs/cfd.md](docs/cfd.md#installing-openfoam) describes for conda.
+
 ## What a change needs
 
 - **The standard library only.** OpenFillet runs inside FreeCAD's bundled Python, where users can't easily

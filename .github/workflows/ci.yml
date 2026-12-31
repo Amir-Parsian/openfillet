@@ -73,7 +73,7 @@ jobs:
         shell: bash -el {0}
     steps:
       - uses: actions/checkout@v4
-      - name: Week, to refresh the cached FreeCAD environment weekly
+      - name: Week, to refresh the cached FreeCAD and OpenFOAM environments weekly
         id: week
         run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
         shell: bash
@@ -96,9 +96,32 @@ jobs:
         run: |
           which ccx gmsh
           gmsh --version
+      - name: Cached OpenFOAM environment
+        id: openfoam-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/conda-openfoam
+          key: openfoam-${{ runner.os }}-${{ runner.arch }}-${{ steps.week.outputs.week }}
+      - name: Flow solver (analyze_flow)
+        # conda-forge's package: the runner's Ubuntu (26.04) has no apt package of OpenFOAM. In an
+        # environment of its own: beside FreeCAD, conda picks an older FreeCAD to fit it.
+        id: openfoam
+        run: |
+          prefix="$HOME/conda-openfoam"
+          [ -x "$prefix/bin/simpleFoam" ] || micromamba create -y -q -p "$prefix" -c conda-forge openfoam
+          micromamba list -p "$prefix" openfoam
+          ls "$prefix/bin/simpleFoam" "$prefix/etc/controlDict"
+          echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/save@v4
+        if: steps.openfoam-cache.outputs.cache-hit != 'true'
+        with:
+          path: ~/conda-openfoam
+          key: ${{ steps.openfoam-cache.outputs.cache-primary-key }}
       - name: Headless integration tests
         env:
           OPENFILLET_REQUIRE_FEM: "1"  # the stress analysis tests must run, not skip
+          OPENFILLET_REQUIRE_CFD: "1"  # nor the flow analysis tests
+          OPENFILLET_OPENFOAM: ${{ steps.openfoam.outputs.prefix }}
         run: python -m pytest -v tests/freecad
       - name: Desktop app finds FreeCAD and starts it as its engine
         if: ${{ !cancelled() }}
