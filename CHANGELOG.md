@@ -67,6 +67,19 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   built-in material now has a thermal conductivity and a specific heat (`thermal_conductivity_w_m_k`,
   `specific_heat_j_kg_k` in `set_material`'s properties and the [table](docs/materials.md)). See
   [docs/thermal.md](docs/thermal.md).
+- **Stress analysis of several parts** (`analyze_assembly_stress`, in the `simulation` tool group): a linear
+  static analysis of several solids together, each with its own material. Parts are joined where their faces
+  touch, which is found from the geometry (flat and curved faces, with the touching area): **bonded** by
+  default, in **contact** for the pairs you name (they can separate and slide, with optional friction), or not
+  connected. Supports and loads go on faces of named objects as in `analyze_stress`; an assembly's name stands
+  for all its solid parts. The result gives each part's peak stress, displacement and safety factor, the force
+  and moment every connection carries (normal and shear for a flat one), whether a contact is closed, open or
+  partly open with its peak pressure, the support reaction against the loads, and one colour plot of all parts.
+  A part that nothing holds is refused by name; a part held only by contact gets soft springs whose share of
+  the load is reported and must be negligible. Checked with CalculiX against beam and bar formulas: two bonded
+  halves bend like the fused solid, a steel and aluminium bar stretches by the sum of its parts, two stacked
+  beams deflect four times as much in frictionless contact as bonded, a pressed contact carries the force and
+  a pulled one opens, friction holds a block below μN. See [docs/fem-assembly.md](docs/fem-assembly.md).
 
 ### Changed
 

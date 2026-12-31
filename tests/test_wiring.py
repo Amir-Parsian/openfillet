@@ -20,7 +20,7 @@ TOOLS = set(REG.names())
 READ_ONLY = {
     "get_document_info", "get_object_details", "get_topology", "get_selection", "measure", "check_geometry",
     "check_printability", "check_manufacturability", "mass_properties", "capture_view", "get_drawing_info",
-    "check_interference", "inspect_api", "stress_results", "heat_results",
+    "check_interference", "inspect_api", "stress_results", "heat_results", "analyze_assembly_stress",
     "fit_calc", "tolerance_stack", "bearing_life", "shaft_check", "beam_calc", "belt_drive", "fatigue_check",
     "recognize_features",
     "bolt_joint",
@@ -36,7 +36,8 @@ NOT_UNDONE_WRITERS = {
     "simulate_dynamics",
 }
 # Tools that reach beyond the document and local files (run code or another program).
-OPEN_WORLD = {"run_python", "slice_for_print", "analyze_stress", "analyze_vibration", "analyze_heat"}
+OPEN_WORLD = {"run_python", "slice_for_print", "analyze_stress", "analyze_vibration", "analyze_heat",
+              "analyze_assembly_stress"}
 
 
 def test_every_tool_is_in_at_most_one_group_and_groups_name_real_tools():

@@ -362,6 +362,14 @@ FEATURES: Tuple[Feature, ...] = (
        "specific heat fea fem calculix simulation",
        "analyze_heat heat_results",
        "This heat sink gets 15 W on its base and sits in still air at 25 °C: how hot does it get?"),
+    _f("stress-assembly", "Stress analysis of several parts", "Inspect",
+       "Check parts together under a load, each with its own material: bonded where they touch, or in contact "
+       "(free to lift off and slide, with friction); the force every joint carries.",
+       "fea fem finite element stress assembly several parts multiple bodies multi-body bonded glued welded "
+       "tie contact friction sliding separate lift off gap bearing pressure joint force transmitted interface "
+       "bracket on plate shaft hub pin hole bolted clamp stack two materials bimetal calculix simulation",
+       "analyze_assembly_stress",
+       "Fix the base plate, pull the bracket with 500 N and show the stress in both parts."),
     # -- meshes (STL, OBJ, 3MF) -----------------------------------------------------------------------
     _f("mesh-repair", "Repair a mesh (STL, OBJ, 3MF)", "Meshes",
        "Fix an imported mesh: holes, flipped or duplicate triangles, non-manifold parts, self-intersections.",

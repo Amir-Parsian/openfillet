@@ -37,6 +37,7 @@ _MODULES = (
     "fem_tools",
     "vibration_tools",
     "heat_tools",
+    "fem_assembly_tools",
     "cam_tools",
     "cost_tools",
     "bolt_calc",
