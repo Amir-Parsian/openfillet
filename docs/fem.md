@@ -27,7 +27,8 @@ In the web app the result also colours the part in the 3D view (see [In the 3D v
 Related analyses, each with its own guide: several parts together, bonded or in contact
 ([`analyze_assembly_stress`](fem-assembly.md)); the response to shaking, a shock or a drop
 ([`analyze_vibration`](vibration.md)); temperatures ([`analyze_heat`](thermal.md)); and where material
-can be removed from a part ([`optimize_topology`](topology.md)).
+can be removed from a part ([`optimize_topology`](topology.md)). [Simulation](simulation.md) says which
+analysis answers which question, flow and motion included.
 
 It is a design check, not a certification. Read [Limits](#limits) before you rely on a number.
 

@@ -27,10 +27,18 @@ On Windows, in PowerShell:
 powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/Amir-Parsian/openfillet/main/install.ps1 | iex"
 ```
 
-Or `pipx install openfillet`. The installer offers to download FreeCAD if you don't have it, and **Open sample
-project** on the first screen plays a recorded demo without an API key. More: [Install and
+Or `pipx install openfillet`. The installer offers to download FreeCAD if you don't have it. More: [Install and
 start](#install-and-start), [Set up a model](#set-up-a-model), [Use from an MCP client](#use-from-an-mcp-client),
 [What works and what doesn't yet](#what-works-and-what-doesnt-yet).
+
+**Two ways to try it**, both with FreeCAD doing the CAD work on your computer:
+
+- **Without a model: Open sample project** on the first screen. Its replies are scripted, the tool calls
+  are real, and FreeCAD builds an enclosure you can orbit, change and download. No API key is needed.
+  [First run](docs/first-run.md).
+- **With your own model: [the plate test](docs/plate-test.md).** Two requests make a plate with four holes
+  and widen it by 20 mm. The page says what to measure in FreeCAD, so you can check whether the holes
+  kept their distance from the edges and whether the model is still editable. About 20 minutes.
 
 An AI CAD copilot for [FreeCAD](https://www.freecad.org): text-to-CAD with the LLM of your choice, in its
 own interface, with FreeCAD as the engine in the background. Describe a part in plain language, and the
@@ -210,6 +218,11 @@ installing anything else.
   - topology optimisation: where material can be removed from a part while it stays stiff under its
     loads; the result is a mesh to remodel from, with a stress check of it. See
     [docs/topology.md](docs/topology.md).
+  - flow analysis (CFD): the flow of air, water or another fluid around a part (drag, lift, the wind's
+    force and moment, with a fixed or moving ground) or through one (pressure drop, loss coefficient, how
+    the flow divides between outlets), laminar or turbulent, with a colour picture of speed or pressure
+    on a cut through the flow or of the pressure on the walls (also on the part in the web app's 3D
+    view), solved with OpenFOAM, which you install separately. See [docs/cfd.md](docs/cfd.md).
   - simulation in the app: a dynamics run plays in the 3D view on a timeline, with charts of joint
     positions, speeds, forces, torque, power and energy; every analysis is kept as a study that can
     be run again after the model changed, old and new numbers side by side. See
@@ -253,19 +266,21 @@ installing anything else.
   "countersunk" or "weight"), a project, an object in the model or a file. Typos and initials work.
   A CAD feature puts a starter request in the message box for you to adjust and send.
 - **Also a web server.** The app's interface can be served to browsers from a server.
-- **Benchmark.** 52 CAD tasks with geometric checks, in a basic tier (33 single-feature tasks) and an
+- **Benchmark.** 53 CAD tasks with geometric checks, in a basic tier (34 single-feature tasks) and an
   advanced tier (19 realistic multi-feature parts), show which models actually build correct parts and
   catch regressions after prompt or tool changes. Pass rates by model: [docs/results.md](docs/results.md)
-  (none published yet). Also runs [CADGenBench](docs/cadgenbench.md).
+  (none published yet). It also checks a FreeCAD file you made against a task
+  ([the plate test](docs/plate-test.md)) and runs [CADGenBench](docs/cadgenbench.md).
 - **MCP server.** Use the CAD tools from Claude Desktop, Claude Code, Cursor or another MCP client.
 
 ## What works and what doesn't yet
 
-OpenFillet is at 0.1, its first public release. This is what to expect; each guide in [docs](docs/) lists
-its own limits in more detail.
+OpenFillet is young: its first public release was in December 2026, and until 1.0 a minor version may
+change settings, tool names and the MCP surface (the [changelog](CHANGELOG.md) lists what each release
+changed). This is what to expect; each guide in [docs](docs/) lists its own limits in more detail.
 
-**Tested.** CI builds parts with the 88 tools in FreeCAD 1.0 and the latest FreeCAD release, on Linux: each
-of the 52 benchmark tasks has a reference solution that must pass its geometric checks, and the README demo
+**Tested.** CI builds parts with the tools in FreeCAD 1.0 and the latest FreeCAD release, on Linux: each
+of the 53 benchmark tasks has a reference solution that must pass its geometric checks, and the README demo
 runs there as a test. The unit tests and the installers also run on macOS and Windows. FreeCAD 0.21 is
 supported on a best-effort basis.
 
@@ -314,6 +329,10 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
 - Heat transfer: the air or liquid around the part (convection coefficients are inputs), radiation
   between faces that see each other, several parts with contact resistance, properties that change
   with temperature ([heat transfer](docs/thermal.md#limits)).
+- Flow analysis: steady, incompressible flow of one fluid only: no heat, free surfaces, moving parts or
+  supersonic flow; the drag of smooth rounded shapes at high Reynolds numbers comes out too low; a flow
+  through a part needs the fluid's volume as a solid; run on Linux only so far
+  ([flow analysis](docs/cfd.md#limits)).
 - Hand calculations: fatigue of welds, plastics and printed parts, shaft deflection between bearings,
   angular contact and tapered bearings, V-belts and chains
   ([engineering calculations](docs/engineering.md#limits)).
@@ -328,7 +347,9 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
 don't promise that a part will print or machine ([docs/dfm.md](docs/dfm.md)). Mass assumes a uniform, solid
 material. The stress, vibration and heat analyses are design checks rather than certifications: they
 idealise supports, joints and materials, and the fatigue check is an estimate from typical values. They
-need Gmsh and CalculiX ([docs/fem.md](docs/fem.md)). Check dimensions yourself.
+need Gmsh and CalculiX ([docs/fem.md](docs/fem.md)). The flow analysis is an estimate on a coarse mesh with
+a turbulence model, good for comparing shapes; it needs OpenFOAM ([docs/cfd.md](docs/cfd.md)). Check
+dimensions yourself.
 
 **Still changing.** Settings, tool names and the MCP surface may change before 1.0; the
 [changelog](CHANGELOG.md) will say when they do.
@@ -497,6 +518,8 @@ Some examples:
   material?"* (see [topology optimisation](docs/topology.md))
 - *"The heat sink gets 15 W on its base in still air at 25 °C: how hot does it get, and how long until
   it is within 5 degrees of that?"* (see [heat transfer](docs/thermal.md))
+- *"How much drag does the housing have in air at 60 km/h?"* / *"12 L/min of water goes in at the big port:
+  what is the pressure drop, and how much comes out of each outlet?"* (see [flow analysis](docs/cfd.md))
 - *"Export the body as STEP and STL to ~/exports."*
 - *"Import outline.dxf, pad it 3 mm and add the holes."* / *"Export the top face as DXF for laser cutting."*
 - *"Make an A3 drawing with front, top, right and iso views, dimensions and hole callouts, and export
@@ -574,6 +597,13 @@ the model provider sees the same kind of summaries plus the names of the project
 and edges you picked, and the images `capture_view` renders.
 With an MCP client, the client decides what it sends to its own model: the tool results and, if it
 reads them, the document summary and the copilot's prompt.
+
+**The computing happens on your computer.** The model decides what to do and explains the results, but it
+does not work them out: geometry, drawings, stress, vibration, heat and flow analysis, dynamic simulation, slicing, toolpaths and the
+calculations are computed by FreeCAD and the programs their guides name (Gmsh and CalculiX, OpenFOAM, your
+slicer),
+on your machine and without a network. Only the conversation with the model goes out, and with a local
+model (Ollama, LM Studio) the app works offline.
 
 ## Materials and mass
 
@@ -915,14 +945,15 @@ here too. `serve` starts the [web server](#run-it-as-a-web-server-instead), and 
 
 `openfillet bench` runs CAD tasks against model profiles and checks the geometry each model builds:
 solids, validity, bounding box, volume, holes, PartDesign use, parameters that really drive the model,
-exported files and numeric answers. It needs FreeCAD, like `chat`, and the task files in `bench/`, so run
-it from a clone of this repository:
+exported files and numeric answers. It needs FreeCAD, like `chat`. The tasks come with the package, so the
+installed `openfillet bench` works too; from a clone:
 
 ```bash
 python -m openfillet bench --profile anthropic --profile openai --repeat 3 --out bench-results
 python -m openfillet bench --profile anthropic=claude-haiku-5-5 --category holes   # another model, some tasks
 python -m openfillet bench --list                                                   # the tasks (no FreeCAD needed)
 python -m openfillet bench --profile anthropic --tier advanced --repeat 3          # only the advanced tier
+python -m openfillet bench --task plate-widen --check plate.FCStd                   # check a file you made
 python -m openfillet bench --table bench-results --update docs/results.md          # publish the pass-rate table
 ```
 
@@ -933,9 +964,9 @@ per category, steps, tool calls and errors, `run_python` use, tokens, time, and 
 final `.FCStd`, the exported files and what the checks measured. `--python deny` or `--python off` tests
 the models without `run_python`.
 
-The 33 basic tasks in `openfillet/bench/suite/tasks/` cover primitives and booleans, sketch and pad, holes and patterns, fillets
+The 34 basic tasks in `openfillet/bench/suite/tasks/` cover primitives and booleans, sketch and pad, holes and patterns, fillets
 and chamfers on specific edges, shells, revolve, loft and sweep, spreadsheet parameters, edits to an imported
-STEP file, measurement questions, export and a follow-up turn. The 19 advanced tasks are realistic parts with
+STEP file, measurement questions, export, a follow-up turn and [the plate test](docs/plate-test.md). The 19 advanced tasks are realistic parts with
 several features each (an enclosure with bosses and a lid lip, a flange, a keyed shaft, a gear and a gear pair,
 sheet-metal brackets with a flat-pattern DXF, a plate fastened with standard screws, a threaded shaft with a
 cross hole, an engraved part number, an assembly with a clearance check, ISO fits, multi-change STEP edits, a three-turn redesign); reports

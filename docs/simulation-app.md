@@ -75,11 +75,11 @@ Forces and torques are averages over the time since the previous sample, as in t
 ## Simulations: the saved studies
 
 Each successful run of an analysis is kept as a **study**: `analyze_stress` (static, modal, buckling),
-`analyze_vibration`, `analyze_heat`, `analyze_assembly_stress` and `simulate_dynamics`. A study is the
-tool, its arguments, the result's summary and a few key numbers, and when it ran. The studies are stored
-in the model's FreeCAD file, so they are there after a restart, in every downloaded `.FCStd`, and in each
-[version](history.md) of the model. `optimize_topology` is not a study: it makes a new shape, which is in
-the model itself.
+`analyze_vibration`, `analyze_heat`, `analyze_assembly_stress`, `analyze_flow` and `simulate_dynamics`.
+A study is the tool, its arguments, the result's summary and a few key numbers, and when it ran. The
+studies are stored in the model's FreeCAD file, so they are there after a restart, in every downloaded
+`.FCStd`, and in each [version](history.md) of the model. `optimize_topology` is not a study: it makes a
+new shape, which is in the model itself.
 
 Running the same analysis again with the same setup updates its study instead of adding one. A different
 setup (another load, another analysis type, another part) is a new study. Arguments that only say what to

@@ -16,6 +16,7 @@ which one fits a question and how they work together.
 | How does the mechanism move? Which forces, which motor torque? | `simulate_dynamics` | [Dynamic simulation](dynamics.md) |
 | Do the parts collide anywhere over a joint's range? (no time, no forces) | `motion_study` | [Assemblies](assemblies.md#motion-studies) |
 | Where can I remove material and keep the part stiff? | `optimize_topology` | [Topology optimisation](topology.md) |
+| How much drag or wind load? How much pressure does the flow lose, and how does it divide? | `analyze_flow` | [Flow analysis](cfd.md) |
 | A fit, a bearing, a shaft, a key, a beam, a belt by formula | the hand calculations | [Engineering calculations](engineering.md) |
 
 ## How they work together
@@ -34,6 +35,8 @@ which one fits a question and how they work together.
   `analyze_vibration` adds damping and the size of the excitation and gives the stress at them.
 - **From a layout to a part.** `optimize_topology` gives a mesh that shows where the material
   carries load. Remodel it as a real part, then check that part with `analyze_stress`.
+- **From a flow to a load.** `analyze_flow` gives the force of the wind or the stream on a part; put it
+  on the part as a load in `analyze_stress`.
 - **After a change.** Every run is kept as a study in the model file. In the app, **Simulations**
   lists them, marks those whose part has changed since, and runs them again with the same setup, old
   and new numbers side by side. A dynamics run plays in the 3D view. See
@@ -43,11 +46,13 @@ which one fits a question and how they work together.
 
 The finite element analyses (stress, several parts, vibration, heat, topology) mesh with **Gmsh** and
 solve with **CalculiX**, the programs FreeCAD's own FEM workbench uses; see
-[Installing Gmsh and CalculiX](fem.md#installing-gmsh-and-calculix). The dynamic simulation and the
-hand calculations need nothing besides FreeCAD.
+[Installing Gmsh and CalculiX](fem.md#installing-gmsh-and-calculix). The flow analysis meshes and
+solves with **OpenFOAM**; see [Installing OpenFOAM](cfd.md#installing-openfoam). The dynamic simulation
+and the hand calculations need nothing besides FreeCAD.
 
 Parts need a material ([Materials](materials.md)): its stiffness and strength for stress, its density
-for anything that moves or vibrates, its conductivity and specific heat for heat.
+for anything that moves or vibrates, its conductivity and specific heat for heat. The flow analysis
+takes a fluid instead.
 
 ## What to expect
 

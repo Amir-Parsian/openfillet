@@ -33,7 +33,7 @@ CGB_DATA = os.path.join(ROOT, "tests", "data", "cadgenbench")
 def test_advanced_tier_is_complete():
     suite = load_suite()  # the built-in suite, inside the package
     basic, advanced = suite.select(tiers=["basic"]), suite.select(tiers=["advanced"])
-    assert len(basic) == 33 and 17 <= len(advanced) <= 22
+    assert len(basic) == 34 and 17 <= len(advanced) <= 22
     assert {t.tier for t in suite.tasks} == {"basic", "advanced"}
     for t in advanced:
         assert t.difficulty in (2, 3) or t.id == "heatsink-fins", t.id

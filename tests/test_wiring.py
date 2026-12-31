@@ -1,9 +1,12 @@
 """Every tool is wired the same way: tool group, search entry, MCP annotations, ribbon, system prompt.
+And the packages that compute stay on the user's machine: no network, no model.
 
 Feature branches each add tools and wire them in several places; these checks catch the seams between
 them. A new tool fails here until it is classified on purpose.
 """
 
+import ast
+import os
 import re
 
 from openfillet.agent.prompts import SYSTEM_PROMPT
@@ -20,7 +23,7 @@ TOOLS = set(REG.names())
 READ_ONLY = {
     "get_document_info", "get_object_details", "get_topology", "get_selection", "measure", "check_geometry",
     "check_printability", "check_manufacturability", "mass_properties", "capture_view", "get_drawing_info",
-    "check_interference", "inspect_api", "stress_results", "heat_results",
+    "check_interference", "inspect_api", "stress_results", "heat_results", "flow_results",
     "fit_calc", "tolerance_stack", "bearing_life", "shaft_check", "beam_calc", "belt_drive", "fatigue_check",
     "recognize_features",
     "bolt_joint",
@@ -38,7 +41,7 @@ NOT_UNDONE_WRITERS = {
 }
 # Tools that reach beyond the document and local files (run code or another program).
 OPEN_WORLD = {"run_python", "slice_for_print", "analyze_stress", "analyze_vibration", "analyze_heat",
-              "analyze_assembly_stress", "optimize_topology", "simulation_studies"}
+              "analyze_assembly_stress", "optimize_topology", "analyze_flow", "simulation_studies"}
 
 
 def test_every_tool_is_in_at_most_one_group_and_groups_name_real_tools():
@@ -98,3 +101,63 @@ def test_prompt_names_only_real_tools():
     other = {"load_tools", "freecad_context", "not_dimensioned", "layout_problems", "suggested_orientation"}
     unknown = words - TOOLS - params - groups - other
     assert not unknown, sorted(unknown)
+
+
+# ----------------------------------------------------------------------
+# the model decides, engines compute (docs/architecture.md): analyses run on the user's machine, offline
+# ----------------------------------------------------------------------
+
+ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "openfillet")
+# The packages that compute: geometry, analyses, drawings, toolpaths, slicing, rendering.
+COMPUTE_PACKAGES = ["tools", "dynamics", "cfd", "cam", "slicing", "drawing2d", "scene"]
+# What opens a network connection.
+NETWORK_MODULES = {"socket", "ssl", "http.client", "urllib.request", "ftplib", "smtplib", "xmlrpc.client"}
+# All of the model layer these packages may use: the neutral message types.
+MODEL_LAYER, MESSAGE_TYPES = "openfillet.llm", "openfillet.llm.types"
+
+
+def imported_names(source, package):
+    """Every module a source file imports, anywhere in it, as absolute dotted names. ``from a import b``
+    gives both ``a`` and ``a.b``, because ``b`` may be a module."""
+    names = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            names.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            parts = package.split(".")
+            base = parts[:len(parts) - node.level + 1] if node.level else []
+            module = ".".join(base + ([node.module] if node.module else []))
+            names.add(module)
+            names.update(module + "." + alias.name for alias in node.names)
+    return names
+
+
+def within(name, module):
+    return name == module or name.startswith(module + ".")
+
+
+def off_machine(names):
+    """The imports that reach a network or the model."""
+    found = {n for n in names if any(within(n, m) for m in NETWORK_MODULES)}
+    found |= {n for n in names if within(n, MODEL_LAYER) and n != MODEL_LAYER and not within(n, MESSAGE_TYPES)}
+    return found
+
+
+def test_the_import_check_sees_every_way_to_import():
+    source = ("import http.client\nfrom urllib import request, parse\n"
+              "def lazy():\n    from ..llm import http\n    from ..llm.types import ToolCall\n    from . import fem\n")
+    assert off_machine(imported_names(source, "openfillet.tools")) == {
+        "http.client", "urllib.request", "openfillet.llm.http"}
+
+
+def test_computation_needs_no_network_and_no_model():
+    found = []
+    for package in COMPUTE_PACKAGES:
+        for folder, _, files in os.walk(os.path.join(ROOT, package)):
+            for name in sorted(f for f in files if f.endswith(".py")):
+                path = os.path.join(folder, name)
+                dotted = ".".join(["openfillet"] + os.path.relpath(folder, ROOT).split(os.sep))
+                with open(path, encoding="utf-8") as fh:
+                    bad = off_machine(imported_names(fh.read(), dotted))
+                found += ["%s imports %s" % (os.path.relpath(path, ROOT), n) for n in sorted(bad)]
+    assert not found, found

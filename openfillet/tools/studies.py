@@ -31,7 +31,7 @@ from .registry import ToolError, ToolOutput, ToolRegistry, enum, string
 
 #: The tools whose runs are kept as studies. A new analysis tool is added here and nowhere else.
 STUDY_TOOLS: Tuple[str, ...] = ("analyze_stress", "simulate_dynamics", "analyze_heat", "analyze_vibration",
-                               "analyze_assembly_stress")
+                               "analyze_assembly_stress", "analyze_flow")
 
 PROPERTY = "CopilotStudies"
 FORMAT = 1
@@ -61,6 +61,8 @@ TOOL_OUTPUT_ARGUMENTS: Dict[str, Tuple[str, ...]] = {
     "analyze_heat": ("view",),
     "analyze_vibration": ("view",),
     "analyze_assembly_stress": ("view",),
+    # the camera and the cut of its picture, and the new folder a run can keep its OpenFOAM case in
+    "analyze_flow": ("view", "section_point", "section_normal", "keep_case"),
 }
 #: Arguments that name what a study is about, in the order they are looked for.
 TARGET_ARGUMENTS: Tuple[str, ...] = ("object", "assembly", "body", "part")
@@ -71,7 +73,8 @@ TARGET_SEPARATOR = ","
 
 #: What a study is called until it is renamed: "<title>: <target>".
 TITLES: Dict[str, str] = {"analyze_stress": "Stress", "simulate_dynamics": "Dynamics", "analyze_heat": "Heat",
-                          "analyze_vibration": "Vibration response", "analyze_assembly_stress": "Assembly stress"}
+                          "analyze_vibration": "Vibration response", "analyze_assembly_stress": "Assembly stress",
+                          "analyze_flow": "Flow"}
 ANALYSIS_TITLES: Dict[str, str] = {"modal": "Vibration modes", "buckling": "Buckling"}
 
 #: tool -> (name, unit, path into the result). The first MAX_NUMBERS that the result has are kept.
@@ -102,6 +105,15 @@ KEY_NUMBERS: Dict[str, Tuple[Tuple[str, str, str], ...]] = {
         ("max von Mises stress", "MPa", "stress.max_von_mises_mpa"),
         ("max displacement", "mm", "displacement.max_displacement_mm"),
         ("safety factor", "", "safety.safety_factor"),
+    ),
+    "analyze_flow": (  # a flow around a part has the first three, a flow through one the next three
+        ("drag", "N", "drag_n"),
+        ("lift", "N", "lift_n"),
+        ("drag coefficient", "", "drag_coefficient"),
+        ("pressure drop", "Pa", "pressure_drop_pa"),
+        ("total pressure loss", "Pa", "total_pressure_loss_pa"),
+        ("loss coefficient", "", "loss_coefficient"),
+        ("max speed", "m/s", "max_speed_m_s"),
     ),
 }
 _UNITS = (("_mpa", "MPa"), ("_gpa", "GPa"), ("_mm_s", "mm/s"), ("_deg_s", "deg/s"), ("_m_s2", "m/s²"), ("_mm", "mm"),

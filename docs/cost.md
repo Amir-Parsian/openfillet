@@ -144,7 +144,7 @@ What this shows, plainly:
 - **Specialised groups on request.** Some groups wait for `load_tools` with the full tool set too
   (`ON_REQUEST` in `openfillet/agent/toolsets.py`: drawings, assemblies, standard parts, external threads,
   sheet metal, slicing for printing, stress analysis and the other analyses (several parts, vibration,
-  heat, topology optimisation, dynamics), design variants, CNC toolpaths, part cost estimates, hand
+  heat, topology optimisation, flow, dynamics), design variants, CNC toolpaths, part cost estimates, hand
   calculations and feature recognition): work that most conversations never need, so their definitions do
   not cost every request. The `load_tools` description lists them with their tools, and the model loads
   one when the request calls for it.

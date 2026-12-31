@@ -384,6 +384,14 @@ FEATURES: Tuple[Feature, ...] = (
        "design space bracket organic shape fea calculix",
        "optimize_topology",
        "Keep the bolt faces fixed, put 800 N down on the end face and show where I can remove half the material."),
+    _f("flow", "Flow analysis (CFD)", "Inspect",
+       "Air or water flowing around a part (drag, lift, wind load) or through one (pressure drop, how the flow "
+       "divides), with a picture of the flow. Needs OpenFOAM installed.",
+       "cfd flow fluid dynamics aerodynamics aero hydrodynamics drag lift downforce wind load wind tunnel air "
+       "water oil gas stream speed velocity pressure drop loss pipe duct manifold nozzle valve elbow tee inlet "
+       "outlet flow rate reynolds turbulent laminar openfoam simulation coefficient cd streamlines wake",
+       "analyze_flow flow_results",
+       "How much drag does this body have in air at 50 km/h?"),
     # -- meshes (STL, OBJ, 3MF) -----------------------------------------------------------------------
     _f("mesh-repair", "Repair a mesh (STL, OBJ, 3MF)", "Meshes",
        "Fix an imported mesh: holes, flipped or duplicate triangles, non-manifold parts, self-intersections.",

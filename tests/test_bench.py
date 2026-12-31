@@ -105,6 +105,15 @@ def test_task_validation_reports_every_problem(tmp_path):
                      "unknown check type 'nope'", "needs at least one of size", "'value' must be a number",
                      "'axis' must be", "only solids, valid", "'format' must be one of", "no function 'missing'"):
         assert expected in msg, expected
+    # a parameter-change check may hold python checks (they run on the changed model); an export check may not
+    drives = {"type": "expression_drives", "parameter": "t", "value": 3,
+              "checks": [{"type": "bbox", "size": [1, 2, 3]}, {"type": "python", "function": "known"}]}
+    assert validate_task(_task(checks=[drives]), python_checks=["known"]).checks == [drives]
+    with pytest.raises(TaskError, match="no function 'known'"):
+        validate_task(_task(checks=[drives]), python_checks=["other"])
+    with pytest.raises(TaskError, match="can be nested in file_exported"):
+        validate_task(_task(checks=[{"type": "file_exported", "format": "step",
+                                     "checks": [{"type": "python", "function": "known"}]}]), python_checks=["known"])
     with pytest.raises(TaskError, match="fixture part.step not found"):
         validate_task(_task(start="part.step"), "t.json", fixtures_dir=str(tmp_path))
     with pytest.raises(TaskError, match="file name in the fixtures folder"):
@@ -233,6 +242,13 @@ def test_expression_drives_reads_the_probe():
     assert run1(check, plate(probes={"3": {"error": "no spreadsheet alias thickness"}}), key="3") == (
         False, "no spreadsheet alias thickness")
     assert run1(check, plate(), key="3") == (False, "not measured")
+    # a python check inside reads its result from the changed model's description, under its own index
+    check["checks"].append({"type": "python", "function": "hole_positions"})
+    ok, detail = run1(check, plate(probes={"3": dict(changed, python={"2": {"ok": True, "detail": "holes at (8, 8)"}})}), key="3")
+    assert ok and detail.endswith("1 solid; holes at (8, 8)")
+    ok, detail = run1(check, plate(probes={"3": dict(changed, python={"2": {"ok": False, "detail": "no hole at (8, 8)"}})}), key="3")
+    assert not ok and detail == "with thickness = 10: python: no hole at (8, 8)"
+    assert not run1(check, plate(probes={"3": changed}), key="3")[0]  # the nested check was not run
 
 
 def test_file_exported():
@@ -495,6 +511,13 @@ class FakeBackend:
         if fixture and os.path.basename(fixture) in self.broken:
             raise RuntimeError("cannot import %s" % os.path.basename(fixture))
         self.fixtures.append(fixture)
+        self.ctx = FakeCtx()
+        return self.ctx
+
+    def open(self, path):
+        if os.path.basename(path) in self.broken:
+            raise RuntimeError("cannot open %s" % os.path.basename(path))
+        self.opened = path
         self.ctx = FakeCtx()
         return self.ctx
 
@@ -764,6 +787,88 @@ def test_cli_bench(capsys, tmp_path, monkeypatch):
     assert "has no API key (set NO_KEY_ENV_FOR_TEST)" in capsys.readouterr().err
     assert cli.main(["bench", "--config", config, "--profile", "Nope"]) == 2
     assert "unknown profile 'Nope'" in capsys.readouterr().err
+
+
+def test_check_file_checks_a_saved_document(tmp_path):
+    """``bench --check``: a file is measured against one task; checks it has no data for are skipped."""
+    suite = make_suite(tmp_path, [{"id": "t", "category": "c", "start": None, "turns": ["make it", "how far apart?"], "checks": [
+        {"type": "solids", "equals": 1},
+        {"type": "bbox", "label": "80 x 50 x 6 mm", "size": [80, 50, 6]},
+        {"type": "answer_number", "label": "64 mm apart", "value": 64},
+        {"type": "file_exported", "format": "step"},
+    ]}])
+    task = suite.get("t")
+    res = R.check_file(suite, task, "/models/plate.FCStd", backend=FakeBackend())
+    assert res["passed"] and res["freecad"] == "9.9.9" and res["error"] is None
+    assert [(c["ok"], bool(c.get("skipped"))) for c in res["checks"]] == [(True, False), (True, False), (False, True), (False, True)]
+    report = R.check_file_report(res).splitlines()
+    assert report[0] == "t: plate.FCStd" and report[1] == "  pass  solids: 1 solid"
+    assert report[2] == "  pass  80 x 50 x 6 mm: size 80 x 50 x 6"
+    assert report[3].startswith("  skip  64 mm apart: not checked: give the copilot's answer with --answer")
+    assert report[-1].startswith("PASS: 2 of 2 checks passed, 2 skipped (OpenFillet ") and "FreeCAD 9.9.9" in report[-1]
+
+    res = R.check_file(suite, task, "plate.FCStd", answer="They are 64 mm apart.", backend=FakeBackend())
+    assert res["passed"] and [c["ok"] for c in res["checks"]] == [True, True, True, False]
+    res = R.check_file(suite, task, "plate.FCStd", answer="60 mm", backend=FakeBackend())
+    assert not res["passed"] and "FAIL  64 mm apart" in R.check_file_report(res)
+    assert R.check_file_report(res).splitlines()[-1].startswith("FAIL: 2 of 3 checks passed, 1 skipped")
+
+    wrong = FakeBackend(plate(bbox={"min": [0, 0, 0], "max": [100, 50, 6], "size": [100, 50, 6]}))
+    res = R.check_file(suite, task, "plate.FCStd", backend=wrong)
+    assert not res["passed"] and "FAIL  80 x 50 x 6 mm: size 100 x 50 x 6 (expected" in R.check_file_report(res)
+    res = R.check_file(suite, task, "plate.FCStd", backend=FakeBackend(broken={"plate.FCStd"}))
+    assert not res["passed"] and R.check_file_report(res).splitlines()[-1] == "ERROR: RuntimeError: cannot open plate.FCStd"
+
+
+def test_cli_bench_check(capsys, tmp_path, monkeypatch):
+    from openfillet import cli
+
+    model = tmp_path / "plate.FCStd"
+    model.write_text("fcstd")
+    assert cli.main(["bench", "--check", str(model)]) == 2
+    assert "--check needs one task" in capsys.readouterr().err
+    assert cli.main(["bench", "--task", "plate-widen", "--check", str(tmp_path / "missing.FCStd")]) == 2
+    assert "no file at" in capsys.readouterr().err
+    step = tmp_path / "plate.step"
+    step.write_text("ISO-10303-21;")
+    assert cli.main(["bench", "--task", "plate-widen", "--check", str(step)]) == 2
+    assert "FreeCAD document" in capsys.readouterr().err
+    assert cli.main(["bench", "--task", "plate-widen", "--answer", "80"]) == 2
+    assert "--answer goes with --check" in capsys.readouterr().err
+
+    monkeypatch.delitem(sys.modules, "FreeCAD", raising=False)  # as from the installed command
+    monkeypatch.setattr(cli, "find_freecad", lambda: False)
+    handed = []
+    monkeypatch.setattr(cli, "run_in_freecad", lambda args, argv: handed.append(argv) or 7)
+    assert cli.main(["bench", "--task", "plate-widen", "--check", str(model)]) == 7  # runs again inside FreeCAD
+    assert handed == [["bench", "--task", "plate-widen", "--check", str(model)]]
+
+    monkeypatch.setattr(cli, "find_freecad", lambda: True)
+    seen = {}
+
+    def fake_check_file(suite, task, path, answer=None):
+        seen.update(task=task.id, path=path, answer=answer)
+        return {"task": task.id, "file": path, "passed": seen.get("pass", True), "error": None, "freecad": "9.9.9",
+                "checks": [{"type": "valid", "ok": seen.get("pass", True), "detail": "valid"}]}
+
+    monkeypatch.setattr(R, "check_file", fake_check_file)
+    assert cli.main(["bench", "--task", "plate-widen", "--check", str(model), "--answer", "80 mm"]) == 0
+    assert (seen["task"], seen["path"], seen["answer"]) == ("plate-widen", str(model), "80 mm")
+    assert "PASS: 1 of 1 checks passed" in capsys.readouterr().out
+    seen["pass"] = False
+    assert cli.main(["bench", "--task", "plate-widen", "--check", str(model)]) == 1
+    assert "FAIL  valid" in capsys.readouterr().out
+
+
+def test_the_plate_test_task():
+    """docs/plate-test.md gives the two requests and the checks of this task to testers: keep them in step."""
+    task = load_suite().get("plate-widen")
+    assert len(task.turns) == 2 and task.tier == "basic"
+    assert "80 mm wide" in task.turns[0] and "100 mm" in task.turns[1]
+    with open(os.path.join(ROOT, "docs", "plate-test.md"), encoding="utf-8") as fh:
+        page = " ".join(fh.read().replace("\n> ", "\n").split())  # the requests are block quotes
+    for turn in task.turns:
+        assert turn in page, "docs/plate-test.md does not quote the request: %s" % turn
 
 
 def test_cli_config_before_or_after_the_command():

@@ -116,6 +116,11 @@ def test_arguments_without_output_files_and_one_key_per_setup():
     assert studies.study_arguments("some_new_tool", {"object": "A", "view": "top", "csv": "t.csv"}) == {
         "object": "A", "view": "top"}
     assert studies.study_arguments("analyze_heat", {"object": "A", "view": "top", "csv": "t.csv"}) == {"object": "A"}
+    # a flow study is the same study wherever its picture is cut, and a rerun keeps no OpenFOAM case
+    assert studies.study_arguments("analyze_flow", {"object": "Bore", "flow": "through", "plot": "pressure",
+                                                    "section_point": [0, 0, 4], "section_normal": [0, 0, 1],
+                                                    "view": "top", "keep_case": "case1"}) == {
+        "object": "Bore", "flow": "through", "plot": "pressure"}
     key = studies.arguments_key("simulate_dynamics", kept)
     assert key == studies.arguments_key("simulate_dynamics", dict(reversed(list(kept.items()))))
     assert key != studies.arguments_key("simulate_dynamics", dict(kept, duration=0.5))
@@ -162,6 +167,14 @@ def test_key_numbers_of_known_and_unknown_tools():
         "max von Mises stress", "safety factor", "worst frequency"]
     joined = {"stress": {"max_von_mises_mpa": 61.8}, "displacement": {"max_displacement_mm": 0.191}}
     assert [n["value"] for n in studies.key_numbers("analyze_assembly_stress", joined)] == [61.8, 0.191]
+    around = {"drag_n": 1.92, "lift_n": -0.04, "drag_coefficient": 0.47, "max_speed_m_s": 21.3, "iterations": 300}
+    assert [(n["name"], n["unit"], n["value"]) for n in studies.key_numbers("analyze_flow", around)] == [
+        ("drag", "N", 1.92), ("lift", "N", -0.04), ("drag coefficient", "", 0.47), ("max speed", "m/s", 21.3)]
+    through = {"pressure_drop_pa": 184.0, "total_pressure_loss_pa": 131.0, "loss_coefficient": 1.3,
+               "max_speed_m_s": 2.1, "inlets": [{"flow_l_min": 12.0}], "mesh": {"cells": 90000}}
+    assert [n["name"] for n in studies.key_numbers("analyze_flow", through)] == [
+        "pressure drop", "total pressure loss", "loss coefficient", "max speed"]
+    assert studies.default_name("analyze_flow", {"object": "Bore"}, "Bore") == "Flow: Bore"
 
 
 def test_summary_line_and_default_names():
