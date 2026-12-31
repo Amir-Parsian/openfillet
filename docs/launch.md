@@ -1,7 +1,8 @@
 # Launch: repository metadata, release checklist and the name
 
-For the repository owner. Done so far: the repository is renamed and has its description and topics. Still to
-do: the social preview, the release itself, and after it the website link.
+For the repository owner. Done so far: the repository is renamed, released, and has a description, topics and
+the website link. Still to do: the social preview, and setting the newer description and the `text-to-cad`
+topic below, which are not live yet. The plan for finding the first users is in [promotion.md](promotion.md).
 
 - [Repository metadata](#repository-metadata): description, website, topics and the `gh api` commands
 - [Social preview](#social-preview)
@@ -16,7 +17,10 @@ do: the social preview, the release itself, and after it the website link.
 
 ## Repository metadata
 
-The description and topics were set on 2026-12-16 and changed on 2026-12-30; the website is still empty.
+The description and topics were set on 2026-12-16, and the website is the PyPI page. **Not live yet**
+(checked on 2026-12-31): the description below and the topic `text-to-cad`. The repository still shows the
+first description ("AI copilot for mechanical CAD: describe a part in plain language ...") and the topic
+`step`. Run the commands at the end of this section, or change both under **About** on the repository's page.
 
 **Description** (GitHub allows up to 350 characters; this is 227):
 
@@ -25,18 +29,17 @@ The description and topics were set on 2026-12-16 and changed on 2026-12-30; the
 > GPT, Gemini or local.
 
 It names the searches people type: "AI CAD copilot", "FreeCAD", "LLM" and "text-to-CAD". GitHub's repository
-search matches the name, description, topics and README; before this change the project didn't appear at all
+search matches the name, description, topics and README; without them the project doesn't appear at all
 for "text-to-cad FreeCAD".
 
-**Website**: none until there is something better than the README. After the first PyPI release, use the
-PyPI page, `https://pypi.org/project/openfillet/`, which shows the install command and the version. (If
-the project gets a documentation site or its own domain later, point it there.)
+**Website**: the PyPI page, `https://pypi.org/project/openfillet/`, which shows the install command and the
+version. (If the project gets a documentation site or its own domain later, point it there.)
 
 **Topics** (20, GitHub's maximum): `freecad`, `cad`, `ai`, `llm`, `copilot`, `ai-agent`,
 `mechanical-engineering`, `3d-modeling`, `parametric-design`, `cad-automation`, `engineering-drawings`,
 `techdraw`, `text-to-cad`, `mcp`, `model-context-protocol`, `claude`, `openai`, `gemini`, `ollama`,
 `mcp-server`. `mcp-server` replaced `python` on 2026-12-29, because MCP directories crawl that topic;
-`text-to-cad` replaced `step` on 2026-12-30, because people search for it and the STEP format is in the README.
+`text-to-cad` is to replace `step`, because people search for it and the STEP format is in the README.
 
 The commands, to set them again or change them (they change the live repository):
 
@@ -44,7 +47,7 @@ The commands, to set them again or change them (they change the live repository)
 gh api -X PATCH repos/Amir-Parsian/openfillet \
   -f description='AI CAD copilot for FreeCAD: text-to-CAD with any LLM. Describe a part in plain language and it builds real, editable geometry. Desktop app, FreeCAD add-on, MCP server and CLI. Bring your own model: Claude, GPT, Gemini or local.'
 
-# after the package is on PyPI:
+# the website (already set):
 gh api -X PATCH repos/Amir-Parsian/openfillet -f homepage='https://pypi.org/project/openfillet/'
 
 gh api -X PUT repos/Amir-Parsian/openfillet/topics --input - <<'EOF'

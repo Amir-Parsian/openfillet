@@ -10,13 +10,13 @@ Use it to compare models before you pick one, and to catch regressions after cha
 
 ## Run it
 
-Run it from a clone of this repository, which has the task files in `bench/`:
+The tasks come with the package, so the installed command runs them:
 
 ```bash
 openfillet bench --profile anthropic --profile openai --repeat 3 --out bench-results
 ```
 
-`python -m openfillet bench ...` from the clone does the same. The benchmark needs FreeCAD, like `chat`:
+`python -m openfillet bench ...` from a clone of this repository does the same. The benchmark needs FreeCAD, like `chat`:
 when the Python it starts in cannot import FreeCAD, it runs itself again inside the FreeCAD the desktop
 app uses (`--freecad PATH` or `$OPENFILLET_FREECAD` pick another), with the app's settings file, so the
 model profiles and keys you set up in the app are the ones benchmarked (`--config FILE` names another).
@@ -39,6 +39,7 @@ and `gemini` work as names. `NAME=MODEL` benchmarks a profile with another model
 | `--budget USD` | spending limit for all runs together, estimated from the model's prices. At the limit the benchmark stops; runs it cut short or never started are listed as unfinished and not counted as failures. Only the model call under way can go past it (one per parallel run) |
 | `--record DIR` / `--replay DIR` | store provider exchanges as cassettes / replay them without API keys |
 | `--solutions` | run the reference solutions instead of a model (checks the checks) |
+| `--check FILE` | check a FreeCAD document you made against the one task named with `--task`, instead of running a model (see [Checking a file you made](#checking-a-file-you-made)); `--answer TEXT` gives the copilot's final answer |
 | `--min-pass-rate R` | exit with status 1 if the overall pass rate is below `R` (0 to 1) |
 | `--list` | validate and list the tasks (no FreeCAD needed) |
 | `--table DIR...` | print a Markdown pass-rate table by model and tier from result folders (no FreeCAD needed); `--by category` or `--by difficulty`, `--table-out FILE`, `--update FILE` (see [Publishing results](#publishing-results)) |
@@ -120,9 +121,11 @@ A task is one JSON file in `openfillet/bench/suite/tasks/`, named after its id:
 | `images` | optional: image files in `openfillet/bench/suite/fixtures/` sent with the first turn (a drawing, a sketch photo) |
 | `export` | optional: a file name such as `output.step`; after the run the harness writes the result there (in the run's `files/`), as a user's download would be |
 
-The **basic** tier (33 tasks) covers primitives and booleans, sketch and pad, holes, patterns, fillets and
+The **basic** tier (34 tasks) covers primitives and booleans, sketch and pad, holes, patterns, fillets and
 chamfers on specific edges, shells, revolve, loft and sweep, parametric models (spreadsheets and
-expressions), edits to an imported STEP file, measurement questions, export and a two-turn task.
+expressions), edits to an imported STEP file, measurement questions, export and two two-turn tasks. One of
+those, `plate-widen`, is [the plate test](plate-test.md): a parametric plate is widened in the second
+turn, and its holes must keep their distance from the edges.
 
 The **advanced** tier (19 tasks) is realistic parts with several features each, checked feature by
 feature: an electronics enclosure with screw bosses and a lid lip, a pipe flange with a bolt circle and
@@ -159,7 +162,9 @@ therefore two solids. The bounding box is the exact one (not FreeCAD's padded `B
 | `python` | a function in `openfillet/bench/suite/checks.py` returns true | `function`, `args` |
 
 Every check also takes an optional `label` for the report. Nested `checks` may use `solids`, `valid`,
-`bbox`, `volume`, `area` and `cyl_faces`.
+`bbox`, `volume`, `area` and `cyl_faces`. Inside `expression_drives` they may also be `python` checks,
+which then run on the changed model: `plate-widen` uses `hole_positions` that way, to see that the holes
+moved with the edge.
 
 Cylinders on the same axis with the same radius count once, so a hole made of two half faces is one hole.
 `hole` means concave (the material is outside, as in a drilled hole); `through` means a hole open at both
@@ -204,6 +209,22 @@ failed by a broken check.
 4. Run it against a model or two and read the transcripts of the failures: is the model wrong, or the
    task?
 5. `python -m pytest tests` checks the task file; `python -m pytest tests/freecad` runs every solution.
+
+## Checking a file you made
+
+`--check` measures a FreeCAD document against one task's checks, without a model:
+
+```bash
+openfillet bench --task plate-widen --check plate.FCStd
+openfillet bench --task plate-widen --check plate.FCStd --answer "The holes are now 80 mm apart."
+```
+
+It prints one line per check (`pass`, `FAIL` with what was found, or `skip`) and a last line to paste into
+a report, and exits with status 0 when every check that ran passed, otherwise 1. The file is opened,
+measured and closed: it is never saved, and a parameter that an `expression_drives` check changes is put
+back. Checks on the copilot's answer (`answer_number`) are skipped unless you give the answer with
+`--answer`; checks on exported files (`file_exported`) are always skipped, because they need a run's
+folder. The file must be a FreeCAD document, since the checks read its feature tree and parameters.
 
 ## Publishing results
 

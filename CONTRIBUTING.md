@@ -38,7 +38,8 @@ request: CI runs them on FreeCAD 1.0 and the latest version.
 - **The standard library only.** OpenFillet runs inside FreeCAD's bundled Python, where users can't easily
   install packages. Optional extras (such as `pywebview`) must stay optional.
 - **Analyses computed on the user's machine.** The model chooses an analysis and explains it; a solver
-  computes it (FreeCAD, CalculiX, the `dynamics` package, plain Python), and it works without a network. See
+  computes it (FreeCAD, CalculiX, OpenFOAM, the `dynamics` package, plain Python), and it works without a
+  network. See
   [The model decides, engines compute](docs/architecture.md#the-model-decides-engines-compute).
 - **Python 3.8 syntax**, the oldest Python that supported FreeCAD versions bundle.
 - **Linux, macOS and Windows.** CI runs the unit tests on Linux for each pull request and on all three

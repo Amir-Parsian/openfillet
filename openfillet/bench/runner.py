@@ -165,6 +165,17 @@ class FreeCADBackend:
             doc.recompute()
         return ctx
 
+    def open(self, path: str) -> Any:
+        """Open a saved document as the one to measure (``bench --check``). It is closed by
+        :meth:`teardown` without being saved."""
+        from ..tools.fc import FreeCADContext
+
+        App = self.App
+        self._before = set(App.listDocuments())
+        doc = App.openDocument(path)
+        App.setActiveDocument(doc.Name)
+        return FreeCADContext(gui=False)
+
     def run_solution(self, path: str, ctx: Any, files_dir: str, fixture: Optional[str]) -> str:
         App = self.App
         ns: Dict[str, Any] = {"__name__": "__bench_solution__", "__file__": path, "App": App, "FreeCAD": App,
@@ -498,6 +509,68 @@ def execute(spec: RunSpec, backend: Any, agent_factory: Optional[Callable] = Non
     result["passed"] = bool(result["status"] == "done" and result["checks"] and all(c["ok"] for c in result["checks"]))
     _write_json(os.path.join(spec.run_dir, "result.json"), result)
     return result
+
+
+# Check types that read the conversation or the run's folder, not the document; ``check_file`` skips
+# those it has no data for.
+ANSWER_TYPES = ("answer_number",)
+RUN_FOLDER_TYPES = ("file_exported",)
+
+
+def check_file(suite: Suite, task: Task, path: str, answer: Optional[str] = None,
+               backend: Any = None) -> Dict[str, Any]:
+    """Check a saved FreeCAD document against a task's checks (``bench --check FILE``).
+
+    The document is opened, measured and closed again; it is never saved, and a parameter that a check
+    changes is put back. Checks on the copilot's answer are skipped unless ``answer`` is given; checks on
+    exported files are always skipped. Returns ``{"task", "file", "passed", "checks", "error", "freecad"}``;
+    a skipped check has ``"skipped"`` set and does not count."""
+    result: Dict[str, Any] = {"task": task.id, "file": path, "passed": False, "checks": [], "error": None,
+                              "freecad": None}
+    try:
+        backend = backend or FreeCADBackend()
+        result["freecad"] = backend.version()
+        ctx = backend.open(path)
+    except Exception as exc:
+        result["error"] = "%s: %s" % (type(exc).__name__, exc)
+        return result
+    try:
+        text = answer or ""
+        desc = backend.measure(ctx, task.checks, "", text, suite.checks_file)
+        for check, outcome in zip(task.checks, evaluate(task.checks, desc, text)):
+            if check.get("type") in ANSWER_TYPES and answer is None:
+                outcome.update(ok=False, skipped=True, detail="not checked: give the copilot's answer with --answer")
+            elif check.get("type") in RUN_FOLDER_TYPES:
+                outcome.update(ok=False, skipped=True, detail="not checked: needs the files of a benchmark run")
+            result["checks"].append(outcome)
+    except Exception as exc:
+        result["error"] = "%s: %s" % (type(exc).__name__, exc)
+    finally:
+        try:
+            backend.teardown()
+        except Exception:  # pragma: no cover
+            pass
+    counted = [c for c in result["checks"] if not c.get("skipped")]
+    result["passed"] = bool(not result["error"] and counted and all(c["ok"] for c in counted))
+    return result
+
+
+def check_file_report(result: Dict[str, Any]) -> str:
+    """The lines ``bench --check`` prints: one per check, then a verdict to paste into a report."""
+    lines = ["%s: %s" % (result["task"], os.path.basename(result["file"]))]
+    for c in result["checks"]:
+        mark = "skip" if c.get("skipped") else "pass" if c["ok"] else "FAIL"
+        name = c.get("label") or c.get("type")
+        lines.append("  %s  %s: %s" % (mark, name, c["detail"]) if name != c["detail"] else "  %s  %s" % (mark, name))
+    counted = [c for c in result["checks"] if not c.get("skipped")]
+    skipped = len(result["checks"]) - len(counted)
+    if result["error"]:
+        lines.append("ERROR: %s" % result["error"])
+    else:
+        lines.append("%s: %d of %d checks passed%s (OpenFillet %s, FreeCAD %s)" % (
+            "PASS" if result["passed"] else "FAIL", sum(1 for c in counted if c["ok"]), len(counted),
+            ", %d skipped" % skipped if skipped else "", __version__, result.get("freecad") or "?"))
+    return "\n".join(lines)
 
 
 def worker_main() -> None:
