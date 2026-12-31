@@ -12,7 +12,7 @@ import tempfile
 import pytest
 from pytest import approx
 
-from openfillet.cfd import openfoam
+from openfillet.cfd import openfoam, selfcheck
 from openfillet.tools import cfd_tools, fem_tools
 
 HAVE_OPENFOAM = openfoam.find() is not None
@@ -120,6 +120,7 @@ def test_failed_run_says_why_and_keeps_its_case_when_asked(run, doc, monkeypatch
 
     part(doc, "Body", Part.makeBox(40, 20, 10))
     monkeypatch.setattr(cfd_tools.openfoam, "find", lambda: openfoam.Install("direct", "/nowhere/bin"))
+    monkeypatch.setattr(cfd_tools.selfcheck, "verify", lambda install, folder, cancelled=None: None)
 
     def no_mesh(install, folder, setup, timeout, cancelled=None):
         assert os.path.isfile(os.path.join(folder, "system", "snappyHexMeshDict"))
@@ -142,6 +143,17 @@ def test_failed_run_says_why_and_keeps_its_case_when_asked(run, doc, monkeypatch
 
     monkeypatch.setattr(cfd_tools.analysis, "build_mesh", stopped)
     assert "the flow analysis was stopped" in error(run, object="Body", speed=10)
+
+    # an installation whose solver computes wrongly is refused before anything is meshed
+    def miscomputes(install, folder, cancelled=None):
+        assert not os.path.exists(folder) and os.path.isdir(os.path.dirname(folder))
+        raise openfoam.FoamError(selfcheck.FAILED % ("2412", install.describe(), "the viscous forces are off",
+                                                     openfoam.ENV_VAR))
+
+    monkeypatch.setattr(cfd_tools.selfcheck, "verify", miscomputes)
+    monkeypatch.setattr(cfd_tools.analysis, "build_mesh", no_mesh)
+    text = error(run, object="Body", speed=10)
+    assert "fails a check of its flow solver" in text and "cannot be trusted" in text and "snappyHexMesh" not in text
 
 
 def test_parts_are_read_in_document_coordinates(doc, App):
@@ -190,6 +202,18 @@ def test_parts_are_read_in_document_coordinates(doc, App):
 # ----------------------------------------------------------------------
 # analyses
 # ----------------------------------------------------------------------
+
+@needs_openfoam
+def test_the_installed_solver_passes_the_check(tmp_path):
+    install = openfoam.find()
+    selfcheck._checked.pop(install, None)
+    selfcheck.verify(install, str(tmp_path / "duct"))  # FoamError if this OpenFOAM computes wrongly
+    assert selfcheck._checked[install] is None
+    u, p = selfcheck.read_duct(str(tmp_path / "duct"))
+    middle = u[18][4][4]
+    assert 1.9 * selfcheck.SPEED < middle < 2.2 * selfcheck.SPEED  # 2.096 in a square duct; 8 cells across here
+    assert u[18][0][4] == approx(u[18][4][0], rel=1e-3) and p[4][4][4] > p[20][4][4] > 0
+
 
 @needs_openfoam
 def test_laminar_pipe_pressure_drop_matches_theory(run, doc, App, ctx):

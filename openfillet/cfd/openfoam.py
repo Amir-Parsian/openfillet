@@ -32,8 +32,10 @@ MAX_OUTPUT_CHARS = 400000
 
 INSTALL_HELP = (
     "OpenFOAM, the flow solver, was not found. It is a separate free program (FreeCAD does not include it). "
-    "Install the openfoam.com release, v1912 or newer, then run the analysis again: on Debian/Ubuntu "
-    "'sudo apt install openfoam'; other Linux systems and WSL: the packages on openfoam.com; macOS: "
+    "Install the openfoam.com release, v1912 or newer, then run the analysis again: on Debian and Ubuntu "
+    "'sudo apt install openfoam' where the release has that package (Ubuntu 24.04 does, 26.04 does not); "
+    "otherwise, on other Linux systems and in WSL: the packages on openfoam.com (not conda-forge's openfoam "
+    "package, whose solver fails this tool's check); macOS: "
     "'brew install gerlero/openfoam/openfoam'; Windows: the installer on openfoam.com. If it is installed "
     "somewhere else, set the %s environment variable to its folder (the one with etc/bashrc)." % ENV_VAR)
 
@@ -57,7 +59,7 @@ class Stopped(FoamError):
 class Install:
     how: str  # "direct": programs in a folder; "bashrc": source a script; "launcher"; "msys": Windows build
     path: str  # the folder, the script, the launcher, or the MSYS bash
-    script: str = ""  # msys: etc/bashrc as the MSYS shell names it
+    script: str = ""  # msys: etc/bashrc as the MSYS shell names it; direct: the WM_PROJECT_DIR the programs need
     shell: str = ""  # bashrc: the bash to source it with
 
     def describe(self) -> str:
@@ -87,12 +89,23 @@ def find(environ: Optional[Dict[str, str]] = None, which: Callable[[str], Option
     bash = None if windows else (which("bash") or ("/bin/bash" if isfile("/bin/bash") else None))
     exe = SOLVER + (".exe" if windows else "")
 
+    def prefix(folder: str) -> Optional[Install]:
+        """Programs and settings side by side under one folder (bin/ and etc/), as conda-forge's package
+        has them. Its programs run as they are and find the settings through WM_PROJECT_DIR; its
+        etc/bashrc is of no use (it points at the folder the package was built in)."""
+        if isfile(os.path.join(folder, "bin", exe)) and isfile(os.path.join(folder, "etc", "controlDict")):
+            return Install("direct", os.path.join(folder, "bin"), script=folder)
+        return None
+
     def from_folder(folder: str) -> Optional[Install]:
         if windows:
             shell = os.path.join(folder, "msys64", "usr", "bin", "bash.exe")
             if isfile(shell):
                 release = os.path.basename(folder.rstrip("\\/"))
                 return Install("msys", shell, "$HOME/OpenFOAM/OpenFOAM-%s/etc/bashrc" % release)
+        beside = prefix(folder)
+        if beside is not None:
+            return beside
         script = os.path.join(folder, "etc", "bashrc")
         if isfile(script) and bash:
             return Install("bashrc", script, shell=bash)
@@ -116,6 +129,9 @@ def find(environ: Optional[Dict[str, str]] = None, which: Callable[[str], Option
     solver = which(exe)
     if solver and os.path.isabs(solver):
         folder = os.path.dirname(solver)
+        beside = None if environ.get("WM_PROJECT_DIR") else prefix(os.path.dirname(folder))
+        if beside is not None:
+            return beside
         if not environ.get("WM_PROJECT_DIR") and bash:
             # on the PATH without OpenFOAM's environment (Debian and Ubuntu's package): the programs
             # still need it, and the script is beside them
@@ -209,6 +225,16 @@ def fatal(output: str) -> str:
     if not m:
         return ""
     return " ".join(m.group(1).split())[:600]
+
+
+def environment(install: Install, base: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+    """The environment an installation's programs start in: ours, and for programs that are run as
+    they are from a folder with their settings beside them, where those settings are."""
+    env = dict(os.environ if base is None else base)
+    if install.how == "direct" and install.script:
+        env["WM_PROJECT_DIR"] = install.script
+        env["FOAM_ETC"] = os.path.join(install.script, "etc")
+    return env
 
 
 def clean_env(base: Optional[Dict[str, str]] = None) -> Dict[str, str]:

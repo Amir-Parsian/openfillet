@@ -161,7 +161,7 @@ use other file formats and are not supported; the error says so when one is foun
 
 | System | Install |
 |--------|---------|
-| Debian, Ubuntu | `sudo apt install openfoam` |
+| Debian and Ubuntu releases that have the package (Ubuntu 24.04 does, 26.04 does not) | `sudo apt install openfoam` |
 | Other Linux, WSL | The packages on [openfoam.com](https://www.openfoam.com/download) (`openfoam2412` and the like) |
 | macOS | `brew install gerlero/openfoam/openfoam` |
 | Windows | The installer on [openfoam.com](https://www.openfoam.com/download) (its own MSYS shell is used to run it) |
@@ -170,10 +170,27 @@ OpenFillet looks for the solver on the PATH, for a launcher such as `openfoam241
 installation folders, newest release first. If yours is somewhere else, set the environment variable
 `OPENFILLET_OPENFOAM` to its folder (the one that contains `etc/bashrc`) before starting FreeCAD or the app.
 
-The analyses in this guide were run and are tested with OpenFOAM v1912 on Linux (Ubuntu's package). Newer
-releases use the same files. The macOS and Windows ways of starting OpenFOAM follow those installations'
-documentation and have unit tests for the command lines, but have not been run against a real installation;
-please report what you find.
+**Do not use conda-forge's `openfoam` package.** Its build of release 2412 runs, but its `simpleFoam` computes
+wrongly: in a plain duct it puts 22 % too much viscous drag on the flow and returns a lopsided solution, so a
+laminar pipe's pressure drop comes out 13 to 16 % too high. (The release's source and the package's other
+solvers are right; it is that build.) OpenFillet refuses it, as it would any build with this fault: see
+[The solver is checked first](#the-solver-is-checked-first).
+
+The analyses in this guide were run and are tested with OpenFOAM v1912 on Linux (Ubuntu 24.04's package), the
+only correct build they have been run with. Newer releases use the same files and must pass the same check
+before they are used, but their results have not been compared with these. The macOS and Windows ways of
+starting OpenFOAM follow those installations' documentation and have unit tests for the command lines, but
+have not been run against a real installation; please report what you find.
+
+### The solver is checked first
+
+An OpenFOAM build can mesh and run like any other and still compute wrongly (the conda-forge package above
+does), and nothing in its output says so. So the first analysis of a session gives the installation's
+`simpleFoam` a flow whose answer is known exactly: a liquid moving slowly along a square duct of box cells.
+Where that flow no longer changes along the duct, every cell must be in balance between the pressure gradient
+and the viscous pull of its neighbours, and the flow must look the same from either pair of walls. A correct
+build meets both to a fraction of a percent, whatever its release. A build that is off by more than 5 % is
+refused with the reason, and no analysis is run with it. The check takes about a second.
 
 ## Accuracy
 
@@ -223,7 +240,8 @@ measurement or a handbook value for a similar shape.
 - **The fluid's volume must be modelled** for a flow through a part; it is not extracted from the housing
   automatically.
 - **One processor core**, so large meshes are slow; `fine` can take an hour.
-- **OpenFOAM must be installed**, an openfoam.com release (v1912 or newer).
+- **OpenFOAM must be installed**, an openfoam.com release (v1912 or newer) whose solver passes the check;
+  only v1912 has been run with these analyses.
 
 ## Where the code is
 
@@ -233,6 +251,7 @@ measurement or a handbook value for a similar shape.
 | `openfillet/cfd/geometry.py` | The stream's frame, STL and sharp edges for the mesher, the frontal area |
 | `openfillet/cfd/case.py` | The mesh plans (wind tunnel, passage) and every OpenFOAM dictionary |
 | `openfillet/cfd/openfoam.py` | Finding an OpenFOAM installation and running its programs |
+| `openfillet/cfd/selfcheck.py` | The check that an installation's solver computes a known flow correctly |
 | `openfillet/cfd/results.py` | Reading the mesh and fields; forces on walls, flow at openings, cuts through the mesh |
 | `openfillet/cfd/analysis.py` | The run: case folder, meshing, the solver in batches, the result's numbers |
 | `openfillet/scene/flow_plot.py` | The pictures |

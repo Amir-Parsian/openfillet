@@ -22,7 +22,8 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   from a density and viscosity. The result says whether the flow settled and warns about what limits it;
   `keep_case` keeps the case for ParaView. It runs **OpenFOAM** (the openfoam.com releases, v1912 or newer),
   which is installed separately and found on its own (`OPENFILLET_OPENFOAM` points at another place); tested
-  on Linux. The case writer, the readers and the force and flow calculations are a new pure-Python package,
+  on Linux with v1912. Before its first analysis an installation's solver must get a flow with a known answer
+  right: a build that computes wrongly, as conda-forge's openfoam 2412 package does, is refused. The case writer, the readers and the force and flow calculations are a new pure-Python package,
   `openfillet.cfd`. See [docs/cfd.md](docs/cfd.md).
 - **Dynamic simulation of assemblies** (`simulate_dynamics`, loaded with the new `dynamics` tool group): an
   assembly simulated over time as rigid bodies. Masses come from the parts' materials; grounded parts stay

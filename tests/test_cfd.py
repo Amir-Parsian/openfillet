@@ -12,7 +12,7 @@ import pytest
 from pytest import approx
 
 from openfillet.agent.toolsets import GROUPS, ON_REQUEST, group_of
-from openfillet.cfd import analysis, case, fluids, geometry, openfoam, results
+from openfillet.cfd import analysis, case, fluids, geometry, openfoam, results, selfcheck
 from openfillet.scene import flow_plot
 from openfillet.scene.png import decode_png
 from openfillet.tools import build_registry, cfd_tools
@@ -308,6 +308,20 @@ def test_find_openfoam_installations():
     found = finder(files=["/usr/bin/openfoam2312", "/usr/bin/openfoam2412"], dirs=["/usr/bin"], path=bash,
                    env={"PATH": "/usr/bin"})
     assert found == openfoam.Install("launcher", "/usr/bin/openfoam2412")
+    # conda-forge's package: programs and settings side by side in the environment's folder. Its etc/bashrc
+    # is not used (it names the folder the package was built in); the programs get WM_PROJECT_DIR instead
+    conda = ["/env/bin/simpleFoam", "/env/etc/controlDict", "/env/etc/bashrc"]
+    beside = openfoam.Install("direct", "/env/bin", script="/env")
+    assert finder(files=conda, dirs=["/env"], path=bash, env={openfoam.ENV_VAR: "/env"}) == beside
+    assert finder(files=conda, path=dict(bash, simpleFoam="/env/bin/simpleFoam")) == beside
+    activated = finder(files=conda, path=dict(bash, simpleFoam="/env/bin/simpleFoam"), env={"WM_PROJECT_DIR": "/env"})
+    assert activated == openfoam.Install("direct", "/env/bin")  # the environment is there already
+    assert openfoam.command(beside, "blockMesh", [], "/case") == ["/env/bin/blockMesh", "-case", "/case"]
+    env = openfoam.environment(beside, {"PATH": "/usr/bin", "WM_PROJECT_DIR": "/another"})
+    assert env == {"PATH": "/usr/bin", "WM_PROJECT_DIR": "/env", "FOAM_ETC": os.path.join("/env", "etc")}
+    assert openfoam.environment(activated, {"WM_PROJECT_DIR": "/env"}) == {"WM_PROJECT_DIR": "/env"}
+    script = openfoam.Install("bashrc", "/usr/share/openfoam/etc/bashrc", shell="/bin/bash")
+    assert openfoam.environment(script, {"PATH": "/usr/bin"}) == {"PATH": "/usr/bin"}
     # Homebrew's launcher, also when the application was started from the desktop without its folder on the PATH
     found = finder(files=["/opt/homebrew/bin/openfoam"], dirs=["/opt/homebrew/bin", "/usr/bin"], path=bash,
                    env={"PATH": "/usr/bin"})
@@ -699,11 +713,12 @@ class FakeFoam:
                  fail=None):
         self.channel, self.pressure, self.speed, self.nut = channel, pressure, speed, nut
         self.version, self.site, self.seconds, self.fail = version, site, seconds, fail
-        self.calls, self.empty_patch, self.clock = [], None, 0.0
+        self.calls, self.empty_patch, self.clock, self.env = [], None, 0.0, None
 
-    def __call__(self, argv, folder, what, timeout, cancelled=None):
+    def __call__(self, argv, folder, what, timeout, cancelled=None, env=None):
         program = os.path.basename(argv[0])
         self.calls.append((program, list(argv[1:])))
+        self.env = env
         assert argv[-2:] == ["-case", folder]
         log = os.path.join(folder, "log." + what)
         if program == "blockMesh":
@@ -761,6 +776,11 @@ def test_meshing_checks_the_release_and_the_patches(tmp_path):
     check, version = analysis.build_mesh(INSTALL, folder, setup, 60.0, runner=foam)
     assert version == "v2412" and check["cells"] == 16
     assert [c[0] for c in foam.calls] == ["blockMesh", "snappyHexMesh", "checkMesh"]
+    assert "WM_PROJECT_DIR" not in foam.env or foam.env["WM_PROJECT_DIR"] == os.environ.get("WM_PROJECT_DIR")
+    # programs with their settings beside them are told where those are
+    beside, _ = prepared_case(tmp_path / "beside")
+    analysis.build_mesh(openfoam.Install("direct", "/env/bin", script="/env"), beside, setup, 60.0, runner=foam)
+    assert foam.env["WM_PROJECT_DIR"] == "/env" and foam.calls[-1] == ("checkMesh", ["-case", beside])
     # the mesh ran out of the fluid volume: faces are left on the background box
     leaking = FakeFoam(Channel(), lambda end: 1.0)
     leaking.empty_patch = None
@@ -786,14 +806,126 @@ def test_meshing_checks_the_release_and_the_patches(tmp_path):
     assert "meshing took longer" in str(err.value)
 
 
+# ----------------------------------------------------------------------
+# the check of an installation's solver
+# ----------------------------------------------------------------------
+
+def duct_solution(drag=1.0, zigzag=0.0):
+    """Developed flow along the check's duct as a correct solver finds it: every cell in balance with
+    its neighbours. ``drag`` scales the viscous forces the solver worked with and ``zigzag`` shifts
+    alternate cells along one wall, as a build that computes wrongly does."""
+    nx, ny, nz = selfcheck.CELLS
+    h = selfcheck.SIDE / ny
+    gradient = -1e-5  # of p / density
+    section = [[0.0] * nz for _ in range(ny)]
+    for _ in range(600):  # Gauss-Seidel on drag x nu x (sum of neighbours - 4 u) / h^2 = gradient
+        for j in range(ny):
+            for k in range(nz):
+                total, walls = 0.0, 0
+                for jj, kk in ((j + 1, k), (j - 1, k), (j, k + 1), (j, k - 1)):
+                    if 0 <= jj < ny and 0 <= kk < nz:
+                        total += section[jj][kk]
+                    else:
+                        walls += 1
+                section[j][k] = (total - gradient * h * h / (drag * selfcheck.NU)) / (4 + walls)
+    for j in range(0, ny, 2):
+        section[j][0] *= 1.0 + zigzag
+    dx = selfcheck.LENGTH / nx
+    u = [[row[:] for row in section] for _ in range(nx)]
+    p = [[[gradient * ((i + 0.5) * dx - selfcheck.LENGTH)] * nz for _ in range(ny)] for i in range(nx)]
+    return u, p
+
+
+def test_solver_check_tells_a_right_solution_from_a_wrong_one():
+    assert selfcheck.judge(*duct_solution()) is None
+    assert selfcheck.judge(*duct_solution(drag=1.03)) is None  # within what a coarse run may leave
+    # a fifth too much viscous drag, as conda-forge's openfoam 2412 computes
+    assert selfcheck.judge(*duct_solution(drag=1.22)) == (
+        "the viscous forces it computes are off by up to 18 % of the pressure gradient")
+    wrong = selfcheck.judge(*duct_solution(zigzag=0.2))
+    assert "off by up to" in wrong and "lopsided (by" in wrong and "symmetric duct" in wrong
+    u, p = duct_solution()
+    still = [[[0.0] * 8 for _ in range(8)] for _ in range(24)]
+    assert selfcheck.judge(still, p) == "it found no flow along a duct with a given inflow"
+    assert selfcheck.judge(u, still) == "it found no flow along a duct with a given inflow"
+
+
+class DuctFoam:
+    """Stands in for blockMesh and simpleFoam on the check's case."""
+
+    def __init__(self, version="v2412", site="openfoam.com", **solution):
+        self.version, self.site, self.solution, self.calls = version, site, solution, []
+
+    def __call__(self, argv, folder, what, timeout, cancelled=None, env=None):
+        self.calls.append((os.path.basename(argv[0]), env))
+        assert argv[-2:] == ["-case", folder] and timeout == selfcheck.TIMEOUT
+        if what == "blockMesh":
+            assert "hex (0 1 2 3 4 5 6 7) (24 8 8)" in open(os.path.join(folder, "system", "blockMeshDict")).read()
+            with open(os.path.join(folder, "log.blockMesh"), "w") as fh:
+                fh.write(BANNER % (self.version, self.site, "x", self.version.lstrip("v")))
+            return "End", 0.1
+        channel = Channel(selfcheck.CELLS, (selfcheck.LENGTH, selfcheck.SIDE, selfcheck.SIDE),
+                          ("inlet", "outlet", "wall"))
+        channel.write_mesh(folder)
+        u, p = duct_solution(**self.solution)
+        nx, ny, nz = selfcheck.CELLS
+        cells = [(i, j, k) for k in range(nz) for j in range(ny) for i in range(nx)]  # as the mesh numbers them
+        os.makedirs(os.path.join(folder, "112"))
+        for name, cls, values in (("U", "volVectorField", ["(%r 0 0)" % u[i][j][k] for i, j, k in cells]),
+                                  ("p", "volScalarField", ["%r" % p[i][j][k] for i, j, k in cells])):
+            with open(os.path.join(folder, "112", name), "w") as fh:
+                fh.write(HEADER % (cls, name) + "internalField nonuniform List<%s> %d\n(\n%s\n)\n;\n"
+                         "boundaryField\n{\n    wall\n    {\n        type zeroGradient;\n    }\n}\n"
+                         % ("vector" if name == "U" else "scalar", len(values), "\n".join(values)))
+        return "End", 0.5
+
+
+def test_solver_check_runs_once_per_installation(tmp_path):
+    files = selfcheck.case_files()
+    assert "simulationType laminar;" in files["constant/turbulenceProperties"]
+    assert "type noSlip;" in files["0/U"] and "uniform (0.001 0 0)" in files["0/U"]
+    assert "endTime 400;" in files["system/controlDict"] and "nu 1e-06;" in files["constant/transportProperties"]
+    assert files["system/fvSchemes"] == case.fv_schemes(False)  # the settings the analyses run with
+
+    good = openfoam.Install("direct", "/good/bin", script="/good")
+    foam = DuctFoam()
+    selfcheck.verify(good, str(tmp_path / "good"), runner=foam)
+    assert [c[0] for c in foam.calls] == ["blockMesh", "simpleFoam"]
+    assert foam.calls[1][1]["WM_PROJECT_DIR"] == "/good"  # with the installation's environment
+    u, p = selfcheck.read_duct(str(tmp_path / "good"))
+    expected, _ = duct_solution()
+    assert u[18][3][5] == approx(expected[18][3][5]) and u[18][0][0] < u[18][4][4] and p[2][0][0] > p[20][0][0]
+    selfcheck.verify(good, str(tmp_path / "again"), runner=foam)  # answered from the first time
+    assert len(foam.calls) == 2 and not (tmp_path / "again").exists()
+
+    bad = openfoam.Install("direct", "/conda/bin", script="/conda")
+    wrong = DuctFoam(version="2412", drag=1.22, zigzag=0.2)
+    for attempt in ("first", "second"):
+        with pytest.raises(openfoam.FoamError) as err:
+            selfcheck.verify(bad, str(tmp_path / attempt), runner=wrong)
+        text = str(err.value)
+        assert "this OpenFOAM build (2412, programs in /conda/bin) fails a check of its flow solver" in text
+        assert "lopsided" in text and "cannot be trusted" in text and openfoam.ENV_VAR in text
+    assert len(wrong.calls) == 2  # not solved again to say it again
+
+    # the other OpenFOAM is told apart before its solver is tried
+    other = DuctFoam(version="11", site="openfoam.org")
+    with pytest.raises(openfoam.FoamError) as err:
+        selfcheck.verify(openfoam.Install("direct", "/foundation/bin"), str(tmp_path / "other"), runner=other)
+    assert "OpenFOAM Foundation" in str(err.value) and [c[0] for c in other.calls] == ["blockMesh"]
+    for install in (good, bad):
+        selfcheck._checked.pop(install, None)
+
+
 def solved(tmp_path, pressure, mode=case.THROUGH, deadline=1e9, **foam_args):
     folder, setup = prepared_case(tmp_path, mode)
     names = ("inlet_1", "outlet_1", "wall") if mode == case.THROUGH else ("low", "high", "part")
     foam = FakeFoam(Channel(names=names), pressure, **foam_args)
     foam.channel.write_mesh(folder)
     watch = analysis.monitors(setup, 0.01)
-    outcome = analysis.solve(INSTALL, folder, setup, case.FINENESS["coarse"], deadline, watch, runner=foam,
-                             clock=lambda: foam.clock)
+    outcome = analysis.solve(openfoam.Install("direct", "/opt/openfoam/bin", script="/opt/openfoam"), folder, setup,
+                             case.FINENESS["coarse"], deadline, watch, runner=foam, clock=lambda: foam.clock)
+    assert foam.env["WM_PROJECT_DIR"] == "/opt/openfoam"  # the solver gets the installation's environment
     return outcome, setup, foam, folder
 
 

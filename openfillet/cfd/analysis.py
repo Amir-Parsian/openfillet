@@ -110,7 +110,8 @@ def build_mesh(install: openfoam.Install, folder: str, setup: Setup, timeout: fl
         if left <= 1.0:
             raise openfoam.FoamError("meshing took longer than %d seconds and was stopped. Use a coarser mesh"
                                      % int(timeout))
-        return runner(openfoam.command(install, program, args, folder), folder, program, left, cancelled)[0]
+        return runner(openfoam.command(install, program, args, folder), folder, program, left, cancelled,
+                      env=openfoam.environment(install))[0]
 
     try:
         out = step("blockMesh", [])
@@ -250,7 +251,8 @@ def solve(install: openfoam.Install, folder: str, setup: Setup, fineness: Finene
         _write(folder, "system/controlDict", control_dict(end))
         try:
             output, batch_seconds = runner(openfoam.command(install, openfoam.SOLVER, [], folder), folder,
-                                           openfoam.SOLVER, max(20.0, deadline - now), cancelled)
+                                           openfoam.SOLVER, max(20.0, deadline - now), cancelled,
+                                           env=openfoam.environment(install))
         except openfoam.Stopped:
             raise
         except openfoam.FoamError as exc:

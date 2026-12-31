@@ -26,7 +26,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from ..cfd import analysis, fluids, openfoam, results
+from ..cfd import analysis, fluids, openfoam, results, selfcheck
 from ..cfd import geometry as geo
 from ..cfd.case import (
     AROUND, DEFAULT_FINENESS, FINENESS, GROUNDS, PART, THROUGH, WALL, Fineness, Opening, Setup, plan_passage,
@@ -600,6 +600,7 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
     failed: Optional[str] = None
     try:
         try:
+            selfcheck.verify(install, os.path.join(workdir, "check"), cancelled)  # once per installation
             analysis.write_case(folder, setup, prepared.surface)
             t0 = time.monotonic()
             check, version = analysis.build_mesh(install, folder, setup, fineness.mesh_timeout, cancelled)

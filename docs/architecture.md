@@ -414,9 +414,15 @@ Python that is unit-tested with a stand-in for the programs:
 - `case.py` plans the mesh (a wind tunnel around a part, a box around a fluid volume) and writes every
   dictionary; `geometry.py` writes the surface as STL with one region per patch and the sharp edges to
   snap to, and turns a stream in any direction into the solver's frame (x downstream, z up, metres).
-- `openfoam.py` finds an installation (on the PATH, a launcher, an environment script, the Windows
-  MSYS build) and runs one program with a time limit and cancellation. Only the openfoam.com releases
-  are driven; a Foundation release is recognised from its banner and refused with the reason.
+- `openfoam.py` finds an installation (on the PATH, a launcher, an environment script, programs with their
+  settings beside them, the Windows MSYS build) and runs one program with a time limit and cancellation.
+  Only the openfoam.com releases are driven; a Foundation release is recognised from its banner and refused
+  with the reason.
+- `selfcheck.py` does not take an installation's word for it: before the first analysis its `simpleFoam`
+  solves slow flow along a square duct of box cells, where every cell's balance of pressure gradient and
+  viscous forces is known exactly. A build that misses it by more than 5 % is refused (conda-forge's
+  openfoam 2412 is 22 % off, with a lopsided solution, though it runs without an error). Checked once per
+  installation and session; about a second.
 - `analysis.py` runs the solver in batches of 50 iterations. After each batch `results.py` reads the mesh
   and the fields and works out the force on the part or the pressures and flows at the openings; the run
   stops when the last three values agree within 1 %, at the iteration limit or at the time limit, and an
