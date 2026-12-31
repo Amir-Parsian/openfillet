@@ -32,6 +32,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from . import fem
 from . import fem_assembly
 from . import fem_checks
+from . import fem_harmonic
 from . import fem_more
 from . import fem_plastic
 from . import materials as mat
@@ -44,6 +45,7 @@ PROP_RESULT = "CopilotStress"
 PROP_MODAL = "CopilotModes"
 PROP_BUCKLING = "CopilotBuckling"
 PROP_HEAT = "CopilotHeat"
+PROP_HARMONIC = "CopilotHarmonic"
 VIEWS = ["iso", "front", "back", "top", "bottom", "left", "right"]
 PLOT_SIZE = (960, 640)
 PLOT_TIME_LIMIT = 90.0
@@ -845,6 +847,7 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
     kind_of_analysis = a.get("analysis") or "static"
     modal = kind_of_analysis == "modal"
     buckling = kind_of_analysis == "buckling"
+    harmonic = kind_of_analysis == "harmonic"
     members = assembly_members(ctx, a)
     obj = members[0]
     asm: Optional[fem_assembly.Parts] = None
@@ -871,6 +874,26 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
     clamp_faces = [f for sup in supports if sup.kind in ("fixed", "displacement") for f in sup.faces]
     loads = [] if modal else parse_loads(a.get("loads") or [], nfaces, support_faces)
     gravity = (0.0, 0.0, -fem.GRAVITY_MM_S2) if a.get("gravity") and not modal else None
+    for option in ("shake_g", "damping_ratio"):
+        if a.get(option) is not None and not harmonic:
+            raise ToolError("%s belongs to a harmonic analysis: add analysis='harmonic' and excitation_hz" % option)
+    if harmonic:
+        # the supports shake with this acceleration: seen from them, every bit of mass is pushed the other way
+        shake = _vec(a["shake_g"], "shake_g") if a.get("shake_g") else None
+        gravity = tuple(-fem.GRAVITY_MM_S2 * c for c in shake) if shake and any(shake) else None
+        if a.get("excitation_hz") is None:
+            raise ToolError("a harmonic analysis needs excitation_hz, the frequency the loads swing at "
+                            "(a motor's speed in rpm / 60)")
+        for option in ("gravity", "temperature_change", "temperatures", "rotation", "displacements",
+                       "large_deflection", "check_convergence", "fatigue", "plasticity", "tangent_modulus_gpa",
+                       "hardening_curve"):
+            if a.get(option):
+                raise ToolError("%s does not go with a harmonic analysis: give only what swings (loads on "
+                                "faces, or shake_g for supports that are shaken), and run steady loads as a "
+                                "separate static analysis" % option)
+        if not loads and gravity is None:
+            raise ToolError("a harmonic analysis needs what swings: loads (the size of the force or pressure "
+                            "that goes back and forth) or shake_g (the supports' acceleration in g)")
     rotation = parse_rotation(a["rotation"]) if a.get("rotation") and not modal else None
     dtemp = float(a["temperature_change"]) if a.get("temperature_change") and not modal else None
     moved = any(sup.kind == "displacement" and any(v for v in sup.values.values()) for sup in supports)
@@ -884,7 +907,9 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
     if face_temps and dtemp is not None:
         raise ToolError("give either temperature_change (the whole part) or temperatures (faces held at "
                         "temperatures), not both")
-    modes = int(a.get("modes") or (fem.DEFAULT_BUCKLING_MODES if buckling else fem.DEFAULT_MODES))
+    modes = int(a.get("modes") or (fem.DEFAULT_BUCKLING_MODES if buckling else fem_harmonic.DEFAULT_MODES
+                                   if harmonic else fem.DEFAULT_MODES))
+    damping = float(a["damping_ratio"]) if a.get("damping_ratio") is not None else fem_harmonic.DEFAULT_DAMPING
     excitation = a.get("excitation_hz")
     nonlinear = bool(a.get("large_deflection"))
     converge = bool(a.get("check_convergence"))
@@ -917,9 +942,10 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
         mat_info["plasticity"] = plastic.description
     for (m, _info), member in zip(part_materials, members):
         whose = " for %s" % member.Label if asm is not None else ""
-        if (gravity is not None or rotation is not None or modal) and not m.density_kg_m3:
+        if (gravity is not None or rotation is not None or modal or harmonic) and not m.density_kg_m3:
             raise ToolError("%s needs a density%s: assign a material with set_material or pass material"
-                            % ("a modal analysis" if modal else "gravity" if gravity else "rotation", whose))
+                            % ("a modal analysis" if modal else "a harmonic analysis" if harmonic
+                               else "gravity" if gravity else "rotation", whose))
         if (dtemp is not None or face_temps) and not m.expansion_per_k:
             raise ToolError("a temperature change needs the material's thermal expansion%s: assign a material "
                             "that has one, or pass expansion_um_m_k (e.g. 23 for aluminium, 12 for steel)" % whose)
@@ -1071,6 +1097,18 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
                                 "(another mesh), and check that the part is one valid solid "
                                 "(check_geometry)" % ([fem.sig(c) for c in r.reaction or []],
                                                       [fem.sig(c) for c in applied]))
+        if harmonic:  # the modes and their stresses, to put the forced vibration together from
+            r.forces = forces
+            _out, took = _solve(ccx, workdir, fem.ccx_input(mesh, material, fixed_nodes, {}, modes, supports=general,
+                                                            springs=r.spring_deck, bodies=r.bodies,
+                                                            modal_stress=True), limits, deadline, threads)
+            r.solve_time += took
+            r.freqs, r.masses = fem.read_eigen(_read(workdir, "job.dat"))
+            blocks = fem.read_frd_blocks(_read(workdir, "job.frd"))
+            ground = r.spring_deck.ground if r.spring_deck is not None else {}
+            r.shapes = [{n: v for n, v in d.items() if n not in ground} for name, _v, d in blocks if name == "DISP"]
+            r.modal_stress = [{n: v for n, v in d.items() if n not in ground}
+                              for name, _v, d in blocks if name == "STRESS"]
         return r
 
     convergence: Optional[Dict[str, Any]] = None
@@ -1156,6 +1194,29 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
                      "moves most")
     else:
         sol = fem.solution(mesh, frd, reaction)
+        vibration = None
+        if harmonic:
+            hz = [f for _mode, f in freqs]
+            if not hz or min(hz) < fem.RIGID_HZ:
+                raise ToolError("the part is free to move as a whole (a natural frequency of about 0 Hz): hold it "
+                                "in every direction before a harmonic analysis")
+            static_disp, static_stress = sol.displacement, sol.stress
+            resp = fem_harmonic.respond(static_disp, static_stress, shapes, run.modal_stress, hz, run.forces,
+                                        float(excitation), damping)
+            near = fem_harmonic.nearest_mode(hz, float(excitation))
+            peak = fem_harmonic.respond(static_disp, static_stress, shapes, run.modal_stress, hz, run.forces,
+                                        hz[near], damping, whole_cycle=False)
+            vibration = (resp, static_disp, static_stress, hz, (
+                near, max(peak.amplitude.values()), max(peak.von_mises.values())))
+            brittle = [(m.tensile_strength_mpa, m.compressive_strength_mpa,
+                        None if asm is None else fem_assembly.part_mesh(mesh, k + 1).nodes)
+                       for k, (m, _info) in enumerate(part_materials)
+                       if not m.yield_strength_mpa and m.tensile_strength_mpa]
+            resp = fem_harmonic.worse_half(resp, brittle)
+            # judged like a static result: the part at the instant of its largest response, with each node's
+            # von Mises stress at its largest over the cycle
+            sol = fem.Solution(mesh, resp.displacement, resp.stress, resp.von_mises, None)
+            applied, scale = [0.0, 0.0, 0.0], None
         if plastic is not None:
             sol.von_mises = plastic.limit(sol.von_mises, {n: v[0] for n, v in (frd.get("PE") or {}).items() if v})
         min_dim = min(bb.XLength, bb.YLength, bb.ZLength)
@@ -1169,6 +1230,11 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
                                     report_faces=report_faces, nonlinear=nonlinear, plastic=plastic is not None)
         if plastic is not None:
             summary["plasticity"] = plastic_summary(mesh, plastic, run, frd, size, diagonal)
+        if vibration is not None:
+            resp, static_disp, static_stress, hz, at_resonance = vibration
+            summary["harmonic"] = fem_harmonic.summary(resp, static_disp, static_stress, hz, damping,
+                                                       max(resp.von_mises.values()), at_resonance)
+            summary["analysis"] = "harmonic"
         if nonlinear:
             summary["large_deflection"] = True
             summary.setdefault("notes", []).append(
@@ -1187,7 +1253,8 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
             if corner and "converged" in convergence:
                 convergence = fem_checks.at_sharp_corner(convergence, corner)
             summary["convergence"] = convergence
-        result["summary"] = _summary_line(label, summary)
+        result["summary"] = (fem_harmonic.summary_line(label, summary) if vibration is not None
+                             else _summary_line(label, summary))
         result.update(summary)
         holders = [sup.describe() for sup in supports] + [sp.describe() for sp in springs]
         if len(holders) > 1 or moved or springs:
@@ -1243,7 +1310,9 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
         if a.get("loads") or a.get("gravity"):
             result["note"] = "loads and gravity do not change the natural frequencies of a linear analysis; ignored"
     else:
-        result["loads"] = [ld.describe() for ld in loads] + (["gravity (self-weight), -Z"] if gravity else [])
+        result["loads"] = [ld.describe() for ld in loads] + (
+            ["supports shaken with %s g" % [float(c) for c in a["shake_g"]]] if harmonic and gravity else
+            ["gravity (self-weight), -Z"] if gravity else [])
         if rotation is not None:
             result["loads"].append("rotation %g rpm about [%s] through [%s]" % (
                 rotation[0], ", ".join("%g" % c for c in rotation[1]), ", ".join("%g" % c for c in rotation[2])))
@@ -1343,7 +1412,7 @@ def view_result(ctx: FreeCADContext) -> Optional[Dict[str, Any]]:
 
 
 def _prop(result: Dict[str, Any]) -> str:
-    return {"modal": PROP_MODAL, "buckling": PROP_BUCKLING, "heat": PROP_HEAT}.get(
+    return {"modal": PROP_MODAL, "buckling": PROP_BUCKLING, "heat": PROP_HEAT, "harmonic": PROP_HARMONIC}.get(
         result.get("analysis") or "", PROP_RESULT)
 
 
@@ -1359,7 +1428,8 @@ def store_result(obj: Any, shape: Any, result: Dict[str, Any]) -> None:
     if prop not in obj.PropertiesList:
         obj.addProperty("App::PropertyString", prop, mat.PROP_GROUP,
                         "Last %s analysis (JSON, set by OpenFillet)" % (
-                            {PROP_MODAL: "modal", PROP_BUCKLING: "buckling", PROP_HEAT: "heat"}.get(prop, "stress")))
+                            {PROP_MODAL: "modal", PROP_BUCKLING: "buckling", PROP_HEAT: "heat",
+                             PROP_HARMONIC: "harmonic"}.get(prop, "stress")))
         try:
             obj.setPropertyStatus(prop, ["Hidden"])
         except Exception:  # pragma: no cover - older FreeCAD
@@ -1390,15 +1460,15 @@ def _stored(obj: Any, prop: str, now: Optional[List[float]]) -> Optional[Dict[st
 
 
 def stored_result(ctx: FreeCADContext, obj: Any) -> Dict[str, Any]:
-    """The last static analysis, with the last modal, buckling and heat ones under "modal", "buckling"
-    and "heat" (or the first of those there is, with the others under their names)."""
+    """The last static analysis, with the last modal, buckling, harmonic and heat ones under "modal",
+    "buckling", "harmonic" and "heat" (or the first of those there is, with the others under their names)."""
     try:
         now: Optional[List[float]] = fingerprint(document_shape(obj))
     except Exception:
         now = None
     static = _stored(obj, PROP_RESULT, now)
     others = [(name, _stored(obj, prop, now)) for name, prop in (
-        ("modal", PROP_MODAL), ("buckling", PROP_BUCKLING), ("heat", PROP_HEAT))]
+        ("modal", PROP_MODAL), ("buckling", PROP_BUCKLING), ("harmonic", PROP_HARMONIC), ("heat", PROP_HEAT))]
     others = [(name, data) for name, data in others if data is not None]
     if static is None and not others:
         raise ToolError("%s has no stress, modal, buckling or heat analysis yet; run analyze_stress or "
@@ -1467,7 +1537,7 @@ def register(reg: ToolRegistry) -> None:
     @reg.tool(
         "analyze_stress",
         """
-        Linear static stress analysis (FEA) of one solid: will it hold? Fix the faces that are bolted,
+        Linear static stress analysis (FEA) of a solid: will it hold? Fix the faces that are bolted,
         clamped or resting on supports, apply forces (N) or pressures (MPa) on faces and optionally the
         part's own weight. Meshes with Gmsh in 10-node tetrahedra and solves with CalculiX, using the
         assigned material (set_material) or the one given. Returns the maximum von Mises stress and the
@@ -1476,7 +1546,11 @@ def register(reg: ToolRegistry) -> None:
         of the stress (or displacement) to look at. analysis='modal' instead finds the lowest natural
         frequencies and mode shapes (no loads needed) and, with excitation_hz, whether a mode is near
         that frequency or its double (will it resonate at the motor's speed?); analysis='buckling' finds
-        the factors by which the loads would make slender or thin parts buckle. Supports: fixed_faces,
+        the factors by which the loads would make slender or thin parts buckle; analysis='harmonic'
+        gives the stress and displacement amplitudes when the loads swing as a sine at excitation_hz
+        (or the supports are shaken with shake_g), with damping_ratio, and what they would be exactly at
+        the nearest resonance: the stress then cycles fully reversed, so check it against the endurance
+        limit too. Supports: fixed_faces,
         supports held in some directions (sliding), symmetry_faces (at any angle), displacements (faces
         moved by a given amount, e.g. a snap-fit's deflection: the result gives the force needed), springs
         (elastic supports). Loads: force, pressure, torque, moment, remote (a force at a point) or
@@ -1496,9 +1570,16 @@ def register(reg: ToolRegistry) -> None:
         check_convergence solves again on a finer mesh and says whether the peak stress is
         mesh-independent or a singularity: use it before a number decides something.
         large_deflection solves thin or slender parts that bend a lot (the result warns when a linear
-        analysis is not enough). The result is stored: stress_results answers follow-up questions
-        without solving again.
-        Elastic material (no plasticity) and no contact: a design check, not a certification.
+        analysis is not enough). plasticity lets the material yield when the stress is above the yield
+        strength or the user asks what an overload does: it reports the plastic strain, how far the
+        part stays bent after unloading, and whether it collapses and at what share of the loads.
+        objects adds further solids that touch: they are bonded where their faces lie on each other
+        (as if glued or welded), each with its own material, and faces are then named 'Object.FaceN';
+        say that a bolted or clamped joint is weaker than this bond. The result is stored:
+        stress_results answers follow-up questions without solving again. For temperatures from heat
+        sources, convection or radiation use analyze_heat.
+        No contact (parts that slide, lift off or are pressed together): a design check, not a
+        certification.
         """,
         {
             "object": string("Object name or label of the solid to analyse."),
@@ -1569,13 +1650,23 @@ def register(reg: ToolRegistry) -> None:
                          "temperatures), plastic_strain (with plasticity: where it yields), or none.",
                          ["stress", "displacement", "temperature", "plastic_strain", "none"], default="stress"),
             "view": enum("Camera direction of the plot.", VIEWS, default="iso"),
-            "analysis": enum("static (stresses under the loads, default), modal (natural frequencies) or "
-                             "buckling (how many times the loads would buckle it).",
-                             ["static", "modal", "buckling"], default="static"),
-            "modes": integer("Modal and buckling: how many modes, lowest first (default %d, %d for buckling)."
-                             % (fem.DEFAULT_MODES, fem.DEFAULT_BUCKLING_MODES), minimum=1, maximum=fem.MAX_MODES),
+            "analysis": enum("static (stresses under the loads, default), modal (natural frequencies), "
+                             "buckling (how many times the loads would buckle it) or harmonic (the stress and "
+                             "movement when the loads swing at excitation_hz).",
+                             ["static", "modal", "buckling", "harmonic"], default="static"),
+            "modes": integer("Modal, buckling and harmonic: how many modes, lowest first (default %d, %d for "
+                             "buckling, %d for harmonic)." % (fem.DEFAULT_MODES, fem.DEFAULT_BUCKLING_MODES,
+                                                              fem_harmonic.DEFAULT_MODES),
+                             minimum=1, maximum=fem.MAX_MODES),
             "excitation_hz": num("Modal: a frequency the part is shaken at (motor speed in rev/s, mains 50 or "
-                                 "60 Hz), to check for resonance.", minimum=0.001),
+                                 "60 Hz), to check for resonance. Harmonic: the frequency the loads swing at.",
+                                 minimum=0.001),
+            "damping_ratio": num("Harmonic: damping as a share of critical damping (default %g; about 0.01 to "
+                                 "0.03 for bolted metal parts, 0.05 for plastics)." % fem_harmonic.DEFAULT_DAMPING,
+                                 minimum=0.0005, maximum=0.5),
+            "shake_g": vec3("Harmonic: the supports are shaken with this acceleration amplitude in g along x, y "
+                            "and z (a vibration test, a machine's frame), e.g. [0, 0, 2]; the result is the "
+                            "movement relative to the supports"),
         },
         required=["object"],
         mutates=True,
@@ -1589,8 +1680,8 @@ def register(reg: ToolRegistry) -> None:
         """
         The last analyze_stress result stored on an object (saved in the document): stresses,
         displacement, safety factor, fatigue and convergence checks, supports, loads, material and mesh
-        (and the last modal, buckling and heat analyses under "modal", "buckling" and "heat"), with
-        stale=true when the part has changed since. Use it to answer follow-up questions without solving
+        (and the last modal, buckling, harmonic and heat analyses under "modal", "buckling", "harmonic"
+        and "heat"), with stale=true when the part has changed since. Use it to answer follow-up questions without solving
         again.
         """,
         {"object": string("Object name or label.")},

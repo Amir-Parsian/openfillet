@@ -610,7 +610,7 @@ def test_registry_entries():
     assert set(props["loads"]["items"]["properties"]) == {"faces", "force", "direction", "pressure", "torque",
                                                           "axis", "point", "bearing", "moment"}
     assert props["mesh"]["default"] == "medium" and props["plot"]["default"] == "stress"
-    assert props["analysis"]["enum"] == ["static", "modal", "buckling"] and "default" not in props["modes"]
+    assert props["analysis"]["enum"] == ["static", "modal", "buckling", "harmonic"] and "default" not in props["modes"]
     assert {"supports", "symmetry_faces", "displacements", "rotation", "temperature_change", "refine_faces",
             "report_faces", "springs", "temperatures", "refine_edges", "refine_points"} <= set(props)
     assert not reg.get("stress_results").mutates

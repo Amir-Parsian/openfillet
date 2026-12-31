@@ -813,7 +813,7 @@ def ccx_input(mesh: Mesh, material: ElasticMaterial, fixed_nodes: Sequence[int],
               forces: Dict[int, List[float]], modes: int = 0, supports: Optional[Sequence[Support]] = None,
               temperature: Optional[Tuple[float, float]] = None, buckling: int = 0,
               springs: Any = None, face_temperatures: Sequence[Any] = (), nonlinear: bool = False,
-              plastic: Any = None, bodies: Any = None) -> str:
+              plastic: Any = None, bodies: Any = None, modal_stress: bool = False) -> str:
     """A CalculiX input deck (C3D10 elements): a linear static step with the loads as nodal forces, or
     with ``modes`` > 0 a frequency step for the lowest natural frequencies and their mode shapes, or with
     ``buckling`` > 0 a linear buckling step for the lowest buckling factors of the loads.
@@ -826,7 +826,13 @@ def ccx_input(mesh: Mesh, material: ElasticMaterial, fixed_nodes: Sequence[int],
     temperatures, solved with the stress in one coupled step (see :mod:`fem_more`). ``plastic`` (a
     :class:`fem_plastic.PlasticStep`) lets the material yield: the load goes on in increments and a second
     step takes it away again (see :mod:`fem_plastic`). ``bodies`` (a :class:`fem_assembly.Bodies`) makes it
-    an assembly: each solid of the mesh gets its own material, and the faces that touch are bonded."""
+    an assembly: each solid of the mesh gets its own material, and the faces that touch are bonded.
+    ``modal_stress`` also writes each mode's stresses (for a forced vibration put together from the modes)."""
+    if modal_stress:
+        deck = ccx_input(mesh, material, fixed_nodes, forces, modes, supports, temperature, buckling, springs,
+                         face_temperatures, nonlinear, plastic, bodies)
+        return deck.replace("*FREQUENCY\n%d\n*NODE FILE\nU\n" % modes,
+                            "*FREQUENCY\n%d\n*NODE FILE\nU\n*EL FILE\nS\n" % modes)
     if supports or springs is not None or face_temperatures:
         return _ccx_general(mesh, material, forces, modes, list(supports or []), temperature, buckling,
                             springs=springs, face_temperatures=face_temperatures, nonlinear=nonlinear,
