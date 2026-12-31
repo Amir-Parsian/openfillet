@@ -135,7 +135,9 @@ parallel.
 - **Face temperatures** (`temperatures`) hold faces at temperatures; the part conducts between them and
   the stress of the uneven expansion follows, all in one CalculiX step. The result gives the lowest and
   highest temperature and `plot: "temperature"` shows the field. Only the held temperatures matter, not
-  the conductivity: the steady field between fixed temperatures depends on the shape alone.
+  the conductivity: the steady field between fixed temperatures depends on the shape alone. To find the
+  temperatures of a part cooled by air or heated by a known power first, use `analyze_heat`
+  ([Heat transfer analysis](thermal.md)) and pass its face temperatures here.
 
 **Material.** `analyze_stress` takes Young's modulus, Poisson's ratio and yield strength from the
 material assigned with `set_material` (see [Materials](materials.md)): the built-in table, or FreeCAD's
@@ -545,8 +547,10 @@ singularity, see below).
   that lie along a line (a single edge's width) is refused.
 - **Temperature.** `temperature_change` heats the whole part evenly; `temperatures` gives the steady
   field between faces held at set temperatures. Heat flux, convection to the air, radiation and
-  transient warming are not offered, nor are temperatures together with `temperature_change`, modal or
-  buckling analyses. Material properties do not change with temperature.
+  warming over time are not part of the stress analysis: `analyze_heat`
+  ([Heat transfer analysis](thermal.md)) finds those temperatures, without the stress. Temperatures do
+  not go together with `temperature_change`, modal or buckling analyses. Material properties do not
+  change with temperature.
 - **Buckling is linear.** The factor assumes a perfect part and elastic material; post-buckling,
   imperfection sensitivity and plastic collapse are not modelled.
 - **Refinement.** `refine_faces`, `refine_edges` and `refine_points` share one `refine_factor`; a point
