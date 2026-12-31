@@ -492,6 +492,12 @@ def fatigue_check(a: Dict[str, Any], fea: Optional[Dict[str, Any]] = None) -> Di
             size = NOT_ROTATING * d
     else:
         if fea is not None:
+            if (fea.get("plasticity") or {}).get("yielded"):
+                # the stored stress is that of the yielded part, capped near the yield strength
+                raise ToolError("the part's stress analysis let the material yield (plasticity), so its stress "
+                                "says nothing about a load that repeats: a part that yields under its load is "
+                                "outside a stress-life check. Run analyze_stress without plasticity for the "
+                                "fatigue check, or make the part stronger first")
             stress = fea.get("stress") or {}
             peak = stress.get("max_von_mises_mpa")
             if not peak:

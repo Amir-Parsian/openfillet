@@ -140,8 +140,11 @@ installing anything else.
     views and drawings, bill of materials, mass, centre of gravity and inertia, removing, replacing and
     patterning parts, holes in mating parts that don't line up
   - dynamic simulation: an assembly over time as rigid bodies under gravity, motors, springs, dampers
-    and forces, with joint limits and friction, a floor and contact between parts; joint forces, motor
-    torque, power and work, events with their times, a CSV of every sample and an animated GIF
+    and forces, with joint limits and friction, a floor and contact between parts, also in holes,
+    hollows and inside corners (a pin drops into its hole, a ball stays in a bowl); gears, belts, racks
+    and screws couple their joints, and distance, parallel, perpendicular and angle joints hold; joint
+    and tooth forces, motor torque, power and work, events with their times, a CSV of every sample and
+    an animated GIF; and the forces on one part at its worst moment, ready for a stress analysis
     ([docs/dynamics.md](docs/dynamics.md))
   - files: STEP, IGES, BREP, STL, OBJ and 3MF import/export
   - meshes: measure imported STL/OBJ/3MF/PLY meshes (volume, watertightness), repair them, convert
@@ -189,8 +192,23 @@ installing anything else.
     FreeCAD's FEM workbench; natural frequencies and mode shapes with a resonance check against a motor's
     speed; linear buckling factors; a fatigue check for loads that repeat (safety factor and estimated
     life), a fracture check for brittle materials such as cast iron, a mesh-convergence check with a
-    warning when the peak sits in a sharp inside corner, and large deflections for thin parts that bend
-    a lot. See [docs/fem.md](docs/fem.md).
+    warning when the peak sits in a sharp inside corner, large deflections for thin parts that bend
+    a lot, yielding (plasticity: how far the part gives, and what stays bent when the load is taken
+    off), and moving parts that only their own inertia holds (inertia relief), with the loads a dynamic
+    simulation found. See [docs/fem.md](docs/fem.md).
+  - stress analysis of several parts together, each with its material, bonded or in contact with
+    friction: each part's stress and safety factor and the force every connection carries. See
+    [docs/fem-assembly.md](docs/fem-assembly.md).
+  - vibration, shock and drop: how much a part moves and whether it holds when it is shaken over a
+    range of frequencies, hit by a shock pulse or dropped on a floor, with damping. See
+    [docs/vibration.md](docs/vibration.md).
+  - heat transfer: how hot a part gets, where and how fast, with heat sources, faces held at a
+    temperature, convection and radiation; final temperatures or a run over time. See
+    [docs/thermal.md](docs/thermal.md).
+  - simulation in the app: a dynamics run plays in the 3D view on a timeline, with charts of joint
+    positions, speeds, forces, torque, power and energy; every analysis is kept as a study that can
+    be run again after the model changed, old and new numbers side by side. See
+    [docs/simulation-app.md](docs/simulation-app.md).
   - hand calculations: ISO 286 fits and press fits (holding torque, shrink temperature), tolerance
     stack-ups (worst case and RSS), bearing life (ISO 281), shaft strength, fatigue under repeated loads
     (endurance limit, notch factors, safety factor and life in cycles, also from a stress analysis), DIN 6885
@@ -271,15 +289,23 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
 - Sheet metal: flanges on a flange's side edges, forms other than embosses, ribs, louvres and extruded
   holes, unfolding parts with rounded edges ([sheet metal](docs/sheet-metal.md#limits)).
 - Assemblies: FreeCAD's own exploded-view objects ([assemblies](docs/assemblies.md#limits)).
-- Dynamic simulation: flexible parts, gears, belts and screws, contact in holes and hollows (parts collide
-  as their convex hulls) ([dynamic simulation](docs/dynamics.md#limits)).
+- Dynamic simulation: flexible parts, backlash and losses in gears, belts and screws, belt tension and
+  the separating force of gear teeth, features smaller than about 1/35 of a part in contact
+  ([dynamic simulation](docs/dynamics.md#limits)).
 - Design variants: features switched on or off per variant; variants change parameter values only
   ([variants](docs/variants.md#limits)).
 - Standard parts: threads on screws and nuts (plain shanks and bores), inch set screws and lock nuts,
   bevel and worm gears; bearings and T-slot profiles are simplified inside ([standard parts](docs/standard-parts.md#limits)).
-- Stress analysis: one solid at a time, elastic material: no contact or plasticity; fatigue is a
-  stress-life estimate for one load that repeats; buckling is linear (buckling factors, no
-  post-buckling); modal analysis without damping or amplitudes ([stress analysis](docs/fem.md#limits)).
+- Stress analysis: plasticity for one solid and one load application only (no cyclic plasticity, creep
+  or fracture); fatigue is a stress-life estimate for one load that repeats; buckling is linear
+  (buckling factors, no post-buckling) ([stress analysis](docs/fem.md#limits)). Several parts together
+  are elastic only, without bolt preload, press fits or sliding to a new position
+  ([several parts](docs/fem-assembly.md#limits)).
+- Vibration: random vibration (PSD), loads out of step with each other, a measured shock history,
+  rebound after a drop ([vibration](docs/vibration.md#limits)).
+- Heat transfer: the air or liquid around the part (convection coefficients are inputs), radiation
+  between faces that see each other, several parts with contact resistance, properties that change
+  with temperature ([heat transfer](docs/thermal.md#limits)).
 - Hand calculations: fatigue of welds, plastics and printed parts, shaft deflection between bearings,
   angular contact and tapered bearings, V-belts and chains
   ([engineering calculations](docs/engineering.md#limits)).
@@ -292,9 +318,9 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
 
 **Check before you make a part.** The manufacturing checks are heuristics that catch common mistakes; they
 don't promise that a part will print or machine ([docs/dfm.md](docs/dfm.md)). Mass assumes a uniform, solid
-material. The stress analysis assumes an elastic material and its fatigue check is an estimate from typical
-values: a design check rather than a certification. It needs Gmsh and CalculiX
-([docs/fem.md](docs/fem.md)). Check dimensions yourself.
+material. The stress, vibration and heat analyses are design checks rather than certifications: they
+idealise supports, joints and materials, and the fatigue check is an estimate from typical values. They
+need Gmsh and CalculiX ([docs/fem.md](docs/fem.md)). Check dimensions yourself.
 
 **Still changing.** Settings, tool names and the MCP surface may change before 1.0; the
 [changelog](CHANGELOG.md) will say when they do.
@@ -452,9 +478,15 @@ Some examples:
   [Assemblies](docs/assemblies.md))
 - *"Let the arm fall onto its stop: how fast does it hit, and what torque would a motor need to lift it
   back in half a second?"* (see [dynamic simulation](docs/dynamics.md))
+- *"Run the crank at 300 rpm, take the forces on the connecting rod at its worst moment and check its
+  stress."* (see [dynamic simulation](docs/dynamics.md#loads-for-a-stress-analysis))
 - *"Check the bracket for FDM printing and fix what would fail."* (see [manufacturing checks](docs/dfm.md))
 - *"Fix the two bolt holes and hang 200 N from the end of the arm: will it hold in PLA? Thicken it until the
   safety factor is 2."* (see [stress analysis](docs/fem.md))
+- *"The bracket sits on a machine that shakes at 2 g between 20 and 500 Hz: does it hold?"* (see
+  [vibration](docs/vibration.md))
+- *"The heat sink gets 15 W on its base in still air at 25 °C: how hot does it get, and how long until
+  it is within 5 degrees of that?"* (see [heat transfer](docs/thermal.md))
 - *"Export the body as STEP and STL to ~/exports."*
 - *"Import outline.dxf, pad it 3 mm and add the holes."* / *"Export the top face as DXF for laser cutting."*
 - *"Make an A3 drawing with front, top, right and iso views, dimensions and hole callouts, and export

@@ -360,6 +360,13 @@ def test_stress_from_a_stored_analysis():
     assert steel["material"] == "Structural steel S355" and steel["alternating_stress_mpa"] == 90
     with pytest.raises(ToolError, match="give stress_ratio with object"):
         run(reg, ctx, object="Bracket")
+    # an analysis in which the part yielded has a stress capped near the yield strength: not a stress to check
+    yielded = dict(result, plasticity={"yielded": True, "state": "spread", "linear": {"max_von_mises_mpa": 410.0}})
+    with pytest.raises(ToolError, match="let the material yield"):
+        run(reg, Ctx(StoredObj(yielded)), object="Bracket", stress_ratio=0)
+    # one with plasticity on in which nothing yielded is the linear result
+    elastic = dict(result, plasticity={"yielded": False, "state": "none"})
+    assert run(reg, Ctx(StoredObj(elastic)), object="Bracket", stress_ratio=0)["alternating_stress_mpa"] == 45
     with pytest.raises(ToolError, match="not several"):
         run(reg, ctx, object="Bracket", stress_ratio=0, stress_alt_mpa=50)
     modal = Ctx(StoredObj({"analysis": "static", "material": {"name": "S235"}, "stress": {}}))

@@ -61,7 +61,8 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
                    ("analyze_stress", "stress_results", "analyze_vibration", "analyze_heat", "heat_results",
                     "analyze_assembly_stress", "simulation_studies")),
     "dynamics": ("simulating an assembly over time as rigid bodies: gravity, motors, springs, dampers, forces, "
-                 "joint limits and friction, a floor and contact; joint forces, motor torque and power",
+                 "joint limits and friction, gears, belts and screws, a floor and contact; joint forces, motor "
+                 "torque and power, the loads on one part for a stress analysis",
                  ("simulate_dynamics",)),
     "variants": ("design variants and configurations: parameter tables and sweeps, each checked, measured and "
                  "exported; best variant, goal seek",

@@ -80,6 +80,7 @@ KEY_NUMBERS: Dict[str, Tuple[Tuple[str, str, str], ...]] = {
         ("max von Mises stress", "MPa", "stress.max_von_mises_mpa"),
         ("max displacement", "mm", "displacement.max_displacement_mm"),
         ("safety factor", "", "safety.safety_factor"),
+        ("max plastic strain", "%", "plasticity.max_plastic_strain_percent"),
         ("fatigue safety factor", "", "fatigue.safety_factor"),
         ("first natural frequency", "Hz", "frequencies_hz.0"),
         ("lowest buckling factor", "", "lowest_buckling_factor"),

@@ -148,6 +148,11 @@ def test_key_numbers_of_known_and_unknown_tools():
         {"name": "heat flow", "unit": "W", "value": 12.0}]
     many = {"k%d_mm" % i: float(i) for i in range(20)}
     assert len(studies.key_numbers("some_new_tool", many)) == studies.MAX_NUMBERS
+    # a part that yields has no safety factor against yield: how far it yields is the number to compare
+    bent = {"stress": {"max_von_mises_mpa": 240.0}, "safety": {"safety_factor": None},
+            "plasticity": {"yielded": True, "max_plastic_strain_percent": 0.275}}
+    assert [(n["name"], n["value"]) for n in studies.key_numbers("analyze_stress", bent)] == [
+        ("max von Mises stress", 240.0), ("max plastic strain", 0.275)]
     # the other analyses name their own numbers
     assert studies.key_numbers("analyze_heat", {"max_c": 81.0, "min_c": 20.0, "mean_c": 44.5, "mesh": {"nodes": 9}}) == [
         {"name": "max temperature", "unit": "°C", "value": 81.0}, {"name": "min temperature", "unit": "°C", "value": 20.0},
