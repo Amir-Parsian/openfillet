@@ -125,6 +125,32 @@ def test_a_belt_turns_the_same_way_and_gears_the_other_way():
         assert fast == pytest.approx(0.3 / (I1 + I2 / 4.0) * 0.1, rel=1e-9) and slow == pytest.approx(-sense * fast / 2.0, rel=1e-9)
 
 
+def test_a_mechanism_with_a_coupling_keeps_the_usual_sweeps(monkeypatch):
+    # sweeping on until the joints agree mixes what joints, springs and contacts add up over a step; a
+    # coupling's share is not among that, and the joints it ties are solved as one group already. So such a
+    # world is stepped as before, also where settling is asked for
+    def never(*args, **kwargs):
+        raise AssertionError("a world with a coupling was swept until its joints agree")
+
+    monkeypatch.setattr(World, "_agree", never)
+    monkeypatch.setattr(World, "_slow", never)
+    ends = []
+    for settling in (None, True):
+        world, j1, _j2, _coupling = wheels()
+        world.settling = settling
+        j1.axis().effort = 0.3
+        rec = run(world, 0.1, 10, 1e-3)
+        assert rec.unsettled == 0
+        ends.append(rec.axes[("out", "angle")]["rate"][-1])
+    assert ends[0] == ends[1] == pytest.approx(-0.3 / (I1 + I2 / 4.0) * 0.1 / 2.0, rel=1e-9)
+    # without a coupling the same wheels are looked at before their first step, as on any world
+    world, j1, _j2, _coupling = wheels()
+    del world.couplings[:]
+    j1.axis().effort = 0.3
+    with pytest.raises(AssertionError, match="swept until its joints agree"):
+        run(world, 0.01, 1, 1e-3)
+
+
 def test_a_train_of_three_gears():
     world = World((0, 0, 0))
     radii, at, masses = [0.010, 0.020, 0.015], [0.0, 0.030, 0.065], [0.2, 1.5, 0.7]

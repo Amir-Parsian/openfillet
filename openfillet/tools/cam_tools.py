@@ -13,6 +13,8 @@ objects:
   of the recorded diameter; written here, not by FreeCAD, so it is the same on every release;
 - profile: through cut-outs, then the outline, with holding tabs (Profile + the Tags dress-up). With
   ``flip`` the outline is cut last, in the bottom setup, so the part stays in the stock until then.
+  Where the tabs go is decided here (:func:`tab_spots`) and FreeCAD cuts them there: its own generator
+  takes the number of tabs as a hint, and makes more or fewer on some releases.
 
 The bottom setup machines the part rotated 180 degrees about the X or Y axis through its centre: the
 same operations, on the features only the bottom reaches (floors facing down, holes drilled upwards).
@@ -322,6 +324,78 @@ def flat_area(shape, names: Sequence[str]) -> float:
     return sum(shape.getElement(n).Area for n in names)
 
 
+def tab_spots(lengths: Sequence[float], count: int, room: float,
+              breaks: Sequence[int] = ()) -> List[Tuple[int, float]]:
+    """Where ``count`` holding tabs go on an outline that is cut as edges ``lengths`` long, one after
+    another and back to where the cut starts: each tab's edge, and how far along that edge it is as a
+    share of the edge's length. ``room`` is the length of outline one tab takes up.
+
+    A tab stays within one edge, half its room or more from the edge's ends: off the corners, and not
+    across the joint of two edges, where FreeCAD 26.3 loses the tab that follows. Consecutive edges
+    shorter than a tab's room (a curve cut as many short arcs) count as one stretch, which starts anew
+    at the start of the cut and at the edges in ``breaks``. The tabs are spaced evenly along the
+    outline from the middle of its longest edge; each goes to the stretch it falls on or, when that
+    has no room left (the arc round a corner has none), to the nearest that has; the tabs of a stretch
+    are then spread evenly along it. An outline without room for them all gets as many as fit."""
+    total = float(sum(lengths))
+    if count < 1 or total < EPS:
+        return []
+    starts = [0.0]
+    for n in lengths[:-1]:
+        starts.append(starts[-1] + n)
+    stretches: List[List[int]] = []
+    for i, n in enumerate(lengths):
+        if stretches and i not in breaks and n < room and lengths[i - 1] < room:
+            stretches[-1].append(i)
+        else:
+            stretches.append([i])
+    spans = [(starts[edges[0]], sum(lengths[i] for i in edges)) for edges in stretches]  # start, length
+    fits = [int(length / room) for _, length in spans]
+    tabs = [0] * len(stretches)
+
+    def away(j: int, at: float) -> float:  # along the outline, from the point `at` mm along it to stretch j
+        start, length = spans[j]
+        if (at - start) % total < length:
+            return 0.0
+        return min((start - at) % total, (at - start - length) % total)
+
+    longest = max(range(len(lengths)), key=lambda i: lengths[i])
+    for k in range(min(count, sum(fits))):
+        # a hair further on, so that a tab as near to the stretch behind it as to the one ahead goes to
+        # the one ahead at every corner alike
+        at = (starts[longest] + lengths[longest] / 2.0 + k * total / count + EPS) % total
+        tabs[min((j for j in range(len(stretches)) if tabs[j] < fits[j]), key=lambda j: away(j, at))] += 1
+    spots = []
+    for (_, length), edges, n in zip(spans, stretches, tabs):
+        for k in range(n):
+            at = (k + 0.5) / n * length  # from the start of the stretch
+            for i in edges:
+                if at <= lengths[i] or i == edges[-1]:
+                    spots.append((i, min(1.0, at / max(lengths[i], EPS))))
+                    break
+                at -= lengths[i]
+    return spots
+
+
+def tabs_cut(cmds: Sequence[Tuple[str, Dict[str, float]]], bottom: float, height: float) -> int:
+    """The holding tabs a toolpath leaves: how often the tool, cutting at ``bottom``, climbs by no more
+    than a tab's ``height`` and comes back down to the bottom. Read from the path, because FreeCAD
+    also counts tabs that it did not cut."""
+    count = 0
+    z = top = None  # top: the highest the tool has been since it was last at the bottom
+    for _, params in cmds:
+        z = params.get("Z", z)
+        if z is None:
+            continue
+        if z <= bottom + EPS:
+            if top is not None and bottom + EPS < top <= bottom + height + EPS:
+                count += 1
+            top = bottom
+        elif top is not None:
+            top = max(top, z)
+    return count
+
+
 # ----------------------------------------------------------------------
 # FreeCAD's CAM workbench
 # ----------------------------------------------------------------------
@@ -363,6 +437,52 @@ def _commands(op) -> List[Tuple[str, Dict[str, float]]]:
 
 def _moves(cmds: Sequence[Tuple[str, Dict[str, float]]]) -> int:
     return sum(1 for name, _ in cmds if name in ("G1", "G2", "G3", "G01", "G02", "G03"))
+
+
+def _tab_points(data, count: int, room: float) -> List[List[Tuple[float, float]]]:
+    """X and Y of the holding tabs for the path a Tags dress-up read (its ``PathData``), placed by
+    :func:`tab_spots`: up to ``count`` for each loop the tool cuts at the path's lowest depth (a part in
+    separate pieces has a loop for each)."""
+    import Part  # type: ignore
+
+    loops: List[List[Any]] = []
+    last = None
+    for n, edge in enumerate(data.edges):  # in the order they are cut
+        if all(abs(v.Point.z - data.minZ) < EPS for v in edge.Vertexes):
+            if last != n - 1:
+                loops.append([])
+            loops[-1].append(edge)
+            last = n
+
+    def length(edge, a: float, b: float) -> float:  # of an edge between two parameters: lines and arcs
+        return edge.Length * abs((b - a) / (edge.LastParameter - edge.FirstParameter))
+
+    # FreeCAD drops the first tab when it covers the point the path sets out from: the document's
+    # origin, wherever the outline is. An edge that passes that point is cut in two there, and
+    # tab_spots keeps the tabs off the ends of an edge (26.3 starts the cut next to it, which does the same)
+    start = data.edges[0].valueAt(data.edges[0].FirstParameter)
+    origin = Part.Vertex(start.x, start.y, data.minZ)
+    points = []
+    for loop in loops:
+        pieces: List[Tuple[Any, float, float]] = []  # an edge, and the parameters between which the piece is
+        breaks = []
+        for edge in loop:
+            a, b = edge.FirstParameter, edge.LastParameter
+            if edge.Orientation == "Reversed":
+                a, b = b, a
+            near, _, where = edge.distToShape(origin)
+            at = where[0][2] if near < room / 2.0 and where[0][0] == "Edge" else None
+            if at is not None and min(length(edge, a, at), length(edge, at, b)) > EPS:
+                pieces.append((edge, a, at))
+                breaks.append(len(pieces))
+                a = at
+            pieces.append((edge, a, b))
+        points.append([])
+        for i, share in tab_spots([length(*piece) for piece in pieces], count, room, breaks):
+            edge, a, b = pieces[i]
+            p = edge.valueAt(a + share * (b - a))
+            points[-1].append((p.x, p.y))
+    return points
 
 
 def _drill_commands(holes: Sequence[Dict[str, Any]], retract: float, feed: float, peck: float,
@@ -531,22 +651,34 @@ def build_operations(ctx: FreeCADContext, shape, plan: Dict[str, Any]) -> Tuple[
 
             label, base, _ = made[-1]
             tags = Tags.Create(base)
-            if tags is None:
-                warnings.append("FreeCAD could not add holding tabs to the outline")
-            else:
+            data = tags.Proxy.setup(tags) if tags is not None else None  # the outline's path, as edges
+            count, pieces, placed, cut = int(plan["tabs"]), 1, 0, 0
+            if data is not None:
                 tags.Height = plan["tab_height"]
                 tags.Width = plan["tab_width"]
-                proxy = tags.Proxy
-                count = int(plan["tabs"])
-                proxy.minCount = proxy.maxCount = float(count)
-                proxy.setup(tags)
-                try:
-                    proxy.generateTags(tags)  # 1.1 and later read the count set above
-                except TypeError:
-                    proxy.generateTags(tags, count)  # 1.0
+                # the tabs' places are set here: FreeCAD's generateTags makes about as many as asked for
+                # (26.3: 5 for 4 round a rectangle, none for 1 round a disc). A tab takes up its width and
+                # the tool's diameter, and 1 mm keeps it clear of the next
+                loops = _tab_points(data, count, plan["tab_width"] + tool.diameter + 1.0)
+                points = [p for loop in loops for p in loop]
+                tags.Positions = [App.Vector(x, y, data.minZ) for x, y in points]
+                tags.Disabled = []
                 doc.recompute()
-                made[-1] = ("%s, %d tabs %s mm high" % (label, len(tags.Positions), _n(plan["tab_height"])), tags,
-                            "outline")
+                pieces, placed = len(loops), len(points)
+                cut = tabs_cut(_commands(tags), data.minZ, plan["tab_height"])  # FreeCAD lists tabs it left out
+            asked = count * pieces
+            each = "%d round each of its %d pieces" % (count, pieces) if pieces > 1 else ""
+            if not cut:
+                warnings.append("FreeCAD could not add holding tabs to the outline")
+            else:  # no brackets in the name: it is a comment in the program
+                made[-1] = ("%s, %d tabs %s mm high%s" % (label, cut, _n(plan["tab_height"]),
+                                                          ", " + each if each and cut == asked else ""), tags, "outline")
+            if 0 < cut < asked:
+                why = ("it has no room for more that are %s mm wide" % _n(plan["tab_width"]) if cut == placed else
+                       "FreeCAD left the others out, as it does with tabs that are too near each other (across a "
+                       "sharp corner, for one)")
+                warnings.append("the outline has %d of the %d holding tabs asked for%s: %s; ask for fewer, or for "
+                                "narrower ones (tab_width)" % (cut, asked, " (%s)" % each if each else "", why))
         doc.recompute()
 
         ops: List[gcode.Operation] = []
@@ -1121,7 +1253,8 @@ def register(reg: ToolRegistry) -> None:
             "stock_top": num("Extra stock above the part's top in mm, removed by facing (default 0).", minimum=0),
             "margin": num("Stock around the part on each side in mm (default tool diameter + 2, at least 5).",
                           minimum=0),
-            "tabs": integer("Holding tabs on the outline (default 4; 0 for none).", minimum=0, maximum=20),
+            "tabs": integer("Holding tabs on the outline (default 4; 0 for none); round each piece, for a part in "
+                            "separate pieces.", minimum=0, maximum=20),
             "tab_height": num("Tab height in mm (default 2, at most a third of the thickness).", minimum=0.1),
             "tab_width": num("Tab width in mm (default 2 x tool diameter, at least 6).", minimum=0.5),
             "breakthrough": num("How far the outline cut and through holes go below the part, into the "

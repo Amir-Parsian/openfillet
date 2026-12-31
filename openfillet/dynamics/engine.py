@@ -165,6 +165,10 @@ class Axis:
         self.damper_effort = 0.0
         self._acc = [0.0, 0.0, 0.0, 0.0]  # drive, stop, friction, spring
         self._side = 0  # the stop it is against in this step: -1 lower, 1 upper
+        self._free = False  # in the last sweep the stop let go
+        # with the joints swept until they agree (World.settling): whether the friction holds (0) or
+        # slips, and which way it then acts (-1, 1). None: each sweep finds that out
+        self._slip: Optional[int] = None
         self.hit: Optional[Tuple[str, float]] = None  # the stop touched in the last step and the speed into it
 
     def _measure_raw(self) -> float:
@@ -209,6 +213,7 @@ class Axis:
         self._vn = self.value
         self._acc = [0.0, 0.0, 0.0, 0.0]
         self._side = 0
+        self._free = False
         self.hit = None
         self.damper_effort = 0.0
         if not explicit:
@@ -232,6 +237,13 @@ class Axis:
         j = self.joint
         a, b = j.a, j.b
         return (dot(self.lin, sub(b.v, a.v)) + dot(self.ang_b, b.w) - dot(self.ang_a, a.w))
+
+    def rub(self, lam: float) -> None:
+        """Add ``lam`` to what the friction does in this step, and push the two bodies as that does."""
+        j = self.joint
+        j.b.push(scale(self.lin, lam), scale(self.ang_b, lam))
+        j.a.push(scale(self.lin, -lam), scale(self.ang_a, -lam))
+        self._acc[FRICTION] += lam
 
     def finish(self, h: float, explicit: bool) -> None:
         before = self._vn
@@ -435,10 +447,12 @@ class Joint:
             total = ax._acc[mode] + lam[n0 + p]
             if mode == FRICTION:
                 limit = ax.friction * h * h
-                if abs(total) > limit:
+                if abs(total) > limit and ax._slip is None:
                     held[n0 + p] = math.copysign(limit, total) - ax._acc[mode]
-            elif mode == STOP and total * ax._side > 0.0:
-                held[n0 + p] = -ax._acc[mode]
+            elif mode == STOP:
+                ax._free = total * ax._side > 0.0
+                if ax._free:
+                    held[n0 + p] = -ax._acc[mode]
         if held:
             rest = [i for i in range(n) if i not in held]
             sub_inv = self._inverse_of(tuple(ids[i] for i in rest))
@@ -490,7 +504,7 @@ class Joint:
                     ax.hit = ("lo", abs(ax.speed()))
                 ax._side = -1
                 extra.append((ax, STOP, q - ax.lo))
-            elif ax.friction > 0.0:
+            elif ax.friction > 0.0 and not ax._slip:
                 extra.append((ax, FRICTION, q - ax._vn))
             if ax.stiff and ax.stiffness > 0.0 and ax._side == 0:
                 springs.append(ax)
@@ -1094,7 +1108,8 @@ class Load:
 
 
 class _Contact:
-    __slots__ = ("a", "b", "la", "lb", "n", "ra", "rb", "w", "acc", "fric", "pa0", "pb0", "pre", "sa", "sb", "kick")
+    __slots__ = ("a", "b", "la", "lb", "n", "ra", "rb", "w", "acc", "fric", "slides", "pa0", "pb0", "pre", "sa", "sb",
+                 "kick")
 
     def __init__(self, a: Body, la: Vec, b: Body, lb: Vec, n: Vec, rolling: bool = False, sa: Any = None,
                  sb: Any = None) -> None:
@@ -1109,6 +1124,7 @@ class _Contact:
         self.acc = 0.0
         self.kick = 0.0  # the blow of an impact along n, on top of what ``acc`` pushed with
         self.fric: Vec = ZERO
+        self.slides = False  # in the last solve: the friction was not enough to hold it
         self.pre = dot(sub(add(a.vp, cross(a.wp, self.ra)), add(b.vp, cross(b.wp, self.rb))), n)
 
 
@@ -1136,7 +1152,13 @@ class World:
         self.pairs: List[Tuple[Body, Body]] = []  # bodies that collide with each other
         self.friction = 0.5
         self.restitution = 0.0
-        self.iterations = 2
+        self.iterations = 2  # sweeps over the joints, springs and contacts in each step
+        # whether the joints are swept until they agree in each step (see step); None: not yet known
+        self.settling: Optional[bool] = None
+        self.left = 0.0  # in the last such step: the part of what is wrong that ``iterations`` sweeps leave
+        self.unsettled = 0  # the steps in which the joints did not come to agree
+        self._tired = 0  # after such a step: how many steps to leave it at the usual sweeps the next time
+        self._rest = 0  # ... and how many of those are still to come
         self.time = 0.0
         # what touched in the last step: (name a, name b) -> [normal force, speed of approach]
         self.touching: Dict[Tuple[str, str], List[float]] = {}
@@ -1446,7 +1468,7 @@ class World:
         measured = self.axes() + [ax for gauge in self.gauges for ax in gauge.axes.values()]
         axes = [(ax, ax.value, ax._raw) for ax in measured]
         try:
-            settled = _settle(moving, sweep)
+            settled = _settle(moving, sweep, START_SWEEPS, START_TOLERANCE) is not None
         except (ArithmeticError, ValueError):  # the numbers ran away
             settled = False
         if not settled:
@@ -1472,7 +1494,23 @@ class World:
         return settled
 
     def step(self, h: float) -> None:
-        """Advance the world by ``h``."""
+        """Advance the world by ``h``.
+
+        The joints, springs and contacts are swept over ``iterations`` times, each solved on its own.
+        What is still wrong after that is put right in the steps that follow, so a joint's force
+        arrives a little late. That is soon enough where a sweep takes away a good part of what is
+        wrong, as in most mechanisms. Where a light part moves a heavy one it takes away next to
+        nothing: the force arrives a hundred steps late, the energy drifts and the forces come out
+        wrong. With ``settling`` the sweeps therefore go on until the joints agree (see ``_settle``),
+        which takes some ten sweeps a step. Whether a mechanism needs that is found out before its
+        first step (see ``_slow``), unless ``settling`` is set."""
+        # Couplings, mates and joints solved together stay with the usual sweeps: what they add up over a
+        # step is not among what ``_agree`` mixes (see ``_done``), and those tied by a coupling are
+        # solved as one group, which agrees within the step already.
+        tied = bool(self.couplings or self.mates or self.together)
+        if self.settling is None:
+            self.settling = bool(self.joints) and not tied and self._slow(h)
+        settling = bool(self.settling) and not tied
         t1 = self.time + h
         self.before = self.time  # when the last step began
         self._begin(True, h)
@@ -1492,14 +1530,22 @@ class World:
             b.turn(scale(w, h))
         contacts = self.contacts = self._contacts()
         mu = self.friction
-        order = self._plan()
-        for _ in range(max(1, self.iterations)):
+        order = self._plan()  # the joints, with those that couplings tie together as one group, and the mates
+
+        def sweep() -> None:
             for unit_ in order:
                 unit_.solve(t1, h)
             for s in self.springs:
                 s.solve(h)
             if contacts:
                 _solve_contacts(contacts, mu)
+
+        rubbing = self._rubbing(h) if settling else []
+        sweeps = max(1, self.iterations)
+        for _ in range(sweeps):
+            sweep()
+        if settling:
+            self._agree(sweep, sweeps, h, contacts, rubbing)
         inv_h = 1.0 / h
         for b in self.bodies:
             if b.inv_m == 0.0:
@@ -1538,6 +1584,160 @@ class World:
                 b.kick(scale(fn, -1.0), cross(fn, c.rb))
                 c.kick += blow
         self.time = t1
+
+    def _slow(self, h: float) -> bool:
+        """Whether the usual sweeps of a step leave too much undone in this mechanism. Its first
+        ``WATCH`` steps are made with the joints swept until they agree, to see how much of what is
+        wrong the usual sweeps leave each time (``left``), and are then taken back. A single step would
+        not tell: a mechanism that starts from rest shows it only once it moves, after some
+        milliseconds. (With a step so small that ``WATCH`` steps are less than that it is not found,
+        and the mechanism is stepped as it was before there was any settling.)"""
+        bodies = [(b.x, b.q, b.R, b.v, b.w) for b in self.bodies]
+        axes = [(ax.value, ax.rate, ax._raw) for ax in self.axes()]
+        time, touching = self.time, self.touching
+        self.settling, slow = True, False
+        try:
+            for _ in range(WATCH):
+                self.step(h)
+                if self.left > SLOW:
+                    slow = True
+                    break
+        except (ArithmeticError, ValueError):  # the numbers ran away: the run itself will say so
+            pass
+        for b, (b.x, b.q, b.R, b.v, b.w) in zip(self.bodies, bodies):
+            pass
+        for ax, (ax.value, ax.rate, ax._raw) in zip(self.axes(), axes):
+            ax._slip = None
+        self.time, self.touching, self.left = time, touching, 0.0
+        self.unsettled = self._tired = self._rest = 0
+        return slow
+
+    def _rubbing(self, h: float) -> List[Axis]:
+        """The axes with friction, each set to hold or to slip as it did at the end of the step before
+        (see ``_agree``); those that slip push their bodies here, once."""
+        out = []
+        for ax in self.axes():
+            if ax.friction <= 0.0 or ax.drive is not None or ax.w <= 0.0:
+                ax._slip = None
+                continue
+            if ax._slip is None:
+                ax._slip = 0 if ax.rate == 0.0 else -1 if ax.rate > 0.0 else 1
+            if ax._slip:
+                ax.rub(ax._slip * ax.friction * h * h)
+            out.append(ax)
+        return out
+
+    def _agree(self, sweep: Callable[[], None], sweeps: int, h: float, contacts: List[_Contact],
+               rubbing: List[Axis]) -> None:
+        """Sweep on until the joints agree, after the ``sweeps`` usual sweeps of a step. Where they do
+        not, the step stays as those left it, and the next steps are left so too: one after the second
+        such step in a row, then three, seven, ... (a mechanism that is stuck would otherwise cost
+        ``STEP_SWEEPS`` sweeps a step for nothing).
+
+        Friction that holds in one sweep and slips in the next would lead the mixing of ``_settle``
+        astray. So each axis in ``rubbing`` holds, or slips one way, through all the sweeps; then those
+        that held with more than the friction can give are let slip, those that the friction pushed
+        backwards are held, and the sweeps go on, for at most ``ROUNDS`` rounds."""
+        self.left = 0.0
+        if self._rest:
+            self._rest -= 1
+            self.unsettled += 1
+            return
+        moving = self.moving()
+        kept = self._kept(moving, contacts)
+        free = [(scale(b.vp, h), scale(b.wp, h)) for b in moving]
+        axes = self.axes()
+
+        def done() -> List[float]:
+            return self._done(contacts)
+
+        def holding() -> Any:
+            return ([(ax._side, ax._free) for ax in axes], [(c.acc > 0.0, c.slides) for c in contacts])
+
+        agreed = True
+        try:
+            for n in range(ROUNDS):
+                left = _settle(moving, sweep, STEP_SWEEPS, STEP_TOLERANCE, free,
+                               (done, lambda values: self._set_done(values, contacts), holding))
+                if left is None:
+                    agreed = False
+                    break
+                if n == 0:
+                    self.left = left ** sweeps
+                if n + 1 == ROUNDS or not self._rub_right(rubbing, h):
+                    break
+        except (ArithmeticError, ValueError):  # the numbers ran away
+            agreed = False
+        if agreed:
+            self._tired = 0
+            return
+        self._put_back(moving, kept, contacts)
+        self.unsettled += 1
+        self.left = 0.0
+        self._rest, self._tired = self._tired, min(2 * self._tired + 1, 63)
+
+    @staticmethod
+    def _rub_right(rubbing: List[Axis], h: float) -> bool:
+        """Let slip the axes whose friction held with more than it can give, and hold those that it
+        pushed backwards. Whether there were any."""
+        wrong = False
+        for ax in rubbing:
+            limit = ax.friction * h * h
+            if ax._slip:
+                if (ax.measure() - ax._vn) * ax._slip > 0.0:
+                    ax._slip = 0
+                    wrong = True
+            elif abs(ax._acc[FRICTION]) > limit * (1.0 + 1e-9):
+                ax._slip = 1 if ax._acc[FRICTION] > 0.0 else -1
+                ax.rub(ax._slip * limit - ax._acc[FRICTION])
+                wrong = True
+        return wrong
+
+    # what the sweeps of a step add up as they go: the force and moment of each joint, what holds each
+    # axis, the force of each stiff spring and of each contact. A mix of sweeps must mix these as it
+    # mixes the positions of the bodies, or the forces reported would not be those that put the bodies
+    # where they are
+    def _done(self, contacts: List[_Contact]) -> List[float]:
+        out: List[float] = []
+        for j in self.joints:
+            out += j._lam_f
+            out += j._lam_t
+            for ax in j.axes.values():
+                out += ax._acc
+        out += [s._acc for s in self.springs]
+        for c in contacts:
+            out.append(c.acc)
+            out += c.fric
+        return out
+
+    def _set_done(self, values: List[float], contacts: List[_Contact]) -> None:
+        at = 0
+        for j in self.joints:
+            j._lam_f = (values[at], values[at + 1], values[at + 2])
+            j._lam_t = (values[at + 3], values[at + 4], values[at + 5])
+            at += 6
+            for ax in j.axes.values():
+                ax._acc = values[at:at + 4]
+                at += 4
+        for s in self.springs:
+            s._acc = values[at]
+            at += 1
+        for c in contacts:
+            c.acc, c.fric = values[at], (values[at + 1], values[at + 2], values[at + 3])
+            at += 4
+
+    def _kept(self, moving: List[Body], contacts: List[_Contact]) -> Tuple[Any, ...]:
+        """Everything the sweeps of a step change, to put back."""
+        return ([(b.x, b.q, b.R) for b in moving], self._done(contacts),
+                [(ax.value, ax._raw, ax._side, ax.hit, ax._slip) for ax in self.axes()])
+
+    def _put_back(self, moving: List[Body], kept: Tuple[Any, ...], contacts: List[_Contact]) -> None:
+        poses, done, axes = kept
+        for b, pose in zip(moving, poses):
+            b.x, b.q, b.R = pose
+        self._set_done(done, contacts)
+        for ax, (ax.value, ax._raw, ax._side, ax.hit, ax._slip) in zip(self.axes(), axes):
+            pass
 
     def _contacts(self) -> List[_Contact]:
         out: List[_Contact] = []
@@ -1588,12 +1788,24 @@ def _spin(b: Body, w: Vec, h: float) -> Vec:
 START_SWEEPS = 400  # the most sweeps over the joints to find the starting velocities
 START_PLAIN = 40  # the sweeps made instead when those do not settle
 START_TOLERANCE = 1e-9  # settled: a sweep changes the bodies' movement by less than this part of it
-START_MEMORY = 30  # how many earlier sweeps a new guess is mixed from
+STEP_SWEEPS = 100  # the most sweeps to make the joints agree in a step, after the usual ones
+STEP_TOLERANCE = 1e-7  # agreed: a sweep changes less than this part of what the joints did in the step
+MEMORY = 30  # how many earlier sweeps a new guess is mixed from
+ROUNDS = 6  # how often the friction of the joints is put right in a step, and the joints swept again
+WATCH = 32  # the steps made to find out whether a mechanism's joints must be swept until they agree
+SLOW = 0.95  # they must when the usual sweeps of a step left more than this part of what was wrong
 
 
-def _settle(bodies: List[Body], sweep: Callable[[], None]) -> bool:
+def _settle(bodies: List[Body], sweep: Callable[[], None], sweeps: int, tolerance: float,
+            free: Optional[Sequence[Tuple[Vec, Vec]]] = None,
+            done: Optional[Tuple[Callable[[], List[float]], Callable[[List[float]], None], Callable[[], Any]]] = None
+            ) -> Optional[float]:
     """Repeat ``sweep`` (one pass over the joints, each solved on its own) until it no longer moves the
-    bodies from where the last one left them; False when ``START_SWEEPS`` sweeps were not enough.
+    bodies from where the last one left them; None when ``sweeps`` sweeps were not enough. Otherwise
+    how much of what was still wrong after the first sweep the second one left: 0.5 when it halved
+    it, nearly 1 when sweeping alone gets nowhere, 0 when two sweeps were enough. (The second and not
+    the first, which also takes away what any sweep takes away at once and so looks better than the
+    sweeps after it are.)
 
     Sweeping alone is slow: a correction travels along a chain or round a loop of joints a little per
     sweep, and hardly at all where a light part moves a heavy one, so a four-bar needs hundreds of
@@ -1603,7 +1815,13 @@ def _settle(bodies: List[Body], sweep: Callable[[], None]) -> bool:
 
     The movement of a body is its shift and its turn since the start of the step (``xn``, ``qn``), each
     component times the square root of the mass or of the moment of inertia about that axis, so that
-    the square of a movement is about twice the kinetic energy of making it in one unit of time."""
+    the square of a movement is about twice the kinetic energy of making it in one unit of time.
+    ``tolerance`` is the part of the bodies' movement that a sweep may still change; with ``free``
+    (per body the shift and the turn it would have made with nothing holding it) the part of what
+    the joints did, which is the difference from that. ``done`` reads and sets the numbers that the
+    sweeps add up as they go (the forces), which are mixed as the movements are, and tells what
+    holds and what has let go (a stop, a contact): a sweep does something else once that changes, so
+    the sweeps before it are then left out of the mix."""
     def root(x: float) -> float:
         return math.sqrt(x) if x > 0.0 else 1.0  # (an inertia that is none: any scale will do)
 
@@ -1624,30 +1842,46 @@ def _settle(bodies: List[Body], sweep: Callable[[], None]) -> bool:
 
     # a change below this is rounding: 1e-14 of the bodies' distances from the origin, and of a radian
     noise = 1e-28 * sum(m * m * dot(b.xn, b.xn) + i * i + j * j + k * k for b, (m, i, j, k) in zip(bodies, scales))
+    unheld: List[float] = []
+    for (x, turn), (m, i, j, k) in zip(free or (), scales):
+        unheld += (m * x[0], m * x[1], m * x[2], i * turn[0], j * turn[1], k * turn[2])
     guess = movement()
-    swept_before: List[float] = []
-    changed_before: List[float] = []
+    first = second = swept_before = changed_before = guess  # (first, second: after those sweeps)
+    count = len(guess)
+    holds: Any = None  # what holds and what slips, as the last sweep found it
     least = float("inf")
     # from one sweep to the next: how what the sweep changed differed, how its result differed, and
     # the products of the first with each other
     d_changed: List[List[float]] = []
     d_swept: List[List[float]] = []
     products: List[List[float]] = []
-    for n in range(START_SWEEPS):
+    for n in range(sweeps):
         sweep()
         swept = movement()
         changed = [a - b for a, b in zip(swept, guess)]
         size = times(changed, changed)
-        if size <= START_TOLERANCE ** 2 * times(swept, swept) + noise:
-            return True
-        if n + 1 == START_SWEEPS:
+        did = [a - b for a, b in zip(swept, unheld)] if unheld else swept
+        if size <= tolerance ** 2 * times(did, did) + noise:
+            if n < 2:
+                return 0.0
+            wrong, still = [a - b for a, b in zip(first, swept)], [a - b for a, b in zip(second, swept)]
+            return min(1.0, math.sqrt(times(still, still) / times(wrong, wrong))) if times(wrong, wrong) > 0.0 else 0.0
+        if n + 1 == sweeps:
             break
-        if size > 1e4 * least:
-            # a hundred times further off than it has been: the mix misled. Forget it, and sweep
-            # without one until the bodies are back
+        if n == 0:
+            first = swept
+        elif n == 1:
+            second = swept
+        held = holds
+        if done is not None:
+            swept = swept + done[0]()
+            holds = done[2]()
+        if size > 1e4 * least or holds != held:
+            # a hundred times further off than it has been: the mix misled. Or what holds and what
+            # slips is no longer as it was, and with it what a sweep does. Forget the sweeps before
             del d_changed[:], d_swept[:], products[:]
-        elif changed_before:
-            if len(d_changed) == START_MEMORY:
+        elif n:
+            if len(d_changed) == MEMORY:
                 del d_changed[0], d_swept[0], products[0]
                 for row in products:
                     del row[0]
@@ -1673,11 +1907,13 @@ def _settle(bodies: List[Body], sweep: Callable[[], None]) -> bool:
         for row, d in zip(inverse, d_swept):
             share = times(row, along)
             guess = [a - share * b for a, b in zip(guess, d)]
-        for b, (m, i, j, k), at in zip(bodies, scales, range(0, len(guess), 6)):
+        for b, (m, i, j, k), at in zip(bodies, scales, range(0, count, 6)):
             b.x = add(b.xn, (guess[at] / m, guess[at + 1] / m, guess[at + 2] / m))
             b.q = q_normalize(q_mul(q_from_rotvec((guess[at + 3] / i, guess[at + 4] / j, guess[at + 5] / k)), b.qn))
             b.R = q_matrix(b.q)
-    return False
+        if done is not None:
+            done[1](guess[count:])
+    return None
 
 
 FRICTION_SWEEPS = 4
@@ -1721,7 +1957,8 @@ def _solve_contacts(contacts: List[_Contact], mu: float) -> None:
             want = add(c.fric, scale(t, -dist / wt))
             size = norm(want)
             limit = mu * c.acc
-            if size > limit:
+            c.slides = size > limit
+            if c.slides:
                 want = scale(want, limit / size)
             d = sub(want, c.fric)
             a.push(d, cross(c.ra, d))
@@ -1755,6 +1992,7 @@ class Recording:
         self.events: List[Dict[str, Any]] = []
         self.stopped: Optional[str] = None  # why the run ended before its time
         self.start_settled = True  # the starting velocities agree with the joints (see World.start_moving)
+        self.unsettled = 0  # the steps in which the joints did not come to agree (see World.step)
         self.step = 0.0  # the time step used
         self.substeps = 0
 
@@ -1783,6 +2021,7 @@ def run(world: World, duration: float, samples: int, h: float,
     began = _time.time()
     rec.start_settled = world.start_moving(h)
     start = world.time
+    unsettled = world.unsettled
     at_stop: Dict[Axis, bool] = {}
     touching: Dict[Tuple[str, str], bool] = {}
     pending = [[ax, value, stop, ax.value - value] for ax, value, stop in crossings]
@@ -1895,4 +2134,5 @@ def run(world: World, duration: float, samples: int, h: float,
         sample(joint_sums, axis_sums, spring_sums, contact_sums, done, more)
         if rec.stopped:
             break
+    rec.unsettled = world.unsettled - unsettled
     return rec

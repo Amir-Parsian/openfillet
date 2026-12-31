@@ -313,13 +313,28 @@ exist, `notes` says that the speeds at the start are an estimate. The usual caus
 from a dead point of its mechanism (a rocker at the end of its swing cannot move the crank): start a
 little away from it, or drive another joint.
 
+In each step the joints are solved one after the other, a few times over. That is enough for most
+mechanisms. Where a light part moves a heavy one (a thin crank with a heavy coupler, a light arm that
+carries a heavy one) it is not: the joint forces would arrive many steps late, the energy would drift
+and the motor torque come out wrong. Such a mechanism is recognised in its first 32 steps, and its
+joints are then solved until they agree in every step, which takes two to five times as long. (One
+that starts from rest shows it only once it moves, after some milliseconds; with a `time_step` far
+below 1 ms it is not recognised and runs as other mechanisms do.) If the joints do not come to agree
+in some steps, `notes` says in how many, and that the forces, torques and energy there are an
+estimate. The usual cause is a mechanism that cannot move the way it is driven: it locks, or a driven
+joint pushes it against a stop. Mechanisms with gears, belts, racks or screws, with distance, parallel,
+perpendicular or angle joints, or run with `loads_on` are not solved this way: the joints such a
+coupling ties are solved together, which agrees within the step, and the rest of the mechanism is gone
+over the usual few times.
+
 A run that would take more than a minute of computing stops early and says so. Halving the time step
 shows how much a result depends on it.
 
 Checked against known answers (in `tests/test_dynamics.py`): the period of a pendulum to 0.01 %, the
 hinge force of a falling rod, energy of a double pendulum, spring-mass frequency, the torque that
-holds an arm, the work of lifting it, the kinetic energy a driven four-bar starts with, friction on a
-slope, rolling balls and cylinders, restitution.
+holds an arm, the work of lifting it, the kinetic energy a driven four-bar starts with and still has
+after a turn (also with a coupler 500 times as heavy as its crank), the energy that joint friction
+takes, friction on a slope, rolling balls and cylinders, restitution.
 
 Couplings, distance and direction joints and part loads (in `tests/test_dynamics_couplings.py`, and
 on real assemblies in `tests/freecad/test_dynamics_couplings_freecad.py`): two geared wheels speeding

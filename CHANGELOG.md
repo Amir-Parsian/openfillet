@@ -286,6 +286,15 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   heavy coupler with almost none, which showed in the motor's torque and work and in the joint forces at the start.
   Where no such speeds exist (a joint driven from a dead point of its mechanism), `notes` now says that the speeds
   at the start are an estimate.
+- `simulate_dynamics`: a mechanism in which a light part moves a heavy one (a four-bar with a heavy coupler, a light
+  arm that carries a heavy one) now keeps its energy and gets the right joint forces and motor torque. The joints
+  used to be solved a fixed number of times per step, which is too few where the masses are that uneven: a four-bar
+  with a 5 kg coupler between 10 g links, its crank at 360 deg/s, had 7 % more kinetic energy after one turn than it
+  started with, and a peak motor torque 40 % too high. Such a mechanism is now recognised in its first steps, and
+  its joints are solved until they agree in every step, also with joint friction, stops and contact; that takes two
+  to five times as long. Other mechanisms give the same numbers as before and take about a tenth longer over a
+  thousand steps. Where the joints do not come to agree (a mechanism that locks), `notes` says in how many steps,
+  and that the forces there are an estimate.
 - FreeCAD 1.0: redoing the removal of linked objects left the document broken, and FreeCAD crashed when the
   document was closed. In the add-on it happened after collapsing an exploded view (`explode_assembly` with
   `collapse`), then **Undo**, then **Redo** or **Redo turn**; `edit_part` with `remove`, `explode_assembly` run
@@ -325,6 +334,12 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   `explode_assembly` and the other tools that create links also left a third step, which did nothing, when they
   were the first to read an assembly's shape (a sub-assembly in a document that was just opened). Newer FreeCAD
   versions record one step and were not affected.
+- `generate_toolpaths` cuts as many holding tabs as asked for, on every FreeCAD release. FreeCAD 26.3 made 5 when
+  asked for 4 (and none when asked for 1 round a disc), and FreeCAD 1.0 made none on a part in separate pieces and
+  named tabs it had not cut. The tool now places the tabs itself: evenly round the outline, clear of the corners, and
+  `tabs` round each piece of a part in separate pieces. They are not where FreeCAD put them before. The operation's
+  name gives the number of tabs that are in the program, and a warning says when the outline has no room for all of
+  them. See [docs/cam.md](docs/cam.md#what-it-machines).
 
 ## [0.5.0] - 2026-12-29
 

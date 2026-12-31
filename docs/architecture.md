@@ -263,20 +263,24 @@ same tool through the ribbon's `prepare_command` and `execute_command`.
 `simulate_dynamics` (`tools/dynamics_tools.py`, user guide [dynamics.md](dynamics.md)) reads the assembly
 into plain data (each part's mass, centre of gravity and inertia, the points of each solid's surface, each
 joint's point, axis, position and limits) and hands it to the `dynamics` package, which never sees
-FreeCAD: `scenario.py` builds the simulation from that description and the tool's arguments and writes
-the report, `engine.py` steps it, `collide.py` finds contacts between convex hulls, balls and circular
-edges. The stepper works on positions: forces move the bodies, then joints and contacts put them back
-where they may be, with the directions of those corrections taken at the start of the step (which is
-what keeps the energy of a pendulum from drifting), and velocities follow from the change in position.
-A joint's locked directions and its motor, stop, friction or stiff spring are solved together as one
-small system per joint. The tool changes nothing in the document; for frames it places the parts and
-puts them back, like `motion_study`.
+FreeCAD: `scenario.py` builds the simulation from that description and the tool's arguments and writes the
+report, `engine.py` steps it, `collide.py` finds contacts between convex hulls, balls and circular edges.
+The stepper works on positions: forces move the bodies, then joints and contacts put them back where they
+may be, with the directions of those corrections taken at the start of the step (which is what keeps the
+energy of a pendulum from drifting), and velocities follow from the change in position. A joint's locked
+directions and its motor, stop, friction or stiff spring are solved together as one small system per
+joint. The joints are gone over a few times per step. Where that leaves too much undone (a light part that
+moves a heavy one), which the first steps of a run show, they are gone over until they agree, each new
+guess mixed from the ones before it (Anderson acceleration). The tool changes nothing in the document; for
+frames it places the parts and puts them back, like `motion_study`.
 
 Gears, belts, racks and screws are equations between joint coordinates (`Coupling`), read from the same
 rows `motion_study` builds (`assembly_motion.coupling_equations`); a screw's two coordinates come from a
 measuring joint without locked directions between screw and nut. A coupling and the joints it reaches
 are solved as one system (`_Group`), since they cannot agree one after the other; where the pitch radii
 say where the teeth touch, the coupling acts as a pair of forces there instead of torques in the joints.
+A world with couplings, mates or joints solved together is stepped with the usual sweeps and is not gone
+over until it agrees: what those add up over a step is not among what that mixing carries along.
 Before a run, `World.conflicts` looks for driven joints that the couplings leave no freedom (the rank of
 the constraint rows in the bodies' velocities). Distance, parallel, perpendicular and angle joints are
 `Mate`s: rows on a point of one body against a point, line or plane of the other. `loads.py` watches one

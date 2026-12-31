@@ -346,6 +346,168 @@ def test_a_joint_driven_into_a_dead_point_gets_an_estimate_and_the_result_says_s
     assert out["joints"][0]["angle"]["end_speed"] == -90.0
 
 
+HEAVY_COUPLER = (0.01, 5.0, 0.01)  # kg: a light crank and rocker with a heavy coupler between them
+
+
+def solves(world):
+    """Count how often the first joint is solved from now on: once in every sweep over the joints."""
+    joint, calls = world.joints[0], []
+    solve = joint.solve
+    joint.solve = lambda *args, **more: calls.append(1) or solve(*args, **more)
+    return calls
+
+
+def motor_work(rec, joint="A"):
+    row = rec.axes[(joint, "angle")]
+    return sum(row["drive"][i] * (row["value"][i] - row["value"][i - 1]) for i in range(1, len(rec.times)))
+
+
+def hanging_chain(masses, length=0.3):
+    """Slender links in a row along +X from the origin, hinged about Y to each other and to the ground."""
+    world = World()
+    last = world.ground
+    for k, m in enumerate(masses):
+        inertia = [[1e-6 * m, 0, 0], [0, m * length ** 2 / 12, 0], [0, 0, m * length ** 2 / 12]]
+        body = world.add_body(Body("b%d" % k, m, inertia, (length * (k + 0.5), 0, 0)))
+        world.add_joint(Joint("j%d" % k, "revolute", last, body, (length * k, 0, 0), (0, 1, 0)))
+        last = body
+    return world
+
+
+@pytest.mark.parametrize("sweeps", [2, 4])  # what a world sweeps by itself, and what a scenario sets for a loop
+def test_a_light_crank_turns_a_heavy_coupler_without_making_or_losing_energy(sweeps):
+    # a sweep over the joints takes away a hundredth of what is wrong here, so with a few sweeps a step the
+    # forces came a hundred steps late: a fifth of the energy was gone after a turn (or 7 % more was there)
+    speed = 2 * math.pi  # 360 deg/s
+    world, angles = four_bar(HEAVY_COUPLER)
+    world.iterations = sweeps
+    world.joints[0].axis().drive = lambda t: speed * t
+    calls = solves(world)
+    rec = run(world, 1.0, 1000, 1e-3)  # one turn of the crank, without gravity
+    assert world.settling is True and rec.unsettled == 0
+    assert rec.kinetic[0] == pytest.approx(four_bar_energy(HEAVY_COUPLER, angles, speed), rel=0.005)
+    assert rec.kinetic[-1] == pytest.approx(rec.kinetic[0], rel=1e-4)
+    assert abs(motor_work(rec)) < 1e-4 * rec.kinetic[0]
+    # the motor gives and takes back as the coupler speeds up and slows down: on the way the energy is what it put in
+    work, row = 0.0, rec.axes[("A", "angle")]
+    for i in range(1, len(rec.times)):
+        work += row["drive"][i] * (row["value"][i] - row["value"][i - 1])
+        assert rec.kinetic[i] - rec.kinetic[0] == pytest.approx(work, abs=2e-3 * rec.kinetic[0])
+    assert max(abs(torque) for torque in row["drive"]) == pytest.approx(0.506, rel=0.005)
+    # in some ten sweeps a step, not the thousands that sweeping alone would need
+    assert len(calls) < 16 * 1000
+
+
+def test_mechanisms_whose_joints_agree_soon_are_stepped_as_before():
+    def loop():
+        world, _angles = four_bar()
+        world.iterations = 4
+        world.joints[0].axis().drive = lambda t: 2 * math.pi * t
+        return world
+
+    def chain():
+        world = hanging_chain((1.0, 1.0, 1.0))
+        world.joints[1].axis().friction = 0.05
+        world.joints[2].axis().lo = -0.3
+        world.add_spring(Spring("spring", world.ground, world.bodies[2], (0.9, 0, 0.2), (0.75, 0, 0), 40.0,
+                                damping=0.5))
+        return world
+
+    for make in (loop, chain):
+        plain = make()
+        plain.settling = False  # never sweep on
+        before = run(plain, 0.3, 300, 1e-3)
+        world = make()
+        calls = solves(world)
+        rec = run(world, 0.3, 300, 1e-3)
+        # it tried the first steps with the joints swept until they agree, saw that the usual sweeps do, and took
+        # them back: the same numbers as without, for a tenth more sweeps over a thousand steps
+        assert world.settling is False and rec.unsettled == 0
+        assert rec.kinetic == before.kinetic and rec.poses == before.poses
+        assert rec.joints == before.joints and rec.axes == before.axes and rec.springs == before.springs
+        assert rec.events == before.events
+        assert len(calls) < 300 * world.iterations + 400
+
+
+def test_a_light_arm_that_carries_a_heavy_one_is_found_once_it_moves():
+    # from rest the joints have little to do, and the usual sweeps do it; some milliseconds on they no longer do
+    def energy(rec):
+        return [k + p for k, p in zip(rec.kinetic, rec.potential)]
+
+    world = hanging_chain((0.01, 5.0))
+    rec = run(world, 0.4, 400, 1e-3)
+    assert world.settling is True and rec.unsettled == 0
+    total = energy(rec)
+    assert max(abs(e - total[0]) for e in total) < 0.005 * max(rec.kinetic)
+    plain = hanging_chain((0.01, 5.0))
+    plain.settling = False
+    total = energy(run(plain, 0.4, 400, 1e-3))
+    assert max(abs(e - total[0]) for e in total) > 0.03 * max(rec.kinetic)
+    # the other way round there is nothing to find: a heavy arm does not notice the light one it carries
+    world = hanging_chain((5.0, 0.01))
+    run(world, 0.05, 50, 1e-3)
+    assert world.settling is False
+
+
+def test_friction_in_the_joints_of_a_heavy_coupler_takes_the_energy_it_should():
+    # the linkage swings out, stops and comes back; friction that holds in one sweep and slips in the next would
+    # mislead the mixing of sweeps, so it holds or slips through a whole round of them
+    def swing(friction):
+        world, _angles = four_bar(HEAVY_COUPLER)
+        world.gravity = (0.0, 0.0, -G)
+        world.joints[0].axis().initial_rate = 6.0
+        for joint in world.joints:
+            joint.axis().friction = friction
+        rec = run(world, 0.15, 150, 1e-3)
+        assert world.settling is True and rec.unsettled == 0
+        return rec, rec.kinetic[-1] + rec.potential[-1] - rec.kinetic[0] - rec.potential[0]
+
+    rec, change = swing(0.05)
+    rate = rec.axes[("A", "angle")]["rate"]
+    assert rate[10] > 4.0 and rate[-1] < -10.0  # it turned round on the way
+    lost = 0.0
+    for name in "ABCD":
+        row = rec.axes[(name, "angle")]
+        assert max(abs(f) for f in row["friction"]) <= 0.05 * (1 + 1e-9)
+        lost += sum(row["friction"][i] * (row["value"][i] - row["value"][i - 1]) for i in range(1, len(rec.times)))
+    # (the steps themselves lose a little, with friction or without)
+    _rec, without = swing(0.0)
+    assert lost < -0.05 and change - without == pytest.approx(lost, rel=0.01)
+
+
+def test_joints_that_do_not_come_to_agree_keep_the_usual_sweeps_and_the_result_says_so(monkeypatch):
+    def loop():
+        world, _angles = four_bar()
+        world.joints[0].axis().drive = lambda t: 2 * math.pi * t
+        return world
+
+    plain = loop()
+    plain.settling = False
+    before = run(plain, 0.2, 200, 1e-3)
+    monkeypatch.setattr(engine, "STEP_SWEEPS", 1)  # too few for any loop
+    world = loop()
+    world.settling = True
+    calls = solves(world)
+    rec = run(world, 0.2, 200, 1e-3)
+    assert rec.unsettled == 200
+    assert rec.kinetic == before.kinetic and rec.joints == before.joints and rec.axes == before.axes
+    # and it is not tried again in every step: after 1, 3, 7, ... steps, then every 64th
+    assert len(calls) - sweeps_to_start(loop()) - 200 * world.iterations == 9
+    # left to itself the world does not take to settling when that does not work
+    world = loop()
+    run(world, 0.05, 50, 1e-3)
+    assert world.settling is False
+
+    scenario = Scenario(swing_arm(), {"duration": 0.1, "steps": 10, "joints": [{"joint": "Hinge", "speed": -90}]})
+    assert "notes" not in scenario.report(scenario.run())
+    monkeypatch.setattr(engine, "STEP_SWEEPS", 0)
+    scenario = Scenario(swing_arm(), {"duration": 0.1, "steps": 10, "joints": [{"joint": "Hinge", "speed": -90}]})
+    scenario.world.settling = True
+    out = scenario.report(scenario.run())
+    assert len(out["notes"]) == 1 and "the joints did not come to agree" in out["notes"][0]
+    assert "are an estimate" in out["notes"][0]
+
+
 def test_a_joint_limit_stops_the_arm_and_then_carries_it():
     world = World()
     m, length = 2.0, 0.4
