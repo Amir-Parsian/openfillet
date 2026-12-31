@@ -8,6 +8,8 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-31
+
 ### Added
 
 - **Hands-on mode** in the app's 3D view (the **Hands-on** button, or H): the parts get their weight and
@@ -263,7 +265,7 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 - The package's description and keywords (PyPI, the FreeCAD Addon Manager) and the README's opening say
   "AI CAD copilot" and "text-to-CAD", so the project is found by those searches.
 - The descriptions name the engineering analyses too: PyPI's summary and keywords, the FreeCAD Addon
-  Manager's description and tags, the MCP Registry entry (`server.json`, from the next release) and the MCP
+  Manager's description and tags, the MCP Registry entry (`server.json`) and the MCP
   server's instructions, which clients with tool search show their model first. The README's opening says
   which programs compute the analyses, and [docs/install.md](docs/install.md#programs-for-the-analyses-and-for-printing)
   lists the optional programs (Gmsh and CalculiX, OpenFOAM, a slicer) with where to install each.
@@ -919,7 +921,8 @@ For anyone who used the project from GitHub before this release:
 - `openfillet serve` needs a session token too, and a profile's saved API key is dropped when its address
   moves to another server.
 
-[Unreleased]: https://github.com/Amir-Parsian/openfillet/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/Amir-Parsian/openfillet/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/Amir-Parsian/openfillet/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/Amir-Parsian/openfillet/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/Amir-Parsian/openfillet/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Amir-Parsian/openfillet/compare/v0.1.1...v0.3.0

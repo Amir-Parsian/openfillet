@@ -23,7 +23,7 @@ unit-tested) outside FreeCAD.
 
 import os
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 
 PACKAGE_DIR = os.path.dirname(os.path.abspath(__file__))
 RESOURCES_DIR = os.path.join(PACKAGE_DIR, "resources")
