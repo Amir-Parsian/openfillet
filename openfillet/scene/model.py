@@ -12,6 +12,7 @@ All coordinates are global (placements applied), in millimetres.
 from __future__ import annotations
 
 import base64
+import math
 import sys
 from array import array
 from dataclasses import dataclass, field
@@ -54,6 +55,9 @@ class SceneObject:
     # Only the server's renderer uses them; they are not part of the browser payload.
     tri_color: Optional[array] = None
     color_table: Optional[List[Tuple[float, float, float]]] = None
+    # The appearance to draw the object with (``appearance_library.Surface``); None is the plain look.
+    surface: Any = None
+    box: Optional[Bounds] = None  # bounds(), once worked out (the geometry does not change afterwards)
 
     @property
     def triangles(self) -> int:
@@ -68,14 +72,26 @@ class SceneObject:
         return max(0, len(self.edge_verts) - 1)
 
     def bounds(self) -> Optional[Bounds]:
+        if self.box is not None:
+            return self.box
         pts = [a for a in (self.positions, self.edge_positions) if len(a)]
         if not pts:
             return None
         lo = [min(min(a[i::3]) for a in pts) for i in range(3)]
         hi = [max(max(a[i::3]) for a in pts) for i in range(3)]
-        return (lo[0], lo[1], lo[2], hi[0], hi[1], hi[2])
+        self.box = (lo[0], lo[1], lo[2], hi[0], hi[1], hi[2])
+        return self.box
 
     def payload(self) -> Dict[str, Any]:
+        out = self._payload()
+        if self.surface is not None:
+            # with where its pattern sits: around the middle of the object, along ``axis``
+            box = self.bounds() or (0.0,) * 6
+            out["surface"] = self.surface.payload((box[3] - box[0], box[4] - box[1], box[5] - box[2]))
+            out["surface"]["origin"] = [round((box[i] + box[i + 3]) / 2.0, 4) for i in range(3)]
+        return out
+
+    def _payload(self) -> Dict[str, Any]:
         return {
             "name": self.name,
             "label": self.label,
@@ -106,6 +122,8 @@ class Scene:
     coarseness: float = 1.0
     max_triangles: int = 0
     skipped: List[Dict[str, str]] = field(default_factory=list)  # {"name", "label", "reason"}
+    # Where the model stands (``environment.Environment``): backdrop, lights and floor. None is the plain view.
+    environment: Any = None
 
     @property
     def triangles(self) -> int:
@@ -131,8 +149,10 @@ class Scene:
     def payload(self) -> Dict[str, Any]:
         """The scene as JSON for the browser: typed arrays as little-endian base64 strings."""
         bounds = self.bounds()
+        size = math.sqrt(sum((bounds[i + 3] - bounds[i]) ** 2 for i in range(3))) if bounds else 0.0
         return {
             "version": PAYLOAD_VERSION,
+            "environment": self.environment.payload(size) if self.environment is not None else None,
             "key": self.key,
             "bounds": [round(v, 6) for v in bounds] if bounds else None,
             "triangles": self.triangles,

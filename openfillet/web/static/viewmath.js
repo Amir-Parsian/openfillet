@@ -482,7 +482,22 @@
     return [a, cross(n, a)];
   }
 
+  // ------------------------------------------------------------------ the noise of surface patterns
+  /** 256 x 256 bytes of noise, row by row: the same numbers as noise_table() in openfillet/scene/shading.py
+   *  (a linear congruential generator), so that the 3D view draws wood, marble and the others as a rendered
+   *  picture does. */
+  function noiseTable() {
+    const out = new Uint8Array(256 * 256);
+    let x = 20240229;
+    for (let i = 0; i < out.length; i++) {
+      x = (Math.imul(x, 1664525) + 1013904223) >>> 0;
+      out[i] = x >>> 24;
+    }
+    return out;
+  }
+
   return {
+    noiseTable,
     sub, add, scale, dot, cross, len, norm, dist, lerp, num, gridSpacing, circumcenter, analyseEdge,
     closestOnSegment, segmentSegment, closestOnPolylineToRay, minDistance, measure, withExact, pickName,
     CUBE_FACES, regionKey, regionName, regionView, cubeGeometry, planeRange, clipPlane, planeAxes,

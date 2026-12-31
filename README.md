@@ -80,9 +80,15 @@ installing anything else.
   CAD work unseen; if it crashes on bad geometry, the app starts it again and carries on.
 - **A command ribbon for what you pick.** Click an edge and the ribbon above the chat offers Fillet and
   Chamfer; click a face and it offers Hole and Shell; click a sketch in the design tree and it offers
-  Extrude and Pocket. Material, colour, mass, measure, delete and view commands are always there, and
-  **Ask copilot** suggests requests about the selection. For an assembly, **Explode**, **Board** and
-  **Assemble** show its parts moved apart, lying side by side on a board, or assembled again.
+  Extrude and Pocket. Material, colour, appearance, mass, measure, delete and view commands are always
+  there, and **Ask copilot** suggests requests about the selection. For an assembly, **Explode**,
+  **Board** and **Assemble** show its parts moved apart, lying side by side on a board, or assembled again.
+- **Looks for showing a design.** Give parts an appearance from a library of 64 (oak, brushed aluminium,
+  glossy red plastic, glass, carbon fibre, marble) and put the model in an environment: ten are ready-made
+  (studio, product white, dark showroom, daylight, sunset, night, workshop, gallery, neon, blueprint), or
+  describe your own (*"on a marble table at sunset"*). The 3D view shows it live, with shadows and
+  reflections, and `render_image` saves the picture. See
+  [Appearances and environments](docs/appearance.md).
 - **Photos, sketches and drawings in, CAD out.** Attach images (PNG, JPEG, WebP, GIF) or PDF drawings to a
   message with the paperclip, by pasting or by dropping them on the chat, and ask the copilot to model
   them. It reads dimensions and units from drawings and asks for missing ones instead of guessing. See
@@ -243,6 +249,9 @@ installing anything else.
     keys with the keyway cut into the shaft or hub, beams and timing belt drives. See
     [docs/engineering.md](docs/engineering.md).
   - view: screenshots for vision models (rendered on the server when FreeCAD runs without its GUI)
+  - looks for show: appearances from a library (woods, metals, plastics, glass, paints, stone), the
+    environment (backdrop, lights, floor, shadows, reflections; ten ready-made or described) and
+    rendered pictures ([guide](docs/appearance.md))
   - escape hatch: `run_python` (asks for your approval) and `inspect_api` for FreeCAD API lookup
 - **Works with both FreeCAD workflows.** Tools detect Part (CSG) versus PartDesign (Body and feature
   chain) and create the right feature type.

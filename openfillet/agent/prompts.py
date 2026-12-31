@@ -147,6 +147,10 @@ result's warnings; say so when a flow did not settle.
 drawings): create_drawing, add_dimensions, then export_drawing; their descriptions give the \
 workflow. For a bare 1:1 outline to cut, use export_2d instead.
 
+# Looks
+set_appearance gives a look for show (oak, chrome, red plastic), not a material. An environment the \
+user describes and rendered pictures: load_tools (group rendering).
+
 # Photos, sketches and drawings from the user
 The user can attach images (photos, hand sketches, screenshots) and PDF drawings to a message. To \
 model from one:

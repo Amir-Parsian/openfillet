@@ -433,6 +433,25 @@ FEATURES: Tuple[Feature, ...] = (
        "Colour objects, make them see-through, or hide and show them.",
        "color colour paint transparent transparency see-through hide show visible appearance", "set_appearance",
        "Colour the part blue and make the cylinder 50% transparent."),
+    _f("looks", "Appearances: wood, metal, plastic, glass…", "View",
+       "Give parts a look from the appearance library for show: oak, brushed aluminium, chrome, glossy "
+       "plastic in any colour, glass, carbon fibre, marble and more. It does not change the material.",
+       "appearance look surface texture wood oak walnut metal steel aluminium aluminum chrome gold brass copper "
+       "plastic glossy matte rubber glass paint marble concrete carbon fibre fiber leather glow led render "
+       "realistic material finish", "set_appearance list_appearances",
+       "Make the base oak, the knob brushed aluminium and the button glossy red plastic."),
+    _f("environment", "Environment: backdrop, lights and floor", "View",
+       "Put the model in a setting: ten ready-made environments (studio, product white, dark showroom, "
+       "daylight, sunset, night, workshop, gallery, neon, blueprint), or describe your own.",
+       "environment scene setting backdrop background lights lighting light sun floor ground shadow shadows "
+       "reflection studio showroom daylight sunset night workshop gallery neon blueprint product", "set_environment",
+       "Put the model on a marble table with warm light from the left, as at sunset."),
+    _f("render", "Render a picture for show", "View",
+       "A picture of the model with its appearances, the environment's light, shadows and reflections, to "
+       "share or download as a PNG.",
+       "render rendering picture image photo png realistic presentation show screenshot product shot beauty",
+       "render_image",
+       "Render a picture of the model in the studio environment and save it as renders/model.png."),
     _f("look", "Let the copilot look at the model", "View",
        "The copilot takes a picture of the 3D view to check its work (needs a model that reads images).",
        "screenshot picture image vision visual look see render check", "capture_view",

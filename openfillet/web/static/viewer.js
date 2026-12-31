@@ -9,6 +9,10 @@
  * the eye, "height" is the visible height in mm, front looks along +Y, top down -Z, iso from (+X,-Y,+Z).
  * In perspective the height is the visible height at the camera's centre (the eye is that far back).
  *
+ * Surfaces are lit and patterned as openfillet/scene/shading.py describes (the same formulas and the same
+ * noise, so the view agrees with a rendered picture): every object has an appearance ("surface" in the
+ * payload) and the scene an environment (lights, backdrop, a floor with shadows and reflections).
+ *
  * Tools on top of the view: a view cube (click a face, edge or corner to look from there), an axis
  * triad, a grid on the XY plane, perspective or orthographic projection, a section plane (stencil-capped
  * cut of closed solids) and on-screen measuring with snapping. Their geometry is in viewmath.js.
@@ -57,6 +61,15 @@
   const NARROW_PANE = 800; // CSS pixels: a 3D view up to this wide gets the shorter toolbar (app.css)
   const GRID_PIXELS = 16; // the grid's smallest cells are at least this wide on screen
   const SVG_NS = "http://www.w3.org/2000/svg";
+  // The environment of a scene that has none, and the surface of an object that has none: PLAIN in
+  // openfillet/scene/environment.py and Surface() in openfillet/scene/appearance_library.py.
+  const PLAIN = { id: "plain", name: "Plain", plain: true, sky: [[0.9, 0.92, 0.96], [0.8, 0.8, 0.8]], ambient: 0.3,
+    lights: [], camera_light: 0.95, camera_light_from: [-0.28, 0.42, 1.0], shadow: 0, shadow_softness: 0.5, exposure: 1 };
+  const SURFACE = { name: "Default", color2: [0.8, 0.8, 0.8], metallic: 0, roughness: 0.5, pattern: 0, scale: 1,
+    strength: 0, clearcoat: 0, emission: 0, axis: 0, origin: [0, 0, 0] };
+  const SHADOW_MAP = 640; // the first light's depth map (render.py: SHADOW_MAP); the floor's shadow has half of it
+  const FLOOR_FADE = [1.8, 5.0]; // the floor fades into the backdrop between these distances (model radii)
+  const SEE_THROUGH = 0.999; // opacity below this: drawn over what is behind it
   const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
   // Hands-on mode's light stands a little off the vertical: a part's shadow moves this far sideways (x, y)
   // for every millimetre the part is above the floor, which shows how high it is held.
@@ -118,39 +131,299 @@
   const CLIP = `
     uniform vec4 u_clip; uniform float u_clip_on;
     bool clipped(vec3 p) { return u_clip_on > 0.5 && dot(u_clip.xyz, p) > u_clip.w; }`;
+  // How a surface is lit and what pattern it has: openfillet/scene/shading.py in GLSL. Light is added up
+  // as it is (linear) and turned into a colour at the end (tone). Keep the two in step.
+  const LIGHT = `
+    uniform vec3 u_light_dir[4]; uniform vec3 u_light_col[4]; uniform float u_key;
+    uniform vec3 u_zenith; uniform vec3 u_horizon; uniform vec3 u_floor; uniform vec2 u_across;
+    uniform float u_ambient; uniform float u_exposure;
+    uniform vec4 u_mat; // metallic, roughness, clearcoat, emission
+    uniform vec4 u_pat; // pattern (0: none), its size in mm, its strength, the axis it runs along
+    uniform vec3 u_color; uniform vec3 u_color2; uniform vec3 u_origin;
+    uniform vec3 u_eye; uniform vec3 u_fwd; uniform float u_persp; uniform vec2 u_px;
+    uniform sampler2D u_noise;
+    uniform sampler2D u_shadow; uniform mat4 u_shadow_m; uniform vec4 u_shadow_p; // strength, map size, offset, bias
+    const float SHOULDER = 0.8; const float WHITE = 1.2;
+
+    vec3 toLinear(vec3 c) { return pow(max(c, 0.0), vec3(2.2)); }
+    vec3 tone(vec3 x) {
+      x = max(x, 0.0);
+      vec3 t = clamp((x - SHOULDER) / (WHITE - SHOULDER), 0.0, 1.0);
+      x = mix(x, SHOULDER + (1.0 - SHOULDER) * t * (2.0 - t), step(SHOULDER, x));
+      return pow(x, vec3(1.0 / 2.2));
+    }
+    vec3 untone(vec3 y) {
+      vec3 x = pow(clamp(y, 0.0, 1.0), vec3(2.2));
+      vec3 t = 1.0 - sqrt(max(1.0 - (x - SHOULDER) / (1.0 - SHOULDER), 0.0));
+      return mix(x, SHOULDER + t * (WHITE - SHOULDER), step(SHOULDER, x));
+    }
+
+    // the noise table holds a z layer and the next one (the same table shifted by 37, 17) in its two channels
+    float vnoise(vec3 p) {
+      vec3 i = floor(p); vec3 f = p - i;
+      f = f * f * (3.0 - 2.0 * f);
+      vec2 uv = mod(i.xy + vec2(37.0, 17.0) * i.z, 256.0) + f.xy;
+      vec4 t = texture2D(u_noise, (uv + 0.5) / 256.0);
+      return mix(t.r, t.a, f.z);
+    }
+    float cellnoise(vec3 i) {
+      return texture2D(u_noise, (mod(i.xy + vec2(37.0, 17.0) * i.z, 256.0) + 0.5) / 256.0).r;
+    }
+    float pattern(float kind, vec3 p, vec3 n, float size, float axis, float pixel) {
+      float detail = 0.3; float mean = 0.12; // leather
+      if (kind < 1.5) { detail = 0.5; mean = 0.42; } // wood
+      else if (kind < 2.5) { detail = 0.3; mean = 0.5; } // brushed
+      else if (kind < 3.5) { detail = 0.12; mean = 0.13; } // marble
+      else if (kind < 4.5) { detail = 0.6; mean = 0.48; } // speckle
+      else if (kind < 5.5) { detail = 1.0; mean = 0.07; } // flakes
+      else if (kind < 6.5) { detail = 0.5; mean = 0.45; } // weave
+      else if (kind < 7.5) { detail = 0.5; mean = 0.33; } // layers
+      else if (kind < 8.5) { detail = 1.0; mean = 0.05; } // grid
+      float fade = (detail * size / pixel - 1.0) * 0.5;
+      if (fade <= 0.0) return mean;
+      vec3 q = p / size;
+      vec3 g = axis < 0.5 ? q.yzx : (axis < 1.5 ? q.zxy : q); // x, y across the grain and z along it
+      float t = 0.0;
+      if (kind < 1.5) {
+        float u = g.x + 17.3; float v = g.y + 9.1; float w = g.z;
+        float r = length(vec2(u, v)) + 1.8 * (vnoise(vec3(u * 0.35, v * 0.35, w * 0.06)) - 0.5)
+          + 0.25 * vnoise(vec3(u * 1.7, v * 1.7, w * 0.15));
+        float ring = fract(r);
+        t = smoothstep(0.0, 0.75, ring) * (1.0 - smoothstep(0.82, 1.0, ring));
+        t = t * 0.8 + 0.3 * (vnoise(vec3(u * 9.0, v * 9.0, w * 0.35)) - 0.5);
+      } else if (kind < 2.5) {
+        t = vnoise(vec3(g.xy * 2.2, g.z * 0.03)) * 0.65 + vnoise(vec3(g.xy * 6.0, g.z * 0.08)) * 0.35;
+      } else if (kind < 3.5) {
+        float m = vnoise(g) * 0.5 + vnoise(g * 2.03) * 0.3 + vnoise(g * 4.1) * 0.2;
+        float vein = abs(sin((g.x + g.y * 0.6 + g.z * 0.4) * 1.2 + m * 5.5));
+        t = pow(1.0 - vein, 5.0) * 0.9 + 0.35 * (m - 0.45);
+      } else if (kind < 4.5) {
+        t = smoothstep(0.35, 0.65, vnoise(g) * 0.6 + vnoise(g * 2.7 + 11.3) * 0.4);
+      } else if (kind < 5.5) {
+        float h = cellnoise(floor(g));
+        t = h > 0.86 ? (h - 0.86) / 0.14 : 0.0;
+      } else if (kind > 6.5 && kind < 7.5) {
+        t = abs(fract(g.z) - 0.5) * 2.0;
+        t = t * t;
+      } else if (kind > 8.5) {
+        t = 1.0 - smoothstep(0.0, 0.22, abs(vnoise(g) - 0.5) * 1.2 + abs(vnoise(g * 2.3 + 5.1) - 0.5) * 0.8);
+      } else {
+        // flat patterns: on the side of the part that the surface faces
+        vec3 a = abs(n);
+        vec2 ab = (a.z >= a.x && a.z >= a.y) ? q.xy : (a.x >= a.y ? q.yz : q.xz);
+        vec2 fr = fract(ab);
+        if (kind < 6.5) { // 2/2 twill
+          t = mod(floor(ab.x) + floor(ab.y), 4.0) < 2.0 ? 0.5 * (1.0 - sin(3.14159265 * fr.x)) : 1.0 - 0.5 * sin(3.14159265 * fr.y);
+        } else { // grid: joints of a constant width, never thinner than a pixel
+          float d = min(0.5 - abs(fr.x - 0.5), 0.5 - abs(fr.y - 0.5)) * size;
+          float width = max(0.012 * size, 0.75 * pixel);
+          return (1.0 - smoothstep(width - 0.5 * pixel, width + 0.5 * pixel, d)) * min(1.0, fade);
+        }
+      }
+      t = clamp(t, 0.0, 1.0);
+      return fade >= 1.0 ? t : mean + (t - mean) * fade;
+    }
+
+    // what a mirror shows in direction d: zenith above, horizon level, the floor below, the lights as patches
+    vec3 sky(vec3 d) {
+      vec3 c = d.z >= 0.0 ? mix(u_horizon, u_zenith, sqrt(d.z)) : mix(u_horizon, u_floor, min(1.0, -4.0 * d.z));
+      float across = dot(d.xy, u_across);
+      c *= 1.0 - 0.5 * across * across;
+      for (int i = 0; i < 4; i++) {
+        float t = dot(d, u_light_dir[i]);
+        if (t > 0.0) c += u_light_col[i] * (0.6 * pow(t, 12.0));
+      }
+      return c;
+    }
+    // the light from a surface with normal n and albedo c (linear) seen from v; lit is 0 in the first light's
+    // shadow. shine: its mirror-like part (highlights and reflections) on its own.
+    vec3 shade(vec3 n, vec3 v, vec3 c, float lit, out vec3 shine) {
+      float metallic = u_mat.x; float roughness = u_mat.y; float clearcoat = u_mat.z;
+      float nv = max(dot(n, v), 1e-3);
+      float alpha = max(roughness * roughness, 0.02);
+      float a2 = alpha * alpha;
+      float k = alpha * 0.5;
+      float dielectric = 1.0 - metallic;
+      float gv = nv * (1.0 - k) + k;
+      vec3 A = vec3(0.0); vec3 B = vec3(0.0);
+      for (int i = 0; i < 4; i++) {
+        vec3 l = u_light_dir[i];
+        float nl = dot(n, l);
+        if (nl <= 0.0) continue;
+        vec3 h = normalize(l + v);
+        float nh = dot(n, h);
+        float fw = pow(max(1.0 - dot(v, h), 0.0), 5.0);
+        float d = nh * nh * (a2 - 1.0) + 1.0;
+        float spec = min(a2 / (d * d) * 0.25 / ((nl * (1.0 - k) + k) * gv), 8.0) * nl;
+        float a = spec * (0.04 * dielectric * (1.0 - fw) + fw);
+        float b = dielectric * nl + spec * metallic * (1.0 - fw);
+        if (clearcoat > 0.0) {
+          d = nh * nh * (0.0004 - 1.0) + 1.0;
+          a += clearcoat * min(0.0004 / (d * d) * 0.25 / ((nl * 0.99 + 0.01) * (nv * 0.99 + 0.01)), 8.0) * nl * (0.04 + 0.96 * fw);
+        }
+        vec3 e = u_light_col[i] * (i == 0 ? mix(1.0, lit, u_key) : 1.0);
+        A += e * a;
+        B += e * b;
+      }
+      vec3 hemi = mix(u_floor, u_zenith, 0.5 + 0.5 * n.z);
+      vec3 sharp = sky(2.0 * nv * n - v);
+      float fw = pow(1.0 - min(nv, 1.0), 5.0);
+      float gloss = (1.0 - roughness) * (1.0 - roughness);
+      vec3 blurred = mix(sharp, hemi, roughness);
+      A += blurred * (0.04 * dielectric * (1.0 - fw * gloss) + fw * gloss) + sharp * (clearcoat * (0.04 + 0.96 * fw));
+      B += dielectric * hemi * u_ambient + blurred * (metallic * (1.0 - fw * gloss));
+      shine = A;
+      return A + c * (B + u_mat.w);
+    }
+
+    float unpack(vec4 c) { return dot(c, vec4(1.0, 1.0 / 255.0, 1.0 / 65025.0, 1.0 / 16581375.0)); }
+    // how much of the first light is blocked at a point of the model (0 to 1)
+    float occlusion(vec3 p, vec3 n) {
+      vec3 q = (u_shadow_m * vec4(p + n * u_shadow_p.z, 1.0)).xyz;
+      vec2 xy = q.xy - 0.5;
+      vec2 i = floor(xy);
+      vec2 f = xy - i;
+      float size = u_shadow_p.y;
+      if (i.x < 0.0 || i.y < 0.0 || i.x >= size - 1.0 || i.y >= size - 1.0) return 0.0;
+      float d = q.z - u_shadow_p.w;
+      float a = unpack(texture2D(u_shadow, (i + vec2(0.5, 0.5)) / size)) < d ? 1.0 : 0.0;
+      float b = unpack(texture2D(u_shadow, (i + vec2(1.5, 0.5)) / size)) < d ? 1.0 : 0.0;
+      float c = unpack(texture2D(u_shadow, (i + vec2(0.5, 1.5)) / size)) < d ? 1.0 : 0.0;
+      float e = unpack(texture2D(u_shadow, (i + vec2(1.5, 1.5)) / size)) < d ? 1.0 : 0.0;
+      return mix(mix(a, b, f.x), mix(c, e, f.x), f.y);
+    }`;
   // u_model puts an object where it is shown: the identity, except while a simulation run is played
   // (setPoses), when it is the part's rigid motion since the start of the run.
   const VS_SURFACE = `
     attribute vec3 a_pos; attribute vec3 a_nrm;
-    uniform mat4 u_mvp; uniform mat4 u_view; uniform mat4 u_model;
-    varying vec3 v_nrm; varying vec3 v_vpos; varying vec3 v_world;
+    uniform mat4 u_mvp; uniform mat4 u_model;
+    varying vec3 v_nrm; varying vec3 v_world; varying vec3 v_local; varying vec3 v_lnrm;
     void main() {
       vec4 world = u_model * vec4(a_pos, 1.0);
       gl_Position = u_mvp * world;
-      v_nrm = mat3(u_view) * (mat3(u_model) * a_nrm);
-      v_vpos = (u_view * world).xyz;
+      v_nrm = mat3(u_model) * a_nrm;
       v_world = world.xyz;
+      // where the document has the part: its pattern stays in it when hands-on mode moves it
+      v_local = a_pos;
+      v_lnrm = a_nrm;
     }`;
+  // u_pass: 0 a solid part; 1 the mirror image for the floor (alpha: how much of it the floor shows, less
+  // with the height above it); 2 a see-through part over the picture so far (u_behind).
   const FS_SURFACE = (derivatives) => `
     ${derivatives ? "#extension GL_OES_standard_derivatives : enable" : ""}
     precision highp float;
-    uniform vec3 u_color; uniform float u_opacity; uniform float u_flat;
-    uniform vec3 u_tint; uniform float u_tint_amount; uniform float u_persp; uniform vec3 u_inside;
-    varying vec3 v_nrm; varying vec3 v_vpos; varying vec3 v_world;
+    uniform float u_opacity; uniform float u_flat;
+    uniform vec3 u_tint; uniform float u_tint_amount; uniform vec3 u_inside;
+    uniform float u_pass; uniform vec2 u_floor_z; uniform sampler2D u_behind; uniform vec2 u_viewport;
+    varying vec3 v_nrm; varying vec3 v_world; varying vec3 v_local; varying vec3 v_lnrm;
+    ${CLIP}
+    ${LIGHT}
+    void main() {
+      if (clipped(v_world)) discard;
+      vec3 v = u_persp > 0.5 ? normalize(u_eye - v_world) : -u_fwd;
+      vec3 n = normalize(v_nrm);
+      vec3 ln = normalize(v_lnrm); // the normal where the document has the part (for its pattern)
+      ${derivatives ? "if (u_flat > 0.5) { n = normalize(cross(dFdx(v_world), dFdy(v_world))); ln = normalize(cross(dFdx(v_local), dFdy(v_local))); }" : ""}
+      if (dot(n, v) < 0.0) n = -n; // two-sided: light the side we see
+      // through a cut, the inside of a part that is not a closed solid shows in its own colour
+      bool inside = u_clip_on > 0.5 && !gl_FrontFacing;
+      vec3 c = toLinear(inside ? u_inside : u_color);
+      if (u_pat.x > 0.5 && !inside) {
+        float pixel = u_px.x + u_px.y * dot(v_world - u_eye, u_fwd);
+        c = mix(c, toLinear(u_color2), u_pat.z * pattern(u_pat.x, v_local - u_origin, ln, u_pat.y, u_pat.w, pixel));
+      }
+      float lit = u_shadow_p.x > 0.0 ? 1.0 - u_shadow_p.x * occlusion(v_world, n) : 1.0;
+      vec3 shine;
+      vec3 light = shade(n, v, c, lit, shine);
+      vec3 col;
+      if (u_pass > 1.5) {
+        // its own colour covers what is behind it by its opacity; what it mirrors is added
+        vec3 behind = untone(texture2D(u_behind, gl_FragCoord.xy / u_viewport).rgb);
+        col = tone(behind * (1.0 - u_opacity) + u_exposure * (u_opacity * (light - shine) + min(shine, vec3(2.0))));
+      } else {
+        col = tone(u_exposure * light);
+      }
+      col = mix(col, u_tint, u_tint_amount);
+      gl_FragColor = vec4(col, u_pass > 0.5 && u_pass < 1.5 ? exp(-1.5 * max(v_world.z - u_floor_z.x, 0.0) / u_floor_z.y) : 1.0);
+    }`;
+  // The floor of an environment: its surface with the shadow of everything that blocks the first light
+  // (u_mask), what it mirrors (u_reflect: the picture of pass 1), fading into the backdrop.
+  const VS_FLOOR = `
+    attribute vec3 a_pos;
+    uniform mat4 u_mvp;
+    varying vec3 v_world;
+    void main() { gl_Position = u_mvp * vec4(a_pos, 1.0); v_world = a_pos; }`;
+  const FS_FLOOR = `
+    precision highp float;
+    uniform sampler2D u_mask; uniform sampler2D u_reflect; uniform vec2 u_viewport;
+    uniform vec2 u_fade; uniform vec2 u_floor_fx; // shadow strength, reflection
+    uniform vec3 u_top; uniform vec3 u_bottom;
+    varying vec3 v_world;
+    ${LIGHT}
+    void main() {
+      float dist = length(v_world.xy - u_origin.xy);
+      if (dist >= u_fade.y) discard;
+      vec3 v = u_persp > 0.5 ? normalize(u_eye - v_world) : -u_fwd;
+      vec3 n = vec3(0.0, 0.0, 1.0);
+      vec3 c = toLinear(u_color);
+      if (u_pat.x > 0.5) {
+        float pixel = u_px.x + u_px.y * dot(v_world - u_eye, u_fwd);
+        c = mix(c, toLinear(u_color2), u_pat.z * pattern(u_pat.x, vec3(v_world.xy - u_origin.xy, 0.0), n, u_pat.y, u_pat.w, pixel));
+      }
+      float lit = 1.0;
+      if (u_floor_fx.x > 0.0) lit -= u_floor_fx.x * texture2D(u_mask, (u_shadow_m * vec4(v_world, 1.0)).xy / u_shadow_p.y).r;
+      vec3 shine;
+      vec3 light = shade(n, v, c, lit, shine) * u_exposure;
+      vec2 uv = gl_FragCoord.xy / u_viewport;
+      if (u_floor_fx.y > 0.0) {
+        vec4 m = texture2D(u_reflect, uv);
+        light = mix(light, untone(m.rgb), u_floor_fx.y * m.a);
+      }
+      vec3 backdrop = untone(mix(u_bottom, u_top, uv.y));
+      gl_FragColor = vec4(tone(mix(light, backdrop, smoothstep(u_fade.x, u_fade.y, dist))), 1.0);
+    }`;
+  // the first light's view of the model: the depth of what it reaches, in the four bytes of a pixel
+  const VS_DEPTH = `
+    attribute vec3 a_pos;
+    uniform mat4 u_shadow_m; uniform vec4 u_shadow_p; uniform mat4 u_model;
+    varying vec3 v_world; varying float v_depth;
+    void main() {
+      vec4 world = u_model * vec4(a_pos, 1.0);
+      vec4 q = u_shadow_m * world;
+      gl_Position = vec4(q.xy / u_shadow_p.y * 2.0 - 1.0, q.z * 2.0 - 1.0, 1.0);
+      v_depth = q.z;
+      v_world = world.xyz;
+    }`;
+  const FS_DEPTH = `
+    precision highp float;
+    varying vec3 v_world; varying float v_depth;
     ${CLIP}
     void main() {
       if (clipped(v_world)) discard;
-      vec3 n = normalize(v_nrm);
-      ${derivatives ? "if (u_flat > 0.5) n = normalize(cross(dFdx(v_vpos), dFdy(v_vpos)));" : ""}
-      vec3 eye = u_persp > 0.5 ? normalize(-v_vpos) : vec3(0.0, 0.0, 1.0);
-      if (dot(n, eye) < 0.0) n = -n; // two-sided: light the side we see
-      vec3 l = normalize(vec3(-0.28, 0.42, 1.0));
-      float diffuse = max(dot(n, l), 0.0);
-      float spec = pow(max(dot(n, normalize(l + eye)), 0.0), 48.0) * 0.18;
-      // through a cut, the inside of a part that is not a closed solid shows in its own colour
-      vec3 base = u_clip_on > 0.5 && !gl_FrontFacing ? u_inside : u_color;
-      vec3 c = base * (0.32 + 0.68 * diffuse) + vec3(spec);
-      gl_FragColor = vec4(mix(c, u_tint, u_tint_amount), u_opacity);
+      vec4 e = fract(clamp(v_depth, 0.0, 0.999) * vec4(1.0, 255.0, 65025.0, 16581375.0));
+      gl_FragColor = e - e.yzww * vec4(1.0 / 255.0, 1.0 / 255.0, 1.0 / 255.0, 0.0);
+    }`;
+  // the floor's shadow: where the light is blocked at all (at half the size), then blurred
+  const VS_QUAD = `
+    attribute vec2 a_xy; varying vec2 v_uv;
+    void main() { gl_Position = vec4(a_xy, 0.0, 1.0); v_uv = a_xy * 0.5 + 0.5; }`;
+  const FS_COVER = `
+    precision highp float;
+    uniform sampler2D u_tex; uniform float u_texel; varying vec2 v_uv;
+    float hit(vec2 o) { return dot(texture2D(u_tex, v_uv + o * u_texel), vec4(1.0, 1.0 / 255.0, 1.0 / 65025.0, 1.0 / 16581375.0)) < 0.9995 ? 1.0 : 0.0; }
+    void main() {
+      gl_FragColor = vec4(max(max(hit(vec2(-0.5, -0.5)), hit(vec2(0.5, -0.5))), max(hit(vec2(-0.5, 0.5)), hit(vec2(0.5, 0.5)))));
+    }`;
+  const FS_BLUR = `
+    precision highp float;
+    uniform sampler2D u_tex; uniform vec2 u_step; uniform float u_radius; varying vec2 v_uv;
+    void main() {
+      float sum = 0.0;
+      for (int i = -20; i <= 20; i++) {
+        float k = float(i);
+        if (abs(k) <= u_radius) sum += texture2D(u_tex, v_uv + u_step * k).r;
+      }
+      gl_FragColor = vec4(sum / (2.0 * u_radius + 1.0));
     }`;
   // A result of analyze_stress (von Mises stress, displacement or a mode shape) on the part: a value per
   // vertex, coloured in the same bands as the tool's plot (u_bands, low to high between u_lo and u_hi).
@@ -284,6 +557,8 @@
       this.pickDirty = true;
       this.frame = 0;
       this.data = null;
+      this.env = PLAIN; // the scene's environment (lights, backdrop, floor): load()
+      this.shadow = { on: false, key: "" }; // the first light's depth map and the floor's shadow: updateShadow()
       // the view's tools (see setProjection, setGrid, setSection, setMeasure)
       this.projection = "orthographic";
       this.gridOn = true;
@@ -351,10 +626,20 @@
         cap: this.program(VS_CAP, FS_CAP),
         grid: this.program(VS_GRID, FS_GRID),
         result: this.program(VS_RESULT, FS_RESULT),
+        floor: this.program(VS_FLOOR, FS_FLOOR),
+        depth: this.program(VS_DEPTH, FS_DEPTH),
+        cover: this.program(VS_QUAD, FS_COVER),
+        blur: this.program(VS_QUAD, FS_BLUR),
       };
       this.quad = this.buffer(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]));
-      this.dynamic = { grid: gl.createBuffer(), cap: gl.createBuffer(), plane: gl.createBuffer() };
+      this.dynamic = { grid: gl.createBuffer(), cap: gl.createBuffer(), plane: gl.createBuffer(), floor: gl.createBuffer() };
       this.pick = null;
+      // textures: the noise of the patterns, an empty one where a pass has nothing to read, and (made when
+      // an environment needs them) the shadow map, the floor's shadow, the mirror image and the picture so far
+      this.textures = { noise: this.texture(256, 256, gl.LUMINANCE_ALPHA, gl.LINEAR, gl.REPEAT, noisePixels()),
+        blank: this.texture(1, 1, gl.RGBA, gl.NEAREST, gl.CLAMP_TO_EDGE, new Uint8Array(4)) };
+      this.targets = {};
+      this.shadow = { on: false, key: "" };
       if (!this.listeningForLoss) {
         this.listeningForLoss = true;
         this.canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); this.lost = true; });
@@ -403,6 +688,45 @@
       return b;
     }
 
+    texture(w, h, format, filter, wrap, pixels = null) {
+      const gl = this.gl;
+      const t = gl.createTexture();
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.texImage2D(gl.TEXTURE_2D, 0, format, w, h, 0, format, gl.UNSIGNED_BYTE, pixels);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
+      if (this.textures && this.textures.noise) gl.bindTexture(gl.TEXTURE_2D, this.textures.noise); // unit 0 is the noise's
+      return t;
+    }
+
+    /** A texture to draw into (with a depth buffer when ``depth``), made again when its size changes. */
+    target(name, w, h, filter, depth) {
+      const gl = this.gl;
+      const old = this.targets[name];
+      if (old && old.w === w && old.h === h) return old;
+      if (old) {
+        gl.deleteFramebuffer(old.fb);
+        gl.deleteTexture(old.tex);
+        if (old.depth) gl.deleteRenderbuffer(old.depth);
+      }
+      const t = { w, h, tex: this.texture(w, h, gl.RGBA, filter, gl.CLAMP_TO_EDGE), fb: gl.createFramebuffer(), depth: null };
+      gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.tex, 0);
+      if (depth) {
+        t.depth = gl.createRenderbuffer();
+        gl.bindRenderbuffer(gl.RENDERBUFFER, t.depth);
+        gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, w, h);
+        gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, t.depth);
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      this.targets[name] = t;
+      return t;
+    }
+
     // -------------------------------------------------------------- scene
     /** Show a /mesh payload. Keeps the camera unless this is the first model (or keepCamera is false). */
     load(data, opts = {}) {
@@ -423,7 +747,7 @@
         const o = {
           name: src.name, label: src.label, type: src.type, kind: src.kind, key: src.key,
           color: src.color, opacity: src.opacity, faces: src.faces, edges: src.edges,
-          closed: !!src.closed, edgeInfo: [],
+          closed: !!src.closed, edgeInfo: [], surface: Object.assign({}, SURFACE, src.surface || {}),
         };
         const pos = decode(src.positions, Float32Array);
         const idx = decode(src.indices, Uint32Array);
@@ -490,6 +814,10 @@
       // hands-on mode starts over below (modelChanged), which clears its own.
       this.updateBounds();
       this.hoverSet = null;
+      const before = this.env;
+      this.env = data.environment || PLAIN;
+      this.shadow.key = "";
+      if (this.env.id !== before.id || this.env.name !== before.name) this.toolsChanged();
 
       // Picked faces and edges of objects that changed (or vanished) are dropped, and so are whole
       // objects that were shown and are gone. Whole objects that are not shown (a sketch or a feature
@@ -543,6 +871,7 @@
       if (this.interaction) this.interaction.modelGone();
       this.disposeObjects();
       this.data = null;
+      this.env = PLAIN;
       this.camera = null;
       this.selected.clear();
       this.picks = [];
@@ -794,7 +1123,8 @@
         mid = scale(add(this.bounds.min, this.bounds.max), 0.5);
         radius = Math.max(len(sub(this.bounds.max, this.bounds.min)) / 2, 1e-3);
       }
-      if (this.gridShown() && this.grid) { // the depth range takes in the grid too
+      const model = radius;
+      if (this.grid) { // the depth range takes in the grid too
         const g = this.grid;
         const reach = len(sub(g.center, mid)) + g.radius;
         if (reach > radius) radius = reach;
@@ -808,21 +1138,33 @@
       const halfH = c.height / 2;
       const aspect = this.aspect();
       const halfW = halfH * aspect;
-      const depth = dot(sub(mid, eye), f);
-      let near = depth - radius * 1.05;
-      let far = depth + radius * 1.05;
-      let proj;
-      if (persp) {
-        far = Math.max(far, 1e-3);
-        near = Math.max(near, far * 2e-4, 1e-4);
-        const k = 1 / Math.tan(FOV / 2);
-        proj = new Float32Array([
-          k / aspect, 0, 0, 0, 0, k, 0, 0, 0, 0, (far + near) / (near - far), -1, 0, 0, (2 * far * near) / (near - far), 0]);
-      } else {
-        proj = new Float32Array([
+      const projection = (reach, around = mid) => {
+        const depth = dot(sub(around, eye), f);
+        let near = depth - reach * 1.05;
+        let far = depth + reach * 1.05;
+        if (persp) {
+          far = Math.max(far, 1e-3);
+          near = Math.max(near, far * 2e-4, 1e-4);
+          const k = 1 / Math.tan(FOV / 2);
+          return new Float32Array([
+            k / aspect, 0, 0, 0, 0, k, 0, 0, 0, 0, (far + near) / (near - far), -1, 0, 0, (2 * far * near) / (near - far), 0]);
+        }
+        return new Float32Array([
           1 / halfW, 0, 0, 0, 0, 1 / halfH, 0, 0, 0, 0, -2 / (far - near), 0, 0, 0, -(far + near) / (far - near), 1]);
+      };
+      const out = { view, mvp: multiply(projection(radius), view), r, u, f, eye, persp, dist };
+      if (this.floorShown()) {
+        // the floor reaches further than the model; what it mirrors is as far under it as the model is above
+        const fb = this.floorBox();
+        const far = len(sub(scale(add(fb.min, fb.max), 0.5), mid)) + (len(sub(fb.max, fb.min)) / 2) * (FLOOR_FADE[1] + 0.2);
+        out.wide = multiply(projection(Math.max(radius, far)), view);
+        const z = this.floorZ();
+        const under = scale(add(this.bounds.min, this.bounds.max), 0.5);
+        under[2] = 2 * z - under[2];
+        const mirror = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0, 0, 0, 2 * z, 1]);
+        out.mirror = multiply(multiply(projection(model, under), view), mirror);
       }
-      return { view, mvp: multiply(proj, view), r, u, f, eye, persp, dist };
+      return out;
     }
 
     /** The line of sight through a canvas point (CSS pixels): {origin (the eye), dir (unit)}. */
@@ -933,12 +1275,35 @@
       const gl = this.gl;
       if (!gl || this.lost) return;
       if (this.anim) this.stepAnimation(now);
-      gl.viewport(0, 0, this.canvas.width, this.canvas.height);
       const dark = this.dark && this.dark.matches;
-      const bg = dark ? COLORS.dark : COLORS.light;
-      gl.disable(gl.DEPTH_TEST);
-      gl.depthMask(false);
+      const env = this.env;
+      const theme = dark ? COLORS.dark : COLORS.light;
+      const bg = env.background ? { top: env.background[0], bottom: env.background[1] } : theme;
       const P = this.programs;
+      const ready = this.objects.length && this.camera;
+      const visible = ready ? this.objects.filter((o) => !this.hidden.has(o.name)) : [];
+      const opaque = visible.filter((o) => o.opacity >= SEE_THROUGH);
+      const transparent = visible.filter((o) => o.opacity < SEE_THROUGH);
+      const clip = ready ? this.clipPlane() : null;
+      let m = null;
+      let light = null;
+      let floor = null;
+      if (ready) {
+        this.updateGrid();
+        m = this.matrices();
+        light = this.lighting(m);
+        // what is drawn off screen comes first: the first light's view, and the floor's mirror image
+        this.updateShadow(visible, clip);
+        floor = this.floorShown() && m.f[2] < -0.02 && (!m.persp || m.eye[2] > this.floorZ()) ? env.ground : null;
+        this.bindTextures();
+        if (floor && floor.reflection > 0.02) this.drawMirror(visible.filter((o) => o.opacity >= 0.5), m, light, clip);
+      }
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+      gl.disable(gl.DEPTH_TEST);
+      gl.disable(gl.BLEND);
+      gl.depthMask(false);
       gl.useProgram(P.background.p);
       gl.uniform3fv(P.background.u.u_top, bg.top);
       gl.uniform3fv(P.background.u.u_bottom, bg.bottom);
@@ -946,10 +1311,9 @@
       gl.enableVertexAttribArray(0);
       gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
-      if (!this.objects.length || !this.camera) { this.drawOverlays(null); return; }
+      if (!ready) { this.drawOverlays(null); return; }
+      if (floor) this.drawFloor(floor, m, light, bg);
 
-      this.updateGrid();
-      const m = this.matrices();
       gl.enable(gl.DEPTH_TEST);
       gl.depthFunc(gl.LEQUAL);
       gl.depthMask(true);
@@ -958,19 +1322,15 @@
       gl.enable(gl.POLYGON_OFFSET_FILL);
       gl.polygonOffset(1, 1);
 
-      const visible = this.objects.filter((o) => !this.hidden.has(o.name));
-      const opaque = visible.filter((o) => o.opacity >= 0.999);
-      const transparent = visible.filter((o) => o.opacity < 0.999);
       let flashing = false;
       const hit = this.pickTable[this.hover];
-      const clip = this.clipPlane();
       const measured = this.measuredElements();
 
       gl.useProgram(P.surface.p);
       gl.uniformMatrix4fv(P.surface.u.u_mvp, false, m.mvp);
-      gl.uniformMatrix4fv(P.surface.u.u_view, false, m.view);
-      gl.uniform1f(P.surface.u.u_persp, m.persp ? 1 : 0);
       gl.uniform3fv(P.surface.u.u_inside, COLORS.inside);
+      gl.uniform1f(P.surface.u.u_pass, 0);
+      this.setLight(P.surface, light, m, false);
       this.setClip(P.surface, clip);
       const surfaces = (list) => {
         for (const o of list) {
@@ -1017,14 +1377,15 @@
       gl.disable(gl.POLYGON_OFFSET_FILL);
       if (clip) this.drawCaps(opaque, m, clip, false);
 
-      // edges
-      if (this.showEdges || this.selected.size || this.marks.size || measured.edges.size || (hit && hit.kind === "edge")) {
+      // edges (an environment shows the model as a picture would: without them)
+      const edges = this.showEdges && env.plain;
+      if (edges || this.selected.size || this.marks.size || measured.edges.size || (hit && hit.kind === "edge")) {
         gl.useProgram(P.line.p);
         gl.uniformMatrix4fv(P.line.u.u_mvp, false, m.mvp);
         gl.uniform1f(P.line.u.u_opacity, 1);
         gl.uniform2f(P.line.u.u_offset, 0, 0);
         this.setClip(P.line, clip);
-        if (this.showEdges) {
+        if (edges) {
           gl.uniform3fv(P.line.u.u_color, dark ? [0.05, 0.05, 0.07] : COLORS.edge);
           for (const o of visible) this.drawEdges(o, 0, o.edges);
         }
@@ -1061,20 +1422,290 @@
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
       gl.depthMask(false);
-      if (this.floor !== null && this.camera.direction[2] > 0.03) this.drawShadows(visible, m, dark);
-      if (this.gridShown() && this.grid) this.drawGrid(m, dark);
+      if (this.floor !== null && this.camera.direction[2] > 0.03 && !(floor && this.floorShadow())) this.drawShadows(visible, m, dark);
+      if (this.grid) this.drawGrid(m, dark);
       if (clip) this.drawPlaneOutline(m);
-
-      // see-through objects last, without writing depth
-      if (transparent.length) {
-        gl.useProgram(P.surface.p);
-        surfaces(transparent);
-      }
       gl.depthMask(true);
       gl.disable(gl.BLEND);
+
+      // see-through objects last: each over a copy of the picture so far (the nearest one shows)
+      if (transparent.length) {
+        const w = this.canvas.width;
+        const h = this.canvas.height;
+        if (!this.textures.behind || this.textures.behindSize !== `${w}x${h}`) {
+          if (this.textures.behind) gl.deleteTexture(this.textures.behind);
+          this.textures.behind = this.texture(w, h, gl.RGB, gl.NEAREST, gl.CLAMP_TO_EDGE);
+          this.textures.behindSize = `${w}x${h}`;
+        }
+        gl.activeTexture(gl.TEXTURE4);
+        gl.bindTexture(gl.TEXTURE_2D, this.textures.behind);
+        gl.copyTexImage2D(gl.TEXTURE_2D, 0, gl.RGB, 0, 0, w, h, 0);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.useProgram(P.surface.p);
+        gl.uniform1f(P.surface.u.u_pass, 2);
+        surfaces(transparent);
+        gl.uniform1f(P.surface.u.u_pass, 0);
+      }
       this.lastMatrices = m;
       this.drawOverlays(m);
       if (this.anim || flashing) this.render();
+    }
+
+    // -------------------------------------------------------------- environment: light, shadows, floor
+    /** Whether the scene's environment has a floor (drawn when the camera looks at it from above). */
+    floorShown() { return !!(this.env.ground && this.bounds && this.objects.length); }
+
+    /** The floor's height: under the lowest point of the model, or where hands-on mode has its floor. */
+    floorZ() { return this.floor !== null ? this.floor : this.bounds.min[2]; }
+
+    /** The box the floor lies under and fades around: the model's. In hands-on mode the model as the
+     *  document has it, so that the floor stays where it is while the parts are moved over it. */
+    floorBox() { return (this.floor !== null && this.modelBounds) || this.bounds; }
+
+    /** Whether the environment's first light casts the model's shadow on its floor. */
+    floorShadow() { return this.shadow.on && norm(this.env.lights[0].from)[2] > 0.05; }
+
+    /** The environment for the shaders (shading.py's Lighting): up to four lights (the scene's and the one
+     *  that follows the camera; the first casts the shadows), the sky's colours and what comes up from below. */
+    lighting(m) {
+      const env = this.env;
+      const linear = (c, k = 1) => [0, 1, 2].map((i) => Math.pow(Math.max(0, c[i]), 2.2) * k);
+      const dirs = new Float32Array(12);
+      const cols = new Float32Array(12);
+      const lights = (env.lights || []).slice(0, 3);
+      let n = 0;
+      for (const l of lights) {
+        dirs.set(norm(l.from), n * 3);
+        cols.set(linear(l.color || [1, 1, 1], l.intensity === undefined ? 1 : l.intensity), n * 3);
+        n += 1;
+      }
+      if (env.camera_light > 0) {
+        const [cx, cy, cz] = env.camera_light_from || PLAIN.camera_light_from;
+        dirs.set(norm(add(add(scale(m.r, cx), scale(m.u, cy)), scale(m.f, -cz))), n * 3);
+        cols.set([env.camera_light, env.camera_light, env.camera_light], n * 3);
+        n += 1;
+      }
+      for (let i = n; i < 4; i++) dirs[i * 3 + 2] = 1; // unused: no colour
+      const h = n ? Math.hypot(dirs[0], dirs[1]) : 0;
+      let floor;
+      if (env.ground) {
+        let lit = env.ambient;
+        for (const l of lights) lit += 0.6 * (l.intensity === undefined ? 1 : l.intensity) * Math.max(norm(l.from)[2], 0);
+        floor = linear(env.ground.color || [0.85, 0.85, 0.86], Math.min(1, lit));
+      } else {
+        floor = linear(env.sky[1], 0.35);
+      }
+      return { dirs, cols, key: lights.length ? 1 : 0, across: h > 1e-6 ? [-dirs[1] / h, dirs[0] / h] : [1, 0],
+        zenith: linear(env.sky[0]), horizon: linear(env.sky[1]), floor, ambient: env.ambient,
+        exposure: env.exposure === undefined ? 1 : env.exposure };
+    }
+
+    /** Set a program's light, eye and shadow (``mirrored``: for the eye under the floor that sees the mirror image). */
+    setLight(P, light, m, mirrored) {
+      const gl = this.gl;
+      const u = P.u;
+      gl.uniform3fv(u.u_light_dir, light.dirs);
+      gl.uniform3fv(u.u_light_col, light.cols);
+      gl.uniform1f(u.u_key, light.key);
+      gl.uniform3fv(u.u_zenith, light.zenith);
+      gl.uniform3fv(u.u_horizon, light.horizon);
+      gl.uniform3fv(u.u_floor, light.floor);
+      gl.uniform2fv(u.u_across, light.across);
+      gl.uniform1f(u.u_ambient, light.ambient);
+      gl.uniform1f(u.u_exposure, light.exposure);
+      const z = mirrored ? this.floorZ() : 0;
+      gl.uniform3fv(u.u_eye, mirrored ? [m.eye[0], m.eye[1], 2 * z - m.eye[2]] : m.eye);
+      gl.uniform3fv(u.u_fwd, mirrored ? [m.f[0], m.f[1], -m.f[2]] : m.f);
+      gl.uniform1f(u.u_persp, m.persp ? 1 : 0);
+      // the size of a pixel in mm: everywhere (orthographic), or per mm of distance (perspective)
+      const h = this.canvas.height || 1;
+      gl.uniform2f(u.u_px, m.persp ? 0 : this.camera.height / h, m.persp ? (2 * Math.tan(FOV / 2)) / h : 0);
+      gl.uniform2f(u.u_viewport, this.canvas.width, this.canvas.height);
+      const sh = this.shadow;
+      gl.uniform4f(u.u_shadow_p, sh.on ? this.env.shadow : 0, SHADOW_MAP, sh.on ? sh.offset : 0, sh.on ? sh.bias : 0);
+      if (sh.on) gl.uniformMatrix4fv(u.u_shadow_m, false, sh.matrix);
+      gl.uniform1i(u.u_noise, 0);
+      gl.uniform1i(u.u_shadow, 1);
+      gl.uniform1i(u.u_mask, 2);
+      gl.uniform1i(u.u_reflect, 3);
+      gl.uniform1i(u.u_behind, 4);
+    }
+
+    /** Texture units: 0 noise, 1 the shadow map, 2 the floor's shadow, 3 the mirror image, 4 the picture so far. */
+    bindTextures() {
+      const gl = this.gl;
+      const T = this.targets;
+      const units = [this.textures.noise, this.shadow.on ? T.shadow.tex : null, this.shadow.on ? T.maskA.tex : null,
+        null, this.textures.behind];
+      units.forEach((t, i) => {
+        gl.activeTexture(gl.TEXTURE0 + i);
+        gl.bindTexture(gl.TEXTURE_2D, t || this.textures.blank);
+      });
+      gl.activeTexture(gl.TEXTURE0);
+    }
+
+    /** The first light's view of the model, made again when the light, the shown objects or the cut change:
+     *  a depth map for the shadows on the model, and for the floor a blurred picture of everything that
+     *  blocks the light (render.py's _Shadow). */
+    updateShadow(visible, clip) {
+      const gl = this.gl;
+      const env = this.env;
+      const sh = this.shadow;
+      sh.on = false;
+      const casters = visible.filter((o) => o.opacity >= 0.5 && o.triCount);
+      if (!(env.shadow > 0) || !(env.lights || []).length || !casters.length) return;
+      sh.on = true;
+      const softness = env.shadow_softness === undefined ? 0.5 : env.shadow_softness;
+      // parts that hands-on mode moves cast their shadows where they are: a new map with every picture
+      const key = this.poses ? "" : JSON.stringify([env.lights[0].from, softness, clip, casters.map((o) => [o.name, o.key])]);
+      if (key && key === sh.key) return;
+      sh.key = key;
+      const [r, u, f] = basis({ direction: env.lights[0].from, up: [0, 0, 1] });
+      const lo = [Infinity, Infinity, Infinity];
+      const hi = [-Infinity, -Infinity, -Infinity];
+      const take = (x, y, z) => {
+        const q = [x * r[0] + y * r[1] + z * r[2], x * u[0] + y * u[1] + z * u[2], x * f[0] + y * f[1] + z * f[2]];
+        for (let k = 0; k < 3; k++) { if (q[k] < lo[k]) lo[k] = q[k]; if (q[k] > hi[k]) hi[k] = q[k]; }
+      };
+      if (this.poses) { // the box that holds every part now (setPoses), not every point of every part
+        const b = this.bounds;
+        for (const x of [b.min[0], b.max[0]]) for (const y of [b.min[1], b.max[1]]) for (const z of [b.min[2], b.max[2]]) take(x, y, z);
+      } else {
+        for (const o of casters) {
+          const p = o.positions;
+          for (let i = 0; i < p.length; i += 3) take(p[i], p[i + 1], p[i + 2]);
+        }
+      }
+      const n = SHADOW_MAP;
+      const span = Math.max(hi[0] - lo[0], hi[1] - lo[1], 1e-6);
+      const k = n / (span * (1 + 2 * (0.06 + 0.12 * softness)));
+      const texel = 1 / k;
+      const z0 = lo[2] - 4 * texel;
+      const depth = hi[2] - lo[2] + 8 * texel;
+      const ox = n / 2 - ((lo[0] + hi[0]) / 2) * k;
+      const oy = n / 2 - ((lo[1] + hi[1]) / 2) * k;
+      // a point of the model -> (x, y in the map's pixels, depth from 0 to 1)
+      sh.matrix = new Float32Array([
+        r[0] * k, u[0] * k, f[0] / depth, 0, r[1] * k, u[1] * k, f[1] / depth, 0, r[2] * k, u[2] * k, f[2] / depth, 0,
+        ox, oy, -z0 / depth, 1]);
+      sh.offset = 1.5 * texel; // along the normal, against stripes on surfaces the light grazes
+      sh.bias = texel / depth;
+
+      const map = this.target("shadow", n, n, gl.NEAREST, true);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, map.fb);
+      gl.viewport(0, 0, n, n);
+      gl.clearColor(1, 1, 1, 1);
+      gl.depthMask(true);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthFunc(gl.LEQUAL);
+      gl.disable(gl.BLEND);
+      const D = this.programs.depth;
+      gl.useProgram(D.p);
+      gl.uniformMatrix4fv(D.u.u_shadow_m, false, sh.matrix);
+      gl.uniform4f(D.u.u_shadow_p, 0, n, 0, 0);
+      this.setClip(D, clip);
+      gl.enableVertexAttribArray(0);
+      for (const o of casters) {
+        this.setModel(D, o);
+        gl.bindBuffer(gl.ARRAY_BUFFER, o.gl.pos);
+        gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, o.gl.idx);
+        gl.drawElements(gl.TRIANGLES, o.triCount * 3, o.indexType, 0);
+      }
+      // the floor's shadow: where the light is blocked at all, at half the size, blurred twice each way
+      const a = this.target("maskA", n / 2, n / 2, gl.LINEAR, false);
+      const b = this.target("maskB", n / 2, n / 2, gl.LINEAR, false);
+      gl.disable(gl.DEPTH_TEST);
+      gl.viewport(0, 0, n / 2, n / 2);
+      gl.activeTexture(gl.TEXTURE5);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
+      gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+      const pass = (P, from, to) => {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, to.fb);
+        gl.bindTexture(gl.TEXTURE_2D, from.tex);
+        gl.uniform1i(P.u.u_tex, 5);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      };
+      gl.useProgram(this.programs.cover.p);
+      gl.uniform1f(this.programs.cover.u.u_texel, 1 / n);
+      pass(this.programs.cover, map, a);
+      const B = this.programs.blur;
+      gl.useProgram(B.p);
+      gl.uniform1f(B.u.u_radius, Math.max(1, Math.round((0.004 + 0.05 * softness) * (n / 2))));
+      for (let round = 0; round < 2; round++) {
+        gl.uniform2f(B.u.u_step, 2 / n, 0);
+        pass(B, a, b);
+        gl.uniform2f(B.u.u_step, 0, 2 / n);
+        pass(B, b, a);
+      }
+      gl.bindTexture(gl.TEXTURE_2D, this.textures.blank);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.clearColor(0, 0, 0, 0);
+    }
+
+    /** The model as the floor mirrors it: seen from under the floor, kept as a picture for drawFloor(). */
+    drawMirror(list, m, light, clip) {
+      const gl = this.gl;
+      const z = this.floorZ();
+      const radius = Math.max(len(sub(this.bounds.max, this.bounds.min)) / 2, 1e-6);
+      const t = this.target("mirror", this.canvas.width, this.canvas.height, gl.NEAREST, true);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb);
+      gl.viewport(0, 0, t.w, t.h);
+      gl.clearColor(0, 0, 0, 0);
+      gl.depthMask(true);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthFunc(gl.LEQUAL);
+      gl.disable(gl.BLEND);
+      gl.frontFace(gl.CW); // a mirror image turns the triangles round
+      const P = this.programs.surface;
+      gl.useProgram(P.p);
+      gl.uniformMatrix4fv(P.u.u_mvp, false, m.mirror);
+      gl.uniform3fv(P.u.u_inside, COLORS.inside);
+      gl.uniform1f(P.u.u_pass, 1);
+      gl.uniform2f(P.u.u_floor_z, z, radius);
+      this.setLight(P, light, m, true);
+      this.setClip(P, clip);
+      for (const o of list) this.drawSurface(o, 0, o.triCount, COLORS.changed, 0);
+      gl.frontFace(gl.CCW);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D, t.tex);
+      gl.activeTexture(gl.TEXTURE0);
+    }
+
+    /** The environment's floor under the model: its surface, the shadow on it and what it mirrors. */
+    drawFloor(ground, m, light, bg) {
+      const gl = this.gl;
+      const P = this.programs.floor;
+      const b = this.floorBox();
+      const z = this.floorZ();
+      const c = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, z];
+      const radius = Math.max(len(sub(b.max, b.min)) / 2, 1e-6);
+      const reach = FLOOR_FADE[1] * radius;
+      const s = Object.assign({}, SURFACE, ground.surface || {});
+      gl.useProgram(P.p);
+      gl.uniformMatrix4fv(P.u.u_mvp, false, m.wide);
+      this.setLight(P, light, m, false);
+      gl.uniform3fv(P.u.u_color, ground.color || [0.85, 0.85, 0.86]);
+      gl.uniform3fv(P.u.u_color2, s.color2);
+      gl.uniform4f(P.u.u_mat, s.metallic, s.roughness, s.clearcoat, s.emission);
+      gl.uniform4f(P.u.u_pat, s.pattern, Math.max(s.scale, 1e-6), s.strength, s.axis);
+      gl.uniform3fv(P.u.u_origin, c);
+      gl.uniform2f(P.u.u_fade, FLOOR_FADE[0] * radius, reach);
+      gl.uniform3fv(P.u.u_top, bg.top);
+      gl.uniform3fv(P.u.u_bottom, bg.bottom);
+      // the shadow is on the floor when the first light is above it
+      gl.uniform2f(P.u.u_floor_fx, this.floorShadow() ? this.env.shadow : 0, ground.reflection > 0.02 ? ground.reflection : 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.dynamic.floor);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
+        c[0] - reach, c[1] - reach, z, c[0] + reach, c[1] - reach, z, c[0] + reach, c[1] + reach, z,
+        c[0] - reach, c[1] - reach, z, c[0] + reach, c[1] + reach, z, c[0] - reach, c[1] + reach, z]), gl.DYNAMIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
     }
 
     /** The section plane as [nx, ny, nz, d] (points with n·p > d are cut away), or null when off. */
@@ -1196,8 +1827,9 @@
     }
 
     // -------------------------------------------------------------- grid
-    /** The grid is drawn when it is turned on, and always as hands-on mode's floor. */
-    gridShown() { return this.gridOn || this.floor !== null; }
+    /** The grid is the plain environment's, drawn when it is turned on (the others have a floor of their
+     *  own, or none). Hands-on mode always draws it as its floor, unless the environment has one. */
+    gridShown() { return this.floor !== null ? !this.env.ground : this.gridOn && !!this.env.plain; }
 
     /** The grid's cells and extent for the current camera: lines every ``minor`` mm (at least GRID_PIXELS
      *  apart on screen), darker every ``major`` mm, around the point of the XY plane (or of the floor) in
@@ -1265,7 +1897,12 @@
       if (t1 <= t0) return;
       const gl = this.gl;
       const P = this.programs.surface;
+      const s = o.surface;
       gl.uniform3fv(P.u.u_color, o.color);
+      gl.uniform3fv(P.u.u_color2, s.color2);
+      gl.uniform4f(P.u.u_mat, s.metallic, s.roughness, s.clearcoat, s.emission);
+      gl.uniform4f(P.u.u_pat, s.pattern, Math.max(s.scale, 1e-6), s.strength, s.axis);
+      gl.uniform3fv(P.u.u_origin, s.origin);
       gl.uniform1f(P.u.u_opacity, o.opacity);
       gl.uniform1f(P.u.u_flat, o.kind === "mesh" ? 1 : 0);
       gl.uniform3fv(P.u.u_tint, tint);
@@ -2098,6 +2735,7 @@
     /** The view's tools, for the page's buttons: {grid, projection, section, measure, handsOn}. */
     tools() {
       return { grid: this.gridOn, projection: this.projection, section: this.section.on, measure: this.measure.on,
+        environment: this.env.id || "plain", environmentName: this.env.name || "Plain",
         handsOn: !!this.interaction };
     }
 
@@ -2678,6 +3316,20 @@
         }
       }
     }
+  }
+
+  /** The noise of the patterns as a 256 x 256 texture with two channels: the table of shading.py's
+   *  noise_table() and the same table shifted by (37, 17), the next layer along z. */
+  function noisePixels() {
+    const t = VM.noiseTable();
+    const out = new Uint8Array(256 * 256 * 2);
+    for (let y = 0; y < 256; y++) {
+      for (let x = 0; x < 256; x++) {
+        out[(y * 256 + x) * 2] = t[y * 256 + x];
+        out[(y * 256 + x) * 2 + 1] = t[((y + 17) & 255) * 256 + ((x + 37) & 255)];
+      }
+    }
+    return out;
   }
 
   function fillId(out, from, to, id) {

@@ -19,8 +19,12 @@ import threading
 import pytest
 
 from openfillet.dynamics import handson
+from openfillet.scene import appearance_library, environment as environments
 from openfillet.scene.model import Scene, SceneObject
-from openfillet.tools.registry import string
+from openfillet.scene.png import encode_png
+from openfillet.scene.raster import Camera
+from openfillet.scene.render import render
+from openfillet.tools.registry import object_schema, string
 from openfillet.config import Profile, Settings
 from openfillet.web.server import make_server
 from openfillet.web.service import FreeCADWorker, ProjectService
@@ -204,6 +208,46 @@ class ResultsBackend(ShapesBackend):
                 "values": b64(array("f", o.positions[0::3])), "triangles": o.triangles}
 
 
+class LooksBackend(ShapesBackend):
+    """The stand-in engine with appearances and an environment: an oak block, a chrome pin on it and a red
+    see-through cover over a corner."""
+
+    env = environments.PLAIN
+
+    @staticmethod
+    def look(obj, name, color=None):
+        entry = appearance_library.find_appearance(name)
+        obj.surface = appearance_library.resolve({"name": entry.name}, color or entry.color)
+        obj.color, obj.opacity = obj.surface.color, entry.opacity
+        return obj
+
+    def looks(self):
+        scene = Scene(key=hashlib.sha1(self.env.key().encode()).hexdigest()[:16], max_triangles=100000)
+        scene.objects.append(self.look(box_object("block.step", "Block", (40.0, 30.0, 10.0)), "Oak"))
+        scene.objects.append(self.look(cylinder_object("pin.step", "Pin", (60.0, 15.0, 0.0), 5.0, 10.0), "Chrome"))
+        scene.objects.append(self.look(box_object("cover.step", "Cover", (14.0, 14.0, 20.0), (13.0, 8.0, 10.0)),
+                                       "Tinted glass", (0.85, 0.1, 0.1)))
+        scene.environment = self.env
+        return scene
+
+    def scene(self, ctx):
+        self.record()
+        return self.looks()
+
+    @staticmethod
+    def registry(disabled=()):
+        """The test registry with a set_environment that keeps the environment on the engine."""
+        reg = make_registry(disabled)
+
+        @reg.tool("set_environment", "environment", {"preset": string("p"), "name": string("n"),
+                                                     "ground": object_schema({"appearance": string("a")})})
+        def set_environment(ctx, a):
+            ctx.backend.env = environments.build(a, ctx.backend.env)
+            return {"environment": ctx.backend.env.describe()}
+
+        return reg
+
+
 class HandsOnBackend(ShapesBackend):
     """The stand-in engine that also weighs its parts, for hands-on mode: the block (12 g) is grounded,
     "lever.step" is a 40 x 10 x 4 bar (1.6 g) lying on it and hinged to it at its end (it lifts up to 60°),
@@ -250,6 +294,17 @@ class HandsOnBackend(ShapesBackend):
         return handson.build({"parts": parts, "joints": joints})
 
 
+class HandsOnLooksBackend(HandsOnBackend):
+    """Hands-on mode's parts in an environment: an oak block and lever and a chrome pin in the studio."""
+
+    def scene(self, ctx):
+        scene = super().scene(ctx)
+        for o in scene.objects:
+            LooksBackend.look(o, "Chrome" if o.name == "pin.step" else "Oak")
+        scene.environment = environments.PRESETS["studio"]
+        return scene
+
+
 def measuring_registry(disabled=()):
     """The test registry with a stand-in for FreeCAD's measure tool (the values a real FreeCAD gives)."""
     reg = make_registry(disabled)
@@ -274,7 +329,8 @@ def shapes(tmp_path, monkeypatch, request):
     settings = Settings(profiles=[Profile.from_preset("ollama")])
     settings.active_profile = settings.profiles[0].id
     service = ProjectService(ProjectStore(str(tmp_path / "projects")), backend, worker, settings_loader=lambda: settings,
-                             provider_factory=lambda profile: Scripted(), registry_factory=measuring_registry)
+                             provider_factory=lambda profile: Scripted(),
+                             registry_factory=getattr(backend, "registry", measuring_registry))
     httpd = make_server(service, "127.0.0.1", 0, max_upload=64 * 1024)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     base = "http://127.0.0.1:%d" % httpd.server_address[1]
@@ -387,6 +443,78 @@ def test_stress_result_colours_in_the_browser(shapes, tmp_path):
     assert r["colors"]["again"] == hot and r["again"] is True
 
 
+def _same_picture(backend, env, shot, out, name):
+    """Compare what the 3D view showed (the colours at a lattice of points) with what scene/render.py draws
+    for the same camera: the share of points that agree, and the reference picture's size."""
+    backend.env = env
+    cam = shot["camera"]
+    width, height = shot["size"]
+    stats = {}
+    rgb = render(backend.looks(), Camera(tuple(cam["direction"]), tuple(cam["up"]), tuple(cam["center"]), cam["height"]),
+                 width, height, env, stats=stats)
+    with open(os.path.join(str(out), "%s-reference.png" % name), "wb") as fh:
+        fh.write(encode_png(width, height, rgb))
+    agree = total = 0
+    for (x, y), seen in zip(shot["points"], shot["colours"]):
+        if x > width - 150 and (y < 160 or y > height - 90):
+            continue  # the view cube and the axes are drawn over the picture
+        want = [0, 0, 0]
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                i = ((int(round(y)) + dy) * width + int(round(x)) + dx) * 3
+                for k in range(3):
+                    want[k] += rgb[i + k]
+        total += 1
+        agree += all(abs(seen[k] - want[k] / 9.0) <= 14 for k in range(3))
+    return agree / total, stats
+
+
+@pytest.mark.skipif(not have_playwright(), reason="Playwright for node is not installed")
+@pytest.mark.parametrize("shapes", [LooksBackend], indirect=True)
+def test_appearances_and_environments_in_the_browser(shapes, tmp_path):
+    """The 3D view draws appearances and environments as scene/render.py does, and its Environment menu
+    sets one of the ready-made environments or starts a request for one's own."""
+    base, c = shapes
+    pid = new_project(c, "Looks")
+    c.upload(pid, "block.step", b"STEP")
+    out = tmp_path / "shots"
+    out.mkdir()
+    r = run_browser(base, pid, out, "looks")
+    assert not r["errors"], r["errors"]
+
+    # plain: the grid and the edges, no floor or shadows; the objects have their surfaces
+    assert r["plain"] == {"env": "plain", "floor": False, "shadow": False, "grid": True,
+                          "surfaces": ["Oak", "Chrome", "Tinted glass"], "gl": 0}
+    assert r["plainButtons"]["edges"] is False and r["plainButtons"]["grid"] is False
+
+    # the menu: Plain (the one in use), the ten ready-made environments, and "describe your own"
+    names = [m["text"].replace("✓", "").strip() for m in r["menu"]]
+    assert names == ["Plain"] + [e.name for e in environments.PRESETS.values()] + ["Describe your own…"]
+    assert [m["text"] for m in r["menu"] if m["checked"] == "true"] == ["Plain ✓"] and len(names) == 12
+
+    # Studio: a floor with shadows instead of the grid and the edge lines
+    assert r["studio"] == dict(r["plain"], env="studio", floor=True, shadow=True, grid=False)
+    assert r["studioButtons"]["edges"] and r["studioButtons"]["grid"] and "Studio" in r["studioButtons"]["title"]
+    assert r["menuStudio"] == ["Studio ✓"]
+    backend = LooksBackend()
+    share, stats = _same_picture(backend, environments.PRESETS["studio"], r["studioPicture"], out, "studio")
+    assert stats["shadows"] and stats["floor"] and share > 0.93, share
+    named = r["studioPicture"]["named"]
+    red, green, blue = named["block"]
+    assert red > green + 20 > blue + 40, named  # oak
+    assert max(named["pin"]) - min(named["pin"]) < 40 and min(named["pin"]) > 120, named  # chrome: the sky in it
+    assert named["cover"][0] > named["cover"][1] + 40, named  # the red cover
+
+    # Dark showroom: a dark floor that mirrors the model
+    assert r["showroom"]["env"] == "showroom" and r["showroom"]["shadow"]
+    share, stats = _same_picture(backend, environments.PRESETS["showroom"], r["showroomPicture"], out, "showroom")
+    assert stats["reflections"] and share > 0.93, share
+    assert r["perspective"]["gl"] == 0 and r["perspective"]["env"] == "showroom"
+
+    assert r["describe"] == {"text": "Set up the environment: ", "focused": True, "menu": True}
+    assert r["back"] == r["plain"] and r["backButtons"]["grid"] is False
+
+
 @pytest.mark.skipif(not have_playwright(), reason="Playwright for node is not installed")
 @pytest.mark.parametrize("shapes", [HandsOnBackend], indirect=True)
 def test_hands_on_mode_in_the_browser(shapes, tmp_path):
@@ -470,3 +598,34 @@ def test_hands_on_mode_needs_an_engine_that_weighs_the_parts(shapes, tmp_path):
     assert len(r["toast"]) == 1 and r["toast"][0].startswith("Hands-on mode could not start: "), r["toast"]
     assert (r["state"]["on"], r["state"]["pressed"], r["state"]["panel"], r["state"]["poses"]) == (False, "false", False, None)
     assert r["state"]["projection"] == "orthographic"
+
+
+@pytest.mark.skipif(not have_playwright(), reason="Playwright for node is not installed")
+@pytest.mark.parametrize("shapes", [HandsOnLooksBackend], indirect=True)
+def test_hands_on_mode_in_an_environment(shapes, tmp_path):
+    """Hands-on mode in an environment: the environment's floor is the floor the parts lie on (no grid), and a
+    part that is lifted casts the environment's shadow from where it is."""
+    base, c = shapes
+    pid = new_project(c, "Block, lever and pin in the studio")
+    for name in ("block.step", "lever.step", "pin.step"):
+        c.upload(pid, name, b"STEP")
+    out = tmp_path / "shots"
+    out.mkdir()
+    r = run_browser(base, pid, out, "handson-looks")
+    assert r["errors"] == [], r["errors"]
+    assert os.path.getsize(str(out / "handson-looks.png")) > 2000
+
+    # the studio as it is: its own floor under the model, with the shadows of the first light
+    assert r["before"] == {"env": "studio", "on": False, "floor": None, "env_floor": True, "own_box": False,
+                           "grid": False, "shadow": True, "cached": True, "gl": 0}
+    # hands-on mode: its floor is the studio's, which stays where it is while the parts are moved over it
+    assert r["entered"] == {"env": "studio", "on": True, "floor": 0, "env_floor": True, "own_box": True,
+                            "grid": False, "shadow": True, "cached": False, "gl": 0}
+    assert r["floor_z"] == 0
+    # the pin is in the hand above the floor: the first light sees the parts where they are now
+    assert r["lifted"]["bodies"]["Pin"]["at"][2] > 12 and r["lifted_view"] == r["entered"]
+    assert r["pin_pose"] > 2 and r["shadow_moved"] is True
+    # the picture is not the one before the pin was lifted, around where it stood and where it is held
+    assert r["changed"] > 100, r["changed"]
+    # and back: everything as before
+    assert r["left"] == r["before"]

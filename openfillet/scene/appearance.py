@@ -6,14 +6,22 @@ then stores it in two custom properties of the object (``CopilotColor`` and
 files saved by the desktop app live in ``GuiDocument.xml`` inside the FCStd zip;
 :func:`apply_fcstd_appearance` copies them into those properties when such a file
 is imported headless. Objects without a colour get one from a palette.
+
+An object can also have an appearance from the library (``appearance_library.py``): a look such as
+Oak or Brushed aluminium. Its name and what was changed about it are kept as JSON in a third
+property, ``CopilotAppearance``, with or without the GUI; the colour stays where it was, so
+whatever knows only colours still shows the right one.
 """
 
 from __future__ import annotations
 
+import json
 import struct
 import zipfile
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 from xml.etree import ElementTree
+
+from .appearance_library import APPEARANCE_PROPERTY, Surface, parse_spec, resolve
 
 RGB = Tuple[float, float, float]
 
@@ -83,6 +91,42 @@ def store_appearance(obj: Any, color: Optional[Iterable[float]] = None, transpar
             obj.addProperty("App::PropertyPercent", TRANSPARENCY_PROPERTY, PROPERTY_GROUP,
                             "Transparency (0-100) in the OpenFillet web viewer")
         setattr(obj, TRANSPARENCY_PROPERTY, max(0, min(100, int(transparency))))
+
+
+def stored_look(obj: Any) -> Optional[Dict[str, Any]]:
+    """The appearance kept on the object itself: {"name": ..., changes}, or None."""
+    if APPEARANCE_PROPERTY not in _props(obj):
+        return None
+    try:
+        return parse_spec(getattr(obj, APPEARANCE_PROPERTY))
+    except Exception:
+        return None
+
+
+def store_look(obj: Any, spec: Optional[Dict[str, Any]]) -> None:
+    """Keep an appearance (:func:`appearance_library.make_spec`) on the object; None removes it."""
+    if APPEARANCE_PROPERTY not in _props(obj):
+        if not spec:
+            return
+        obj.addProperty("App::PropertyString", APPEARANCE_PROPERTY, PROPERTY_GROUP,
+                        "Surface appearance from OpenFillet's library, for the 3D view and rendered pictures")
+    setattr(obj, APPEARANCE_PROPERTY, json.dumps(spec, sort_keys=True) if spec else "")
+
+
+def object_look(obj: Any) -> Optional[Dict[str, Any]]:
+    """The appearance to draw ``obj`` with: its own, else that of a container it is in."""
+    spec = stored_look(obj)
+    if spec is None:
+        for parent in _parents(obj):
+            spec = stored_look(parent)
+            if spec is not None:
+                break
+    return spec
+
+
+def object_surface(obj: Any, color: RGB) -> Surface:
+    """What the renderers shade ``obj`` with, given its colour (:func:`object_appearance`)."""
+    return resolve(object_look(obj), color)
 
 
 def _view_appearance(obj: Any) -> Tuple[Optional[RGB], Optional[int]]:

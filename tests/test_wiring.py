@@ -30,6 +30,7 @@ READ_ONLY = {
     "plan_print", "print_guidelines",
     "bolt_joint",
     "assembly_properties",
+    "list_appearances",
 }
 # Tools without an undo transaction that still write files or change the document or view.
 NOT_UNDONE_WRITERS = {
@@ -40,6 +41,7 @@ NOT_UNDONE_WRITERS = {
     "shop_rates",
     "simulate_dynamics",
     "analyze_assembly_stress",  # its run is kept in the document as a simulation study
+    "set_environment", "render_image",
 }
 # Tools that reach beyond the document and local files (run code or another program).
 OPEN_WORLD = {"run_python", "slice_for_print", "analyze_stress", "analyze_vibration", "analyze_heat",
