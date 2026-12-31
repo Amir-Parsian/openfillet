@@ -872,11 +872,28 @@ def _rack(asm, c, rack, pinion, frame, mounting, parts, axis, rel, shift):
     return [m - per_degree * t for m, t in zip(moved, turned)], per_degree, hold
 
 
-def _follow(asm, members: List[Any], driven: List[Tuple[Any, List[float], float]]):
+def coupling_equations(asm) -> List[Dict[str, Any]]:
+    """Each active gears, belt and rack-and-pinion joint as its equation between joint positions, for
+    simulate_dynamics, which holds the equations over time itself. Per coupling: ``terms``, a list of
+    (joint name, coefficient, "angle" or "slide", name of the part that turns or slides on that joint)
+    whose coefficients times the joints' moves (degrees and mm, on each joint's own scale) add up to
+    zero; ``ratio`` (the second part's turn per the first's, or the rack's mm per degree of the pinion);
+    ``relative_to`` (the label of the carrier, if the gears turn on one); and ``problem``, the reason
+    when the coupling cannot be followed (then there are no terms)."""
+    members = _gear_couplings(asm, None)
+    found: List[Dict[str, Any]] = []
+    if members:
+        _follow(asm, members, [], found)
+    return found
+
+
+def _follow(asm, members: List[Any], driven: List[Tuple[Any, List[float], float]],
+            equations: Optional[List[Dict[str, Any]]] = None):
     """follow_couplings for the active couplings ``members``.
 
     Each body that turns has one unknown: its turn about its own joint's axis relative to the body
-    holding it (its frame). Each driven joint and each coupling gives one linear equation in those."""
+    holding it (its frame). Each driven joint and each coupling gives one linear equation in those.
+    With ``equations`` (a list to fill, see coupling_equations) nothing is solved."""
     all_driven = {j.Name for j, _v, _c in driven}
     bodies, fixed = _bodies(asm, all_driven)
 
@@ -1097,6 +1114,34 @@ def _follow(asm, members: List[Any], driven: List[Tuple[Any, List[float], float]
         rows.append((coef, [0.0] * nd))
         centre[c.Name], ratios[c.Name] = hold, ratio
         live.append(c)
+
+    if equations is not None:
+        why = {c.Name: str(e) for c, e in refused}
+        at = {c.Name: rows[len(rows) - len(live) + n][0] for n, c in enumerate(live)}
+        for c in members:
+            item: Dict[str, Any] = {"name": c.Name, "terms": []}
+            if c.Name in why:
+                item["problem"] = why[c.Name]
+            for n, name in enumerate(order if c.Name in at else []):
+                if abs(at[c.Name][n]) < _EPS:
+                    continue
+                j = mounting.get(name)
+                if j is None:
+                    item["terms"] = []
+                    item["problem"] = "%s has no %s joint to %s on" % (
+                        parts[name].Label, "slider" if name in slides else "revolute or cylindrical",
+                        "slide" if name in slides else "turn")
+                    break
+                _a, b = api.joint_parts(asm, j)
+                s = 1.0 if B(b) == name else -1.0  # the joint's value is side 2's turn (move) relative to side 1
+                item["terms"].append((j.Name, s * at[c.Name][n], "slide" if name in slides else "angle",
+                                      parts[name].Name))
+            if c.Name in at:
+                item["ratio"] = ratios[c.Name]
+                if centre[c.Name] is not None:
+                    item["relative_to"] = parts[centre[c.Name]].Label
+            equations.append(item)
+        return [], [], []
 
     # which parts move together, and which of those groups the study drives
     group = list(range(nv))

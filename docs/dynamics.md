@@ -22,6 +22,9 @@ In chat, ask in your own words:
 - *"Run the crank at 300 rpm for one second. What are the forces in the piston pin?"*
 - *"Drop the housing from 300 mm onto the floor. Where does it end up? Make a GIF."*
 - *"Does the ball roll off the ramp before the gate closes?"*
+- *"The motor turns the pinion at 120 rpm against 5 N m on the output gear. What is the tooth force?"*
+- *"What torque does the screw's motor need to lift the 2 kg carriage?"*
+- *"Take the forces on the connecting rod at its worst moment and check its stress."*
 
 The copilot loads the tool on request (`load_tools`, group `dynamics`), runs it on the assembly and
 reads the result. The assembly needs joints (see [Assemblies](assemblies.md)) and its parts need mass:
@@ -37,7 +40,9 @@ a material per part (`set_material`), or a `density` for the ones without.
 | Joint limits (`min_angle`, `max_length`, ...) | Stops: the joint cannot pass them, and the report says when it reached one and how fast. |
 | Sub-assemblies | One rigid part each. |
 | Materials | Mass, centre of gravity and inertia of each part. |
-| Gears, belts, screws, rack and pinion; distance, parallel, perpendicular and angle joints | Not simulated. The tool stops and names them; `ignore_joints` runs without them. |
+| **Gears**, **belt**, **rack and pinion**, **screw** joints | Couple the joints they connect: one turns or slides the other by the ratio, and torque goes both ways (see [Gears, belts, racks and screws](#gears-belts-racks-and-screws)). |
+| **Distance**, **parallel**, **perpendicular**, **angle** joints | Hold what they hold now: a distance between vertices, straight edges and flat faces, or a direction (see [Distance and direction joints](#distance-and-direction-joints)). |
+| A joint the simulation cannot follow | The tool stops and names it, with the reason; `ignore_joints` runs without it. |
 
 Parts with no joint and no ground are free bodies: they fall.
 
@@ -61,6 +66,76 @@ A cylindrical joint both turns and slides; `motion: "slide"` makes an entry abou
 A motor reaches its position whatever it takes, and the report says what it took: the torque or force
 over time (peak, RMS, at the end), the power, and the work. A driven joint ignores its limits. For
 "is a 2 N m motor enough?", apply `torque: 2` instead and see how far the joint gets.
+
+## Gears, belts, racks and screws
+
+A gears, belt, rack-and-pinion or screw joint ties the positions of other joints together. The
+simulation reads the same relation [motion studies](assemblies.md#motion-studies) follow and holds it
+at every step, so a torque on one side arrives on the other multiplied by the ratio, in both
+directions, and each side feels the other's inertia (a wheel that turns half as fast counts a
+quarter). Nothing is lost on the way: there is no efficiency or tooth friction (set `friction` on a
+joint for a loss you know).
+
+| Joint | What is held | Reported |
+| --- | --- | --- |
+| `gears` | The two gears turn opposite ways, by the ratio of the pitch radii. Parallel axes (spur, helical), bevel gears, crossed helical gears, worm drives and hypoid gears, gear trains and planetary trains, as a motion study follows them. | The torque it puts into each joint; the tooth force. |
+| `belt` | The pulleys turn the same way, by the ratio of the radii. Also a planet in its ring gear. | The torque it puts into each joint; the belt pull (tight side less slack side). |
+| `rack_pinion` | The rack slides by the pinion's pitch radius times its turn. | The force on the rack's slider, the torque on the pinion's joint; the rack force. |
+| `screw` | The nut travels by the `pitch` (the lead) per turn of the screw relative to the nut, right-handed. | The force along the thread and the torque about it. |
+
+Each is listed under `couplings` with its ratio (or lead) and what it transmitted over time: the peak
+with its time, the RMS and the value at the end. The CSV and the time series carry the same columns.
+A positive torque on a joint turns its second part the way its angle counts.
+
+**Where the force acts.** When the pitch radii say where the teeth touch, the coupling pushes the two
+parts there, along the common tangent of the pitch circles, and the bearings of both carry that push:
+the joint forces include the tooth force. That is the case for
+
+- gears on parallel axes whose pitch radii add up to the distance between the axes (within 2 %),
+- a planet in a ring gear (a belt joint whose radii differ by that distance), the ring held or turning,
+- a rack on its pinion.
+
+Otherwise the coupling acts as torques (and forces) in the joints it couples, and the joint forces
+leave out what the teeth or the belt put on the bearings; the entry's `acts` says which it was, and
+for gears whose radii do not fit the distance a note says so. That is always the case for belts (the
+tension is not known), bevel gears (their thrust), crossed helical gears, worm drives and hypoid
+gears. The tooth force is then the torque over the pitch radius given for the gear, for parallel and
+bevel gears; crossed helical, worm and hypoid gears get none, since their radii only give the ratio.
+The tooth force is the tangential part only: the pressure angle's separating force and a helix
+angle's thrust are not in it.
+
+**What is refused.** A coupled joint moves with its partner, so it cannot have a motor or a starting
+speed of its own: "*Motor and Output are both driven or given a starting speed, but the joints and
+couplings between them leave them one motion*". Drive one and read the other. A driven joint that the
+couplings lock (three gears in a ring, a gear in mesh with a held one) is refused the same way; without
+a motor such a joint stays still, and a note names it. A coupling whose joint is in `ignore_joints`,
+and a gears joint whose gears have no joints to turn on, are named with the reason.
+Two couplings that say the same thing (a second planet on the same sun and ring) run, with a note:
+how the load is shared between them cannot be known.
+
+## Distance and direction joints
+
+These joints hold the value they have when the run starts.
+
+| Joint | Between | Holds |
+| --- | --- | --- |
+| `distance` | two vertices | their distance: a rod with a ball joint at each end |
+| | a vertex and a straight edge | the vertex's distance from the edge's line |
+| | a vertex and a flat face | the vertex's height over the face |
+| | two straight edges | the edges parallel, and their distance |
+| | a straight edge and a flat face | the edge's height over the face and its angle to it |
+| | two flat faces | the faces parallel and their gap: they slide on each other |
+| `parallel` | any two references | the two axes of the joint parallel (they may still turn about themselves and move apart) |
+| `perpendicular`, `angle` | any two references | the angle between the two axes of the joint, nothing else |
+
+A distance joint on a circle, a cylinder, a sphere, a cone, a curved edge or an origin element is
+refused by name ("*Rest is a distance joint between a flat face and a cylinder, which the simulation
+cannot follow*"): what FreeCAD holds there differs from case to case, and it has not been checked.
+So is a distance of zero between two vertices (that is a ball joint) and an angle joint whose axes
+are parallel. `ignore_joints` runs without the joint.
+
+They are listed under `joints` with what they hold (`holds`), the force and the moment they carried.
+They have no position of their own, so they cannot be driven.
 
 ## Forces, springs and starting velocities
 
@@ -93,6 +168,7 @@ the result lists them under `not_colliding`.
 - `joints`: for each joint the angle or travel (start, end, minimum, maximum, top speed), the force
   and moment it carried (peak with its time, and at the end), and where they apply: the motor's
   torque or force, power and work, and the torque or force of stops, springs and friction.
+- `couplings`: for each gears, belt, rack-and-pinion and screw joint what it transmitted (above).
 - `contacts`: who touched whom, when first, the peak and final force.
 - `events`: stops reached, first contacts and coming to rest, with their times and speeds.
 - `energy_J`: kinetic energy at the start, peak and end, and the change of potential and total energy.
@@ -115,6 +191,67 @@ More:
 The document is not changed: the simulation runs on numbers read from the assembly, and for the images
 the parts are put where the simulation had them and then back (`restored: true`).
 
+## Loads for a stress analysis
+
+Parts here are rigid. To see whether one of them holds, take the forces on it at one moment and give
+them to [stress analysis](fem.md): `loads_on` names the part (name or label), and `loads_at` the time
+in seconds. Without `loads_at` it is the moment a joint of the part carried its largest force (for a
+part without joints, its hardest contact).
+
+`part_loads` lists everything that acted on the part in that time step:
+
+- each joint's force (N) at the joint's point, and its moment (N m), with what a motor, stop, spring
+  or friction in the joint added (`includes`);
+- tooth forces at the pitch point, the torques of couplings that act in joints, a screw's thread force
+  and torque;
+- springs, applied forces, and contacts (one force per neighbour, where its contact forces centre);
+- the part's mass, centre of mass, linear acceleration, angular velocity and angular acceleration,
+  and gravity.
+
+**Coordinates.** Everything is in the part's own coordinates: the document's, with the part where it is
+in the document now (where the run started), not where it was at that moment. A force on an arm that
+has swung 90 degrees is turned back with the arm, so it fits the arm's faces as `analyze_stress` sees
+them. `frame` in the result says so. Gravity is turned the same way, so for a part that has turned it
+no longer points along -Z.
+
+**Balance.** For a part that moves on its own, `balance` adds the loads and the weight and compares
+them with the mass times the acceleration, and the moments about the centre of mass with what turns
+the part. The forces agree to rounding (the acceleration is the change of velocity over the step);
+the moments agree to the size of the time step. If more than 3 % of the largest is left over,
+`balanced` is false and a note says not to use the loads as they are.
+
+**`analyze_stress_arguments`** has the same loads as arguments for `analyze_stress`:
+
+- `object`: the part;
+- `loads`: each force as `{"faces", "force", "direction", "point"}` and each moment as
+  `{"faces", "moment"}`;
+- `gravity: true`, and `gravity_direction` when gravity is not along -Z for the part;
+- `rotation`: the part's spin as `{"rpm", "axis", "point"}` about an axis through its centre of mass;
+- `inertia_relief: true` for a part that moves: the loads are in balance with the part's own
+  acceleration, not with a support.
+
+The **faces** of a joint's load are the joint's own on that part: the face it references, or for the
+rim of a hole or a shaft the round face that ends there. A joint on a vertex or a straight edge, a
+tooth force, a spring, an applied force and a contact have no face the simulation could name: their
+`faces` are empty, `faces_to_choose` lists them with what to pick, and the copilot fills them in from
+the part's topology before it runs the analysis.
+
+Three cases differ:
+
+- A **held** part (grounded, in `hold`, or fixed to one that is) has no acceleration to balance the
+  loads: the arguments have no `inertia_relief`, and a note says what its support carries. Fix the
+  faces that hold it (`fixed_faces`).
+- A part **fixed to other moving parts** moves as one body with them. With one fixed joint, that
+  joint's load is what the others leave for it to carry (the mass times the acceleration, less them)
+  and is listed with the joint's faces. With several, how they share the load is not known: it is
+  not listed, and the note says to fix those faces instead.
+- At a **blow** (a stop reached, a part landing) the force is spread over one time step, so it
+  depends on the step. The note says so; ask for another moment with `loads_at`.
+
+While a part's loads are taken, the joints of its mechanism are solved together rather than one after
+the other, so that their forces agree within each step. A run with `loads_on` can take longer, and
+its other numbers can differ slightly from the same run without it.
+
 ## Time and accuracy
 
 `duration` (default 2 s) is simulated in steps of 1 ms or less: the step is shortened for fast joints
@@ -132,6 +269,15 @@ Checked against known answers (in `tests/test_dynamics.py`): the period of a pen
 hinge force of a falling rod, energy of a double pendulum, spring-mass frequency, the torque that
 holds an arm, the work of lifting it, friction on a slope, rolling balls and cylinders, restitution.
 
+Couplings, distance and direction joints and part loads (in `tests/test_dynamics_couplings.py`, and
+on real assemblies in `tests/freecad/test_dynamics_couplings_freecad.py`): two geared wheels speeding
+up as the reflected inertia says, with the tooth force and the bearing forces; a geared pendulum's
+period and energy; the motor torque that carries a load through a gear pair; a train of three gears;
+a planetary train's ratio; a screw lifting a mass (torque = weight x lead / 2 pi) and a mass turning
+a screw; a weight on a rack turning its pinion; a distance joint as a pendulum of that length; the
+moment a parallel, perpendicular or angle joint holds; and the hinge force, acceleration and balance
+of a pendulum at the bottom of its swing, in the part's own coordinates.
+
 ## Limits
 
 - **Rigid bodies.** Parts don't bend or break; use [stress analysis](fem.md) with the joint forces from
@@ -141,10 +287,20 @@ holds an arm, the work of lifting it, friction on a slope, rolling balls and cyl
   does not sit in a bowl. Round parts other than balls collide with other parts as polygons with about
   64 corners (only on the floor do their circular edges roll exactly). Contact is checked at each step:
   a thin part moving faster than its thickness per step can pass through another.
-- **Joints.** Gears, belts, screws and rack-and-pinion couplings, and distance, parallel,
-  perpendicular and angle joints are not simulated. Joints have no play, and friction only where you
-  set it. Two joints that hold the same thing (two hinges on one door) share their load in a way the
-  simulation cannot know: trust their sum, not the split.
+- **Joints.** Joints have no play, and friction only where you set it. Two joints that hold the same
+  thing (two hinges on one door) share their load in a way the simulation cannot know: trust their
+  sum, not the split. Distance joints are simulated between vertices, straight edges and flat faces
+  only; on round faces, circles and origin elements they are refused by name.
+- **Couplings are ideal.** Gears, belts, racks and screws have no backlash, no stretch and no losses:
+  there is no efficiency, so a worm drive or a screw that would lock in reality runs backwards here
+  (put `friction` on a joint to hold it). The tooth force is the tangential force at the pitch
+  radius; the separating and axial forces of the pressure and helix angles are not computed. Belts,
+  bevel gears, crossed helical gears, worm drives and hypoid gears act as torques in their joints, so
+  the bearing forces of those joints leave out the belt's tension and the teeth's thrust. Where two
+  couplings repeat each other the split between them is not known.
+- **Part loads** are those of one time step. After a sudden change (a stop, a landing) they depend on
+  the step. Moments balance to the size of the step, forces exactly. They are the loads of a rigid
+  part: what the part's own flexing would add or take away is not in them.
 - **Mass.** Parts are solid and of one material each, as in `assembly_properties`. A purchased part
   modelled as a solid block weighs too much.
 - **One floor**, level, at a Z height. Ramps and walls are grounded parts with `contacts: true`.
