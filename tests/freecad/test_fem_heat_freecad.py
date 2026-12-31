@@ -107,6 +107,18 @@ def test_cube_that_makes_heat_radiates_it_away(run, doc):
 
 
 @needs_solver
+def test_wood_from_the_library_says_which_way_its_conductivity_is(run, doc):
+    b = bar(doc)
+    r, _ = heat(run, object="Bar", material="oak", mesh="coarse", plot="none",
+                temperatures=[{"faces": [plane_at(b, "x", 0)], "temperature": 60},
+                              {"faces": [plane_at(b, "x", 100)], "temperature": 20}])
+    # q = k A dT / L with the library's 0.19 W/(m K): 0.19 * 1e-4 * 40 / 0.1 = 7.6 mW
+    assert r["heat_flow"]["in_w"] == approx(0.0076, rel=0.01)
+    assert r["material"]["conductivity_w_m_k"] == 0.19
+    assert any("across the grain" in n for n in r["material"]["notes"])
+
+
+@needs_solver
 def test_insulated_and_heated_faces_take_no_convection(run, doc):
     b = bar(doc)
     hot, cut = plane_at(b, "x", 0), plane_at(b, "x", 100)
@@ -171,8 +183,8 @@ def test_what_cannot_be_solved_is_refused_with_what_to_give(run, doc):
     assert "leave out duration_s" in refused(material="S235", heat=[{"faces": [hot], "power_w": 2}], duration_s=10,
                                              fixed_faces=[cold])
     assert "has no material" in refused(heat=[{"faces": [hot], "power_w": 2}], convection=[{"coefficient": 10}])
-    assert "thermal conductivity of Oak (white) is not known" in refused(
-        material="oak", heat=[{"faces": [hot], "power_w": 2}], convection=[{"coefficient": 10}])
+    assert "thermal conductivity of MDF is not known" in refused(
+        material="MDF", heat=[{"faces": [hot], "power_w": 2}], convection=[{"coefficient": 10}])
     assert "specific heat of Custom is not known" in refused(
         conductivity_w_m_k=1.0, heat=[{"faces": [hot], "power_w": 2}], duration_s=60)
     assert "is held at a temperature" in refused(

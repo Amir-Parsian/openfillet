@@ -51,11 +51,14 @@ def thermal_material(ctx: FreeCADContext, obj: Any, a: Dict[str, Any],
             if builtin is None and assigned.stored_in == "ShapeMaterial":
                 library = ft._library_material(ft._shape_material_uuid(obj.Document, assigned.owner))
     k = cp = None
-    if builtin is not None and builtin.key in mat.THERMAL:
-        k, cp = mat.THERMAL[builtin.key]
-        if builtin.category == "plastic":
+    if builtin is not None:  # the material library's row
+        k, cp = builtin.thermal_conductivity_w_m_k, builtin.specific_heat_j_kg_k
+        if builtin.category == "plastic" and k:
             notes.append("thermal values of plastics vary by grade and with temperature (about 20 %); a printed "
                          "part with infill conducts less than the solid material")
+        if builtin.category == "wood" and k:
+            notes.append("wood conducts heat about twice as well along the grain as across it; the library's "
+                         "value is across the grain")
     elif library is not None:
         k = ft._quantity(library, "ThermalConductivity", "W/m/K")
         cp = ft._quantity(library, "SpecificHeat", "J/kg/K")

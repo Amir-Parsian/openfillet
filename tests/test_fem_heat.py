@@ -223,15 +223,16 @@ def test_summary_line():
     assert "reached its steady state" in H.summary_line("Bar", dict(moving, settling={"steady": True}, target=None))
 
 
-def test_materials_carry_thermal_values():
-    assert set(materials.THERMAL) <= set(materials.BY_KEY)
-    for key, (k, cp) in materials.THERMAL.items():
-        assert 0.1 <= k <= 400 and 350 <= cp <= 2300, key
-    props = materials.BY_KEY["al-6061-t6"].properties()
-    assert props["thermal_conductivity_w_m_k"] == 167.0 and props["specific_heat_j_kg_k"] == 896.0
-    assert "thermal_conductivity_w_m_k" not in materials.BY_KEY["oak-white"].properties()
-    metals = [k for k, m in materials.BY_KEY.items() if m.category in ("steel", "aluminium", "stainless steel")]
-    assert all(k in materials.THERMAL for k in metals)
+def test_material_library_has_the_thermal_values_the_heat_analysis_reads():
+    # analyze_heat takes conductivity and specific heat from the library's rows, in these units
+    alu = materials.BY_KEY["al-6061-t6"]
+    assert alu.thermal_conductivity_w_m_k == 167 and alu.specific_heat_j_kg_k == 896 and alu.density == 2700
+    props = alu.properties()
+    assert props["thermal_conductivity_w_m_k"] == 167 and props["specific_heat_j_kg_k"] == 896
+    for key in ("steel-s235", "ss-304", "copper-c11000", "pla", "abs"):
+        m = materials.BY_KEY[key]
+        assert 0.1 <= m.thermal_conductivity_w_m_k <= 400 and 350 <= m.specific_heat_j_kg_k <= 2300, key
+    assert materials.BY_KEY["mdf"].thermal_conductivity_w_m_k is None  # the tool then asks for one
 
 
 def test_registry_entry():

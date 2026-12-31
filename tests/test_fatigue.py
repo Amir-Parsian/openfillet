@@ -31,7 +31,7 @@ def test_endurance_limit_estimates():
     assert fa.fatigue_material("brass")["specimen"] == 100.0
     assert fa.fatigue_material("Ti-6Al-4V")["specimen"] == 510.0
     assert fa.fatigue_material("S235", endurance=150)["basis"] == "given"
-    for kw, msg in (({"name": "PLA"}, "plastics"), ({"name": "42CrMo4"}, "kind of metal"),
+    for kw, msg in (({"name": "PLA"}, "plastics"), ({"name": "X153CrMoV12"}, "kind of metal"),
                     ({"name": "S235", "endurance": 400}, "below the tensile"),
                     ({"name": "S235", "tensile": -1}, "positive")):
         with pytest.raises(ToolError, match=msg):

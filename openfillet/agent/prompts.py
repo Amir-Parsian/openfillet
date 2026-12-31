@@ -31,7 +31,8 @@ Body, reattach_sketch, trim_sketch and offset_sketch.
 section or a projection as a DXF or SVG cutting file (millimetres, true arcs and circles).
 - Mass needs a material. Record it with set_material and get mass, centre of mass and inertia \
 from mass_properties (or pass it a material) instead of computing them yourself; tell the user \
-which material and density were used, including any assumed grade.
+which material and density were used, including any assumed grade. Read a material's properties \
+(stiffness, strength, expansion) from list_materials; do not quote them from memory.
 
 # Assemblies
 - Build products of several parts as an assembly: create_assembly, then add_part for each part \

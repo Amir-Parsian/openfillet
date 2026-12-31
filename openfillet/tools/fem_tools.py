@@ -51,8 +51,17 @@ PLOT_SIZE = (960, 640)
 PLOT_TIME_LIMIT = 90.0
 MAX_MESH_ATTEMPTS = 3
 # Poisson's ratio assumed when a material has a Young's modulus but no Poisson's ratio.
-POISSON_BY_CATEGORY = {"plastic": 0.38, "wood": 0.35}
+POISSON_BY_CATEGORY = {"plastic": 0.38, "wood": 0.35, "elastomer": 0.49}
 DEFAULT_POISSON = 0.3
+# Materials whose library strengths this linear, isotropic analysis must not turn into a safety factor.
+NO_STRENGTH_CHECK = {
+    "elastomer": "rubber stretches far beyond what a linear analysis describes: the result shows the stiffness at "
+                 "small strains, and no safety factor is computed",
+    "composite": "a laminate is far weaker across its thickness and between its plies than in its plane: this "
+                 "isotropic analysis computes no safety factor. Compare the stresses with the laminate's "
+                 "strengths, or pass tensile_strength_mpa for a check against one value",
+}
+LOW_ELONGATION = 5.0  # percent at break: below it a material with a yield point has little reserve beyond it
 
 _PREFS = {
     "ccx": ("User parameter:BaseApp/Preferences/Mod/Fem/Ccx", "UseStandardCcxLocation", "ccxBinaryPath"),
@@ -194,9 +203,21 @@ def elastic_material(ctx: FreeCADContext, obj: Any, a: Dict[str, Any]) -> Tuple[
         uts, ucs = builtin.tensile_strength_mpa, builtin.compressive_strength_mpa
         if builtin.note:
             notes.append(builtin.note)
+        if builtin.category in NO_STRENGTH_CHECK:
+            yld = uts = ucs = None
+            notes.append(NO_STRENGTH_CHECK[builtin.category])
+        elongation = builtin.elongation_percent
+        if yld and elongation is not None and elongation < LOW_ELONGATION:
+            notes.append("%s breaks at about %g %% elongation: it has little reserve beyond its yield strength, so "
+                         "keep a larger safety factor where the stress peaks" % (builtin.name, elongation))
         if builtin.category == "wood":
             notes.append("wood is much weaker and softer across the grain; this isotropic analysis uses the "
                          "properties along the grain")
+        if builtin.category == "plastic" and yld:
+            # A plastic that yields is checked against its yield strength. Its tensile strength would only
+            # feed the fatigue check's S-N line, which is the metals': without it that check bounds the mean
+            # stress by the yield strength and estimates no finite life.
+            uts = None
         if builtin.category == "plastic":
             notes.append("3D-printed parts are weaker between layers than the solid material's values; keep a "
                          "larger safety factor, or orient the print so the layers are not pulled apart")

@@ -16,7 +16,8 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   with it, the part warms or cools from `initial_c` over that time, with a history, how far it still has to go,
   and the time at which `target_c` is reached. The result gives the highest, lowest and mean temperature with
   their places, the heat balance per boundary and a colour plot. With supports it adds the thermal stress and
-  safety factor. See [Heat transfer](docs/fem.md#heat-transfer-analyze_heat).
+  safety factor. Conductivity and specific heat come from the material library. See
+  [Heat transfer](docs/fem.md#heat-transfer-analyze_heat).
 - `analyze_stress` `plasticity`: the material yields above its yield strength (von Mises, with no hardening by
   default, a `tangent_modulus_gpa` or a `hardening_curve`). The load goes on in increments and is taken away
   again: the result gives the plastic strain and where, the share of the part that yielded, how far it stays
@@ -32,9 +33,6 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   (default 0.02), with the amplification over the static values, the phase lag, and what the amplitudes would be
   exactly at the nearest natural frequency. Computed by modal superposition with the higher modes taken
   statically. See [Forced vibration](docs/fem.md#forced-vibration-harmonic-response).
-- Materials: thermal conductivity and specific heat for the built-in metals and plastics
-  (`thermal_conductivity_w_m_k`, `specific_heat_j_kg_k` in `set_material`'s properties and the
-  [table](docs/materials.md#thermal-properties)).
 - [docs/fem.md](docs/fem.md#programs-and-licences) lists the programs the analysis runs (CalculiX and Gmsh,
   both GPL-2.0-or-later, started as separate programs) and why OpenFillet stays MIT-licensed.
 - **Hands-on mode** in the app's 3D view (the **Hands-on** button, or H): the parts get their weight and
@@ -63,6 +61,20 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   on Linux with v1912. Before its first analysis an installation's solver must get a flow with a known answer
   right: a build that computes wrongly, as conda-forge's openfoam 2412 package does, is refused. The case writer, the readers and the force and flow calculations are a new pure-Python package,
   `openfillet.cfd`. See [docs/cfd.md](docs/cfd.md).
+- **Material library**: the built-in material table grows from 24 to 104 materials in 17 categories (wrought
+  and cast aluminium, carbon, alloy and stainless steels, grey and ductile cast irons, copper alloys, titanium,
+  nickel alloys, magnesium, zinc, lead, tungsten alloy, engineering and printing plastics, rubbers, G-10 and
+  carbon fibre laminates, glass, alumina, concrete, woods and plywood), in the new
+  `openfillet/tools/material_library.py`. Each material has the properties the analyses read: density, Young's
+  modulus, Poisson's ratio, yield, tensile and compressive strength, elongation at break, a measured fatigue
+  strength where one is published, thermal expansion, conductivity and specific heat, with the condition the
+  strengths belong to and the sources of the row. `list_materials` looks one material up, lists a family, or
+  ranks materials by a property (density, stiffness, strength, strength for weight, expansion, conductivity).
+  The stress analysis, `fatigue_check`, `bolt_joint`, sheet metal, CAM and cost estimates read from the library:
+  brittle materials are checked against fracture, rubber and laminates get a stiffness result without a safety
+  factor, castings that break below 5 % elongation get a note, ductile iron takes the full notch factor in
+  fatigue, and materials without cutting data or a typical price make CAM and the cost estimate ask instead of
+  guessing. See [docs/materials.md](docs/materials.md).
 - **Dynamic simulation of assemblies** (`simulate_dynamics`, loaded with the new `dynamics` tool group): an
   assembly simulated over time as rigid bodies. Masses come from the parts' materials; grounded parts stay
   put, parts joined by fixed joints move as one, and revolute, slider, cylindrical and ball joints move
@@ -112,6 +124,18 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Changed
 
+- Materials: names that both the new material library and FreeCAD's library have (`PA6`, `PP`, `PTFE`, `PVC`,
+  `PMMA`, `PET`, `Invar`) now mean OpenFillet's material, with its sourced properties; FreeCAD's exact name
+  (`PA6-Generic`) still picks FreeCAD's. `Delrin` is now the homopolymer POM-H (it was assumed to be POM-C), and
+  `glass`, `concrete`, `bronze`, `rubber`, `magnesium` and other generic names pick a typical material and say
+  so. Two values of the earlier table were corrected against their sources: Poisson's ratio of copper C11000
+  is 0.33 (was 0.31) and the thermal expansion of grey cast iron EN-GJL-250 is 11.7 µm/(m·K) (was 11). ASA now
+  has a yield strength (51 MPa), so the stress analysis gives it a safety factor; thread engagement and
+  `fatigue_check` use a tensile strength of 51 MPa for ASA (was 40) and 60 MPa for PLA (was 50). The press brake sheet takes the
+  bending force from the assigned material's own tensile strength where the library has it (505 MPa for
+  stainless 304, where the typical value of its class, 515 MPa, was used). Sintered NdFeB magnets now have a
+  tensile and a compressive strength, so the stress analysis checks them against fracture, with a note that a
+  magnet should not carry load.
 - The package's description and keywords (PyPI, the FreeCAD Addon Manager) and the README's opening say
   "AI CAD copilot" and "text-to-CAD", so the project is found by those searches.
 - A shorter fixed prompt, about 1,150 tokens less (for a 32k context window, 15.1k of the 16.4k allowed instead of
@@ -125,6 +149,14 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Fixed
 
+- FreeCAD 1.0: redoing the removal of linked objects left the document broken, and FreeCAD crashed when the
+  document was closed. In the add-on it happened after collapsing an exploded view (`explode_assembly` with
+  `collapse`), then **Undo**, then **Redo** or **Redo turn**; `edit_part` with `remove`, `explode_assembly` run
+  again after a part had left the assembly, and `delete_objects` on a link failed the same way. On FreeCAD 1.0
+  these tools now unlink what they remove in an undo step of its own, "Copilot: explode_assembly (prepare)", as
+  `add_part` already does when it creates a link. The copilot's undo and redo and **Undo turn** / **Redo turn**
+  treat the pair as one step; FreeCAD's own Edit menu takes two. Newer FreeCAD versions did not have the problem
+  and keep one step. The app's Undo and Redo were not affected: they use saved versions.
 - On FreeCAD 26, changing a parameter in a document that was opened from a file (a project you come back to) left
   the model as it was, while `set_parameters`, `run_variants` and `goal_seek` reported the new value. They now mark
   what depends on the spreadsheet before recomputing.
@@ -135,6 +167,16 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   showed only names that matched the text already in the field, so a profile whose model is not installed (a new
   Ollama profile, for example) offered nothing to pick. The note under the field says when the profile's model is not
   one of the fetched ones.
+- Drawings follow later changes of the model on FreeCAD 1.0 (and in the FreeCAD window on later versions). Before,
+  a view could stay one change behind, or stop at the first of two changes made in a row; the dimensions were
+  measured before TechDraw had finished, so `get_drawing_info` showed the size before the change beside a hole
+  position after it; and the positions of holes that a change hid behind material read 0, because FreeCAD 1.0 gives
+  hidden edges no centre point. The drawing tools now wait for TechDraw's background work, project a view again if
+  it shows an older model, and put the dimensions that `add_dimensions` placed back on their landmarks: overall
+  sizes, hole positions, and hole callouts with the text the holes call for now. A dimension whose edge or vertex is
+  gone is reported with a `problem` instead of the value 0, and `add_dimensions` places it anew (`replaced`).
+- A change of the model is no longer rolled back with "the operation produced invalid features (Dimension…: 2d
+  reference is a Line)" when it renumbers the view edge a hole callout points at.
 
 ## [0.5.0] - 2026-12-29
 
