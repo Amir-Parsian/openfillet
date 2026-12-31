@@ -541,6 +541,12 @@ and edges you picked, and the images `capture_view` renders.
 With an MCP client, the client decides what it sends to its own model: the tool results and, if it
 reads them, the document summary and the copilot's prompt.
 
+**The computing happens on your computer.** The model decides what to do and explains the results, but it
+does not work them out: geometry, drawings, stress analysis, dynamic simulation, slicing, toolpaths and the
+calculations are computed by FreeCAD and the programs their guides name (Gmsh and CalculiX, your slicer),
+on your machine and without a network. Only the conversation with the model goes out, and with a local
+model (Ollama, LM Studio) the app works offline.
+
 ## Materials and mass
 
 Ask the copilot to set a material ("make it 6061 aluminium", "PETG", "7850 kg/m³") and it is saved in
