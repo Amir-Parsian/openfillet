@@ -29,7 +29,10 @@ MAX_FRAMES = 24
 MAX_SHAPES = 16  # solids of one part that collide each with their own outline; more share one
 MAX_RIMS = 16  # round edges of one solid that roll on the floor
 TIME_LIMIT = 60.0  # seconds of computing
+MESH_TRIANGLES = 4000  # of one solid's real shape, at most if it can be done (see solid_mesh)
+MESH_FINE = 0.0002  # how close to the surface its triangles stay at best, as a share of the solid's size
 PLACED_PARTS = 12
+CONTACT_SHAPES = ("auto", "hull", "real")  # as dynamics.scenario.CONTACT_SHAPES (not imported: it loads on use)
 
 
 # ----------------------------------------------------------------------
@@ -40,9 +43,47 @@ def _xyz(v) -> List[float]:
     return [float(v.x), float(v.y), float(v.z)]
 
 
-def solid_outline(solid) -> Dict[str, Any]:
+def solid_mesh(solid) -> Optional[Dict[str, Any]]:
+    """The surface of a solid as triangles, for contact with its real shape: {"points", "triangles",
+    "tolerance"} (mm), or None when it cannot be meshed. The triangles stay within ``tolerance`` of the
+    surface: MESH_FINE of the solid's size if that takes no more than MESH_TRIANGLES of them, coarser
+    otherwise (a ball rolls over the triangles of a round face, so finer is smoother)."""
+    size = solid.BoundBox.DiagonalLength
+    if not size > 0.0:
+        return None
+    try:
+        import MeshPart  # type: ignore
+    except ImportError:
+        MeshPart = None
+    best = None
+    tolerance = MESH_FINE * size
+    for _attempt in range(6):
+        try:
+            if MeshPart is not None:
+                mesh = MeshPart.meshFromShape(Shape=solid, LinearDeflection=tolerance, AngularDeflection=0.5,
+                                              Relative=False)
+                points, triangles = mesh.Topology
+            else:
+                points, triangles = solid.tessellate(tolerance)
+        except Exception:
+            break
+        if not triangles:
+            break
+        best = (points, triangles, tolerance)
+        if len(triangles) <= MESH_TRIANGLES:
+            break
+        tolerance *= 2.5
+    if best is None:
+        return None
+    points, triangles, tolerance = best
+    return {"points": [_xyz(p) for p in points], "triangles": [[int(i) for i in t] for t in triangles],
+            "tolerance": float(tolerance)}
+
+
+def solid_outline(solid, mesh: bool = False) -> Dict[str, Any]:
     """What a solid collides with: a ball as its centre and radius, anything else as the points of its
-    surface (the simulation takes their convex hull) and its full circular edges (which roll)."""
+    surface (the simulation takes their convex hull) and its full circular edges (which roll). With
+    ``mesh`` also the triangles of its surface (see solid_mesh), for contact with its real shape."""
     import Part  # type: ignore
 
     faces = solid.Faces
@@ -70,12 +111,18 @@ def solid_outline(solid) -> Dict[str, Any]:
         seen.add(key)
         rims.append((centre, _xyz(curve.Axis), float(curve.Radius)))
     rims.sort(key=lambda rim: -rim[2])
-    return {"points": [_xyz(p) for p in points], "rims": rims[:MAX_RIMS]}
+    out: Dict[str, Any] = {"points": [_xyz(p) for p in points], "rims": rims[:MAX_RIMS]}
+    if mesh:
+        triangles = solid_mesh(solid)
+        if triangles is not None:
+            out["mesh"] = triangles
+    return out
 
 
-def read_assembly(ctx: FreeCADContext, asm, density: Optional[float] = None) -> Dict[str, Any]:
+def read_assembly(ctx: FreeCADContext, asm, density: Optional[float] = None, meshes: bool = False) -> Dict[str, Any]:
     """The assembly as the simulation takes it (see ``dynamics.scenario``): parts and joints in
-    document coordinates, mm, kg, kg mm^2 and degrees."""
+    document coordinates, mm, kg, kg mm^2 and degrees. With ``meshes`` each solid also comes with the
+    triangles of its surface, so that it can collide with its real shape."""
     from . import materials as mat
     from .assembly_more import _matrix, _vec, combine
 
@@ -108,7 +155,7 @@ def read_assembly(ctx: FreeCADContext, asm, density: Optional[float] = None) -> 
                     bodies.append((mat.mass_kg(solid.Volume, rho), _vec(solid.CenterOfMass), inertia))
                 else:
                     weighed = False
-                shapes.append(solid_outline(solid))
+                shapes.append(solid_outline(solid, meshes))
         if len(shapes) > MAX_SHAPES:  # too many to test one by one: one outline around all of them
             shapes = [{"points": [p for s in shapes for p in s.get("points", [])]}]
         source = target_of(comp)
@@ -377,17 +424,19 @@ def register(reg: ToolRegistry) -> None:
         """
         Simulate an assembly over time as rigid bodies: gravity, motors, springs, dampers, forces, joint
         limits and friction, a floor and contact between parts ("does the arm reach 90 degrees in 0.5 s
-        with a 2 N m motor?", "what torque holds the lid?", "where does it land?"). Masses come from the
-        parts' materials (set_material) or 'density'; grounded parts stay put, parts joined by fixed
-        joints move as one, and revolute, slider, cylindrical and ball joints move with their limits as
-        stops. Gears, belts, racks and screws couple their joints (torque goes both ways, no losses);
-        distance, parallel, perpendicular and angle joints hold what they hold now. Returns each
-        joint's travel and speed, the force in it, what a motor delivers (torque or force, power,
-        work), what each coupling transmits (tooth force where the radii give it), contacts, events
-        with their times, and a time series; csv writes every sample, frames an image, path a GIF.
-        loads_on returns the forces on one part at its worst moment, ready for analyze_stress. The
-        document is left as it was. motion_study is the kinematic check (collisions over a joint's
-        range, no time or forces).
+        with a 2 N m motor?", "what torque holds the lid?", "where does it land?", "does the pin drop
+        into the hole?"). Masses come from the parts' materials (set_material) or 'density'; grounded
+        parts stay put, parts joined by fixed joints move as one, and revolute, slider, cylindrical and
+        ball joints move with their limits as stops. Gears, belts, racks and screws couple their joints
+        (torque goes both ways, no losses); distance, parallel, perpendicular and angle joints hold
+        what they hold now. With contacts, parts with holes, pockets, hollows or inside corners collide
+        with their real shape and convex parts as their hull (contact_shape; the result's
+        contact_shapes says which part collided as what and why). Returns each joint's travel and
+        speed, the force in it, what a motor delivers (torque or force, power, work), what each
+        coupling transmits (tooth force where the radii give it), contacts, events with their times,
+        and a time series; csv writes every sample, frames an image, path a GIF. loads_on returns the
+        forces on one part at its worst moment, ready for analyze_stress. The document is left as it
+        was. motion_study is the kinematic check (collisions over a joint's range, no time or forces).
         """,
         {
             "assembly": string("Assembly name (default: the document's only assembly)."),
@@ -400,8 +449,19 @@ def register(reg: ToolRegistry) -> None:
             "velocities": array(velocity_schema, "Starting velocities of parts."),
             "gravity": vec3("Gravity (m/s^2; default [0, 0, -9.80665]; [0, 0, 0] for none)"),
             "floor": num("Height (Z, mm) of a floor the parts land on and rest on."),
-            "contacts": boolean("Parts collide with each other (as their convex outlines), not only with the "
-                                "floor.", default=False),
+            "contacts": boolean("Parts collide with each other, not only with the floor (as what: see "
+                                "contact_shape).", default=False),
+            "contact_shape": enum("What parts collide as. auto (default): the real shape, holes and hollows "
+                                  "included, for a part whose convex hull is more than 2 % empty or lies in "
+                                  "another part at the start, the convex hull for the rest. hull: every part "
+                                  "as its convex hull (fastest; a hole is filled in). real: every part as "
+                                  "its real shape. Balls are exact balls in each.", list(CONTACT_SHAPES),
+                                  default="auto"),
+            "real_shapes": array({"type": "string"}, "Parts that collide with their real shape whatever "
+                                                     "contact_shape says (a plate with a small hole that auto "
+                                                     "leaves as a hull)."),
+            "hull_shapes": array({"type": "string"}, "Parts that collide as their convex hull whatever "
+                                                     "contact_shape says."),
             "friction": num("Friction coefficient of floor and contacts (default 0.5).", default=0.5, minimum=0),
             "restitution": num("Bounce: 0 none (default) to 1 fully elastic.", default=0.0, minimum=0, maximum=1),
             "hold": array({"type": "string"}, "Parts to keep in place, besides the grounded ones."),
@@ -440,7 +500,9 @@ def register(reg: ToolRegistry) -> None:
         gif_path = _target(ctx, a.get("path"), ".gif", "the animation", bool(a["overwrite"]))
         csv_path = _target(ctx, a.get("csv"), ".csv", "the table", bool(a["overwrite"]))
         frames = int(a["frames"]) or (12 if gif_path else 0)
-        model = read_assembly(ctx, asm, a.get("density"))
+        # the triangles of the parts' surfaces are only needed when parts may collide with their real shape
+        meshes = bool(a.get("contacts")) and (a.get("contact_shape") != "hull" or bool(a.get("real_shapes")))
+        model = read_assembly(ctx, asm, a.get("density"), meshes)
         if not model["parts"]:
             raise ToolError("%s has no solid parts to simulate" % asm.Name)
         watch = None

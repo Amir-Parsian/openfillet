@@ -16,9 +16,10 @@ at one moment into loads for a stress analysis.
 from __future__ import annotations
 
 import math
+import time
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from . import collide
+from . import collide, concave
 from .engine import (Axis, Body, Coupling, Joint, Load, Mate, Recording, SimulationError, Spring, World, run,
                      step_count)
 from .vec import Vec, add, cross, dot, m_vec, mt_vec, norm, q_rotvec, scale, sub, unit
@@ -35,6 +36,10 @@ MAX_STEPS = 400000
 MAX_SAMPLES = 2000
 REST = (1e-3, 1e-2, 0.1)  # at rest: slower than 1 mm/s and 0.01 rad/s for 0.1 s
 OVERLAP = 1e-5  # parts that overlap by more than this at the start do not collide with each other (m)
+CONTACT_SHAPES = ("auto", "hull", "real")
+REAL_FROM = 0.02  # auto: a part whose convex hull is emptier than this collides with its real shape
+CELL_BUDGET = 400000  # grid nodes of all real shapes of a run together
+BUILD_LIMIT = 20.0  # seconds a run may spend on building real shapes
 
 
 def r(x: float, digits: int = 4) -> float:
@@ -144,6 +149,9 @@ class Scenario:
         self.couplings: Dict[str, Dict[str, Any]] = {}  # joint name -> its data, the coupling and its sides
         self.load_info: List[Tuple[str, Load]] = []  # (part name, the force on it)
         self.watched: Optional[Any] = None  # loads.Watch: the forces on one part at one moment
+        self.outlines: List[Tuple[Body, Any, Dict[str, Any], Dict[str, Any]]] = []  # body, shape, part, its data
+        self.shape_report: List[Dict[str, Any]] = []
+        self.real_overlap = False
         self._bodies()
         self._joints()
         self._mates()
@@ -251,6 +259,7 @@ class Scenario:
                     centre, radius = shape["sphere"]
                     body.shapes.append(collide.Sphere(sub(scale(centre, MM), body.x), radius * MM))
                     body.shapes[-1].owner = p["name"]
+                    self.outlines.append((body, body.shapes[-1], p, shape))
                     continue
                 points = shape.get("points") or []
                 if len(points) < 4:
@@ -270,6 +279,7 @@ class Scenario:
                 body.shapes += rims
                 for made in body.shapes[first:]:
                     made.owner = p["name"]  # which part of the body it is, for the loads on one part
+                self.outlines.append((body, hull, p, shape))
 
     def label(self, body_name: str) -> str:
         members = self.members.get(body_name)
@@ -728,24 +738,168 @@ class Scenario:
                 if deep < -1e-5:
                     self.notes.append("%s starts %.3g mm below the floor and is pushed up onto it"
                                       % (self.label(body.name), -deep / MM))
+        wanted = self._shape_options()
         if not args.get("contacts"):
             return
         jointed = {frozenset((j.a.name, j.b.name)) for j in list(world.joints) + list(world.mates)}
         jointed |= {frozenset((self.body_of[info["data"]["a"]].name, self.body_of[info["data"]["b"]].name))
                     for info in self.couplings.values()}  # gears mesh: their outlines overlap
         bodies = [b for b in world.bodies if b.shapes]
+        pairs = []
         for i, a in enumerate(bodies):
             for b in bodies[i + 1:]:
                 if a.inv_m == 0.0 and b.inv_m == 0.0:
                     continue
                 if frozenset((a.name, b.name)) in jointed:
                     continue  # their shapes meet at the joint
-                deepest = max([c[3] for sa in a.shapes for sb in b.shapes
-                               for c in collide.pair_contacts(sa, (a.x, a.R), sb, (b.x, b.R))], default=0.0)
-                if deepest > OVERLAP:
-                    self.no_contact.append([self.label(a.name), self.label(b.name)])
+                pairs.append((a, b))
+        overlaps = self._real_shapes(pairs, wanted)
+        for (a, b), (deepest, allowed) in zip(pairs, overlaps):
+            if deepest > allowed:
+                self.no_contact.append([self.label(a.name), self.label(b.name)])
+                if any(s.kind == "solid" for s in a.shapes + b.shapes):
+                    self.real_overlap = True
+                continue
+            world.pairs.append((a, b) if a.inv_m > 0.0 else (b, a))
+
+    def _shape_options(self) -> Tuple[str, set, set]:
+        """What was asked for: ('auto', 'hull' or 'real', the parts to collide with their real shape
+        whatever that says, the parts to collide as their convex hull whatever it says)."""
+        args = self.args
+        mode = str(args.get("contact_shape") or "auto").strip().lower()
+        if mode not in CONTACT_SHAPES:
+            raise SimulationError("contact_shape must be 'auto', 'hull' or 'real', not %r" % args.get("contact_shape"))
+        real = {self.part(ref)["name"] for ref in args.get("real_shapes") or []}
+        hull = {self.part(ref)["name"] for ref in args.get("hull_shapes") or []}
+        both = sorted(real & hull)
+        if both:
+            raise SimulationError("%s is in both real_shapes and hull_shapes: name it in one"
+                                  % ", ".join(self.part(n)["label"] for n in both))
+        if (mode != "auto" or real or hull) and not args.get("contacts"):
+            self.notes.append("contact_shape, real_shapes and hull_shapes are about parts colliding with each "
+                              "other: they have no effect without contacts=true (the floor always meets a part's "
+                              "outermost points)")
+        return mode, real, hull
+
+    def _deepest(self, a: Body, b: Body) -> Tuple[float, float]:
+        """How deep two bodies are in each other where they are now, and how deep they may be and still
+        count as touching (real shapes are only as true as their triangles and their grid)."""
+        deepest = max([c[3] for sa in a.shapes for sb in b.shapes
+                       for c in collide.pair_contacts(sa, (a.x, a.R), sb, (b.x, b.R))], default=0.0)
+        allowed = OVERLAP + max([getattr(s, "slack", 0.0) for s in a.shapes] + [0.0]) \
+            + max([getattr(s, "slack", 0.0) for s in b.shapes] + [0.0])
+        return deepest, allowed
+
+    def _real_shapes(self, pairs: List[Tuple[Body, Body]], wanted: Tuple[str, set, set]) -> List[Tuple[float, float]]:
+        """Give the parts that are to collide with their real shape (holes, hollows and inside corners
+        included) that shape in place of their convex hull, and say for every part which it got and
+        why. Returns, per pair, how deep the two are in each other at the start and how deep they may
+        be."""
+        mode, forced, kept = wanted
+        colliding = {id(body) for pair in pairs for body in pair}
+        why: Dict[int, str] = {}  # outline -> why it collides as it does
+        chosen: Dict[int, bool] = {}
+        dented: Dict[int, bool] = {}
+        for n, (body, shape, part, data) in enumerate(self.outlines):
+            mesh = data.get("mesh")
+            chosen[n] = False
+            if shape.kind == "sphere":
+                why[n] = "a ball collides as an exact sphere"
+            elif part["name"] in kept:
+                why[n] = "named in hull_shapes"
+            elif id(body) not in colliding:
+                why[n] = "there is no part it could collide with (the floor meets a part's outermost points anyway)"
+            elif not mesh or not mesh.get("triangles"):
+                why[n] = "no closed surface of it was available"
+                if part["name"] in forced or mode == "real":
+                    self.notes.append("%s collides as its convex hull: no closed surface of it was available"
+                                      % part["label"])
+            elif mode == "hull" and part["name"] not in forced:
+                why[n] = "contact_shape is 'hull'"
+            else:
+                try:
+                    share, dented[n] = concave.hollow(mesh["points"], mesh["triangles"])
+                except concave.MeshError as exc:
+                    why[n] = "its surface is not closed (%s)" % exc
+                    if part["name"] in forced or mode == "real":
+                        self.notes.append("%s collides as its convex hull: %s" % (part["label"], why[n]))
                     continue
-                world.pairs.append((a, b) if a.inv_m > 0.0 else (b, a))
+                if part["name"] in forced:
+                    chosen[n], why[n] = True, "named in real_shapes"
+                elif mode == "real":
+                    chosen[n], why[n] = True, "contact_shape is 'real'"
+                elif share > REAL_FROM:
+                    chosen[n] = True
+                    why[n] = ("%.3g %% of its convex hull is empty (holes, hollows, inside corners): auto takes the "
+                              "real shape above %g %%" % (share * 100.0, REAL_FROM * 100.0))
+                else:
+                    why[n] = ("it is convex" if not dented[n] else "%.2g %% of its convex hull is empty: auto keeps "
+                              "the hull up to %g %%, name the part in real_shapes to use its real shape"
+                              % (share * 100.0, REAL_FROM * 100.0))
+        first = [self._deepest(a, b) for a, b in pairs]
+        of_body: Dict[int, List[int]] = {}
+        for n, (body, _shape, _part, _data) in enumerate(self.outlines):
+            of_body.setdefault(id(body), []).append(n)
+        if mode == "auto":
+            # parts whose hulls are in each other at the start (a pin in its hole, a part in its nest)
+            for (a, b), (deepest, allowed) in zip(pairs, first):
+                if deepest <= allowed:
+                    continue
+                for body, other in ((a, b), (b, a)):
+                    for n in of_body.get(id(body), []):
+                        if dented.get(n) and not chosen[n]:
+                            chosen[n] = True
+                            why[n] = "its convex hull is in %s at the start, its real shape may not be" % self.label(other.name)
+        todo = [n for n in sorted(chosen) if chosen[n]]
+        cells = max(concave.FEWEST_CELLS, min(concave.CELLS, CELL_BUDGET // max(1, len(todo))))
+        started = time.time()
+        built: Dict[int, Any] = {}
+        changed = set()
+        for n in todo:
+            body, hull, part, data = self.outlines[n]
+            if time.time() - started > BUILD_LIMIT:
+                chosen[n] = False
+                why[n] = "building the real shapes took too long, so this one stayed a convex hull"
+                self.notes.append("%s collides as its convex hull: building the real shapes of %d parts took more than "
+                                  "%g s (name fewer in real_shapes, or the others in hull_shapes)"
+                                  % (part["label"], len(todo), BUILD_LIMIT))
+                continue
+            mesh = data["mesh"]
+            try:
+                solid = concave.Solid([sub(scale(q, MM), body.x) for q in mesh["points"]], mesh["triangles"], cells,
+                                      hull, float(mesh.get("tolerance") or 0.0) * MM)
+            except concave.MeshError as exc:
+                chosen[n] = False
+                why[n] = "its surface is not closed (%s)" % exc
+                self.notes.append("%s collides as its convex hull: %s" % (part["label"], why[n]))
+                continue
+            if hasattr(hull, "owner"):
+                solid.owner = hull.owner  # still that part's shape, for the loads on one part
+            body.shapes[body.shapes.index(hull)] = solid
+            built[n] = solid
+            changed.add(id(body))
+        report: Dict[str, Dict[str, Any]] = {}
+        for n, (body, shape, part, data) in enumerate(self.outlines):
+            kind = "ball" if shape.kind == "sphere" else "real shape" if n in built else "convex hull"
+            item = report.setdefault(part["name"], {"part": part["label"], "collides_as": kind, "why": why[n]})
+            if n in built:
+                solid = built[n]
+                if item["collides_as"] != "real shape":  # another solid of the part stayed a hull
+                    item.update(collides_as="real shape", why=why[n])
+                item["cell_mm"] = r(max(item.get("cell_mm", 0.0), solid.cell / MM), 3)
+                item["triangles"] = item.get("triangles", 0) + len(solid.triangles)
+        if built or forced or kept or mode != "auto" or any(d.get("mesh") for _b, _s, _p, d in self.outlines):
+            self.shape_report = list(report.values())
+        if built:
+            sizes = sorted(s.cell / MM for s in built.values())
+            slack = max(s.slack for s in built.values()) / MM
+            self.notes.append(
+                "real shapes are felt through a grid of %s mm cells: a hole, slot or step smaller than a cell is not "
+                "felt, a wall thinner than a cell can be passed in one time step, and parts that are less than "
+                "%.2g mm in each other at the start count as touching" % ("%.3g" % sizes[0] if sizes[-1] - sizes[0] < 0.05 * sizes[0]
+                                       else "%.3g to %.3g" % (sizes[0], sizes[-1]), slack + OVERLAP / MM))
+        return [self._deepest(a, b) if id(a) in changed or id(b) in changed else found
+                for (a, b), found in zip(pairs, first)]
 
     def _until(self) -> None:
         item = self.args.get("until")
@@ -948,6 +1102,12 @@ class Scenario:
             out["not_colliding"] = {"pairs": self.no_contact[:20],
                                     "why": "their shapes (convex hulls) overlap at the start, so they pass through "
                                            "each other"}
+            if self.real_overlap:
+                out["not_colliding"]["why"] = (
+                    "their shapes overlap at the start, so they pass through each other (the real shape where a "
+                    "part collides with it, see contact_shapes; its convex hull otherwise)")
+        if self.shape_report:
+            out["contact_shapes"] = self.shape_report[:40]
 
         events = []
         rested = None

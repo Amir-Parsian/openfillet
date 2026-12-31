@@ -116,6 +116,14 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   from `simulate_dynamics`: no supports, the part's inertia balances the loads (with `rotation` for its spin),
   and the result gives the acceleration they cause. `gravity_direction` points gravity along any direction of
   the document. See [Moving parts](docs/fem.md#moving-parts-inertia-relief).
+- `simulate_dynamics`: parts collide with their **real shape** where it matters, so a pin drops into a hole and
+  stands on its bottom, a ball rolls in a bowl or along a channel and stays in it, and a part stops in the inside
+  corner of a bracket. `contact_shape` chooses: `auto` (the default) takes the real shape of a part of whose convex
+  hull more than 2 % is empty, or that has another part inside its hull at the start, and convex hulls for the
+  rest, so runs of convex parts are as before; `hull` and `real` take one for all parts; `real_shapes` and
+  `hull_shapes` name parts either way. The result says what each part collided as and why (`contact_shapes`) and
+  what resolution the real shapes had. Overlap at the start (`not_colliding`) is judged on the shapes that
+  collide. See [Floor and contact](docs/dynamics.md#floor-and-contact).
 
 ### Changed
 
