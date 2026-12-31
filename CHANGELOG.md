@@ -16,6 +16,10 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   16.3k): the working rules for drawings, stress analysis and assemblies moved from the system prompt into the
   descriptions of those tools, which load on request, and the `load_tools` group list is shorter. The
   `standard_parts` group now names the power transmission parts it holds.
+- The install page ([docs/install.md](docs/install.md)) is in the order you need it: install and start, update,
+  uninstall, then what the installer does. Uninstalling is now step by step with commands for each system: how to
+  tell which way the installer chose, the Start menu and PATH entries, FreeCAD, and your settings, projects, cache
+  and API keys. [The add-on's page](docs/addon-panel.md) says how to update and remove the add-on.
 
 ## [0.5.0] - 2026-12-29
 
