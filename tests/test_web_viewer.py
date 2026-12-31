@@ -18,6 +18,7 @@ import threading
 
 import pytest
 
+from openfillet.dynamics import handson
 from openfillet.scene import appearance_library, environment as environments
 from openfillet.scene.model import Scene, SceneObject
 from openfillet.scene.png import encode_png
@@ -247,6 +248,63 @@ class LooksBackend(ShapesBackend):
         return reg
 
 
+class HandsOnBackend(ShapesBackend):
+    """The stand-in engine that also weighs its parts, for hands-on mode: the block (12 g) is grounded,
+    "lever.step" is a 40 x 10 x 4 bar (1.6 g) lying on it and hinged to it at its end (it lifts up to 60°),
+    and the pin is loose and of steel (6.17 g)."""
+
+    def scene(self, ctx):
+        scene = super().scene(ctx)
+        for i, o in enumerate(scene.objects):
+            if o.name == "lever.step":
+                scene.objects[i] = box_object(o.name, "Lever", (40.0, 10.0, 4.0), (0.0, 10.0, 10.0))
+        return scene
+
+    def physics(self, ctx):
+        self.record()
+
+        def box(name, label, size, origin, **more):
+            mass = size[0] * size[1] * size[2] * 1e-6  # 1 g/cm^3
+            a, b, c = size
+            points = [(origin[0] + i * a, origin[1] + j * b, origin[2] + k * c) for i in (0, 1) for j in (0, 1) for k in (0, 1)]
+            return dict({"name": name, "label": label, "static": False, "mass": mass,
+                         "cog": [origin[0] + a / 2, origin[1] + b / 2, origin[2] + c / 2],
+                         "inertia": [[mass * (b * b + c * c) / 12, 0, 0], [0, mass * (a * a + c * c) / 12, 0],
+                                     [0, 0, mass * (a * a + b * b) / 12]],
+                         "shapes": [{"points": points}]}, **more)
+
+        parts, joints = [], []
+        objects = self.docs[self.active]["objects"]
+        for name in objects:
+            if name == "pin.step":
+                mass, r, h = 7.85e-6 * math.pi * 25.0 * 10.0, 5.0, 10.0
+                ring = [(60.0 + r * math.cos(2 * math.pi * k / 24), 15.0 + r * math.sin(2 * math.pi * k / 24)) for k in range(24)]
+                parts.append({"name": name, "label": "Pin", "static": False, "mass": mass, "cog": [60.0, 15.0, 5.0],
+                              "inertia": [[mass * (3 * r * r + h * h) / 12, 0, 0], [0, mass * (3 * r * r + h * h) / 12, 0],
+                                          [0, 0, mass * r * r / 2]],
+                              "shapes": [{"points": [(x, y, z) for z in (0.0, h) for x, y in ring],
+                                          "rims": [([60.0, 15.0, 0.0], [0, 0, 1], r), ([60.0, 15.0, h], [0, 0, 1], r)]}]})
+            elif name == "lever.step":
+                parts.append(box(name, "Lever", (40.0, 10.0, 4.0), (0.0, 10.0, 10.0)))
+                joints.append({"name": "Joint", "label": "Hinge", "type": "Revolute", "a": "block.step", "b": name,
+                               "point": [0.0, 15.0, 12.0], "axis": [0, 1, 0], "angle": 0.0,
+                               "limits": {"min_angle": -60.0, "max_angle": 0.0}, "active": True})
+            else:
+                parts.append(box(name, "Block", (40.0, 30.0, 10.0), (0.0, 0.0, 0.0), static="lever.step" in objects))
+        return handson.build({"parts": parts, "joints": joints})
+
+
+class HandsOnLooksBackend(HandsOnBackend):
+    """Hands-on mode's parts in an environment: an oak block and lever and a chrome pin in the studio."""
+
+    def scene(self, ctx):
+        scene = super().scene(ctx)
+        for o in scene.objects:
+            LooksBackend.look(o, "Chrome" if o.name == "pin.step" else "Oak")
+        scene.environment = environments.PRESETS["studio"]
+        return scene
+
+
 def measuring_registry(disabled=()):
     """The test registry with a stand-in for FreeCAD's measure tool (the values a real FreeCAD gives)."""
     reg = make_registry(disabled)
@@ -455,3 +513,119 @@ def test_appearances_and_environments_in_the_browser(shapes, tmp_path):
 
     assert r["describe"] == {"text": "Set up the environment: ", "focused": True, "menu": True}
     assert r["back"] == r["plain"] and r["backButtons"]["grid"] is False
+
+
+@pytest.mark.skipif(not have_playwright(), reason="Playwright for node is not installed")
+@pytest.mark.parametrize("shapes", [HandsOnBackend], indirect=True)
+def test_hands_on_mode_in_the_browser(shapes, tmp_path):
+    """Hands-on mode: parts are lifted and fall back, a lever turns on its hinge up to its stop, the base can
+    be let go of; and nothing of it reaches the model."""
+    base, c = shapes
+    pid = new_project(c, "Block, lever and pin")
+    for name in ("block.step", "lever.step", "pin.step"):
+        c.upload(pid, name, b"STEP")
+    etag = c.gzip_json("/api/projects/%s/mesh" % pid)[1]["ETag"]
+    out = tmp_path / "shots"
+    out.mkdir()
+    r = run_browser(base, pid, out, "handson")
+    assert not r["errors"], r["errors"]
+
+    before, entered = r["before"], r["entered"]
+    assert (before["on"], before["pressed"], before["panel"], before["poses"], before["floor"]) == (False, "false", False, None, None)
+    assert (entered["on"], entered["pressed"], entered["panel"], entered["floor"]) == (True, "true", True, 0)
+    assert entered["projection"] == "perspective" and entered["poses"] == 3 and entered["hint"].startswith("Hands-on:")
+    # everything lies where the model has it, at rest; the grounded block is held
+    assert entered["asleep"] and "3 parts, 19.8 g in all; 1 is held in place." in entered["status"]
+    assert entered["bodies"] == {"Block": {"at": [20, 15, 5], "moves": False}, "Lever": {"at": [20, 15, 12], "moves": True},
+                                 "Pin": {"at": [60, 15, 5], "moves": True}}
+    assert entered["joints"] == {"Hinge": {"value": 0, "mode": "free", "stop": 1}} and entered["rows"] == ["Hinge 0.0°"]
+    assert r["hoverBase"] == {"label": "Block · 12 g · held in place", "cursor": ""}
+    assert r["hoverPin"] == {"label": "Pin · 6.17 g · drag to move it", "cursor": "grab"}
+
+    # the pin in the hand: up in the air, drawn there, and the hand pulls with its weight (6.17 g: 60.5 mN)
+    lifted = r["lifted"]
+    assert lifted["bodies"]["Pin"]["at"][2] > 12 and r["liftedPose"] > 7, lifted
+    assert lifted["newtons"] == pytest.approx(0.00617 * 9.80665, rel=0.04), lifted
+    assert lifted["status"].startswith("In your hand: Pin · 6.17 g · pulling ") and "(like 6." in lifted["pull"], lifted
+    dropped = r["dropped"]
+    assert dropped["asleep"] and dropped["pull"] is None and min(dropped["bodies"]["Pin"]["at"][2], 5.0) == pytest.approx(5.0, abs=0.2)
+    assert dropped["bodies"]["Block"]["at"] == [20, 15, 5]
+
+    # the lever goes as far as its stop (60°) and no further, and falls back
+    up = r["leverUp"]
+    assert up["joints"]["Hinge"]["value"] == pytest.approx(-60, abs=0.5) and up["joints"]["Hinge"]["stop"] == -1, up
+    assert up["bodies"]["Lever"]["at"][2] > 25 and up["bodies"]["Block"]["at"] == [20, 15, 5], up
+    assert r["leverDown"]["asleep"] and r["leverDown"]["joints"]["Hinge"]["value"] == pytest.approx(0, abs=0.5), r["leverDown"]
+    # with friction it stays up; "Put back" lays everything where the model has it
+    stays = r["leverStays"]
+    assert stays["asleep"] and stays["joints"]["Hinge"]["mode"] == "hold" and stays["joints"]["Hinge"]["value"] < -50, stays
+    back = r["putBack"]
+    assert back["bodies"]["Lever"]["at"] == pytest.approx([20, 15, 12], abs=0.2), back
+    assert back["bodies"]["Pin"]["at"] == pytest.approx([60, 15, 5], abs=0.2), back
+
+    # without the hold on the base, the block is lifted and the lever on it comes along
+    free = r["baseFree"]
+    assert free["bodies"]["Block"]["moves"] and free["asleep"] and "held in place" not in free["status"], free
+    block_up = r["blockUp"]
+    assert block_up["bodies"]["Block"]["at"][2] > 15, block_up
+    # (the block hangs from where it was taken, so not level; the lever is still on its pin, 7 to 21 mm away)
+    assert block_up["bodies"]["Lever"]["at"][2] > 15, block_up
+    assert 6.9 < math.dist(block_up["bodies"]["Lever"]["at"], block_up["bodies"]["Block"]["at"]) < 21.5, block_up
+    # the hand carries the block and the lever: 13.6 g
+    assert block_up["newtons"] == pytest.approx(0.0136 * 9.80665, rel=0.04), block_up
+    assert block_up["status"].startswith("In your hand: Block · 12 g"), block_up
+    assert r["blockDown"]["asleep"] and r["blockDown"]["bodies"]["Block"]["at"][2] < 16, r["blockDown"]
+
+    # leaving: the view is as it was, and so is the model
+    left = r["left"]
+    assert (left["on"], left["pressed"], left["panel"], left["poses"], left["floor"]) == (False, "false", False, None, None)
+    assert left["projection"] == before["projection"] and left["hint"] == before["hint"] and left["selection"] == 0
+    assert left["camera"] == before["camera"]  # the mode had stepped back from the model, for room to lift things
+    assert entered["camera"][6] == pytest.approx(1.5 * before["camera"][6], rel=0.2) and entered["camera"][:3] == before["camera"][:3]
+    assert r["pickBefore"] == r["pickAfter"] and r["pickBefore"].startswith("block.step:face")
+    assert r["keyOn"]["on"] and r["keyOn"]["bodies"]["Block"]["at"] == [20, 15, 5]  # read afresh: where the model has it
+    assert not r["keyOff"]["on"] and r["keyOff"]["poses"] is None
+    assert c.gzip_json("/api/projects/%s/mesh" % pid)[1]["ETag"] == etag
+
+
+@pytest.mark.skipif(not have_playwright(), reason="Playwright for node is not installed")
+def test_hands_on_mode_needs_an_engine_that_weighs_the_parts(shapes, tmp_path):
+    base, c = shapes  # this stand-in engine has no physics()
+    pid = new_project(c, "Block")
+    c.upload(pid, "block.step", b"STEP")
+    r = run_browser(base, pid, tmp_path, "nohandson")
+    assert not r["errors"], r["errors"]
+    assert len(r["toast"]) == 1 and r["toast"][0].startswith("Hands-on mode could not start: "), r["toast"]
+    assert (r["state"]["on"], r["state"]["pressed"], r["state"]["panel"], r["state"]["poses"]) == (False, "false", False, None)
+    assert r["state"]["projection"] == "orthographic"
+
+
+@pytest.mark.skipif(not have_playwright(), reason="Playwright for node is not installed")
+@pytest.mark.parametrize("shapes", [HandsOnLooksBackend], indirect=True)
+def test_hands_on_mode_in_an_environment(shapes, tmp_path):
+    """Hands-on mode in an environment: the environment's floor is the floor the parts lie on (no grid), and a
+    part that is lifted casts the environment's shadow from where it is."""
+    base, c = shapes
+    pid = new_project(c, "Block, lever and pin in the studio")
+    for name in ("block.step", "lever.step", "pin.step"):
+        c.upload(pid, name, b"STEP")
+    out = tmp_path / "shots"
+    out.mkdir()
+    r = run_browser(base, pid, out, "handson-looks")
+    assert r["errors"] == [], r["errors"]
+    assert os.path.getsize(str(out / "handson-looks.png")) > 2000
+
+    # the studio as it is: its own floor under the model, with the shadows of the first light
+    assert r["before"] == {"env": "studio", "on": False, "floor": None, "env_floor": True, "own_box": False,
+                           "grid": False, "shadow": True, "cached": True, "gl": 0}
+    # hands-on mode: its floor is the studio's, which stays where it is while the parts are moved over it
+    assert r["entered"] == {"env": "studio", "on": True, "floor": 0, "env_floor": True, "own_box": True,
+                            "grid": False, "shadow": True, "cached": False, "gl": 0}
+    assert r["floor_z"] == 0
+    # the pin is in the hand above the floor: the first light sees the parts where they are now
+    assert r["lifted"]["bodies"]["Pin"]["at"][2] > 12 and r["lifted_view"] == r["entered"]
+    assert r["pin_pose"] > 2 and r["shadow_moved"] is True
+    # the picture is not the one before the pin was lifted, around where it stood and where it is held
+    assert r["changed"] > 100, r["changed"]
+    # and back: everything as before
+    assert r["left"] == r["before"]

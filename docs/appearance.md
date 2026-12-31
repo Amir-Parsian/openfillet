@@ -154,4 +154,7 @@ the `rendering` tool group, which the copilot loads when it needs them.
   mirror each other, glass does not bend light, and a glowing part does not light its neighbours.
 - A see-through part shows what is behind it, but not a second see-through part behind the first.
 - In an environment other than `plain`, the app's 3D view does not draw edges or the grid.
+- [Hands-on mode](hands-on.md) works in an environment: the environment's floor is the floor the parts
+  lie on, a part keeps its pattern while you move it, and it casts the environment's shadow from where it
+  is. An environment without a floor, or without shadows, gets hands-on mode's own grid or shadows.
 - The app's 3D view and `render_image` use the same shading, so a picture looks like the view.

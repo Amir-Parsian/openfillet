@@ -16,6 +16,9 @@
  * Tools on top of the view: a view cube (click a face, edge or corner to look from there), an axis
  * triad, a grid on the XY plane, perspective or orthographic projection, a section plane (stencil-capped
  * cut of closed solids) and on-screen measuring with snapping. Their geometry is in viewmath.js.
+ *
+ * Hands-on mode (handson.js) draws the parts where its physics has them: setPoses gives each object a
+ * matrix, setFloor a floor with the parts' shadows on it, and setInteraction hands it the pointer.
  */
 "use strict";
 
@@ -64,6 +67,10 @@
   const SHADOW_MAP = 640; // the first light's depth map (render.py: SHADOW_MAP); the floor's shadow has half of it
   const FLOOR_FADE = [1.8, 5.0]; // the floor fades into the backdrop between these distances (model radii)
   const SEE_THROUGH = 0.999; // opacity below this: drawn over what is behind it
+  const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  // Hands-on mode's light stands a little off the vertical: a part's shadow moves this far sideways (x, y)
+  // for every millimetre the part is above the floor, which shows how high it is held.
+  const SHADOW = [0.16, 0.22];
 
   // ------------------------------------------------------------------ vector maths
   const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -116,7 +123,8 @@
 
   // ------------------------------------------------------------------ shaders
   // Every program that draws the model cuts it with the section plane: u_clip = (normal, offset), and
-  // fragments with dot(normal, position) > offset are dropped while u_clip_on is set.
+  // fragments with dot(normal, position) > offset are dropped while u_clip_on is set. u_model is where the
+  // object is (setModel): the identity, except for a part that hands-on mode has moved.
   const CLIP = `
     uniform vec4 u_clip; uniform float u_clip_on;
     bool clipped(vec3 p) { return u_clip_on > 0.5 && dot(u_clip.xyz, p) > u_clip.w; }`;
@@ -283,12 +291,16 @@
     }`;
   const VS_SURFACE = `
     attribute vec3 a_pos; attribute vec3 a_nrm;
-    uniform mat4 u_mvp;
-    varying vec3 v_nrm; varying vec3 v_world;
+    uniform mat4 u_mvp; uniform mat4 u_model;
+    varying vec3 v_nrm; varying vec3 v_world; varying vec3 v_local; varying vec3 v_lnrm;
     void main() {
-      gl_Position = u_mvp * vec4(a_pos, 1.0);
-      v_nrm = a_nrm;
-      v_world = a_pos;
+      vec4 world = u_model * vec4(a_pos, 1.0);
+      gl_Position = u_mvp * world;
+      v_nrm = mat3(u_model) * a_nrm;
+      v_world = world.xyz;
+      // where the document has the part: its pattern stays in it when hands-on mode moves it
+      v_local = a_pos;
+      v_lnrm = a_nrm;
     }`;
   // u_pass: 0 a solid part; 1 the mirror image for the floor (alpha: how much of it the floor shows, less
   // with the height above it); 2 a see-through part over the picture so far (u_behind).
@@ -298,21 +310,22 @@
     uniform float u_opacity; uniform float u_flat;
     uniform vec3 u_tint; uniform float u_tint_amount; uniform vec3 u_inside;
     uniform float u_pass; uniform vec2 u_floor_z; uniform sampler2D u_behind; uniform vec2 u_viewport;
-    varying vec3 v_nrm; varying vec3 v_world;
+    varying vec3 v_nrm; varying vec3 v_world; varying vec3 v_local; varying vec3 v_lnrm;
     ${CLIP}
     ${LIGHT}
     void main() {
       if (clipped(v_world)) discard;
       vec3 v = u_persp > 0.5 ? normalize(u_eye - v_world) : -u_fwd;
       vec3 n = normalize(v_nrm);
-      ${derivatives ? "if (u_flat > 0.5) n = normalize(cross(dFdx(v_world), dFdy(v_world)));" : ""}
+      vec3 ln = normalize(v_lnrm); // the normal where the document has the part (for its pattern)
+      ${derivatives ? "if (u_flat > 0.5) { n = normalize(cross(dFdx(v_world), dFdy(v_world))); ln = normalize(cross(dFdx(v_local), dFdy(v_local))); }" : ""}
       if (dot(n, v) < 0.0) n = -n; // two-sided: light the side we see
       // through a cut, the inside of a part that is not a closed solid shows in its own colour
       bool inside = u_clip_on > 0.5 && !gl_FrontFacing;
       vec3 c = toLinear(inside ? u_inside : u_color);
       if (u_pat.x > 0.5 && !inside) {
         float pixel = u_px.x + u_px.y * dot(v_world - u_eye, u_fwd);
-        c = mix(c, toLinear(u_color2), u_pat.z * pattern(u_pat.x, v_world - u_origin, n, u_pat.y, u_pat.w, pixel));
+        c = mix(c, toLinear(u_color2), u_pat.z * pattern(u_pat.x, v_local - u_origin, ln, u_pat.y, u_pat.w, pixel));
       }
       float lit = u_shadow_p.x > 0.0 ? 1.0 - u_shadow_p.x * occlusion(v_world, n) : 1.0;
       vec3 shine;
@@ -367,13 +380,14 @@
   // the first light's view of the model: the depth of what it reaches, in the four bytes of a pixel
   const VS_DEPTH = `
     attribute vec3 a_pos;
-    uniform mat4 u_shadow_m; uniform vec4 u_shadow_p;
+    uniform mat4 u_shadow_m; uniform vec4 u_shadow_p; uniform mat4 u_model;
     varying vec3 v_world; varying float v_depth;
     void main() {
-      vec4 q = u_shadow_m * vec4(a_pos, 1.0);
+      vec4 world = u_model * vec4(a_pos, 1.0);
+      vec4 q = u_shadow_m * world;
       gl_Position = vec4(q.xy / u_shadow_p.y * 2.0 - 1.0, q.z * 2.0 - 1.0, 1.0);
       v_depth = q.z;
-      v_world = a_pos;
+      v_world = world.xyz;
     }`;
   const FS_DEPTH = `
     precision highp float;
@@ -410,13 +424,14 @@
   // vertex, coloured in the same bands as the tool's plot (u_bands, low to high between u_lo and u_hi).
   const VS_RESULT = `
     attribute vec3 a_pos; attribute vec3 a_nrm; attribute float a_val;
-    uniform mat4 u_mvp; uniform mat4 u_view;
+    uniform mat4 u_mvp; uniform mat4 u_view; uniform mat4 u_model;
     varying vec3 v_nrm; varying vec3 v_vpos; varying vec3 v_world; varying float v_val;
     void main() {
-      gl_Position = u_mvp * vec4(a_pos, 1.0);
-      v_nrm = mat3(u_view) * a_nrm;
-      v_vpos = (u_view * vec4(a_pos, 1.0)).xyz;
-      v_world = a_pos;
+      vec4 world = u_model * vec4(a_pos, 1.0);
+      gl_Position = u_mvp * world;
+      v_nrm = mat3(u_view) * (mat3(u_model) * a_nrm);
+      v_vpos = (u_view * world).xyz;
+      v_world = world.xyz;
       v_val = a_val;
     }`;
   const FS_RESULT = `
@@ -438,12 +453,13 @@
     }`;
   const VS_LINE = `
     attribute vec3 a_pos;
-    uniform mat4 u_mvp; uniform vec2 u_offset;
+    uniform mat4 u_mvp; uniform mat4 u_model; uniform vec2 u_offset;
     varying vec3 v_world;
     void main() {
-      gl_Position = u_mvp * vec4(a_pos, 1.0);
+      vec4 world = u_model * vec4(a_pos, 1.0);
+      gl_Position = u_mvp * world;
       gl_Position.xy += u_offset * gl_Position.w;
-      v_world = a_pos;
+      v_world = world.xyz;
     }`;
   const FS_COLOR = `
     precision highp float;
@@ -456,9 +472,9 @@
     }`;
   const VS_ID = `
     attribute vec3 a_pos; attribute vec4 a_id;
-    uniform mat4 u_mvp;
+    uniform mat4 u_mvp; uniform mat4 u_model;
     varying vec4 v_id; varying vec3 v_world;
-    void main() { gl_Position = u_mvp * vec4(a_pos, 1.0); v_id = a_id; v_world = a_pos; }`;
+    void main() { vec4 world = u_model * vec4(a_pos, 1.0); gl_Position = u_mvp * world; v_id = a_id; v_world = world.xyz; }`;
   const FS_ID = `
     precision highp float;
     varying vec4 v_id; varying vec3 v_world;
@@ -536,13 +552,19 @@
       this.grid = null; // what the grid shows: {minor, major, center, radius}
       this.section = { on: false, mode: "x", normal: [1, 0, 0], offset: 0, flip: false, base: 0, face: null };
       this.measure = { on: false, picks: [], result: null, hover: null, seq: 0, pending: false, error: "" };
+      // hands-on mode (handson.js; see setPoses, setFloor, setInteraction)
+      this.poses = null; // object name -> where it is drawn (a 4 x 4 matrix); none: where the document has it
+      this.floor = null; // the height (mm) of the floor that is drawn, with the parts' shadows on it
+      this.interaction = null; // what takes the pointer over the parts
+      this.hoverSet = null; // objects highlighted together (the parts of one body)
 
       this.canvas = document.createElement("canvas");
       this.canvas.className = "viewer-canvas";
       this.canvas.tabIndex = 0;
       this.canvas.setAttribute("aria-label",
         "3D view of the model. Drag to orbit, right-drag to pan, scroll to zoom, click to select faces and edges "
-        + "and see their properties. Keys: 0 to 6 standard views, F fit, M measure, G grid, P perspective.");
+        + "and see their properties. Keys: 0 to 6 standard views, F fit, M measure, G grid, P perspective, "
+        + "H hands-on (pick the parts up and move them).");
       this.message = document.createElement("div");
       this.message.className = "viewer-message";
       this.message.hidden = true;
@@ -772,6 +794,9 @@
       }
       const b = data.bounds;
       this.bounds = b ? { min: [b[0], b[1], b[2]], max: [b[3], b[4], b[5]] } : null;
+      this.modelBounds = this.bounds;
+      this.poses = null; // the parts are where the document has them again (hands-on mode starts over below)
+      this.hoverSet = null;
       const before = this.env;
       this.env = data.environment || PLAIN;
       this.shadow.key = "";
@@ -821,10 +846,12 @@
       if (this.section.on) this.updateSectionPanel();
       this.pickDirty = true;
       if (selectionChanged) this.emitSelection();
+      if (this.interaction) this.interaction.modelChanged();
       this.render();
     }
 
     clear() {
+      if (this.interaction) this.interaction.modelGone();
       this.disposeObjects();
       this.data = null;
       this.env = PLAIN;
@@ -839,6 +866,8 @@
       this.note.hidden = true;
       this.label.hidden = true;
       this.bounds = null;
+      this.modelBounds = null;
+      this.poses = null;
       this.clearMeasure();
       this.render();
     }
@@ -886,9 +915,20 @@
       const [r, u] = basis(cam);
       let x0 = Infinity; let x1 = -Infinity; let y0 = Infinity; let y1 = -Infinity;
       const each = points || ((fn) => {
+        const moved = [0, 0, 0];
         for (const o of this.objects) {
           if (this.hidden.has(o.name)) continue;
-          for (const pts of [o.positions, o.edgePositions]) for (let i = 0; i < pts.length; i += 3) fn(pts, i);
+          const pose = this.poses && this.poses.get(o.name);
+          for (const pts of [o.positions, o.edgePositions]) {
+            for (let i = 0; i < pts.length; i += 3) {
+              if (!pose) { fn(pts, i); continue; }
+              const x = pts[i]; const y = pts[i + 1]; const z = pts[i + 2];
+              moved[0] = pose[0] * x + pose[4] * y + pose[8] * z + pose[12];
+              moved[1] = pose[1] * x + pose[5] * y + pose[9] * z + pose[13];
+              moved[2] = pose[2] * x + pose[6] * y + pose[10] * z + pose[14];
+              fn(moved, 0);
+            }
+          }
         }
       });
       each((pts, i) => {
@@ -1045,8 +1085,10 @@
       const out = { view, mvp: multiply(projection(radius), view), r, u, f, eye, persp, dist };
       if (this.floorShown()) {
         // the floor reaches further than the model; what it mirrors is as far under it as the model is above
-        out.wide = multiply(projection(Math.max(radius, model * (FLOOR_FADE[1] + 0.2))), view);
-        const z = this.bounds.min[2];
+        const fb = this.floorBox();
+        const far = len(sub(scale(add(fb.min, fb.max), 0.5), mid)) + (len(sub(fb.max, fb.min)) / 2) * (FLOOR_FADE[1] + 0.2);
+        out.wide = multiply(projection(Math.max(radius, far)), view);
+        const z = this.floorZ();
         const under = scale(add(this.bounds.min, this.bounds.max), 0.5);
         under[2] = 2 * z - under[2];
         const mirror = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0, 0, 0, 2 * z, 1]);
@@ -1182,7 +1224,7 @@
         light = this.lighting(m);
         // what is drawn off screen comes first: the first light's view, and the floor's mirror image
         this.updateShadow(visible, clip);
-        floor = this.floorShown() && m.f[2] < -0.02 && (!m.persp || m.eye[2] > this.bounds.min[2]) ? env.ground : null;
+        floor = this.floorShown() && m.f[2] < -0.02 && (!m.persp || m.eye[2] > this.floorZ()) ? env.ground : null;
         this.bindTextures();
         if (floor && floor.reflection > 0.02) this.drawMirror(visible.filter((o) => o.opacity >= 0.5), m, light, clip);
       }
@@ -1230,7 +1272,7 @@
           }
           const sel = this.selected.get(o.name);
           const whole = sel && !sel.elements.size;
-          if (this.resultShown(o)) this.drawResult(m, clip);
+          if (this.resultShown(o)) this.drawResult(m, clip, o);
           else this.drawSurface(o, 0, o.triCount, whole ? COLORS.selected : COLORS.changed, whole ? 0.55 : tint);
           // highlighted faces on top (same depth, LEQUAL)
           if (sel) {
@@ -1256,6 +1298,8 @@
             else this.drawSurface(o, 0, o.triCount, COLORS.hover, 0.35);
           } else if (this.hoverName === o.name) {
             this.drawSurface(o, 0, o.triCount, COLORS.hover, 0.35);
+          } else if (this.hoverSet && this.hoverSet.has(o.name)) {
+            this.drawSurface(o, 0, o.triCount, COLORS.hover, 0.22);
           }
         }
       };
@@ -1308,6 +1352,7 @@
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
       gl.depthMask(false);
+      if (this.floor !== null && this.camera.direction[2] > 0.03 && !(floor && this.floorShadow())) this.drawShadows(visible, m, dark);
       if (this.grid) this.drawGrid(m, dark);
       if (clip) this.drawPlaneOutline(m);
       gl.depthMask(true);
@@ -1340,8 +1385,15 @@
     /** Whether the scene's environment has a floor (drawn when the camera looks at it from above). */
     floorShown() { return !!(this.env.ground && this.bounds && this.objects.length); }
 
-    /** The grid is the plain environment's; the others have their own floor, or none. */
-    gridShown() { return this.gridOn && !!this.env.plain; }
+    /** The floor's height: under the lowest point of the model, or where hands-on mode has its floor. */
+    floorZ() { return this.floor !== null ? this.floor : this.bounds.min[2]; }
+
+    /** The box the floor lies under and fades around: the model's. In hands-on mode the model as the
+     *  document has it, so that the floor stays where it is while the parts are moved over it. */
+    floorBox() { return (this.floor !== null && this.modelBounds) || this.bounds; }
+
+    /** Whether the environment's first light casts the model's shadow on its floor. */
+    floorShadow() { return this.shadow.on && norm(this.env.lights[0].from)[2] > 0.05; }
 
     /** The environment for the shaders (shading.py's Lighting): up to four lights (the scene's and the one
      *  that follows the camera; the first casts the shadows), the sky's colours and what comes up from below. */
@@ -1391,7 +1443,7 @@
       gl.uniform2fv(u.u_across, light.across);
       gl.uniform1f(u.u_ambient, light.ambient);
       gl.uniform1f(u.u_exposure, light.exposure);
-      const z = mirrored ? this.bounds.min[2] : 0;
+      const z = mirrored ? this.floorZ() : 0;
       gl.uniform3fv(u.u_eye, mirrored ? [m.eye[0], m.eye[1], 2 * z - m.eye[2]] : m.eye);
       gl.uniform3fv(u.u_fwd, mirrored ? [m.f[0], m.f[1], -m.f[2]] : m.f);
       gl.uniform1f(u.u_persp, m.persp ? 1 : 0);
@@ -1434,18 +1486,24 @@
       if (!(env.shadow > 0) || !(env.lights || []).length || !casters.length) return;
       sh.on = true;
       const softness = env.shadow_softness === undefined ? 0.5 : env.shadow_softness;
-      const key = JSON.stringify([env.lights[0].from, softness, clip, casters.map((o) => [o.name, o.key])]);
-      if (key === sh.key) return;
+      // parts that hands-on mode moves cast their shadows where they are: a new map with every picture
+      const key = this.poses ? "" : JSON.stringify([env.lights[0].from, softness, clip, casters.map((o) => [o.name, o.key])]);
+      if (key && key === sh.key) return;
       sh.key = key;
       const [r, u, f] = basis({ direction: env.lights[0].from, up: [0, 0, 1] });
       const lo = [Infinity, Infinity, Infinity];
       const hi = [-Infinity, -Infinity, -Infinity];
-      for (const o of casters) {
-        const p = o.positions;
-        for (let i = 0; i < p.length; i += 3) {
-          const q = [p[i] * r[0] + p[i + 1] * r[1] + p[i + 2] * r[2], p[i] * u[0] + p[i + 1] * u[1] + p[i + 2] * u[2],
-            p[i] * f[0] + p[i + 1] * f[1] + p[i + 2] * f[2]];
-          for (let k = 0; k < 3; k++) { if (q[k] < lo[k]) lo[k] = q[k]; if (q[k] > hi[k]) hi[k] = q[k]; }
+      const take = (x, y, z) => {
+        const q = [x * r[0] + y * r[1] + z * r[2], x * u[0] + y * u[1] + z * u[2], x * f[0] + y * f[1] + z * f[2]];
+        for (let k = 0; k < 3; k++) { if (q[k] < lo[k]) lo[k] = q[k]; if (q[k] > hi[k]) hi[k] = q[k]; }
+      };
+      if (this.poses) { // the box that holds every part now (setPoses), not every point of every part
+        const b = this.bounds;
+        for (const x of [b.min[0], b.max[0]]) for (const y of [b.min[1], b.max[1]]) for (const z of [b.min[2], b.max[2]]) take(x, y, z);
+      } else {
+        for (const o of casters) {
+          const p = o.positions;
+          for (let i = 0; i < p.length; i += 3) take(p[i], p[i + 1], p[i + 2]);
         }
       }
       const n = SHADOW_MAP;
@@ -1479,6 +1537,7 @@
       this.setClip(D, clip);
       gl.enableVertexAttribArray(0);
       for (const o of casters) {
+        this.setModel(D, o);
         gl.bindBuffer(gl.ARRAY_BUFFER, o.gl.pos);
         gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
         gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, o.gl.idx);
@@ -1519,7 +1578,7 @@
     /** The model as the floor mirrors it: seen from under the floor, kept as a picture for drawFloor(). */
     drawMirror(list, m, light, clip) {
       const gl = this.gl;
-      const z = this.bounds.min[2];
+      const z = this.floorZ();
       const radius = Math.max(len(sub(this.bounds.max, this.bounds.min)) / 2, 1e-6);
       const t = this.target("mirror", this.canvas.width, this.canvas.height, gl.NEAREST, true);
       gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb);
@@ -1551,8 +1610,8 @@
     drawFloor(ground, m, light, bg) {
       const gl = this.gl;
       const P = this.programs.floor;
-      const b = this.bounds;
-      const z = b.min[2];
+      const b = this.floorBox();
+      const z = this.floorZ();
       const c = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, z];
       const radius = Math.max(len(sub(b.max, b.min)) / 2, 1e-6);
       const reach = FLOOR_FADE[1] * radius;
@@ -1569,8 +1628,7 @@
       gl.uniform3fv(P.u.u_top, bg.top);
       gl.uniform3fv(P.u.u_bottom, bg.bottom);
       // the shadow is on the floor when the first light is above it
-      const lit = this.shadow.on && norm(this.env.lights[0].from)[2] > 0.05;
-      gl.uniform2f(P.u.u_floor_fx, lit ? this.env.shadow : 0, ground.reflection > 0.02 ? ground.reflection : 0);
+      gl.uniform2f(P.u.u_floor_fx, this.floorShadow() ? this.env.shadow : 0, ground.reflection > 0.02 ? ground.reflection : 0);
       gl.bindBuffer(gl.ARRAY_BUFFER, this.dynamic.floor);
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
         c[0] - reach, c[1] - reach, z, c[0] + reach, c[1] - reach, z, c[0] + reach, c[1] + reach, z,
@@ -1640,6 +1698,7 @@
         const prog = pick ? this.programs.id : this.programs.surface;
         gl.useProgram(prog.p);
         gl.uniformMatrix4fv(prog.u.u_mvp, false, m.mvp);
+        this.setModel(prog, o);
         this.setClip(prog, clip);
         gl.bindBuffer(gl.ARRAY_BUFFER, o.gl.pos);
         gl.enableVertexAttribArray(0);
@@ -1684,6 +1743,7 @@
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([...c[0], ...c[1], ...c[2], ...c[3]]), gl.DYNAMIC_DRAW);
       gl.useProgram(P.p);
       gl.uniformMatrix4fv(P.u.u_mvp, false, m.mvp);
+      this.setModel(P, null);
       gl.uniform2f(P.u.u_offset, 0, 0);
       gl.uniform1f(P.u.u_clip_on, 0);
       gl.uniform3fv(P.u.u_color, COLORS.plane);
@@ -1697,10 +1757,16 @@
     }
 
     // -------------------------------------------------------------- grid
+    /** The grid is the plain environment's, drawn when it is turned on (the others have a floor of their
+     *  own, or none). Hands-on mode always draws it as its floor, unless the environment has one. */
+    gridShown() { return this.floor !== null ? !this.env.ground : this.gridOn && !!this.env.plain; }
+
     /** The grid's cells and extent for the current camera: lines every ``minor`` mm (at least GRID_PIXELS
-     *  apart on screen), darker every ``major`` mm, around the point of the XY plane in the middle of the view. */
+     *  apart on screen), darker every ``major`` mm, around the point of the XY plane (or of the floor) in
+     *  the middle of the view. */
     updateGrid() {
       if (!this.gridShown() || !this.camera) { this.grid = null; return; }
+      const z = this.floor === null ? 0 : this.floor;
       const c = this.camera;
       const h = this.canvas.clientHeight || 1;
       const w = this.canvas.clientWidth || 1;
@@ -1712,10 +1778,10 @@
       if (this.projection === "perspective") radius *= 1.6;
       // keep the number of lines sane when the plane is seen at a low angle
       while (radius / minor > 200) ({ minor, major } = VM.gridSpacing(minor * 1.001, 1));
-      // the middle of the view on the plane z = 0 (or the camera's centre when the view is edge on)
-      let center = [c.center[0], c.center[1], 0];
-      if (Math.abs(dir[2]) > 0.05) center = sub(c.center, scale(dir, c.center[2] / dir[2]));
-      center = [Math.round(center[0] / major) * major, Math.round(center[1] / major) * major, 0];
+      // the middle of the view on the grid's plane (or the camera's centre when the view is edge on)
+      let center = [c.center[0], c.center[1], z];
+      if (Math.abs(dir[2]) > 0.05) center = sub(c.center, scale(dir, (c.center[2] - z) / dir[2]));
+      center = [Math.round(center[0] / major) * major, Math.round(center[1] / major) * major, z];
       radius = Math.ceil(radius / major) * major;
       // fade out as the plane turns edge on
       const fade = Math.min(1, Math.max(0, (Math.abs(dir[2]) - 0.04) / 0.22));
@@ -1728,7 +1794,8 @@
       if (!g.fade) return;
       const pal = dark ? COLORS.dark : COLORS.light;
       const data = [];
-      const line = (x0, y0, x1, y1, rgba) => data.push(x0, y0, 0, ...rgba, x1, y1, 0, ...rgba);
+      const z = g.center[2];
+      const line = (x0, y0, x1, y1, rgba) => data.push(x0, y0, z, ...rgba, x1, y1, z, ...rgba);
       const n = Math.round(g.radius / g.minor);
       for (let i = -n; i <= n; i++) {
         const t = i * g.minor;
@@ -1770,6 +1837,7 @@
       gl.uniform1f(P.u.u_flat, o.kind === "mesh" ? 1 : 0);
       gl.uniform3fv(P.u.u_tint, tint);
       gl.uniform1f(P.u.u_tint_amount, amount);
+      this.setModel(P, o);
       gl.bindBuffer(gl.ARRAY_BUFFER, o.gl.pos);
       gl.enableVertexAttribArray(0);
       gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
@@ -1781,12 +1849,50 @@
       gl.disableVertexAttribArray(1);
     }
 
+    /** Where an object is drawn: where hands-on mode has moved it to (setPoses), else where it is in the
+     *  document. ``o`` null: nothing is moved (what is drawn is not an object). */
+    setModel(program, o) {
+      this.gl.uniformMatrix4fv(program.u.u_model, false, (o && this.poses && this.poses.get(o.name)) || IDENTITY);
+    }
+
+    /** Hands-on mode: every part's shadow on the floor, from a light a little off the vertical (SHADOW).
+     *  The stencil buffer lets each pixel be darkened once, however many parts are above it. */
+    drawShadows(list, m, dark) {
+      const gl = this.gl;
+      if (!this.stencil) return;
+      const P = this.programs.line;
+      const z = this.floor;
+      // x' = x + (z - floor) sx, y' = y + (z - floor) sy, z' = floor
+      const flat = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, SHADOW[0], SHADOW[1], 0, 0, -SHADOW[0] * z, -SHADOW[1] * z, z, 1]);
+      gl.useProgram(P.p);
+      gl.uniformMatrix4fv(P.u.u_mvp, false, m.mvp);
+      gl.uniform2f(P.u.u_offset, 0, 0);
+      gl.uniform1f(P.u.u_clip_on, 0);
+      gl.uniform3fv(P.u.u_color, [0, 0, 0]);
+      gl.uniform1f(P.u.u_opacity, dark ? 0.38 : 0.17);
+      gl.clear(gl.STENCIL_BUFFER_BIT);
+      gl.enable(gl.STENCIL_TEST);
+      gl.stencilFunc(gl.EQUAL, 0, 0xff);
+      gl.stencilOp(gl.KEEP, gl.KEEP, gl.INCR);
+      gl.enableVertexAttribArray(0);
+      for (const o of list) {
+        const pose = this.poses && this.poses.get(o.name);
+        gl.uniformMatrix4fv(P.u.u_model, false, pose ? multiply(flat, pose) : flat);
+        gl.bindBuffer(gl.ARRAY_BUFFER, o.gl.pos);
+        gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, o.gl.idx);
+        gl.drawElements(gl.TRIANGLES, o.triCount * 3, o.indexType, 0);
+      }
+      gl.disable(gl.STENCIL_TEST);
+    }
+
     drawEdges(o, e0, e1) {
       if (!o.gl.eidx || e1 <= e0) return;
       const s0 = o.edgeSegs[e0];
       const s1 = o.edgeSegs[e1];
       if (s1 <= s0) return;
       const gl = this.gl;
+      this.setModel(this.programs.line, o);
       gl.bindBuffer(gl.ARRAY_BUFFER, o.gl.epos);
       gl.enableVertexAttribArray(0);
       gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
@@ -1859,6 +1965,7 @@
       gl.enable(gl.POLYGON_OFFSET_FILL);
       gl.polygonOffset(1, 1);
       for (const o of visible) {
+        this.setModel(P, o);
         gl.bindBuffer(gl.ARRAY_BUFFER, o.gl.pos);
         gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
         gl.bindBuffer(gl.ARRAY_BUFFER, o.gl.id);
@@ -1873,6 +1980,7 @@
       }
       for (const o of visible) {
         if (!o.gl.eidx) continue;
+        this.setModel(P, o);
         gl.bindBuffer(gl.ARRAY_BUFFER, o.gl.epos);
         gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
         gl.bindBuffer(gl.ARRAY_BUFFER, o.gl.eid);
@@ -1971,6 +2079,83 @@
     }
 
     sceneSize() { return this.bounds ? len(sub(this.bounds.max, this.bounds.min)) : 1; }
+
+    /** The object under a canvas point and the point of it that is seen there, where it is drawn (hands-on
+     *  mode takes hold of a part there): {object, point} or null. */
+    pointAt(cssX, cssY) {
+      const win = this.pickWindow(cssX, cssY, PICK_RADIUS);
+      const hit = this.pickTable[win.center] || this.pickTable[win.edge];
+      if (!hit) return null;
+      const o = hit.obj;
+      const m = this.matrices();
+      let ray = this.ray(cssX, cssY, m);
+      const p = this.poses && this.poses.get(o.name);
+      if (p) { // look at the object where the document has it: turn the line of sight back by the object's pose
+        const back = (v) => [p[0] * v[0] + p[1] * v[1] + p[2] * v[2], p[4] * v[0] + p[5] * v[1] + p[6] * v[2],
+          p[8] * v[0] + p[9] * v[1] + p[10] * v[2]];
+        ray = { origin: back(sub(ray.origin, [p[12], p[13], p[14]])), dir: back(ray.dir) };
+      }
+      let at = this.pointOnTriangles(o, 0, o.triCount, ray);
+      if (!at && hit.kind === "edge") {
+        at = VM.closestOnPolylineToRay(this.edgePoints(o, hit.index), ray.origin, ray.dir, m.dist * 4 + this.sceneSize());
+      }
+      if (!at) return null;
+      if (p) {
+        at = [p[0] * at[0] + p[4] * at[1] + p[8] * at[2] + p[12], p[1] * at[0] + p[5] * at[1] + p[9] * at[2] + p[13],
+          p[2] * at[0] + p[6] * at[1] + p[10] * at[2] + p[14]];
+      }
+      return { object: o.name, point: at };
+    }
+
+    // -------------------------------------------------------------- hands-on mode (handson.js)
+    /** Draw objects somewhere else than the document has them: a Map from object names to 4 x 4 matrices
+     *  (column-major) that move their triangles, and the box {min, max} that holds everything now. Null:
+     *  back where the document has them. */
+    setPoses(poses, bounds) {
+      this.poses = poses || null;
+      this.bounds = (poses && bounds) || this.modelBounds || null;
+      this.pickDirty = true;
+    }
+
+    /** A floor at height ``z`` (mm) with the grid and the parts' shadows on it; null takes it away. */
+    setFloor(z) {
+      this.floor = z === null || z === undefined ? null : z;
+      this.pickDirty = true;
+      this.render();
+    }
+
+    /** Highlight objects together as one thing under the pointer (the parts of one body); null: none. */
+    setHoverObjects(names) {
+      const next = names && names.length ? new Set(names) : null;
+      const same = (!next && !this.hoverSet) || (next && this.hoverSet && next.size === this.hoverSet.size
+        && [...next].every((n) => this.hoverSet.has(n)));
+      if (same) return;
+      this.hoverSet = next;
+      this.render();
+    }
+
+    /** Hand the pointer over the model to ``handler`` (hands-on mode), or take it back with null:
+     *  {pointerDown(x, y, event) -> true when it takes this drag, pointerMove(x, y), pointerUp(),
+     *  wheel(delta) -> true when it used it, hover(x, y) (no arguments: the pointer left), escape(),
+     *  overlay(matrices, svg) (its drawing over the view), modelChanged(), modelGone()}. While it is set,
+     *  clicks do not select, and the section plane and measuring are off (they show the model as designed). */
+    setInteraction(handler) {
+      if (handler) {
+        if (this.measure.on) this.setMeasure(false);
+        if (this.section.on) this.setSection(false);
+      }
+      this.interaction = handler || null;
+      this.setHover(0);
+      this.canvas.style.cursor = "";
+      this.toolsChanged();
+      this.render();
+    }
+
+    /** Draw now, not in the next frame (hands-on mode calls this from its own frame). */
+    renderNow(now) {
+      if (this.frame) { cancelAnimationFrame(this.frame); this.frame = 0; }
+      this.draw(now === undefined ? performance.now() : now);
+    }
 
     // -------------------------------------------------------------- selection
     /** [{object, label, elements, points}] in the order the user picked them; ``points`` holds, per picked
@@ -2143,12 +2328,13 @@
       return !!(this.result && this.resultOn && this.result.object === o.name);
     }
 
-    drawResult(m, clip) {
+    drawResult(m, clip, o) {
       const gl = this.gl;
       const r = this.result;
       const P = this.programs.result;
       gl.useProgram(P.p);
       gl.uniformMatrix4fv(P.u.u_mvp, false, m.mvp);
+      this.setModel(P, o);
       gl.uniformMatrix4fv(P.u.u_view, false, m.view);
       gl.uniform1f(P.u.u_persp, m.persp ? 1 : 0);
       gl.uniform3fv(P.u.u_bands, r.bands);
@@ -2222,7 +2408,13 @@
       const o = r && this.objects.find((x) => x.name === r.object);
       this.peakLabel.hidden = true;
       if (!r || !this.resultOn || !r.src.peak || !o || this.hidden.has(o.name)) return;
-      const s = this.project(r.src.peak, m);
+      let peak = r.src.peak;
+      const p = this.poses && this.poses.get(o.name);
+      if (p) { // hands-on mode has moved the part
+        peak = [p[0] * peak[0] + p[4] * peak[1] + p[8] * peak[2] + p[12], p[1] * peak[0] + p[5] * peak[1] + p[9] * peak[2] + p[13],
+          p[2] * peak[0] + p[6] * peak[1] + p[10] * peak[2] + p[14]];
+      }
+      const s = this.project(peak, m);
       if (!s) return;
       this.overlay.append(svg("circle", { cx: s[0].toFixed(1), cy: s[1].toFixed(1), r: 7, class: "rm-ring-halo" }));
       this.overlay.append(svg("circle", { cx: s[0].toFixed(1), cy: s[1].toFixed(1), r: 7, class: "rm-ring" }));
@@ -2337,17 +2529,26 @@
       c.addEventListener("contextmenu", (e) => e.preventDefault());
       c.addEventListener("pointerdown", (e) => {
         if (!this.camera) return;
+        if (drag && drag.held) return; // a hand is on a part: other fingers and buttons wait
         c.setPointerCapture(e.pointerId);
         c.focus({ preventScroll: true });
         pointers.set(e.pointerId, local(e));
         this.anim = null;
         const panning = e.button === 2 || e.button === 1 || (e.button === 0 && (e.ctrlKey || e.altKey));
-        drag = { start: local(e), last: local(e), moved: 0, panning, button: e.button, time: performance.now() };
+        // hands-on mode: a press on a part that can move takes hold of it; anywhere else it turns the view
+        const held = !!this.interaction && !panning && e.button === 0 && pointers.size === 1
+          && !!this.interaction.pointerDown(...local(e), e);
+        drag = { start: local(e), last: local(e), moved: 0, panning, button: e.button, time: performance.now(),
+          held, id: e.pointerId };
         this.setHover(0);
         this.setMeasureHover(null);
       });
       c.addEventListener("pointermove", (e) => {
         const p = local(e);
+        if (drag && drag.held) {
+          if (e.pointerId === drag.id && this.interaction) this.interaction.pointerMove(p[0], p[1]);
+          return;
+        }
         if (!drag || !pointers.has(e.pointerId)) {
           lastHover = p;
           if (!hoverQueued && e.pointerType !== "touch") {
@@ -2381,22 +2582,38 @@
       });
       const end = (e) => {
         if (!pointers.has(e.pointerId)) return;
+        if (drag && drag.held) {
+          if (e.pointerId !== drag.id) return;
+          pointers.clear();
+          drag = null;
+          if (this.interaction) this.interaction.pointerUp();
+          return;
+        }
         pointers.delete(e.pointerId);
         if (drag && !pointers.size) {
           const click = drag.moved <= 3 && drag.button === 0 && e.type === "pointerup";
           const additive = e.shiftKey || e.metaKey;
           drag = null;
+          if (this.interaction) return; // hands-on mode: the parts are for handling, not for selecting
           if (click && this.measure.on) this.measureClick(...local(e));
           else if (click) this.selectId(this.pickAt(...local(e)), additive, local(e));
         }
       };
       c.addEventListener("pointerup", end);
       c.addEventListener("pointercancel", end);
-      c.addEventListener("pointerleave", () => { if (!drag) { lastHover = null; this.setHover(0); this.setMeasureHover(null); } });
+      c.addEventListener("pointerleave", () => {
+        if (drag) return;
+        lastHover = null;
+        this.setHover(0);
+        this.setMeasureHover(null);
+        if (this.interaction) this.interaction.hover();
+      });
       c.addEventListener("wheel", (e) => {
         if (!this.camera) return;
         e.preventDefault();
         const unit = e.deltaMode === 1 ? 30 : e.deltaMode === 2 ? 300 : 1;
+        // hands-on mode: with a part in the hand, scrolling brings it nearer or pushes it away
+        if (drag && drag.held) { if (this.interaction) this.interaction.wheel(e.deltaY * unit); return; }
         const factor = Math.exp(Math.max(-300, Math.min(300, e.deltaY * unit)) * 0.0015);
         this.anim = null;
         // at the start of a scroll, zoom towards the model point under the cursor (not just the screen point)
@@ -2409,8 +2626,14 @@
       }, { passive: false });
       c.addEventListener("keydown", (e) => {
         if (e.ctrlKey || e.metaKey || e.altKey) return;
-        if (e.key === "Escape" && this.measure.on) {
+        if (e.key === "Escape" && this.interaction) {
+          this.interaction.escape();
+          e.preventDefault();
+        } else if (e.key === "Escape" && this.measure.on) {
           this.escapeMeasure();
+          e.preventDefault();
+        } else if ((e.key === "h" || e.key === "H") && this.options.onHandsOn) {
+          this.options.onHandsOn();
           e.preventDefault();
         } else if (e.key === "f" || e.key === "F") { this.fit(); e.preventDefault(); } else if (VIEW_KEYS[e.key]) {
           this.setView(VIEW_KEYS[e.key]);
@@ -2426,19 +2649,22 @@
           e.preventDefault();
         }
       });
-      // Esc elsewhere on the page (not in a field, menu or dialog) ends a measurement before anything else
+      // Esc elsewhere on the page (not in a field, menu or dialog) ends a measurement, or hands-on mode,
+      // before anything else
       window.addEventListener("keydown", (e) => {
-        if (e.key !== "Escape" || !this.measure.on || e.defaultPrevented || e.target === c) return;
+        if (e.key !== "Escape" || !(this.measure.on || this.interaction) || e.defaultPrevented || e.target === c) return;
         const t = e.target;
-        if (t && t.closest && t.closest("input, textarea, select, [contenteditable=true], dialog")) return;
+        const own = this.interaction && t && t.closest && t.closest(".handson-panel"); // its own boxes and lists
+        if (!own && t && t.closest && t.closest("input, textarea, select, [contenteditable=true], dialog")) return;
         if (document.querySelector("dialog[open], .menu:not([hidden]), .ribbon-pop")) return;
         if (!this.container.offsetParent) return; // the 3D view is hidden
-        this.escapeMeasure();
+        if (this.interaction) this.interaction.escape(); else this.escapeMeasure();
         e.preventDefault();
       }, true);
     }
 
     hoverAt(x, y) {
+      if (this.interaction) { this.interaction.hover(x, y); return; }
       if (!this.measure.on) { this.setHover(this.pickAt(x, y)); return; }
       const snap = this.measureCandidate(x, y);
       this.setHover(snap.id);
@@ -2446,10 +2672,11 @@
     }
 
     // -------------------------------------------------------------- tools
-    /** The view's tools, for the page's buttons: {grid, projection, section, measure}. */
+    /** The view's tools, for the page's buttons: {grid, projection, section, measure, handsOn}. */
     tools() {
       return { grid: this.gridOn, projection: this.projection, section: this.section.on, measure: this.measure.on,
-        environment: this.env.id || "plain", environmentName: this.env.name || "Plain" };
+        environment: this.env.id || "plain", environmentName: this.env.name || "Plain",
+        handsOn: !!this.interaction };
     }
 
     toolsChanged() {
@@ -2468,7 +2695,7 @@
       const shown = !!m;
       this.cube.hidden = !shown;
       this.triad.hidden = !shown;
-      this.gridLabel.hidden = !shown || !this.gridOn || !this.grid || !this.grid.fade;
+      this.gridLabel.hidden = !shown || !this.gridShown() || !this.grid || !this.grid.fade;
       if (!shown) {
         this.cubeSig = "";
         this.overlay.textContent = "";
@@ -2481,11 +2708,14 @@
       this.updateTriad(m);
       if (!this.gridLabel.hidden) {
         const g = this.grid;
-        this.gridLabel.textContent = `Grid ${VM.num(g.minor)} mm`;
-        this.gridLabel.title = `Grid on the XY plane (z = 0): lines every ${VM.num(g.minor)} mm, darker every ${VM.num(g.major)} mm`;
+        const floor = this.floor !== null;
+        this.gridLabel.textContent = `${floor ? "Floor" : "Grid"} ${VM.num(g.minor)} mm`;
+        this.gridLabel.title = `${floor ? `The floor the parts rest on (z = ${VM.num(this.floor)} mm)` : "Grid on the XY plane (z = 0)"}`
+          + `: lines every ${VM.num(g.minor)} mm, darker every ${VM.num(g.major)} mm`;
       }
       this.updateMeasureOverlay(m);
       this.updateResultMarker(m);
+      if (this.interaction) this.interaction.overlay(m, this.overlay);
     }
 
     buildCube() {
@@ -2650,6 +2880,7 @@
      *  offset (mm along the plane's normal), flip}. A new plane cuts away the half nearer the camera. */
     setSection(opts) {
       const s = this.section;
+      if (opts && this.interaction) this.interaction.escape(true); // the section shows the model as designed
       if (!opts) {
         s.on = false;
       } else {
@@ -2746,6 +2977,7 @@
     setMeasure(on) {
       const ms = this.measure;
       if (!!on === ms.on) return;
+      if (on && this.interaction) this.interaction.escape(true); // measuring is of the model as designed
       ms.on = !!on;
       if (!ms.on) { this.clearMeasure(); this.setMeasureHover(null); }
       this.canvas.classList.toggle("measuring", ms.on);
