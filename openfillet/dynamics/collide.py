@@ -5,6 +5,7 @@ all of them) and a shell of points (the corners, and points along the edges, so 
 cross are noticed as well). A ball is an exact sphere, and the round edges of a turned part (the rims
 of a cylinder, a wheel, a washer) are exact circles against the floor, so those roll smoothly instead
 of bumping along as polygons. Everything is in the coordinates of the body the shape belongs to.
+A part that is to collide with its real shape, holes and hollows included, is a ``concave.Solid``.
 
 Plain Python; the FreeCAD side (``tools/dynamics_tools.py``) supplies the points.
 """
@@ -21,6 +22,7 @@ Plane = Tuple[float, float, float, float]  # nx, ny, nz, d: inside where n.p <= 
 MAX_HULL_POINTS = 64  # more corners than this are thinned out (a finely faceted round part)
 EDGE_SAMPLES = 3  # points along each edge of the shell, between its two corners
 MAX_PAIR_CONTACTS = 8
+ROUND = ("sphere", "rim")  # shapes that touch with a different point of themselves in every step
 LARGE_SET = 800  # more points than this are thinned to the outermost ones before the hull is built
 
 
@@ -350,9 +352,11 @@ def floor_points(shape, pose: Pose, normal: Sequence[float], offset: float) -> L
     return out
 
 
-def pair_contacts(a, pose_a: Pose, b, pose_b: Pose) -> List[Tuple[Vec, Vec, Vec, float]]:
+def pair_contacts(a, pose_a: Pose, b, pose_b: Pose,
+                  before: Optional[Tuple[Pose, Pose]] = None) -> List[Tuple[Vec, Vec, Vec, float]]:
     """Where two shapes overlap: (point on a, point on b, normal from b towards a, depth) with the
-    points in each body's coordinates and the normal in the world's. Rims collide through their hull."""
+    points in each body's coordinates and the normal in the world's. Rims collide through their hull.
+    ``before`` is where the two were at the start of the time step (used by real shapes only)."""
     if a.kind == "rim" or b.kind == "rim":
         return []
     ca, cb = to_world(pose_a, a.center), to_world(pose_b, b.center)
@@ -360,6 +364,10 @@ def pair_contacts(a, pose_a: Pose, b, pose_b: Pose) -> List[Tuple[Vec, Vec, Vec,
     gap = sub(ca, cb)
     if dot(gap, gap) > reach * reach:
         return []
+    if a.kind == "solid" or b.kind == "solid":
+        from . import concave  # it builds on this module
+
+        return concave.contacts(a, pose_a, b, pose_b, before)
     if a.kind == "sphere" and b.kind == "sphere":
         dist = norm(gap)
         n = scale(gap, 1.0 / dist) if dist > 1e-12 else (0.0, 0.0, 1.0)

@@ -830,13 +830,14 @@ class World:
                 for shape in b.shapes:
                     for p, height in collide.floor_points(shape, pose, n, d):
                         on_floor = sub(b.world(p), scale(n, height))
-                        out.append(_Contact(b, p, ground, on_floor, n, shape.kind != "hull"))
+                        out.append(_Contact(b, p, ground, on_floor, n, shape.kind in collide.ROUND))
         for a, b in self.pairs:
             pose_a, pose_b = (a.x, a.R), (b.x, b.R)
+            before = ((a.xn, a.Rn), (b.xn, b.Rn))
             for sa in a.shapes:
                 for sb in b.shapes:
-                    rolling = sa.kind != "hull" or sb.kind != "hull"
-                    for pa, pb, n, _depth in collide.pair_contacts(sa, pose_a, sb, pose_b):
+                    rolling = sa.kind in collide.ROUND or sb.kind in collide.ROUND
+                    for pa, pb, n, _depth in collide.pair_contacts(sa, pose_a, sb, pose_b, before):
                         out.append(_Contact(a, pa, b, pb, n, rolling))
         return out
 
