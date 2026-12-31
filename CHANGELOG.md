@@ -205,6 +205,12 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   reference is a Line)" when it renumbers the view edge a hole callout points at.
 - `check_printability` no longer reports a face that is exactly at the overhang limit as an overhang. Rounding in
   the face's normal put a 45° chamfer a hair over 45°, so the fix the check itself proposes failed the check.
+- `generate_toolpaths` cuts as many holding tabs as asked for, on every FreeCAD release. FreeCAD 26.3 made 5 when
+  asked for 4 (and none when asked for 1 round a disc), and FreeCAD 1.0 made none on a part in separate pieces and
+  named tabs it had not cut. The tool now places the tabs itself: evenly round the outline, clear of the corners, and
+  `tabs` round each piece of a part in separate pieces. They are not where FreeCAD put them before. The operation's
+  name gives the number of tabs that are in the program, and a warning says when the outline has no room for all of
+  them. See [docs/cam.md](docs/cam.md#what-it-machines).
 
 ## [0.5.0] - 2026-12-29
 
