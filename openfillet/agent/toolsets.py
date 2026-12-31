@@ -58,23 +58,21 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
             ("generate_toolpaths",)),
     # The other analyses are groups of their own: together their definitions would not fit a 32k context
     # window next to two or three other groups (tests/freecad/test_tool_groups_freecad.py).
-    "simulation": ("FEA of one part: will it hold (stress, deflection, safety factor, fatigue), natural "
-                   "frequencies, buckling, thermal stress, yielding, a moving part under its joint forces; heat "
-                   "transfer (how hot a part gets, heat sinks, warming up and cooling down); saved studies of all "
-                   "analyses to rerun",
+    "simulation": ("FEA: will a part hold (stress, deflection, safety factor, fatigue, yielding), natural "
+                   "frequencies, buckling, thermal stress; heat transfer (how hot a part gets, heat sinks, warming "
+                   "up and cooling down); saved studies to rerun",
                    ("analyze_stress", "analyze_heat", "stress_results", "simulation_studies")),
-    "assembly_stress": ("FEA of several parts together, each with its material, bonded or in contact",
+    "assembly_stress": ("FEA of several parts, bonded or in contact",
                         ("analyze_assembly_stress",)),
-    "vibration": ("how much a part moves and whether it holds when it is shaken over a frequency range, hit by a "
-                  "shock or dropped", ("analyze_vibration",)),
-    "topology": ("topology optimisation: where material can be removed from a part while it stays stiff",
+    "vibration": ("a part shaken, hit by a shock or dropped", ("analyze_vibration",)),
+    "topology": ("topology optimisation: where a part can lose material",
                  ("optimize_topology",)),
     "flow": ("CFD: the flow of air, water or another fluid around a part (drag, lift, wind load) or through one "
              "(pressure drop, how the flow divides), solved with OpenFOAM",
              ("analyze_flow", "flow_results")),
     "dynamics": ("simulating an assembly over time as rigid bodies: gravity, motors, springs, dampers, forces, "
-                 "joint limits and friction, gears, belts and screws, a floor and contact; joint forces, motor "
-                 "torque and power, the loads on one part for a stress analysis",
+                 "joint limits and friction, gears, a floor and contact; joint forces, motor torque and power, "
+                 "loads on a part for a stress analysis",
                  ("simulate_dynamics",)),
     "variants": ("design variants and configurations: parameter tables and sweeps, each checked, measured and "
                  "exported; best variant, goal seek",
