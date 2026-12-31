@@ -25,6 +25,17 @@ and Ti-6Al-4V; EN 755-2 (6082-T6) and EN 10025-2 (S235, S355) minimums; ASTM A24
 [CDA] half-hard C36000 rod and annealed C11000; [CI] for EN-GJL-250, with its compressive strength
 from the standard's informative annex.
 
+Elongations at break (``elongation_percent``, for the plastic analysis of analyze_stress: where the hardening
+curve reaches the tensile strength, and the strain at which the material tears) are from the same sources:
+[ASM] typical values for 6061-T6 (12 %), 7075-T6 (11 %), cold-drawn 1018 (15 %) and annealed Ti-6Al-4V
+(14 %); minimums of EN 755-2 for 6082-T6 profiles 5 to 25 mm thick (10 %), of EN 10025-2 for S235 (26 %)
+and S355 (22 %) up to 40 mm, of ASTM A240 for annealed 304 and 316 (40 %) and of ASTM B16 for half-hard
+C36000 rod 12 to 25 mm (10 %; typical values are higher); [CDA] annealed C11000 (45 %). Plastics, from the
+[POLY] data sheets (the strain at break of a moulded test bar, ISO 527 or ASTM D638; a printed part
+breaks much earlier across its layers): Ingeo 4043D 6 %, Eastar 6763 100 %, Makrolon 2405 50 % (the sheet
+says "more than 50 %"), Hostaform C 9021 30 %, Victrex 450G 25 % (sheets before 2024 say 45 %). Materials
+without one (ABS, ASA, PA12: no single data-sheet value; brittle materials; wood) have none.
+
 Thermal conductivity (``thermal_conductivity_w_m_k``) and specific heat (``specific_heat_j_kg_k``), for the
 heat analysis (analyze_heat), are room-temperature values from the same kind of sources: [ASM] for 6061-T6,
 7075-T6, 1018 and Ti-6Al-4V; [ALU] for 6082 (conductivity; its specific heat is that of the 6xxx alloys,
@@ -120,6 +131,7 @@ class Material:
     compressive_strength_mpa: Optional[float] = None  # brittle materials: much higher than the tensile strength
     thermal_conductivity_w_m_k: Optional[float] = None  # W/(m K), at room temperature
     specific_heat_j_kg_k: Optional[float] = None  # J/(kg K), at room temperature
+    elongation_percent: Optional[float] = None  # elongation at break of a tensile test bar (ductile materials)
 
     def properties(self) -> Dict[str, Any]:
         """Known mechanical and thermal properties (for results and later FEM use)."""
@@ -130,6 +142,7 @@ class Material:
             ("yield_strength_mpa", self.yield_strength_mpa),
             ("tensile_strength_mpa", self.tensile_strength_mpa),
             ("compressive_strength_mpa", self.compressive_strength_mpa),
+            ("elongation_percent", self.elongation_percent),
             ("thermal_expansion_um_m_k", self.thermal_expansion_um_m_k),
             ("thermal_conductivity_w_m_k", self.thermal_conductivity_w_m_k),
             ("specific_heat_j_kg_k", self.specific_heat_j_kg_k),
@@ -144,49 +157,52 @@ MATERIALS: Tuple[Material, ...] = (
     Material("al-6061-t6", "Aluminium 6061-T6", "aluminium", 2700, 68.9, 0.33, 276, 23.6,  # [ASM]
              ("6061", "6061-T6", "6061-T651", "6061 T6", "AA6061", "EN AW-6061", "AlMg1SiCu", "3.3211"),
              _AL, "68b152b2-fd5e-4f10-8db0-1a2df3fe0fda", tensile_strength_mpa=310,
-             thermal_conductivity_w_m_k=167, specific_heat_j_kg_k=896),
+             elongation_percent=12, thermal_conductivity_w_m_k=167, specific_heat_j_kg_k=896),
     Material("al-6082-t6", "Aluminium 6082-T6", "aluminium", 2700, 70, 0.33, 260, 24,  # [ALU], EN 755-2
              ("6082", "6082-T6", "6082-T651", "AA6082", "EN AW-6082", "AlSi1MgMn", "AlMgSi1", "3.2315", "HE30"),
              _AL, "460e02a3-b6cd-4662-b2f6-8c9d44146c66", tensile_strength_mpa=310,
-             thermal_conductivity_w_m_k=180, specific_heat_j_kg_k=900),
+             elongation_percent=10, thermal_conductivity_w_m_k=180, specific_heat_j_kg_k=900),
     Material("al-7075-t6", "Aluminium 7075-T6", "aluminium", 2810, 71.7, 0.33, 503, 23.6,  # [ASM]
              ("7075", "7075-T6", "7075-T651", "AA7075", "EN AW-7075", "AlZn5.5MgCu", "3.4365", "Ergal"),
              _AL, "9e53ebad-3e8a-464e-8c6d-1540a08ce5a6", tensile_strength_mpa=572,
-             thermal_conductivity_w_m_k=130, specific_heat_j_kg_k=960),
+             elongation_percent=11, thermal_conductivity_w_m_k=130, specific_heat_j_kg_k=960),
     # --- steel ----------------------------------------------------------------------------------
     Material("steel-s235", "Structural steel S235", "steel", 7850, 210, 0.30, 235, 12,  # [EN3]
              ("S235", "S235JR", "S235J0", "S235J2", "St37", "St 37-2", "1.0038"), _STEEL,
-             tensile_strength_mpa=360, thermal_conductivity_w_m_k=53.3, specific_heat_j_kg_k=440),
+             tensile_strength_mpa=360, thermal_conductivity_w_m_k=53.3, specific_heat_j_kg_k=440,
+             elongation_percent=26),
     Material("steel-s355", "Structural steel S355", "steel", 7850, 210, 0.30, 355, 12,  # [EN3]
              ("S355", "S355JR", "S355J0", "S355J2", "S355J2+N", "St52", "St 52-3", "1.0577"), _STEEL,
-             tensile_strength_mpa=470, thermal_conductivity_w_m_k=53.3, specific_heat_j_kg_k=440),
+             tensile_strength_mpa=470, thermal_conductivity_w_m_k=53.3, specific_heat_j_kg_k=440,
+             elongation_percent=22),
     Material("steel-1018", "Carbon steel 1018 / C15", "steel", 7870, 205, 0.29, 370, 11.5,  # [ASM]
              ("1018", "AISI 1018", "SAE 1018", "C15", "C15E", "1.0401", "1.1141", "EN32"), _STEEL,
              note="yield strength for cold-drawn bar; hot-rolled is about 220 MPa",
-             tensile_strength_mpa=440, thermal_conductivity_w_m_k=51.9, specific_heat_j_kg_k=486),
+             tensile_strength_mpa=440, thermal_conductivity_w_m_k=51.9, specific_heat_j_kg_k=486,
+             elongation_percent=15),
     Material("ss-304", "Stainless steel 304", "stainless steel", 8000, 193, 0.29, 215, 17.2,  # [SS]
              ("304", "304L", "AISI 304", "1.4301", "1.4307", "X5CrNi18-10", "X2CrNi18-9", "A2", "18/8", "18-8"),
              _STAINLESS, note="yield strength for annealed plate", tensile_strength_mpa=505,
-             thermal_conductivity_w_m_k=16.2, specific_heat_j_kg_k=500),
+             elongation_percent=40, thermal_conductivity_w_m_k=16.2, specific_heat_j_kg_k=500),
     Material("ss-316", "Stainless steel 316", "stainless steel", 8000, 193, 0.30, 205, 15.9,  # [SS]
              ("316", "316L", "AISI 316", "1.4401", "1.4404", "X5CrNiMo17-12-2", "X2CrNiMo17-12-2", "A4",
               "marine grade stainless"),
              _STAINLESS, note="yield strength for annealed plate", tensile_strength_mpa=515,
-             thermal_conductivity_w_m_k=16.3, specific_heat_j_kg_k=500),
+             elongation_percent=40, thermal_conductivity_w_m_k=16.3, specific_heat_j_kg_k=500),
     # --- copper alloys, titanium, iron -------------------------------------------------------------
     Material("brass-c36000", "Brass C36000 (free-cutting)", "copper alloy", 8500, 97, 0.31, 310, 20.5,  # [CDA]
              ("C36000", "CuZn36Pb3", "CW603N", "CuZn39Pb3", "CW614N", "CZ121", "CZ124", "360 brass",
               "free cutting brass", "free machining brass"),
              ("brass", "cu", "uns"), note="yield strength for half-hard rod", tensile_strength_mpa=385,
-             thermal_conductivity_w_m_k=115, specific_heat_j_kg_k=377),
+             elongation_percent=10, thermal_conductivity_w_m_k=115, specific_heat_j_kg_k=377),
     Material("copper-c11000", "Copper C11000 (Cu-ETP)", "copper alloy", 8890, 115, 0.31, 69, 17.0,  # [CDA]
              ("C11000", "Cu-ETP", "CW004A", "ETP copper", "C101", "electrolytic copper", "pure copper"),
              ("copper", "cu", "uns"), note="yield strength for annealed copper", tensile_strength_mpa=220,
-             thermal_conductivity_w_m_k=391, specific_heat_j_kg_k=385),
+             elongation_percent=45, thermal_conductivity_w_m_k=391, specific_heat_j_kg_k=385),
     Material("ti-6al-4v", "Titanium Ti-6Al-4V (Grade 5)", "titanium", 4430, 113.8, 0.342, 880, 8.6,  # [ASM]
              ("Ti-6Al-4V", "Ti6Al4V", "Ti64", "Grade 5", "Gr5", "3.7165", "TC4"),
              ("titanium", "ti", "annealed"), "f8013463-8008-4063-818c-ab6884cfa015", tensile_strength_mpa=950,
-             thermal_conductivity_w_m_k=6.7, specific_heat_j_kg_k=526),
+             elongation_percent=14, thermal_conductivity_w_m_k=6.7, specific_heat_j_kg_k=526),
     Material("cast-iron-gjl-250", "Grey cast iron EN-GJL-250", "cast iron", 7200, 110, 0.26, None, 11.0,  # [CI]
              ("EN-GJL-250", "GJL-250", "GG25", "GG-25", "FC250", "ASTM A48 class 35"),
              ("cast", "iron", "grey", "class"), "71f32e31-656e-4f94-a5f0-5b656b9367c6",
@@ -203,10 +219,11 @@ MATERIALS: Tuple[Material, ...] = (
              density_note=_PRINTED, thermal_conductivity_w_m_k=0.17, specific_heat_j_kg_k=1300),
     Material("pla", "PLA", "plastic", 1240, 3.6, 0.36, 60, 68,  # [POLY] Ingeo 4043D
              ("PLA", "polylactic acid", "polylactide"), _PLASTIC, "93861244-fbbe-41a9-a7e0-aeed53abd782",
-             density_note=_PRINTED, thermal_conductivity_w_m_k=0.13, specific_heat_j_kg_k=1200),
+             density_note=_PRINTED, elongation_percent=6, thermal_conductivity_w_m_k=0.13, specific_heat_j_kg_k=1200),
     Material("petg", "PETG", "plastic", 1270, 2.0, None, 50, None,  # [POLY] Eastar 6763
              ("PETG", "PET-G", "polyethylene terephthalate glycol"), _PLASTIC,
-             density_note=_PRINTED, thermal_conductivity_w_m_k=0.21, specific_heat_j_kg_k=1300),
+             density_note=_PRINTED, thermal_conductivity_w_m_k=0.21, specific_heat_j_kg_k=1300,
+             elongation_percent=100),
     Material("asa", "ASA", "plastic", 1070, 2.3, None, None, None,  # [POLY] Prusament ASA
              ("ASA", "acrylonitrile styrene acrylate"), _PLASTIC,
              density_note=_PRINTED, thermal_conductivity_w_m_k=0.17, specific_heat_j_kg_k=1300),
@@ -217,14 +234,14 @@ MATERIALS: Tuple[Material, ...] = (
              thermal_conductivity_w_m_k=0.23, specific_heat_j_kg_k=1200),
     Material("pc", "Polycarbonate (PC)", "plastic", 1200, 2.4, 0.37, 65, 65,  # [POLY] Makrolon 2405
              ("PC", "polycarbonate", "Makrolon", "Lexan"), _PLASTIC, "2fe8c459-4ff4-4555-80a9-61d118b245c3",
-             density_note=_PRINTED, thermal_conductivity_w_m_k=0.20, specific_heat_j_kg_k=1170),
+             density_note=_PRINTED, elongation_percent=50, thermal_conductivity_w_m_k=0.20, specific_heat_j_kg_k=1170),
     Material("pom-c", "Acetal POM-C (copolymer)", "plastic", 1410, 2.8, 0.35, 65, 110,  # [POLY] Hostaform C 9021
              ("POM", "POM-C", "acetal copolymer", "polyoxymethylene", "Hostaform", "Ultraform"), _PLASTIC,
              "6d31c041-f189-4715-9911-f52e6de00bef", density_note=_PRINTED,
-             thermal_conductivity_w_m_k=0.31, specific_heat_j_kg_k=1470),
+             elongation_percent=30, thermal_conductivity_w_m_k=0.31, specific_heat_j_kg_k=1470),
     Material("peek", "PEEK", "plastic", 1300, 3.7, 0.40, 100, 45,  # [POLY] Victrex 450G
              ("PEEK", "polyether ether ketone", "polyetheretherketone", "Victrex 450G"), _PLASTIC,
-             density_note=_PRINTED, thermal_conductivity_w_m_k=0.29, specific_heat_j_kg_k=2200),
+             density_note=_PRINTED, elongation_percent=25, thermal_conductivity_w_m_k=0.29, specific_heat_j_kg_k=2200),
     # --- wood (12 % moisture content) --------------------------------------------------------------
     Material("oak-white", "Oak (white)", "wood", 755, 12.3, 0.369, None, None,  # [WOOD]
              ("white oak", "Quercus alba"), _WOOD + ("oak",),

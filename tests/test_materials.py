@@ -50,6 +50,8 @@ def test_table_integrity():
             assert 10 <= m.yield_strength_mpa <= 1200, m.name
         if m.thermal_expansion_um_m_k is not None:
             assert 1 <= m.thermal_expansion_um_m_k <= 200, m.name
+        if m.elongation_percent is not None:  # elongation at break: only for materials that yield
+            assert 1 <= m.elongation_percent <= 150 and m.yield_strength_mpa, m.name
         if m.category in ("aluminium", "steel", "stainless steel", "copper alloy", "titanium"):
             assert m.youngs_modulus_gpa and m.poisson_ratio and m.yield_strength_mpa, m.name
         # every material has the thermal properties the heat analysis needs, W/(m K) and J/(kg K)
