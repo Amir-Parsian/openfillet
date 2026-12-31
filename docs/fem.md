@@ -398,7 +398,9 @@ density. Loads and gravity are not needed: they do not change the frequencies of
 - **Mode shapes have no size.** A modal analysis gives the shape of each mode, not how far it moves; that
   depends on the excitation's force and the damping, which are not modelled. The plot draws the shape
   exaggerated, coloured by motion relative to its largest (0 to 1), for the mode nearest the excitation
-  (mode 1 without one).
+  (mode 1 without one). For how far the part moves and how high its stress gets when it is shaken, hit
+  by a shock or dropped, use [`analyze_vibration`](vibration.md): it adds damping and the size of the
+  excitation to these modes.
 - **Symmetric parts** (a square bar, a round shaft) have pairs of modes at the same frequency; any mix of
   the two is a mode too, so their directions are one choice among many (`notes` says so).
 - A mode at about 0 Hz means part of the model is not held: the warning asks for more fixed faces.
@@ -562,7 +564,7 @@ singularity, see below).
   analyse.
 - **Modal: no damping, no amplitude, no prestress.** The frequencies and shapes are those of the
   unloaded, undamped part; how far it moves at resonance, and how loads or bolt preload shift the
-  frequencies, are not computed. Fixed faces make the part stiffer than real supports, so real natural
+  frequencies, are not computed ([`analyze_vibration`](vibration.md) gives the amplitudes). Fixed faces make the part stiffer than real supports, so real natural
   frequencies are usually somewhat lower: keep a margin.
 - **The 3D view's colours** show the last analysis of the project while it is open in the web app; the
   CLI, MCP server and FreeCAD add-on get the plot image only.

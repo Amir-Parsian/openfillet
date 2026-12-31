@@ -345,6 +345,14 @@ FEATURES: Tuple[Feature, ...] = (
        "large deflection nonlinear",
        "analyze_stress stress_results",
        "Fix the bottom face, put 500 N down on the top face and check the safety factor."),
+    _f("vibration", "Vibration, shock and drop (FEA)", "Inspect",
+       "How much a part moves and how high its stress gets when it is shaken over a range of frequencies, hit "
+       "by a shock pulse or dropped: resonance peaks, safety factor, response curve.",
+       "vibration response harmonic frequency sweep shaker sine shake shaking resonance amplification damping "
+       "base excitation acceleration g shock pulse half sine impact drop fall dropped height transient modal "
+       "superposition response curve transmissibility fea fem motor unbalance vehicle",
+       "analyze_vibration",
+       "Shake the bracket at 2 g along Z from 10 to 500 Hz: where does it resonate and does it hold?"),
     # -- meshes (STL, OBJ, 3MF) -----------------------------------------------------------------------
     _f("mesh-repair", "Repair a mesh (STL, OBJ, 3MF)", "Meshes",
        "Fix an imported mesh: holes, flipped or duplicate triangles, non-manifold parts, self-intersections.",
