@@ -47,6 +47,18 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   [table](docs/materials.md)).
 - Rename a project in the project list: double-click its name, or press F2 on it. Enter or clicking elsewhere
   saves and Esc cancels; it works for any project, not only the open one. **⋯ → Rename / edit…** is unchanged.
+- **Topology optimisation** (`optimize_topology`, in the `simulation` tool group): "where can I remove material
+  and keep the part stiff?". Given a solid as the design space, supports and loads as for `analyze_stress`
+  (forces, pressures, torques, moments, remote and bearing loads; symmetry faces) and the share of the material
+  to keep (`keep_percent`), it finds the stiffest layout of that much material with Gmsh and CalculiX (SIMP
+  with a sensitivity filter) and adds it to the document as a mesh object named after the part, with the design
+  space hidden (one undo step). `keep_faces` and `keep_depth_mm` keep material behind chosen faces,
+  `min_member_mm` sets the smallest member, `symmetry` mirrors the result, and `export` writes an STL. The
+  result gives the mass kept and saved, the stiffness against the full design space, a stress check of the kept
+  material with its safety factor, whether the kept material joins all supports and loads in one piece, the
+  iteration history and a colour plot; in the web app the shape is coloured by its stress in the 3D view. One
+  load case, stiffness only, no manufacturing constraints: the result is a shape to remodel from and verify
+  with `analyze_stress`. See [docs/topology.md](docs/topology.md).
 
 ### Changed
 
