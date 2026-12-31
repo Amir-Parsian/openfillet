@@ -28,10 +28,10 @@
 | `llm` | stdlib | Neutral `Message` model; one adapter per wire protocol; every request passes the consent gate for remote services (`consent.py`, see [addon-index.md](addon-index.md)) |
 | `drawing2d` | stdlib | 2D geometry, DXF and SVG readers and writers (no FreeCAD) |
 | `tools` | `llm.types`, `drawing2d`, `dynamics`, `cfd`; FreeCAD imported lazily | Registry, validation, FreeCAD tool modules |
-| `dynamics` | stdlib | Rigid-body simulation: bodies, joints, springs, contact, the time stepper; assemblies as plain data in, reports out (no FreeCAD) |
+| `dynamics` | stdlib | Rigid-body simulation: bodies, joints, springs, contact, the time stepper; assemblies as plain data in, reports out (no FreeCAD). Also the model as bodies and joints for the page's hands-on mode |
 | `cfd` | stdlib | Flow analysis: fluids, the OpenFOAM case, finding and running OpenFOAM, reading its mesh and fields, forces and flows (no FreeCAD) |
 | `agent` | `llm`, `tools` | UI-agnostic loop with event callbacks and an executor hook |
-| `scene` | `tools`; FreeCAD imported lazily | The model as named triangles, colours, software renderer, PNG; the page's design tree and properties |
+| `scene` | `tools`, `dynamics`; FreeCAD imported lazily | The model as named triangles, colours, software renderer, PNG; the page's design tree and properties; the model read for hands-on mode |
 | `gui` | everything; Qt | Panel, settings, commands; projects, ribbon, properties and search in the panel ([addon-panel.md](addon-panel.md)) |
 | `web` | `agent`, `tools`; stdlib HTTP | Projects, uploads/downloads, chat over Server-Sent Events, the interface (HTML/JS), settings |
 | `desktop` | stdlib; `config` for paths | The desktop app's launcher: finds FreeCAD, runs it as the engine, opens the window. Never imports FreeCAD |
@@ -55,6 +55,7 @@ runs on the user's machine and needs no network:
 | Stress, natural frequencies, buckling (FEM) | Gmsh and CalculiX, installed programs | `tools/fem.py` |
 | Flow around and through parts (CFD) | OpenFOAM, an installed program | `cfd/` |
 | Rigid-body motion | the `dynamics` package, plain Python | `dynamics/` |
+| Hands-on mode in the 3D view | its own rigid-body engine, plain JavaScript in the page | `web/static/physics.js` |
 | Slicing | an installed slicer | `slicing/` |
 | Hand calculations, standard sizes, cost, manufacturability | plain Python on tables with their sources | `tools/` |
 
@@ -251,6 +252,15 @@ what keeps the energy of a pendulum from drifting), and velocities follow from t
 A joint's locked directions and its motor, stop, friction or stiff spring are solved together as one
 small system per joint. The tool changes nothing in the document; for frames it places the parts and
 puts them back, like `motion_study`.
+
+Hands-on mode (user guide [hands-on.md](hands-on.md)) uses a second, separate engine. `simulate_dynamics`
+is for numbers: it refuses what it cannot simulate exactly, runs to the end and reports. Hands-on mode is
+for feel: it has to answer the mouse within a frame, so it runs in the page (`web/static/physics.js`), and
+it never refuses. `scene/handson.py` reads the document with the same code (`part_data`, `read_assembly`)
+and `dynamics/handson.py` turns that into bodies: parts joined by fixed joints, and loose parts that lie in
+another's outline, become one body; couplings are left out and said so in `notes`; parts without a
+material get a default density. The two engines share the description of a model and the collision shapes
+(`collide.py` computes the hulls the page uses), not their steppers.
 
 `tools/assembly_import.py` holds `import_assembly`; the matching of identical solids (principal axes of
 inertia, checked on the vertices) is plain Python in `tools/body_match.py`.
@@ -665,6 +675,21 @@ is the same page the web app serves, so there is one UI to maintain.
   refetches the mesh after tool calls (debounced), turns, uploads, imports and undo; objects whose key
   changed are tinted for a moment and lose their picked faces and edges (a whole selected object stays
   selected).
+- **Hands-on mode.** `GET /api/projects/<id>/physics` returns the model as rigid bodies (masses, convex
+  outlines, joints with their limits, the floor), and the page simulates them itself:
+  `static/physics.js` is a rigid-body engine without libraries (it also loads in node, where
+  `tests/js/physics.test.js` checks it against answers from mechanics), and `static/handson.js` is the
+  mode: it takes the viewer's pointer events (`viewer.setInteraction`), moves a hand, steps the engine in
+  `requestAnimationFrame` and gives the viewer a pose per object (`viewer.setPoses`), which the shaders
+  apply as a model matrix, so no geometry is sent again. The engine works on positions in fixed steps of
+  1/480 s (a frame takes several; what is left of a frame's time waits for the next one, because a short
+  step would turn a stop's leftover error into a kick). In each round it solves the hand, then the joints,
+  then the contacts: nothing is left inside the floor at the end of a step, and friction has the last
+  word, so things at rest stay at rest. A joint's locked directions are solved together, and its stop,
+  spring and friction push through them, so a lever turns about its pin. The hand is a spring with a
+  force limit and a mass of its own that the held part has to move along; without that mass, a hand
+  that can pull 150 N would tear a part of a gram off its hinge. The engine stops computing when nothing
+  has moved for half a second. Nothing is written to the document, and leaving the mode drops the poses.
 - **Design tree.** `GET /api/projects/<id>/tree` returns the document's objects nested as FreeCAD's
   model tree shows them, for the sidebar under the open project's name. FreeCAD builds its tree in the
   view providers (`claimChildren`), which do not exist without the GUI, so `scene/tree.py` follows the
