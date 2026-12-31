@@ -180,6 +180,10 @@ installing anything else.
     profile for your printer, with print time, filament and cost, and a bed-size check for common printers;
     a rough estimate when no slicer is installed. 3MF exports keep names, colours, materials and
     assemblies as multi-part objects. See [docs/printing.md](docs/printing.md).
+  - efficient 3D printing: a print plan for a part (the orientation, the slicer settings for a fast,
+    strong or fine print, supports and brim, and the design changes that save support, filament and time,
+    with what each saves), and the design rules of printing for your material and nozzle (walls, holes,
+    fits, overhangs, warping, strength). See [docs/print-design.md](docs/print-design.md).
   - manufacturing cost estimates: a rough price per part and per batch (1, 10, 100) for 3D printing in
     plastic or metal, CNC milling (with drilling and tapping), CNC turning from bar (round parts found
     from their faces), laser-cut sheet metal or plate, and injection moulding with the mould's cost
@@ -493,6 +497,8 @@ Some examples:
 - *"Let the arm fall onto its stop: how fast does it hit, and what torque would a motor need to lift it
   back in half a second?"* (see [dynamic simulation](docs/dynamics.md))
 - *"Check the bracket for FDM printing and fix what would fail."* (see [manufacturing checks](docs/dfm.md))
+- *"Make the bracket efficient to 3D print in PETG, then slice it for my Prusa MK4."* (see
+  [designing for 3D printing](docs/print-design.md))
 - *"Fix the two bolt holes and hang 200 N from the end of the arm: will it hold in PLA? Thicken it until the
   safety factor is 2."* (see [stress analysis](docs/fem.md))
 - *"The underside takes 15 W from an LED and the rest cools in 25 °C air: how hot does it get? Add fins

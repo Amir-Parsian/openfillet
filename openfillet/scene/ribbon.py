@@ -451,7 +451,8 @@ def suggestions(a: Analysis) -> List[str]:
     return ["What is this part? Give me its size, volume and mass.",
             "Make a copy 50 mm along X.",
             "Make an A3 drawing of this part with dimensions, as PDF.",
-            "Check this part for problems before 3D printing it."]
+            "Check this part for problems before 3D printing it.",
+            "Make this part efficient to 3D print: best orientation, settings and design changes."]
 
 
 # ----------------------------------------------------------------------

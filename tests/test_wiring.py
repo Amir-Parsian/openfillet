@@ -27,6 +27,7 @@ READ_ONLY = {
     "check_interference", "inspect_api", "stress_results", "flow_results",
     "fit_calc", "tolerance_stack", "bearing_life", "shaft_check", "beam_calc", "belt_drive", "fatigue_check",
     "recognize_features",
+    "plan_print", "print_guidelines",
     "bolt_joint",
     "assembly_properties",
 }

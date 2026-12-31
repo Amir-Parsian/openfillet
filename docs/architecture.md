@@ -58,7 +58,7 @@ runs on the user's machine and needs no network:
 | Rigid-body motion | the `dynamics` package, plain Python | `dynamics/` |
 | Hands-on mode in the 3D view | its own rigid-body engine, plain JavaScript in the page | `web/static/physics.js` |
 | Slicing | an installed slicer | `slicing/` |
-| Hand calculations, standard sizes, cost, manufacturability | plain Python on tables with their sources | `tools/` |
+| Hand calculations, standard sizes, cost, manufacturability, print plans | plain Python on tables with their sources | `tools/` |
 
 Only the conversation with the model needs a network, and with a local model not even that. An analysis
 OpenFillet does not have yet follows the same rules:
@@ -413,6 +413,15 @@ configuration without any `post_process` step; `slicing/driver.py` plans the com
 without a slicer), runs it with a timeout and the web app's Stop, and `slicing/results.py` reads time,
 filament and cost from the output. Without a slicer, `slicing/printers.py` gives the bed sizes and a rough
 estimate. The user guide is [printing.md](printing.md).
+
+The same module registers `plan_print` and `print_guidelines`, both read-only and both without FreeCAD
+below the tool function. `tools/print_guide.py` holds the design rules of 3D printing: how each filament
+prints, the design numbers for a process and nozzle, the slicer settings for a goal, and the rules as
+sentences by topic. `tools/print_plan.py` plans a print on the model the manufacturing checks use
+(`dfm.Model`): it estimates time and filament of every candidate orientation with
+`slicing/results.rough_estimate`, picks one for the goal, decides supports and brim from the part, and
+turns each underside that needs support into a design change with its saving. The numbers of the two
+modules are the same ones, so a rule is written once. The user guide is [print-design.md](print-design.md).
 
 ### Materials and mass
 `tools/material_library.py` is the data: the `Material` rows with their properties, notes and sources,

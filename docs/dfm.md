@@ -116,6 +116,13 @@ P1S", "Elegoo Neptune 4 Plus", ...) to check that printer's build volume. The pr
 listed in [docs/printing.md](printing.md#printers-known-by-name), which also covers slicing the part once it
 passes.
 
+The check says what is wrong with the part as it stands. `plan_print` goes on from there: it compares the
+orientations by print time and filament as well as support, picks the slicer settings for a goal, and
+turns each overhang into a design change with what it would save. See
+[docs/print-design.md](print-design.md).
+
+A face at the limit is within it: a 45° chamfer under a ledge is not an overhang.
+
 | check | method | severity |
 |---|---|---|
 | Closed solid / closed, manifold mesh | Solids: number of solids, open shells, `isValid`. Meshes: holes (not a solid), non-manifold edges, self-intersections (only for meshes up to 200,000 facets), inward-pointing facets, separate pieces. | error; separate solids or pieces are info |
