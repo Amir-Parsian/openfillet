@@ -53,23 +53,26 @@ runs on the user's machine and needs no network:
 |---|---|---|
 | Geometry, drawings, toolpaths | FreeCAD (OpenCascade, TechDraw, CAM) | `tools/`, `cam/` |
 | Stress, natural frequencies, buckling (FEM) | Gmsh and CalculiX, installed programs | `tools/fem.py` |
+| Flow around and through parts (CFD) | OpenFOAM, an installed program | `cfd/` |
 | Rigid-body motion | the `dynamics` package, plain Python | `dynamics/` |
 | Slicing | an installed slicer | `slicing/` |
 | Hand calculations, standard sizes, cost, manufacturability | plain Python on tables with their sources | `tools/` |
 
 Only the conversation with the model needs a network, and with a local model not even that. An analysis
-OpenFillet does not have yet (CFD, heat transfer, ...) follows the same rules:
+OpenFillet does not have yet (heat transfer, ...) follows the same rules:
 
 - **A solver computes it, not the model.** Plain Python where that is enough (as `dynamics` is), otherwise
   an established program the user installs (as CalculiX is), run by absolute path, without a shell and
   with a time limit. A tool never asks the language model for a number.
 - **It works offline.** No analysis depends on a network service. The packages that compute (`tools`,
-  `dynamics`, `cam`, `slicing`, `drawing2d`, `scene`) import no network module and nothing of `llm` but its
+  `dynamics`, `cfd`, `cam`, `slicing`, `drawing2d`, `scene`) import no network module and nothing of `llm` but its
   message types; `tests/test_wiring.py` checks this.
 - **A missing program is said, with how to install it.** If a tool gives an estimate in its place (as
   `slice_for_print` does without a slicer), the result calls it an estimate.
 - **Everything between the programs is plain Python**: input files, result readers and checks, unit-tested
   without the programs.
+- **An installed program is not trusted blindly** where a wrong build would go unnoticed: the flow solver
+  must first get a flow with a known answer right (see [Flow analysis](#flow-analysis)).
 
 ### Zero dependencies
 FreeCAD ships its own interpreter (AppImage, Windows installer, macOS bundle), and installing packages

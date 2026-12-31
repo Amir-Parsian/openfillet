@@ -107,7 +107,7 @@ def test_prompt_names_only_real_tools():
 
 ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "openfillet")
 # The packages that compute: geometry, analyses, drawings, toolpaths, slicing, rendering.
-COMPUTE_PACKAGES = ["tools", "dynamics", "cam", "slicing", "drawing2d", "scene"]
+COMPUTE_PACKAGES = ["tools", "dynamics", "cfd", "cam", "slicing", "drawing2d", "scene"]
 # What opens a network connection.
 NETWORK_MODULES = {"socket", "ssl", "http.client", "urllib.request", "ftplib", "smtplib", "xmlrpc.client"}
 # All of the model layer these packages may use: the neutral message types.

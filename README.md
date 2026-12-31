@@ -546,8 +546,9 @@ With an MCP client, the client decides what it sends to its own model: the tool 
 reads them, the document summary and the copilot's prompt.
 
 **The computing happens on your computer.** The model decides what to do and explains the results, but it
-does not work them out: geometry, drawings, stress analysis, dynamic simulation, slicing, toolpaths and the
-calculations are computed by FreeCAD and the programs their guides name (Gmsh and CalculiX, your slicer),
+does not work them out: geometry, drawings, stress and flow analysis, dynamic simulation, slicing, toolpaths and the
+calculations are computed by FreeCAD and the programs their guides name (Gmsh and CalculiX, OpenFOAM, your
+slicer),
 on your machine and without a network. Only the conversation with the model goes out, and with a local
 model (Ollama, LM Studio) the app works offline.
 
