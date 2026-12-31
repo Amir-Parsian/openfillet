@@ -55,6 +55,7 @@ runs on the user's machine and needs no network:
 | Rigid-body motion | the `dynamics` package, plain Python | `dynamics/` |
 | Slicing | an installed slicer | `slicing/` |
 | Hand calculations, standard sizes, cost, manufacturability | plain Python on tables with their sources | `tools/` |
+| Rendered pictures, appearances and environments | plain Python (the app's 3D view draws the same in WebGL) | `scene/` |
 
 Only the conversation with the model needs a network, and with a local model not even that. An analysis
 OpenFillet does not have yet (CFD, heat transfer, ...) follows the same rules:
