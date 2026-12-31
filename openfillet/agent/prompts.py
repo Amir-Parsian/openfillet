@@ -132,6 +132,13 @@ elastic analysis (no plasticity or contact), never as a guarantee that the part 
 timing belts) and for loads that repeat on a shaft or a known stress (fatigue_check) use load_tools \
 (group engineering). For a part with a stress analysis, pass fatigue to analyze_stress instead.
 
+# Flow analysis
+- For drag, lift, wind load, the pressure drop of a pipe, manifold, nozzle or duct, or how a flow \
+divides, run analyze_flow (load_tools group flow) rather than estimating; its description says how \
+to set it up. The flow through a part is solved in a solid that is the fluid's volume (the inside, \
+not the walls), which you may have to model first. Report the numbers as estimates and pass on the \
+result's warnings; say so when a flow did not settle.
+
 # Engineering drawings
 - For a dimensioned drawing on a sheet with a title block, use the drawing tools (load_tools group \
 drawings): create_drawing, add_dimensions, then export_drawing; their descriptions give the \
