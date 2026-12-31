@@ -74,19 +74,22 @@ def test_brittle_materials_are_refused():
             fem_plastic.curve(yield_mpa, 250.0, None, 110000.0)
 
 
-def test_material_table_has_elongations_for_ductile_materials():
+def test_the_material_library_has_what_a_hardening_curve_needs():
+    """The values themselves are the library's (tests/test_material_library.py); this is what the plastic
+    analysis counts on."""
     for m in mat.MATERIALS:
         if m.elongation_percent is not None:
-            assert 1 <= m.elongation_percent <= 150, m.name
-            assert m.yield_strength_mpa, m.name  # only for materials that yield
             assert m.properties()["elongation_percent"] == m.elongation_percent
         else:
             assert "elongation_percent" not in m.properties()
-    assert mat.BY_KEY["steel-s235"].elongation_percent == 26 and mat.BY_KEY["al-6061-t6"].elongation_percent == 12
-    assert mat.BY_KEY["cast-iron-gjl-250"].elongation_percent is None
-    for m in mat.MATERIALS:  # every metal that yields has what a hardening curve needs
         if m.category in ("aluminium", "steel", "stainless steel", "copper alloy", "titanium"):
-            assert m.tensile_strength_mpa and m.elongation_percent, m.name
+            # every one of these metals yields, and has the two numbers the curve runs to
+            assert m.yield_strength_mpa and m.tensile_strength_mpa and m.elongation_percent, m.name
+    # the steel of the tests below and of docs/fem.md
+    s235 = mat.BY_KEY["steel-s235"]
+    assert (s235.yield_strength_mpa, s235.tensile_strength_mpa, s235.elongation_percent) == (235, 360, 26)
+    # a brittle material has no yield strength, so the analysis refuses it whatever its elongation
+    assert mat.BY_KEY["cast-iron-gjl-250"].yield_strength_mpa is None
 
 
 def test_material_for_the_analysis_carries_the_elongation():
@@ -96,8 +99,11 @@ def test_material_for_the_analysis_carries_the_elongation():
     assert m.elongation_percent == 26 and "elongation_percent" not in info  # shown only where it is used
     m, _ = fem_tools.elastic_material(None, FakeObj(), {"material": "S235", "elongation_percent": 15})
     assert m.elongation_percent == 15
+    # a brittle material has no yield strength: the curve refuses it, whatever elongation the library gives it
     m, _ = fem_tools.elastic_material(None, FakeObj(), {"material": "grey cast iron", "plasticity": True})
-    assert m.elongation_percent is None and m.yield_strength_mpa is None
+    assert m.yield_strength_mpa is None
+    with pytest.raises(ToolError, match="plasticity needs a yield strength"):
+        fem_plastic.curve(m.yield_strength_mpa, m.tensile_strength_mpa, m.elongation_percent, m.youngs_modulus_mpa)
 
 
 # ----------------------------------------------------------------------

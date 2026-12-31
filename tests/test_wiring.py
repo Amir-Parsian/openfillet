@@ -22,7 +22,8 @@ TOOLS = set(REG.names())
 # Tools without an undo transaction that only read: the MCP server marks them readOnlyHint.
 READ_ONLY = {
     "get_document_info", "get_object_details", "get_topology", "get_selection", "measure", "check_geometry",
-    "check_printability", "check_manufacturability", "mass_properties", "capture_view", "get_drawing_info",
+    "check_printability", "check_manufacturability", "mass_properties", "list_materials", "capture_view",
+    "get_drawing_info",
     "check_interference", "inspect_api", "stress_results", "heat_results", "flow_results",
     "fit_calc", "tolerance_stack", "bearing_life", "shaft_check", "beam_calc", "belt_drive", "fatigue_check",
     "recognize_features",

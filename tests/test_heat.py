@@ -18,6 +18,7 @@ from test_fem import HAVE_SOLVER, FakeObj, tet_msh
 from test_fem import box  # noqa: F401  (a fixture: a box part without FreeCAD)
 
 SIGMA = 5.670374419e-8  # W/(m^2 K^4)
+K_S235 = mat.BY_KEY["steel-s235"].thermal_conductivity_w_m_k  # W/(m K), from the material library
 
 
 def tet():
@@ -558,9 +559,12 @@ def test_steady_state_is_judged_by_the_rate_at_the_end():
 # the tools: material, inputs, registry
 # ----------------------------------------------------------------------
 
-def test_every_built_in_material_has_thermal_properties():
-    for m in mat.MATERIALS:
-        assert m.thermal_conductivity_w_m_k and m.specific_heat_j_kg_k, m.key
+def test_thermal_properties_come_from_the_material_library():
+    """The values are the library's (tests/test_material_library.py). Most materials have both; where the
+    library's sources give none, the tool asks for the value."""
+    known = [m for m in mat.MATERIALS if m.thermal_conductivity_w_m_k and m.specific_heat_j_kg_k]
+    assert len(known) > 0.8 * len(mat.MATERIALS)
+    for m in known:
         props = m.properties()
         assert props["thermal_conductivity_w_m_k"] == m.thermal_conductivity_w_m_k
         assert props["specific_heat_j_kg_k"] == m.specific_heat_j_kg_k
@@ -570,6 +574,21 @@ def test_every_built_in_material_has_thermal_properties():
     assert heat.ThermalMaterial("x", 1.0).diffusivity_mm2_s() is None
     copper = heat.ThermalMaterial("Cu", 391.0, 385.0, 8890.0)
     assert copper.diffusivity_mm2_s() == approx(114.2, rel=0.01)
+
+    # a material the library has no conductivity for: asked for, and taken when given
+    mdf = mat.BY_KEY["mdf"]
+    assert mdf.thermal_conductivity_w_m_k is None
+    with pytest.raises(ToolError, match="has no thermal conductivity.*Pass conductivity_w_m_k"):
+        heat_tools.thermal_material(None, FakeObj(), {"material": "MDF"}, False)
+    m, _ = heat_tools.thermal_material(None, FakeObj(), {"material": "MDF", "conductivity_w_m_k": 0.13}, False)
+    assert (m.name, m.conductivity_w_m_k) == (mdf.name, 0.13)
+    # one with a conductivity and no specific heat: enough for the steady state, asked for over time
+    plate = mat.BY_KEY["al-mic6"]
+    assert plate.thermal_conductivity_w_m_k and plate.specific_heat_j_kg_k is None
+    m, _ = heat_tools.thermal_material(None, FakeObj(), {"material": plate.name}, False)
+    assert m.conductivity_w_m_k == plate.thermal_conductivity_w_m_k
+    with pytest.raises(ToolError, match="needs the specific heat.*pass specific_heat_j_kg_k"):
+        heat_tools.thermal_material(None, FakeObj(), {"material": plate.name}, True)
 
 
 def test_material_from_the_table_and_overrides():
@@ -729,13 +748,13 @@ def test_wall_matches_the_series_resistance(box):
                                    "convection": [{"faces": ["Face2"], "coefficient": 500, "ambient": 20}],
                                    "probes": [[10, 25, 25]]})
     r = out.data
-    # Q = (T1 - Tamb) / (L / (k A) + 1 / (h A)) = 84.2 W; the cooled face is at Tamb + Q / (h A) = 87.36
-    q = 80 / (0.02 / (53.3 * 2.5e-3) + 1 / (500 * 2.5e-3))
+    # Q = (T1 - Tamb) / (L / (k A) + 1 / (h A)) = 84 W; the cooled face is at Tamb + Q / (h A) = 87.3
+    q = 80 / (0.02 / (K_S235 * 2.5e-3) + 1 / (500 * 2.5e-3))
     assert r["min_c"] == approx(20 + q / 1.25, abs=0.01) and r["max_c"] == approx(100.0)
     assert [row["heat_flow_w"] for row in r["heat_flows"]] == approx([q, -q], rel=1e-3)
     assert r["balance"]["error_percent"] < 0.01 and "balanced" not in r["balance"]
     assert r["probes"][0]["temperature_c"] == approx((100 + r["min_c"]) / 2, abs=0.01)  # half-way through
-    assert r["summary"].startswith("Beam in the steady state: 87.36") and len(out.images) == 1
+    assert r["summary"].startswith("Beam in the steady state: %g" % r["min_c"]) and len(out.images) == 1
     assert r["mesh"]["element_type"].startswith("10-node") and r["time_s"]["total"] > 0
     # stored on the object, and read back
     assert obj.status["CopilotHeat"] == ["Hidden"]

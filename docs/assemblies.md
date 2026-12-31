@@ -291,6 +291,10 @@ same for the project's model.
   (`explode_assembly` does the same for its links).
   Each is safe to undo. The copilot's undo and **Undo turn** treat the pair as one step; in
   FreeCAD's own Edit menu it takes two **Undo**s.
+  Redoing the removal of a link or a joint has the same problem, so removing takes two steps as well:
+  `explode_assembly` with `collapse`, `edit_part` with `remove` and `delete_objects` first unlink what
+  they remove in a "(prepare)" step. Undoing both brings the objects back with their links; after one
+  **Undo** in FreeCAD's Edit menu they are back but still unlinked, and the second restores the links.
   Gears and belt joints crash FreeCAD 1.0's solver, so `add_joint` and `edit_joint` refuse them there;
   they need FreeCAD 1.1 or newer.
 - **FreeCAD 0.21** has no Assembly workbench. `create_assembly` makes a plain `App::Part` container

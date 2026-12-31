@@ -285,6 +285,12 @@ FEATURES: Tuple[Feature, ...] = (
        "steel aluminium aluminum stainless brass copper titanium plastic abs pla petg nylon wood density",
        "set_material",
        "Make the part from stainless steel 304."),
+    _f("material_library", "Material library", "Inspect",
+       "Look up and compare materials: density, stiffness, strength, fatigue and thermal properties, with "
+       "their sources.",
+       "material library properties data sheet density modulus stiffness yield tensile strength fatigue "
+       "expansion conductivity compare lightest strongest stiffest choose select", "list_materials",
+       "Which plastic in the library is stiffest, and what is its yield strength?"),
     _f("mass", "Mass, centre of mass and inertia", "Inspect",
        "Weigh parts from their materials, and find their centre of mass and inertia.",
        "weight weigh heavy density center centre gravity cog moment inertia", "mass_properties",

@@ -30,7 +30,6 @@ import math
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from . import materials as mat
-from .bolt_calc import TENSILE
 from .fc import r
 from .registry import ToolError, ToolRegistry, array, boolean, enum, num, object_schema, string
 
@@ -50,14 +49,14 @@ ENDURANCE_RULES: Dict[str, Tuple[float, Optional[float], float, bool, str]] = {
     "aluminium": (0.4, 130.0, 5e8, False, "0.4 Rm, at most 130 MPa (aluminium alloys)"),
     "copper alloy": (0.4, 100.0, 5e8, False, "0.4 Rm, at most 100 MPa (copper alloys)"),
 }
-# measured rotating-beam fatigue strengths (MPa) of the material table's alloys, instead of the estimate
-PUBLISHED: Dict[str, Tuple[float, str]] = {
-    "al-6061-t6": (96.5, "rotating-beam tests of 6061-T6 (ASM)"),
-    "al-6082-t6": (96.5, "taken as 6061-T6's (a similar alloy and temper)"),
-    "al-7075-t6": (159.0, "rotating-beam tests of 7075-T6 (ASM)"),
-    "ti-6al-4v": (510.0, "tests of annealed Ti-6Al-4V (ASM)"),
-}
+# measured fatigue strengths of the material library's alloys, used instead of the estimate:
+# key: (fully reversed strength of a polished specimen in MPa, where it is from, the cycles it is for or
+# None for a fatigue limit, which has no cycle count)
+PUBLISHED: Dict[str, Tuple[float, str, Optional[float]]] = {
+    m.key: (float(m.fatigue_strength_mpa), m.fatigue_basis or "the material library", m.fatigue_cycles)
+    for m in mat.MATERIALS if m.fatigue_strength_mpa}
 KINDS_OF_METAL = "steel, stainless steel, cast iron, aluminium, titanium, brass or copper"
+RULE_FAMILIES = "steels, cast irons, titanium, aluminium and copper alloys"
 
 
 def fatigue_material(name: Optional[str] = None, tensile: Optional[float] = None, yield_: Optional[float] = None,
@@ -74,7 +73,7 @@ def fatigue_material(name: Optional[str] = None, tensile: Optional[float] = None
                         "tensile_strength_mpa and yield_mpa" % (name, KINDS_OF_METAL))
     m = found.material
     key, category = (m.key, m.category) if m is not None else ("", "")
-    rm = float(tensile) if tensile else TENSILE.get(key)
+    rm = float(tensile) if tensile else (m.tensile_strength_mpa if m is not None else None)
     if not rm:
         raise ToolError("no tensile strength for %s here; give tensile_strength_mpa" % found.name)
     if yield_:
@@ -88,15 +87,20 @@ def fatigue_material(name: Optional[str] = None, tensile: Optional[float] = None
     if endurance:
         out["specimen"], out["basis"] = float(endurance), "given"
     elif key in PUBLISHED and not tensile:
-        out["specimen"], out["basis"] = PUBLISHED[key]
+        out["specimen"], out["basis"], cycles = PUBLISHED[key]
+        if cycles:
+            out["knee"] = cycles
+        if not rule:  # a non-ferrous metal without a rule: its strength keeps falling with the cycles
+            out["limit"] = False
     elif rule:
         out["specimen"] = min(rule[0] * rm, rule[1]) if rule[1] else rule[0] * rm
         out["basis"] = rule[4]
     else:
+        plastics = (" The fatigue of plastics depends on the frequency, the temperature and, for printed parts, "
+                    "the layers.") if category in ("plastic", "elastomer", "composite") else ""
         raise ToolError(
-            "there is no endurance limit estimate for %s (%s): the rules here are for metals. The fatigue of "
-            "plastics depends on the frequency, the temperature and, for printed parts, the layers. With a "
-            "measured value, give endurance_limit_mpa" % (found.name, category or "unknown kind"))
+            "there is no endurance limit estimate for %s (%s): the rules here are for %s.%s With a measured "
+            "value, give endurance_limit_mpa" % (found.name, category or "unknown kind", RULE_FAMILIES, plastics))
     if out["specimen"] >= rm:
         raise ToolError("the endurance limit must be below the tensile strength (%s MPa)" % r(rm, 1))
     notes = [] if tensile else [n for n in (found.assumption, m.note if m is not None else None) if n]
@@ -464,8 +468,10 @@ def fatigue_check(a: Dict[str, Any], fea: Optional[Dict[str, Any]] = None) -> Di
     rm, sy, category = m["tensile"], m["yield"], m["category"]
     notes.extend(m.get("notes", []))
 
-    notch = notch_factors(category, rm, a.get("notch"), d, a.get("shoulder_diameter"), a.get("notch_radius"),
-                          a.get("kt"), a.get("kts"))
+    # grey iron hardly feels a notch (q = 0.2); ductile iron, the cast iron with a yield strength, is not
+    # covered by that rule and gets the full Kt
+    notch = notch_factors("ductile iron" if category == "cast iron" and sy else category, rm, a.get("notch"), d,
+                          a.get("shoulder_diameter"), a.get("notch_radius"), a.get("kt"), a.get("kts"))
     kf = notch["kf"]
     out: Dict[str, Any] = {"material": m["name"], "tensile_strength_mpa": r(rm, 1)}
     if sy:
@@ -634,7 +640,7 @@ def fatigue_check(a: Dict[str, Any], fea: Optional[Dict[str, Any]] = None) -> Di
                 notes.append("min_solid_diameter keeps the notch's fatigue factors; check again at the new size")
     out["method"] = "stress-life (Shigley ch. 6): Marin factors, notch sensitivity, %s mean stress line" % (
         criterion.replace("_", " "))
-    if category == "cast iron":
+    if category == "cast iron" and not sy:
         notes.append("cast iron is brittle: the estimate is rough, keep a larger safety factor")
     if warnings:
         out["warnings"] = warnings

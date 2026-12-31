@@ -85,7 +85,7 @@ Ctrl+K "stress", "fea" or "safety factor" writes a starter request.
 | `large_deflection` | `true` includes large deflections (geometric nonlinearity; see [Large deflections](#large-deflections)). Static only; slower. |
 | `plasticity` | `true` lets the material yield (see [Beyond yield](#beyond-yield-plasticity)). Static only; needs a yield strength; much slower. |
 | `unload` | With `plasticity`: `true` takes the loads away again and reports what stays (`plasticity.permanent`). |
-| `elongation_percent` | Optional elongation at break in percent, for the hardening curve of `plasticity` (materials without one in the [table](materials.md#built-in-materials)). |
+| `elongation_percent` | Optional elongation at break in percent, for the hardening curve of `plasticity` (materials without one in the [library](materials.md#the-material-library)). |
 | `mesh` | `coarse` (seconds), `medium` (default) or `fine` (closer stresses at fillets and holes; up to a few minutes). |
 | `plot` | `stress` (default), `displacement`, `temperature` (with `temperatures`), `plastic_strain` (with `plasticity`) or `none`. |
 | `view` | The plot's camera: `iso` (default), `front`, `back`, `top`, `bottom`, `left`, `right`. |
@@ -157,12 +157,18 @@ parallel.
   ([Heat transfer analysis](thermal.md)) and pass its face temperatures here.
 
 **Material.** `analyze_stress` takes Young's modulus, Poisson's ratio and yield strength from the
-material assigned with `set_material` (see [Materials](materials.md)): the built-in table, or FreeCAD's
-material library on FreeCAD 1.0+. When a material has no Poisson's ratio, a typical value is assumed and
-the result says so (0.38 for plastics, 0.35 for wood, 0.3 otherwise). A material without a yield
-strength but with a tensile strength (grey cast iron, or any material you pass `tensile_strength_mpa`
-for) is treated as brittle (see [Brittle materials](#brittle-materials)); one with neither (woods, MDF,
-magnets) gets no safety factor.
+material assigned with `set_material` (see [Materials](materials.md)): the built-in material library, or
+FreeCAD's material library on FreeCAD 1.0+. When a material has no Poisson's ratio, a typical value is
+assumed and the result says so (0.38 for plastics, 0.35 for wood, 0.49 for rubber, 0.3 otherwise). A
+material without a yield strength but with a tensile strength (grey cast iron, glass, ceramics, concrete,
+magnets, or any material you pass `tensile_strength_mpa` for) is treated as brittle (see
+[Brittle materials](#brittle-materials)); one with neither (woods) gets no safety factor. Two kinds of
+material get no safety factor from their table strengths, with a note that says why: rubber, which
+stretches far beyond what a linear analysis describes (the result shows its small-strain stiffness), and
+laminates (G-10, carbon fibre), which are far weaker across the plies than in their plane; pass
+`tensile_strength_mpa` to check a laminate against one value. A material with a yield strength that
+breaks at less than 5 % elongation (die castings, cast tooling plate) is checked against yield as usual,
+with a note that it has little reserve beyond it.
 
 ## The result
 
@@ -268,7 +274,7 @@ How it is worked out:
    [`fatigue_check`](engineering.md#fatigue-fatigue_check), so both give the same strength for a
    material: half the tensile strength for steels (at most 700 MPa) and titanium alloys, 0.4 for cast
    iron (at most 160 MPa), aluminium alloys (at most 130 MPa) and copper alloys (at most 100 MPa), and
-   measured values for the aluminium and titanium alloys of the built-in table. It is then reduced for
+   measured values for the alloys of the [material library](materials.md) that have one. It is then reduced for
    the surface finish (Shigley's factors, which fall with the tensile strength: 0.88 for a machined
    surface of S355, 0.69 hot-rolled), for the `reliability` (0.897 at 90 %) and by `factor`. Aluminium
    and copper alloys have no true endurance limit: their fatigue strength keeps falling, so "unlimited"
@@ -276,7 +282,8 @@ How it is worked out:
 3. **The mean stress** counts with the Goodman line: amplitude / fatigue strength + tensile mean stress /
    tensile strength = 1 / safety factor. A compressive mean stress is ignored (neither help nor harm).
    Without a tensile strength the yield strength bounds the mean stress instead (Soderberg, more
-   cautious).
+   cautious). Plastics that yield are treated this way, with the endurance limit you give: the
+   library's tensile strength of a plastic is not used, because the S-N line of step 4 is the metals'.
 4. **A finite life** comes from the straight line in the log-log S-N diagram between 90 % of the tensile
    strength at 1000 cycles (less for steels above 483 MPa) and the endurance limit. `life_cycles` is the estimated life (to two
    figures) where the stress is above the endurance limit, `unlimited_life` is true below it, and
@@ -459,9 +466,10 @@ Also in `plasticity`:
 **The hardening curve** comes from three data-sheet numbers: it runs in a straight line from the yield
 strength (no plastic strain) to the tensile strength at the elongation at break, and is flat beyond.
 A real curve rises faster at first, so the straight line yields a little more than the real material.
-The built-in metals have all three ([table](materials.md#built-in-materials)); `tensile_strength_mpa`
-and `elongation_percent` override them. Without a tensile strength or an elongation (the built-in
-plastics have no tensile strength, as their yield strength is the top of their curve) the material is
+The metals of the [material library](materials.md#the-material-library) have all three;
+`tensile_strength_mpa` and `elongation_percent` override them. Without a tensile strength above the
+yield strength or without an elongation (plastics: their yield strength is the top of their curve) the
+material is
 taken as not hardening at all, with a nominal slope of E/10000 that keeps the equations solvable, and
 the result says so. With `large_deflection` the curve is converted to true stress and logarithmic
 strain, as CalculiX then expects: its end point becomes tensile strength × (1 + A) at ln(1 + A).

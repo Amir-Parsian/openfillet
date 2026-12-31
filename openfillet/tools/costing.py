@@ -50,7 +50,9 @@ PRICE_PER_KG: Dict[str, float] = {
     "oak-white": 4.0, "pine-scots": 1.2, "mdf": 0.8,
     "ndfeb": 60.0,
 }
-# by material category, when the material is not in the table above
+# by material category, when the material is not in the table above. The other categories of the material
+# library (nickel alloys, magnesium, zinc, lead and tungsten, rubber, laminates, glass and ceramics,
+# concrete) have no typical price: an estimate for them needs price_per_kg.
 PRICE_BY_CATEGORY: Dict[str, float] = {"aluminium": 7.0, "steel": 1.8, "stainless steel": 7.0, "copper alloy": 10.0,
                                        "titanium": 45.0, "cast iron": 2.5, "plastic": 25.0, "wood": 2.0,
                                        "magnet": 60.0}
@@ -74,6 +76,16 @@ REMOVAL: Dict[str, Tuple[float, float]] = {
     "aluminium": (25.0, 30.0), "copper alloy": (15.0, 25.0), "plastic": (30.0, 40.0), "wood": (60.0, 60.0),
     "steel": (8.0, 15.0), "cast iron": (8.0, 15.0), "stainless steel": (4.0, 10.0), "titanium": (2.0, 6.0),
 }
+
+# material categories without rates of their own: the class whose rates are nearest (nickel superalloys cut
+# no faster than titanium; magnesium and zinc castings cut at least as fast as aluminium; tungsten heavy
+# alloy about like steel; laminates are routed like plastics, with carbide or diamond tools)
+CLASS_OF_CATEGORY: Dict[str, str] = {"nickel alloy": "titanium", "magnesium": "aluminium", "zinc": "aluminium",
+                                     "metal": "steel", "composite": "plastic"}
+# what is not shaped on a mill or a lathe
+NOT_MACHINED: Dict[str, str] = {"ceramic": "glass and ceramics are ground, not milled or turned",
+                                "concrete": "concrete is cast",
+                                "elastomer": "rubber is moulded or cut from sheet, not milled or turned"}
 
 # drilling feed along the hole, mm/min, by machining class (solid carbide or HSS drills, small holes)
 DRILL_FEED: Dict[str, float] = {
@@ -215,6 +227,8 @@ def machining_class(category: Optional[str], name: str = "") -> str:
     c = (category or "").lower()
     if c in REMOVAL:
         return c
+    if c in CLASS_OF_CATEGORY:
+        return CLASS_OF_CATEGORY[c]
     text = ("%s %s" % (c, name)).lower()
     for word, cls in (("stainless", "stainless steel"), ("titan", "titanium"), ("alumin", "aluminium"),
                       ("brass", "copper alloy"), ("copper", "copper alloy"), ("bronze", "copper alloy"),
@@ -556,7 +570,8 @@ def _fmt(x: float) -> str:
 # comparing processes
 # --------------------------------------------------------------------------------------------
 
-METAL_CATEGORIES = ("aluminium", "steel", "stainless steel", "copper alloy", "titanium", "cast iron")
+METAL_CATEGORIES = ("aluminium", "steel", "stainless steel", "copper alloy", "titanium", "cast iron",
+                    "nickel alloy", "magnesium", "zinc", "metal")
 
 
 def compare_plan(category: Optional[str], flat: bool) -> Tuple[List[str], List[Dict[str, str]]]:
@@ -569,6 +584,10 @@ def compare_plan(category: Optional[str], flat: bool) -> Tuple[List[str], List[D
         why = "a metal part: printed in metal (metal_printing), not in plastic"
         skipped += [{"process": "fdm", "reason": why}, {"process": "sla", "reason": why},
                     {"process": "injection_molding", "reason": "a metal part: die casting is not modelled"}]
+    elif c in ("ceramic", "concrete"):
+        procs = []
+        why = "%s; none of the processes here makes such a part" % NOT_MACHINED[c]
+        skipped += [{"process": p, "reason": why} for p in PROCESSES if p != "sheet_metal"]
     elif c == "wood":
         procs = ["cnc", "cnc_turning"]
         skipped += [{"process": "metal_printing", "reason": "wood is not printed"}, {"process": "fdm", "reason": "wood is not printed"},

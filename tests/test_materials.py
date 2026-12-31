@@ -5,6 +5,7 @@ import math
 import pytest
 
 from openfillet.tools import ToolError, build_registry
+from openfillet.tools import material_library as library
 from openfillet.tools import materials as mat
 from openfillet.tools.material_tools import MassProps, eigen_sym3, inertia_report, shift_inertia, sig
 
@@ -12,26 +13,28 @@ from openfillet.tools.material_tools import MassProps, eigen_sym3, inertia_repor
 RANGES = {
     "aluminium": (2600, 2900),
     "steel": (7750, 7950),
-    "stainless steel": (7850, 8100),
-    "copper alloy": (8300, 9000),
+    "stainless steel": (7650, 8100),  # ferritic and martensitic grades are lighter than austenitic ones
+    "copper alloy": (7400, 9000),  # aluminium bronze is the light one
     "titanium": (4400, 4600),
     "cast iron": (6800, 7400),
-    "plastic": (900, 1500),
-    "wood": (300, 1000),
+    "nickel alloy": (8000, 8500),
+    "magnesium": (1700, 1900),
+    "zinc": (6500, 6800),
+    "metal": (11000, 19000),  # lead, tungsten heavy alloy
+    "plastic": (900, 2200),  # PTFE is the heavy one
+    "elastomer": (1000, 1900),
+    "composite": (1400, 2000),
+    "ceramic": (2200, 4000),
+    "concrete": (2200, 2500),
+    "wood": (100, 1000),  # balsa is the light one
     "magnet": (7300, 7700),  # sintered NdFeB
 }
+METALS = ("aluminium", "steel", "stainless steel", "copper alloy", "titanium", "nickel alloy", "magnesium", "zinc")
 
 
 # ----------------------------------------------------------------------
 # table integrity
 # ----------------------------------------------------------------------
-
-# thermal conductivity in W/(m K) each category must lie in
-THERMAL_RANGES = {
-    "aluminium": (100, 240), "steel": (25, 65), "stainless steel": (12, 30), "copper alloy": (20, 400),
-    "titanium": (5, 25), "cast iron": (30, 70), "magnet": (5, 15), "plastic": (0.1, 0.5), "wood": (0.08, 0.3),
-}
-
 
 def test_table_integrity():
     keys = [m.key for m in mat.MATERIALS]
@@ -39,34 +42,29 @@ def test_table_integrity():
     assert len(keys) == len(set(keys)) and len(names) == len(set(names))
     uuids = [m.freecad_uuid for m in mat.MATERIALS if m.freecad_uuid]
     assert len(uuids) == len(set(uuids))
+    assert set(RANGES) == {c for c, _what in library.CATEGORIES} == {m.category for m in mat.MATERIALS}
     for m in mat.MATERIALS:
         lo, hi = RANGES[m.category]
         assert lo <= m.density <= hi, m.name
         if m.youngs_modulus_gpa is not None:
-            assert 0.5 <= m.youngs_modulus_gpa <= 250, m.name
+            soft = m.category == "elastomer"  # MPa, not GPa
+            assert (0.001 if soft else 0.5) <= m.youngs_modulus_gpa <= (0.05 if soft else 400), m.name
         if m.poisson_ratio is not None:
-            assert 0.2 <= m.poisson_ratio <= 0.5, m.name
+            assert 0.1 <= m.poisson_ratio < 0.5, m.name
         if m.yield_strength_mpa is not None:
             assert 10 <= m.yield_strength_mpa <= 1200, m.name
         if m.thermal_expansion_um_m_k is not None:
-            assert 1 <= m.thermal_expansion_um_m_k <= 200, m.name
-        if m.elongation_percent is not None:  # elongation at break: only for materials that yield
-            assert 1 <= m.elongation_percent <= 150 and m.yield_strength_mpa, m.name
-        if m.category in ("aluminium", "steel", "stainless steel", "copper alloy", "titanium"):
+            assert 1 <= m.thermal_expansion_um_m_k <= 250, m.name
+        if m.category in METALS:
             assert m.youngs_modulus_gpa and m.poisson_ratio and m.yield_strength_mpa, m.name
-        # every material has the thermal properties the heat analysis needs, W/(m K) and J/(kg K)
-        k_lo, k_hi = THERMAL_RANGES[m.category]
-        assert k_lo <= m.thermal_conductivity_w_m_k <= k_hi, m.name
-        assert 350 <= m.specific_heat_j_kg_k <= 2300, m.name
-        assert m.properties()["thermal_conductivity_w_m_k"] == m.thermal_conductivity_w_m_k
-        assert m.properties()["specific_heat_j_kg_k"] == m.specific_heat_j_kg_k
+            assert m.tensile_strength_mpa and m.elongation_percent, m.name
 
 
 def test_proposal_materials_are_present():
     wanted = ["6061", "6082", "7075", "S235", "S355", "1018", "C15", "304", "316", "brass", "copper", "Ti-6Al-4V",
               "cast iron", "ABS", "PLA", "PETG", "ASA", "PA12", "PC", "POM", "PEEK", "oak", "pine", "MDF", "NdFeB"]
     found = {mat.find_material(w, library=None).material.key for w in wanted}
-    assert len(found) == len(mat.MATERIALS)
+    assert len(found) == len(wanted) - 1 and len(mat.MATERIALS) >= 100  # 1018 and C15 are one entry
 
 
 def test_every_name_and_alias_resolves_to_its_material():
@@ -116,6 +114,27 @@ def test_generic_names_point_at_existing_materials():
     ("white oak", "oak-white"),
     ("Scots pine", "pine-scots"),
     ("medium density fiberboard", "mdf"),
+    ("Delrin", "pom-h"),  # DuPont's acetal is the homopolymer
+    ("aluminum 2024-T3", "al-2024-t3"),
+    ("AlMg3", "al-5754-h22"),
+    ("42CrMo4", "steel-4140"),
+    ("AISI 4140", "steel-4140"),
+    ("1.4542", "ss-17-4ph"),
+    ("GGG40", "cast-iron-gjs-400-15"),
+    ("aluminium bronze", "bronze-c95400"),
+    ("titanium grade 2", "ti-grade-2"),
+    ("Inconel 718", "ni-718"),
+    ("AZ31", "mg-az31b"),
+    ("nylon 6", "pa6"),
+    ("PA66 GF30", "pa66-gf30"),
+    ("Teflon", "ptfe"),
+    ("plexiglass", "pmma"),
+    ("Viton", "fkm-75"),
+    ("FR4", "gfrp-g10"),
+    ("carbon fiber", "cfrp-quasi-isotropic"),
+    ("Borofloat 33", "glass-borosilicate"),
+    ("C30/37", "concrete-c30"),
+    ("Baltic birch plywood", "plywood-birch"),
 ])
 def test_lookup_ignores_case_punctuation_and_aliases(text, key):
     res = mat.find_material(text, library=None)
@@ -137,9 +156,22 @@ def test_lookup_ignores_case_punctuation_and_aliases(text, key):
     ("cast iron", "cast-iron-gjl-250"),
     ("gray iron", "cast-iron-gjl-250"),
     ("nylon", "pa12"),
-    ("Delrin", "pom-c"),
     ("oak", "oak-white"),
     ("pine", "pine-scots"),
+    ("alloy steel", "steel-4140"),  # with its filler word: not plain 'steel'
+    ("spring steel", "steel-51crv4"),
+    ("free machining stainless steel", "ss-303"),
+    ("ductile iron", "cast-iron-gjs-400-15"),
+    ("bronze", "bronze-c93200"),
+    ("Inconel", "ni-718"),
+    ("magnesium", "mg-az31b"),
+    ("zamak", "zn-zamak-3"),
+    ("tungsten", "tungsten-heavy-alloy"),
+    ("rubber", "nbr-70"),
+    ("glass", "glass-soda-lime"),
+    ("concrete", "concrete-c30"),
+    ("plywood", "plywood-birch"),
+    ("maple", "maple-hard"),
 ])
 def test_generic_names_state_the_assumption(text, key):
     res = mat.find_material(text, library=None)
@@ -157,8 +189,12 @@ def test_unknown_material_lists_closest_matches():
         mat.find_material("wood", library=None)
     assert all(n in str(exc.value) for n in ("Oak (white)", "Pine (Scots)", "MDF"))
     with pytest.raises(ToolError) as exc:
-        mat.find_material("unobtanium", library=None)
-    assert "Built-in materials:" in str(exc.value) and "PEEK" in str(exc.value)
+        mat.find_material("xyzzy", library=None)  # nothing close: what the library holds, in a line
+    msg = str(exc.value)
+    assert "Built-in materials:" in msg and "list_materials" in msg and "plastic (21: ABS, PLA, PETG, ...)" in msg
+    assert len(msg) < 1500
+    with pytest.raises(ToolError, match="ambiguous|unknown"):
+        mat.find_material("free cutting", library=None)
     with pytest.raises(ToolError):
         mat.find_material("  -- ", library=None)
 
@@ -182,6 +218,7 @@ LIB = [
     mat.LibraryMaterial("4a96627d-6518-458c-8ccf-846f69fd8a50", "Steel-S235JR", 7800.0, "System/Standard/Metal"),
     mat.LibraryMaterial("958b7a5c-4764-4a2f-a450-2153a41fb5ec", "Steel-1C45", 7800.0, "System/Standard/Metal"),
     mat.LibraryMaterial("0e669f57-de27-4915-9a02-124f36047972", "PP-Generic", 900.0, "System/Standard/Thermoplast"),
+    mat.LibraryMaterial("1826c364-d26a-43fb-8f61-288281236836", "Iron-Generic", 7874.0, "System/Standard/Metal"),
     mat.LibraryMaterial("b588224e-e8d6-47ad-ba1f-a058333fd1c6", "Wood-Generic", 700.0, "System/Standard/Wood"),
 ]
 
@@ -204,8 +241,11 @@ def test_freecad_library_names():
     assert res.source == "FreeCAD library" and res.density == 7800 and res.freecad_uuid == LIB[1].uuid
     res = mat.find_material("1C45", library=LIB)
     assert res.name == "Steel-1C45" and res.assumption is None
-    res = mat.find_material("PP", library=LIB)
+    res = mat.find_material("PP-Generic", library=LIB)  # FreeCAD's polypropylene, named exactly
     assert res.name == "PP-Generic" and res.density == 900
+    assert mat.find_material("PP", library=LIB).material.key == "pp"  # the short name is the library's own
+    res = mat.find_material("iron", library=LIB)
+    assert res.name == "Iron-Generic" and res.density == 7874 and "not a specific material" in res.assumption
     res = mat.find_material("wood", library=LIB)
     assert res.name == "Wood-Generic" and "not a specific material" in res.assumption
     with pytest.raises(ToolError) as exc:

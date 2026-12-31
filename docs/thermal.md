@@ -90,10 +90,13 @@ to add (convection, radiation or a held temperature), or to run a transient anal
 
 **Material.** `analyze_heat` takes the thermal conductivity, and for a transient analysis the specific
 heat and density, from the material assigned with `set_material` (see [Materials](materials.md)): the
-built-in table, which has both for every material, or FreeCAD's material library on FreeCAD 1.0+ where
-the material's card carries them. The values are for the solid material at room temperature: a
-3D-printed part with infill conducts less and stores less heat, and wood conducts about 1.8 times
-better along the grain than across it (the table has the value across the grain).
+[material library](materials.md#the-material-library), or FreeCAD's material library on FreeCAD 1.0+
+where the material's card carries them. A few materials have no conductivity or specific heat in the
+library, because their sources give none (an empty cell in its tables: some woods and boards, laminates,
+laser-sintered and printed-metal grades); the tool then asks for `conductivity_w_m_k` or
+`specific_heat_j_kg_k`. The values are for the solid material at room temperature: a 3D-printed part with
+infill conducts less and stores less heat, and wood conducts about 1.8 times better along the grain than
+across it (the library has the value across the grain).
 
 ## The result
 
@@ -243,8 +246,8 @@ The integration tests compare results with textbook solutions:
 
 | Case | Mesh | Expected | Result |
 |------|------|----------|--------|
-| Steel wall 20 mm thick, 50 x 50 mm, one face at 100 °C, the other in 500 W/(m²·K) at 20 °C: heat flow (T₁ − T∞) / (L/kA + 1/hA) | coarse | 84.202 W | 84.20 W |
-| Same: temperature of the cooled face | coarse | 87.362 °C | 87.362 °C |
+| Steel wall 20 mm thick, 50 x 50 mm, one face at 100 °C, the other in 500 W/(m²·K) at 20 °C: heat flow (T₁ − T∞) / (L/kA + 1/hA) | coarse | 84.127 W | 84.13 W |
+| Same: temperature of the cooled face | coarse | 87.302 °C | 87.302 °C |
 | Aluminium wall, 10 W into one face, 50 W/(m²·K) at 25 °C on the other: face temperatures T∞ + Q/hA and + QL/kA | coarse | 105.000 and 105.479 °C | 105.000 and 105.479 °C |
 | Stainless slab 20 mm thick, 50 W generated in it, both faces at 20 °C: rise in the middle q L² / 8k | coarse, medium | 3.086 K | 3.086 K |
 | Aluminium pin fin, 5 mm diameter, 50 mm long, base at 100 °C, 50 W/(m²·K), insulated tip: heat flow √(hPkA) θ tanh(mL) | medium | 2.6354 W | 2.635 W |
@@ -252,13 +255,13 @@ The integration tests compare results with textbook solutions:
 | Same: area of the cylindrical face as meshed | medium | 785.40 mm² | 785.4 mm² |
 | Stainless cylinder, 20 mm diameter and length, 3 W generated in it, 30 W/(m²·K) at 20 °C on all faces: mean surface temperature T∞ + P/hA | coarse | 73.052 °C | 73.052 °C |
 | Steel wall, 5 W in, leaving one face by radiation (ε = 0.8) only: face temperature from P = σ ε A (T⁴ − T∞⁴) | coarse | 203.168 °C | 203.168 °C |
-| Steel wall, one face at 600 °C, the other radiating (ε = 1): radiating face, conduction = radiation | coarse | 588.432 °C, 77.069 W | 588.432 °C, 77.07 W |
+| Steel wall, one face at 600 °C, the other radiating (ε = 1): radiating face, conduction = radiation | coarse | 588.370 °C, 77.046 W | 588.37 °C, 77.05 W |
 | 10 mm aluminium cube cooling from 100 °C in 20 W/(m²·K): T∞ + θ₀ exp(−t/τ), τ = ρcV/hA = 201.6 s, over 2 τ | coarse | | within 0.05 K at every reported time |
 | Same: time to reach 60 °C, τ ln 2 | coarse | 139.7 s | 139.9 s |
 | Same: heat given off, ρcV (T₀ − T) | coarse | 167.34 J | 167.3 J |
 | 10 mm aluminium cube cooling from 400 °C by radiation (ε = 0.9), against the lumped equation integrated numerically | coarse | 253.9 °C after 100 s, 90.27 °C after 600 s | 254.6 and 90.35 °C |
 | Long steel bar, one end suddenly at 100 °C: T(x, t) = Tₛ + (T₀ − Tₛ) erf(x / 2√(αt)) at 5, 10 and 20 mm, 1 to 4 s | medium | | within 0.13 K at 1 s, 0.06 K from 2 s on |
-| Same: heat flow into the end after 4 s, kA (Tₛ − T₀) / √(παt), and heat taken up | medium | 30.62 W, 244.96 J | 30.63 W, 244.9 J |
+| Same: heat flow into the end after 4 s, kA (Tₛ − T₀) / √(παt), and heat taken up | medium | 30.53 W, 244.27 J | 30.54 W, 244.2 J |
 
 In every steady case heat in and heat out agree to better than 0.001 %.
 

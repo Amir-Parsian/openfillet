@@ -11,6 +11,10 @@ import pytest
 from pytest import approx
 
 from openfillet.tools import fem_tools, heat_tools
+from openfillet.tools import materials as mat
+
+S235 = mat.BY_KEY["steel-s235"]  # the tests' steel, as the material library has it
+K_S235, C_S235 = S235.thermal_conductivity_w_m_k, S235.specific_heat_j_kg_k  # W/(m K), J/(kg K)
 
 
 def _have_solver():
@@ -79,9 +83,9 @@ def test_plane_wall_with_a_held_face_and_convection_matches_the_series_resistanc
     r, images = analyze(run, object="Wall", mesh="coarse", temperatures=[{"faces": ["Face1"], "temperature": 100}],
                         convection=[{"faces": ["Face2"], "coefficient": 500, "ambient": 20}])
     # conduction and convection in series: Q = (T1 - Tamb) / (L / (k A) + 1 / (h A))
-    k, h, area, length = 53.3, 500.0, 2.5e-3, 0.02
-    q = (100 - 20) / (length / (k * area) + 1 / (h * area))  # 84.2 W
-    surface = 20 + q / (h * area)  # 87.36 degrees C
+    k, h, area, length = K_S235, 500.0, 2.5e-3, 0.02
+    q = (100 - 20) / (length / (k * area) + 1 / (h * area))  # 84.13 W
+    surface = 20 + q / (h * area)  # 87.30 degrees C
     assert r["analysis"] == "steady"
     assert r["min_c"] == approx(surface, abs=0.01) and r["max_c"] == approx(100)
     assert "Face2" in r["min_at"]["faces"] and "Face1" in r["max_at"]["faces"]
@@ -93,10 +97,10 @@ def test_plane_wall_with_a_held_face_and_convection_matches_the_series_resistanc
     assert r["balance"]["heat_in_w"] == approx(q, rel=1e-3) and r["balance"]["heat_out_w"] == approx(q, rel=1e-3)
     assert r["balance"]["error_percent"] < 0.01
     assert r["insulated"].startswith("4 of the 6 faces have no condition and are insulated")
-    assert r["material"] == {"name": "Structural steel S235", "source": "assigned", "conductivity_w_m_k": 53.3}
+    assert r["material"] == {"name": "Structural steel S235", "source": "assigned", "conductivity_w_m_k": K_S235}
     assert r["conditions"] == ["Face1: held at 100 °C", "Face2: convection, 500 W/(m²·K) to 20 °C"]
     assert "warnings" not in r
-    assert "87.36" in r["summary"] and "steady state" in r["summary"]
+    assert "%g" % r["min_c"] in r["summary"] and "steady state" in r["summary"]
     assert len(images) == 1 and r["plot"].startswith("temperature plot")
     # nothing was added to the document; the result is a hidden property, kept for heat_results
     assert [o.Name for o in doc.Objects] == before
@@ -203,7 +207,7 @@ def test_pin_fin_matches_the_fin_equation(run, doc):
 def test_radiating_face_balances_the_heat_put_in(run, doc):
     wall(doc)
     # 5 W into Face1 leaves Face2 by radiation only: P = sigma e A (T^4 - Tamb^4) gives the face's temperature
-    k, e, area, length, power = 53.3, 0.8, 2.5e-3, 0.02, 5.0
+    k, e, area, length, power = K_S235, 0.8, 2.5e-3, 0.02, 5.0
     t_face = (power / (SIGMA * e * area) + 293.15 ** 4) ** 0.25 - 273.15  # 203.2 degrees C
     r, _ = analyze(run, object="Wall", material="S235", mesh="coarse", plot="none",
                    heat_flux=[{"faces": ["Face1"], "power": power}],
@@ -381,8 +385,8 @@ def test_sudden_surface_temperature_follows_the_semi_infinite_solid(run, doc):
     bar = part(doc, "Bar", Part.makeBox(100, 10, 10))
     end = plane_at(bar, "x", 0)
     # one end of a long bar jumps from 20 to 100 degrees C: T(x, t) = Ts + (T0 - Ts) erf(x / (2 sqrt(a t))),
-    # a = k / (rho c) the diffusivity (15.4 mm^2/s for this steel); the far end does not feel it within 4 s
-    a = 53.3 / (7850 * 440) * 1e6
+    # a = k / (rho c) the diffusivity (15.3 mm^2/s for this steel); the far end does not feel it within 4 s
+    a = K_S235 / (S235.density * C_S235) * 1e6
     xs = [5.0, 10.0, 20.0]
     r, _ = analyze(run, object="Bar", material="S235", analysis="transient", duration=4, initial_temperature=20,
                    steps=4, mesh="medium", plot="none", temperatures=[{"faces": [end], "temperature": 100}],
@@ -390,15 +394,15 @@ def test_sudden_surface_temperature_follows_the_semi_infinite_solid(run, doc):
     for row in r["series"][1:]:  # 1, 2, 3 and 4 s
         exact = [100 - 80 * math.erf(x / (2 * math.sqrt(a * row["time_s"]))) for x in xs]
         assert row["probes_c"] == approx(exact, abs=0.25)
-    # 50 degrees C at x = 10 mm: erf(z) = 5/8 at z = 0.6266, t = (x / (2 z))^2 / a = 4.13 s: not within 4 s
+    # 50 degrees C at x = 10 mm: erf(z) = 5/8 at z = 0.6266, t = (x / (2 z))^2 / a = 4.15 s: not within 4 s
     assert r["until"]["reached"] is False and r["until"]["at"] == "probe 2"
     assert r["max_c"] == approx(100) and r["min_c"] == approx(20, abs=0.05)
     assert r["steady_state"]["close"] is False
     # the heat entering through the hot end: k A (Ts - T0) / sqrt(pi a t)
     assert flow(r, "temperature")["heat_flow_w"] == approx(
-        53.3 * 1e-4 * 80 / math.sqrt(math.pi * a * 1e-6 * 4), rel=0.005)
+        K_S235 * 1e-4 * 80 / math.sqrt(math.pi * a * 1e-6 * 4), rel=0.005)
     # and the heat taken up so far, its integral over time: 2 k A (Ts - T0) sqrt(t / (pi a))
-    assert r["stored_heat_j"] == approx(2 * 53.3 * 1e-4 * 80 * math.sqrt(4 / (math.pi * a * 1e-6)), rel=0.005)
+    assert r["stored_heat_j"] == approx(2 * K_S235 * 1e-4 * 80 * math.sqrt(4 / (math.pi * a * 1e-6)), rel=0.005)
     # the jump is too fast for the first time steps: said in a note, as it lies before the first reported time
     assert "warnings" not in r and r["time_steps"]["note"].startswith("In the first 0.4 s")
 
