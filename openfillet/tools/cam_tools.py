@@ -619,17 +619,20 @@ def _material(ctx: FreeCADContext, obj, given: Optional[str]) -> feeds.Cutting:
             raise ToolError("unknown stock material %r; use one of %s" % (given, ", ".join(feeds.names())))
         return m
     try:
-        from .materials import object_material
+        from .materials import BY_NAME, object_material
 
         assigned = object_material(obj)
     except Exception:
         assigned = None
     if assigned is not None:
-        mat = getattr(assigned, "material", None)
-        for text in (getattr(mat, "category", ""), getattr(mat, "name", ""), getattr(assigned, "name", "")):
-            m = feeds.find(feeds.CATEGORY.get(text, text)) if text else None
-            if m is not None:
-                return m
+        name = getattr(assigned, "name", "") or ""
+        own = BY_NAME.get(name)
+        m = feeds.for_material(own.category, own.name) if own is not None else feeds.find(name)
+        if m is not None:
+            return m
+        if own is not None:
+            raise ToolError("there are no feeds and speeds for %s (%s). Pass 'material' (%s) to use the values "
+                            "of the nearest group" % (own.name, own.category, ", ".join(feeds.names())))
     raise ToolError("say what the stock is made of: 'material' (%s), or assign the part a material"
                     % ", ".join(feeds.names()))
 

@@ -117,8 +117,9 @@ def test_both_fatigue_tools_agree_on_a_material():
             assert m.tensile_strength_mpa == TENSILE[m.key], m.name  # one tensile strength per material
         if m.category not in fem_checks.FATIGUE_RULES:
             continue
+        stress = min(120.0, 0.5 * m.tensile_strength_mpa)  # within reach of the weak ones (pure aluminium, copper)
         for surface, reliability, cycles in (("machined", "90", None), ("hot_rolled", "99", 2e5)):
-            asked = {"material": m.name, "stress_max_mpa": 120.0, "stress_ratio": 0.0, "surface": surface,
+            asked = {"material": m.name, "stress_max_mpa": stress, "stress_ratio": 0.0, "surface": surface,
                      "reliability": reliability}
             if cycles:
                 asked["cycles"] = cycles
@@ -126,7 +127,7 @@ def test_both_fatigue_tools_agree_on_a_material():
             line = fem_checks.fatigue_strength(m.category, m.tensile_strength_mpa, m.yield_strength_mpa,
                                                surface=surface, reliability=reliability, key=m.key)
             assert round(line.endurance_mpa, 1) == theirs["endurance_limit"]["part_mpa"], m.name
-            point = fem_checks.fatigue_point(120.0, 0.0, line, cycles)
+            point = fem_checks.fatigue_point(stress, 0.0, line, cycles)
             assert round(point["safety_factor"], 2) == theirs["safety_factor"], m.name
             if theirs["infinite_life"]:
                 assert point.get("unlimited_life"), m.name
@@ -135,7 +136,7 @@ def test_both_fatigue_tools_agree_on_a_material():
             else:
                 assert point["life_cycles"] == approx(theirs["life_cycles"], rel=0.01), m.name
             checked += 1
-    assert checked >= 24
+    assert checked >= 90
 
 
 def test_fatigue_needs_values_it_cannot_guess():
