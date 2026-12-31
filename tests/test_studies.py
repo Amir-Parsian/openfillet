@@ -357,6 +357,24 @@ def test_rerun_needs_the_tool_and_stops_when_asked(stale):
     assert out["failed"][0]["error"] == "the simulate_dynamics tool is not available (turned off in Settings?)"
 
 
+def test_a_rerun_writes_no_file_that_the_model_file_names(stale):
+    """The studies come from the model file, which may be someone else's: a stored setup that names an
+    output file must not make a rerun write it (a rerun passes overwrite)."""
+    reg, ctx = registry(), Ctx(Doc())
+    run(reg, ctx, "simulate_dynamics", duration=0.4)
+    store = studies.load(ctx)
+    store["studies"][0]["arguments"].update({"csv": "run.csv", "frames": 9})
+    studies.save(ctx, store)
+    seen = []
+    tool = reg.get("simulate_dynamics")
+    inner = tool.func
+    tool.func = lambda c, a: seen.append(dict(a)) or inner(c, a)
+    out = run(reg, ctx, "simulation_studies", action="rerun", study="s1")
+    assert [r["id"] for r in out["reran"]] == ["s1"] and not out.get("failed")
+    assert seen[0].get("csv") is None and seen[0]["frames"] == 0
+    assert seen[0]["duration"] == 0.4  # the setup itself is the stored one
+
+
 def test_what_the_3d_view_holds_belongs_to_the_study_that_made_it(stale, monkeypatch):
     reg, ctx = registry(), Ctx(Doc())
     alive = {"results": True}

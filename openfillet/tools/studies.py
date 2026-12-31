@@ -733,7 +733,9 @@ def rerun(ctx: Any, reg: ToolRegistry, ref: Any) -> Dict[str, Any]:
             failed.append(dict(entry, error="the %s tool is not available (turned off in Settings?)" % before["tool"]))
             continue
         try:
-            args = dict(before.get("arguments") or {})
+            # The setup comes from the model file, which may be someone else's: what names a file to
+            # write is dropped again here, so that a rerun writes only what the tool writes by itself.
+            args = study_arguments(tool.name, before.get("arguments") or {})
             if "overwrite" in (tool.parameters.get("properties") or {}):
                 args["overwrite"] = True  # whatever it still writes replaces what the earlier run wrote
             ctx.invoke(tool, reg.prepare(ToolCall("study", tool.name, args)))
