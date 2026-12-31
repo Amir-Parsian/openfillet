@@ -345,6 +345,15 @@ FEATURES: Tuple[Feature, ...] = (
        "large deflection nonlinear",
        "analyze_stress stress_results",
        "Fix the bottom face, put 500 N down on the top face and check the safety factor."),
+    _f("heat", "Heat transfer (FEA)", "Inspect",
+       "Find how hot a part gets and where: heat sources, cooling by air or liquid, radiation and held "
+       "temperatures, in the steady state or over time, coloured on the part.",
+       "heat transfer thermal analysis temperature hot cool cooling heating heatsink heat sink fin conduction "
+       "convection radiation emissivity ambient air fan water flux power watt dissipate chip led motor heater "
+       "thermal resistance k/w steady state transient warm up cool down time constant how long overheat soften "
+       "melt insulation insulated internal heat generation joule calculix fea simulation",
+       "analyze_heat stress_results",
+       "The bottom face takes 15 W from a chip and the rest cools in 25 °C air: how hot does it get?"),
     # -- meshes (STL, OBJ, 3MF) -----------------------------------------------------------------------
     _f("mesh-repair", "Repair a mesh (STL, OBJ, 3MF)", "Meshes",
        "Fix an imported mesh: holes, flipped or duplicate triangles, non-manifold parts, self-intersections.",

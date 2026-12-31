@@ -21,6 +21,10 @@ A static analysis can also check **fatigue** under a load that repeats ([Fatigue
 
 In the web app the result also colours the part in the 3D view (see [In the 3D view](#in-the-3d-view)).
 
+How hot a part gets, with heat sources, cooling by air and radiation, and over time, is a separate
+analysis: [heat transfer](heat.md) (`analyze_heat`). Its temperatures can be turned into thermal stress
+here with `heat_analysis`.
+
 It is a design check, not a certification. Read [Limits](#limits) before you rely on a number.
 
 ## Using it
@@ -60,6 +64,7 @@ Ctrl+K "stress", "fea" or "safety factor" writes a starter request.
 | `rotation` | `{"rpm": 6000, "axis": [0, 0, 1], "point": [0, 0, 0]}`: the centrifugal load of a spinning part (needs a density). |
 | `temperature_change` | Heat (+) or cool (-) the whole part by this many kelvin from 20 °C: thermal stress where the supports stop it expanding (needs the material's thermal expansion, or `expansion_um_m_k`). |
 | `temperatures` | Faces held at temperatures, e.g. `[{"faces": ["Face1"], "temperature": 120}, {"faces": ["Face2"], "temperature": 20}]`: the part conducts heat between them (steady state) and the thermal stress follows. Not with `temperature_change`. |
+| `heat_analysis` | `true`: the thermal stress of the part's last steady [`analyze_heat`](heat.md) result, with its heat sources, convection and radiation. Not with `temperatures` or `temperature_change`. |
 | `refine_faces`, `refine_factor` | Mesh these faces finer (default 3 times smaller elements, growing back over a few elements): closer stresses at a fillet or hole without a fine mesh everywhere. |
 | `refine_edges`, `refine_points` | Mesh finer around edges (`["Edge5"]`: an inside corner, a weld toe) or points (`[[x, y, z]]` in mm), with the same `refine_factor`. |
 | `report_faces` | Faces to report the highest stress, safety factor and displacement on (`faces` in the result): a weld, a bolt seat. |
@@ -70,7 +75,7 @@ Ctrl+K "stress", "fea" or "safety factor" writes a starter request.
 | `check_convergence` | `true` solves again with elements 1.5 times smaller and reports how much the peak stress and the displacement changed (see [Mesh convergence](#mesh-convergence)). Static only; slower. |
 | `large_deflection` | `true` includes large deflections (geometric nonlinearity; see [Large deflections](#large-deflections)). Static only; slower. |
 | `mesh` | `coarse` (seconds), `medium` (default) or `fine` (closer stresses at fillets and holes; up to a few minutes). |
-| `plot` | `stress` (default), `displacement`, `temperature` (with `temperatures`) or `none`. |
+| `plot` | `stress` (default), `displacement`, `temperature` (with `temperatures` or `heat_analysis`) or `none`. |
 | `view` | The plot's camera: `iso` (default), `front`, `back`, `top`, `bottom`, `left`, `right`. |
 | `analysis` | `static` (default: stresses under the loads), `modal` (natural frequencies; no loads needed) or `buckling` (how many times the loads would buckle the part). |
 | `modes` | Modal and buckling: how many modes, lowest first (default 6 for modal, 4 for buckling, at most 20). |
@@ -136,6 +141,12 @@ parallel.
   the stress of the uneven expansion follows, all in one CalculiX step. The result gives the lowest and
   highest temperature and `plot: "temperature"` shows the field. Only the held temperatures matter, not
   the conductivity: the steady field between fixed temperatures depends on the shape alone.
+- **The temperatures of a heat analysis** (`heat_analysis: true`) do the same for a part that is heated
+  and cooled in other ways: run [`analyze_heat`](heat.md) first (steady state: heat sources, convection,
+  radiation, held faces), then `analyze_stress` with the supports. It solves those heat conditions again
+  on its own mesh in one step with the stress, so the two meshes need not match; the part is stress-free
+  at 20 °C. It is refused when the part has changed since the heat analysis, or when that was a
+  transient one.
 
 **Material.** `analyze_stress` takes Young's modulus, Poisson's ratio and yield strength from the
 material assigned with `set_material` (see [Materials](materials.md)): the built-in table, or FreeCAD's
@@ -357,7 +368,7 @@ found on the deformed shape.
   stops and says so.
 - The material stays elastic: a large deflection with stress above yield is still not plasticity.
 - It takes a few to some tens of times as long as a linear analysis. It does not go with `temperatures`
-  (use `temperature_change`), nor with modal or buckling analyses.
+  or `heat_analysis` (use `temperature_change`), nor with modal or buckling analyses.
 
 ## Natural frequencies (modal analysis)
 
@@ -544,9 +555,10 @@ singularity, see below).
   them: stresses right at their edges are higher than with a real, flexible bracket. A moment on faces
   that lie along a line (a single edge's width) is refused.
 - **Temperature.** `temperature_change` heats the whole part evenly; `temperatures` gives the steady
-  field between faces held at set temperatures. Heat flux, convection to the air, radiation and
-  transient warming are not offered, nor are temperatures together with `temperature_change`, modal or
-  buckling analyses. Material properties do not change with temperature.
+  field between faces held at set temperatures; `heat_analysis` takes the steady field of a
+  [heat transfer analysis](heat.md) with heat sources, convection and radiation. The three do not
+  combine with each other, nor with modal or buckling analyses, and the stress of a transient
+  temperature field is not offered. Material properties do not change with temperature.
 - **Buckling is linear.** The factor assumes a perfect part and elastic material; post-buckling,
   imperfection sensitivity and plastic collapse are not modelled.
 - **Refinement.** `refine_faces`, `refine_edges` and `refine_points` share one `refine_factor`; a point
@@ -578,6 +590,8 @@ singularity, see below).
 - `openfillet/tools/fem_more.py`: moments and remote loads, springs, inclined symmetry planes and face
   temperatures (plain Python; hooked into `fem.py`). Tests: `tests/test_fem_more.py` and
   `tests/freecad/test_fem_more_freecad.py`.
+- `openfillet/tools/heat.py` and `heat_tools.py`: the heat transfer analysis ([heat.md](heat.md)),
+  which shares the mesh, the programs, the plot and the stored results with this one.
 - `openfillet/tools/fem_checks.py`: the fatigue check, the fracture criterion for brittle materials and
   the convergence verdict (plain Python). The large-deflection step and the search for sharp inside
   corners are in `fem.py`. Tests: `tests/test_fem_checks.py` and

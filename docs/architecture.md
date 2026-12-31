@@ -380,6 +380,20 @@ the code that reads and writes an object's material. `tools/material_tools.py` r
   global axes) is scaled by density to kg*mm^2; tensors are combined with the parallel-axis theorem
   and diagonalised with a Jacobi solver in plain Python, so all of it is unit-tested without FreeCAD.
 
+### Heat transfer
+`tools/heat_tools.py` registers `analyze_heat` (user guide: [heat.md](heat.md)) and `tools/heat.py` holds
+everything that needs no FreeCAD: the conditions, the CalculiX heat transfer deck (steady, or transient
+with automatic time increments and results at 20 time points), and the heat accounting. It reuses the
+stress analysis's mesh, program runner, plot and stored results (below). Heat loads, convection and
+radiation are written as loads on element faces, which CalculiX integrates over curved faces; areas and
+heat totals use the same three-point rule on the 6-node triangles, so a power in W is applied exactly
+on curved faces too. The heat through a held face is CalculiX's reaction (`RFL`), which leaves out loads
+applied to the held nodes themselves, so those are added back; heat in and out of a steady result must
+agree within 1 % or the direct solver repeats the solve and the result is then refused. The summary is
+stored in a hidden `CopilotHeat` property together with the conditions, which is what
+`analyze_stress(heat_analysis=true)` reads: it writes the same conditions into its coupled
+temperature-displacement step (`heat.Coupled`), so the stress mesh need not match the heat mesh.
+
 ### Stress analysis
 `tools/fem_tools.py` registers `analyze_stress` and `stress_results`; the user guide is [fem.md](fem.md).
 The checks on top of a static result (fatigue, fracture of brittle materials, mesh convergence) are in
