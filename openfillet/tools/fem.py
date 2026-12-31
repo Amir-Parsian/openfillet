@@ -658,6 +658,16 @@ def centrifugal_loads(mesh: Mesh, density_kg_m3: float, rpm: float, axis: Sequen
     return forces, total
 
 
+def node_volumes(mesh: Mesh) -> Dict[int, float]:
+    """Each node's share of the volume: a tenth of every tetrahedron it belongs to."""
+    out: Dict[int, float] = {}
+    for t in mesh.tets:
+        share = tet_volume(mesh, t) / 10.0
+        for n in t:
+            out[n] = out.get(n, 0.0) + share
+    return out
+
+
 def load_scale(forces: Dict[int, List[float]], applied: Sequence[float]) -> float:
     """How big the loads are, for the equilibrium check: the resultant, or half the sum of the nodal forces'
     sizes when they cancel out (a torque, a spinning part)."""
@@ -790,7 +800,8 @@ def _fmt(x: float) -> str:
 def ccx_input(mesh: Mesh, material: ElasticMaterial, fixed_nodes: Sequence[int],
               forces: Dict[int, List[float]], modes: int = 0, supports: Optional[Sequence[Support]] = None,
               temperature: Optional[Tuple[float, float]] = None, buckling: int = 0,
-              springs: Any = None, face_temperatures: Sequence[Any] = (), nonlinear: bool = False) -> str:
+              springs: Any = None, face_temperatures: Sequence[Any] = (), nonlinear: bool = False,
+              plastic: Any = None) -> str:
     """A CalculiX input deck (C3D10 elements): a linear static step with the loads as nodal forces, or
     with ``modes`` > 0 a frequency step for the lowest natural frequencies and their mode shapes, or with
     ``buckling`` > 0 a linear buckling step for the lowest buckling factors of the loads.
@@ -800,14 +811,18 @@ def ccx_input(mesh: Mesh, material: ElasticMaterial, fixed_nodes: Sequence[int],
     ``supports`` replaces ``fixed_nodes`` (all held in place) with fixed, sliding, symmetry and moved faces;
     ``temperature`` (from, to) in degrees C heats or cools the whole part (needs the expansion).
     ``springs`` (a :class:`fem_more.SpringDeck`) adds elastic supports; ``face_temperatures`` holds faces at
-    temperatures, solved with the stress in one coupled step (see :mod:`fem_more`)."""
+    temperatures, solved with the stress in one coupled step (see :mod:`fem_more`). ``plastic`` (a
+    :class:`fem_plastic.PlasticStep`) lets the material yield: the load goes on in increments and a second
+    step takes it away again (see :mod:`fem_plastic`)."""
     if supports or springs is not None or face_temperatures:
         return _ccx_general(mesh, material, forces, modes, list(supports or []), temperature, buckling,
-                            springs=springs, face_temperatures=face_temperatures, nonlinear=nonlinear)
-    if temperature is not None or buckling:
+                            springs=springs, face_temperatures=face_temperatures, nonlinear=nonlinear,
+                            plastic=plastic)
+    if temperature is not None or buckling or plastic is not None:
         fixed_faces = sorted({f for t, f in zip(mesh.tris, mesh.tri_face) if set(t) <= set(fixed_nodes)})
         return _ccx_general(mesh, material, forces, modes, [Support(fixed_faces, {1: 0.0, 2: 0.0, 3: 0.0})],
-                            temperature, buckling, fixed_nodes=list(fixed_nodes), nonlinear=nonlinear)
+                            temperature, buckling, fixed_nodes=list(fixed_nodes), nonlinear=nonlinear,
+                            plastic=plastic)
     out: List[str] = ["** written by OpenFillet (analyze_stress); units mm, N, MPa, t/mm^3", "*NODE, NSET=Nall"]
     nodes = mesh.nodes
     for nid in mesh.used_nodes():
@@ -856,8 +871,8 @@ def static_step(nonlinear: bool) -> List[str]:
 def _ccx_general(mesh: Mesh, material: ElasticMaterial, forces: Dict[int, List[float]], modes: int,
                  supports: Sequence[Support], temperature: Optional[Tuple[float, float]], buckling: int,
                  fixed_nodes: Optional[List[int]] = None, springs: Any = None,
-                 face_temperatures: Sequence[Any] = (), nonlinear: bool = False) -> str:
-    from . import fem_more
+                 face_temperatures: Sequence[Any] = (), nonlinear: bool = False, plastic: Any = None) -> str:
+    from . import fem_more, fem_plastic
 
     out: List[str] = ["** written by OpenFillet (analyze_stress); units mm, N, MPa, t/mm^3", "*NODE, NSET=Nall"]
     nodes = mesh.nodes
@@ -897,6 +912,8 @@ def _ccx_general(mesh: Mesh, material: ElasticMaterial, forces: Dict[int, List[f
     out += fem_more.equation_lines(equations)
     out += ["*MATERIAL, NAME=MAT", "*ELASTIC", "%s,%s" % (_fmt(material.youngs_modulus_mpa),
                                                           _fmt(material.poisson_ratio))]
+    if plastic is not None:
+        out += plastic.model.lines()
     tsets = fem_more.temperature_sets(mesh.face_nodes, face_temperatures) if face_temperatures else []
     if tsets:
         if not material.expansion_per_k:
@@ -930,6 +947,8 @@ def _ccx_general(mesh: Mesh, material: ElasticMaterial, forces: Dict[int, List[f
         return "\n".join(out) + "\n"
     if tsets:
         step = ["*STEP", "*COUPLED TEMPERATURE-DISPLACEMENT, STEADY STATE", "1.,1."]
+    elif plastic is not None:
+        step = fem_plastic.loading_lines(nonlinear)
     else:
         step = ["*STEP", "*BUCKLE", "%d" % buckling] if buckling else static_step(nonlinear)
     out += step + boundary
@@ -945,10 +964,17 @@ def _ccx_general(mesh: Mesh, material: ElasticMaterial, forces: Dict[int, List[f
     if buckling:
         out += ["*NODE FILE", "U", "*END STEP"]
         return "\n".join(out) + "\n"
-    out += ["*NODE FILE", "U" + (",NT" if tsets else ""), "*EL FILE", "S"]
+    if plastic is not None:
+        out += fem_plastic.output_lines()
+    else:
+        out += ["*NODE FILE", "U" + (",NT" if tsets else ""), "*EL FILE", "S"]
     for i in range(len(supports) + (len(springs.per_spring) if springs is not None else 0)):
         out += ["*NODE PRINT, NSET=NR%d, TOTALS=ONLY" % (i + 1), "RF"]
     out += ["*NODE PRINT, NSET=Nfixed, TOTALS=ONLY", "RF", "*END STEP"]
+    if plastic is not None and plastic.unload:
+        # the supports stay; moved faces (a value other than 0) are let go
+        stay = [ln for ln in boundary[1:] if ln.endswith(",0.")]
+        out += fem_plastic.unloading_lines(nonlinear, stay)
     return "\n".join(out) + "\n"
 
 
@@ -981,6 +1007,51 @@ def run_program(args: List[str], cwd: str, timeout: float, what: str,
         tail = "\n".join(output.strip().splitlines()[-6:])
         raise ProgramError("%s failed (exit code %d): %s" % (what, proc.returncode, tail[-800:]))
     return output, time.monotonic() - started
+
+
+def run_watched(args: List[str], cwd: str, timeout: float, what: str, watch: Callable[[str], bool],
+                env: Optional[Dict[str, str]] = None) -> Tuple[str, float, bool]:
+    """Run a program and hand its output to ``watch`` line by line as it comes; when ``watch`` returns
+    True the program is stopped. Returns (the output so far, seconds taken, whether it was stopped)."""
+    import threading
+
+    started = time.monotonic()
+    kw: Dict[str, Any] = {}
+    if os.name == "nt":
+        kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        proc = subprocess.Popen(args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                stdin=subprocess.DEVNULL, env=env, **kw)
+    except OSError as exc:
+        raise ProgramError("could not start %s (%s): %s" % (what, args[0], exc))
+    late: List[bool] = []
+
+    def too_late() -> None:
+        late.append(True)
+        proc.kill()
+
+    timer = threading.Timer(timeout, too_late)
+    timer.daemon = True
+    timer.start()
+    lines: List[str] = []
+    stopped = False
+    try:
+        for raw in proc.stdout:  # type: ignore[union-attr]
+            line = raw.decode("utf-8", "replace")
+            lines.append(line)
+            if not stopped and watch(line):
+                stopped = True
+                proc.kill()
+        proc.wait()
+    finally:
+        timer.cancel()
+        if proc.stdout is not None:
+            proc.stdout.close()
+    if late and not stopped:
+        raise ProgramError("%s took longer than %d seconds and was stopped. Use a coarser mesh (mesh='coarse'), "
+                           "or simplify the part (small fillets, holes and text make many elements)"
+                           % (what, int(timeout)))
+    return "".join(lines), time.monotonic() - started, stopped
 
 
 def solver_env(threads: int, base: Optional[Dict[str, str]] = None) -> Dict[str, str]:
@@ -1345,9 +1416,10 @@ def near_supports(mesh: Mesh, fixed_faces: Sequence[int], size: float, diagonal:
 
 def summarize(sol: Solution, material: ElasticMaterial, fixed_faces: Sequence[int], applied: Sequence[float],
               size: float, diagonal: float, min_dimension: float, scale: Optional[float] = None,
-              report_faces: Sequence[int] = (), nonlinear: bool = False) -> Dict[str, Any]:
+              report_faces: Sequence[int] = (), nonlinear: bool = False, plastic: bool = False) -> Dict[str, Any]:
     """What the model needs: peaks with locations, safety factor, equilibrium and warnings.
-    ``nonlinear`` says the result comes from a large-deflection analysis (no warning about one)."""
+    ``nonlinear`` says the result comes from a large-deflection analysis (no warning about one) and
+    ``plastic`` that the material could yield (the result says what yielding does, not to avoid it)."""
     mesh = sol.mesh
     faces_of = node_faces(mesh)
     surface = {nid: mesh.nodes[nid] for nid in faces_of}
@@ -1410,7 +1482,7 @@ def summarize(sol: Solution, material: ElasticMaterial, fixed_faces: Sequence[in
         sf["safety_factor"] = sig(material.yield_strength_mpa / peak_vm, 3) if peak_vm > 0 else None
         if at_support and peak_away is not None and vm[peak_away] > 0:
             sf["safety_factor_away_from_supports"] = sig(material.yield_strength_mpa / vm[peak_away], 3)
-        if peak_vm > material.yield_strength_mpa:
+        if peak_vm > material.yield_strength_mpa and not plastic:
             warnings.append("The stress exceeds the yield strength: the part would deform permanently there. "
                             "Linear results above yield are not accurate; strengthen the part and run again.")
     elif material.tensile_strength_mpa:
