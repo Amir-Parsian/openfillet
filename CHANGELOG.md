@@ -10,6 +10,20 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- **Flow analysis (CFD)** (`analyze_flow` and `flow_results`, loaded with the new `flow` tool group): the
+  steady flow of air, water or another fluid **around a part** (drag, lift and side force, the force and
+  moment in document axes, drag and lift coefficients on the measured frontal area, drag power; a free
+  stream or a fixed or moving ground; solids and closed meshes such as an imported STL) or **through a
+  part** (the fluid's volume as a solid, with inlets by speed or flow rate and outlets by pressure: the
+  pressure drop, total-pressure loss, loss coefficient, the flow at each opening and how it divides, the
+  force on the walls). Laminar or turbulent (k-omega SST), chosen from the Reynolds number. A colour picture
+  shows speed or pressure on a cut through the flow, or the pressure on the walls, which also colours the
+  part in the web app's 3D view. Fluids come from a table (air, water, gases, oils) at a temperature, or
+  from a density and viscosity. The result says whether the flow settled and warns about what limits it;
+  `keep_case` keeps the case for ParaView. It runs **OpenFOAM** (the openfoam.com releases, v1912 or newer),
+  which is installed separately and found on its own (`OPENFILLET_OPENFOAM` points at another place); tested
+  on Linux. The case writer, the readers and the force and flow calculations are a new pure-Python package,
+  `openfillet.cfd`. See [docs/cfd.md](docs/cfd.md).
 - **Dynamic simulation of assemblies** (`simulate_dynamics`, loaded with the new `dynamics` tool group): an
   assembly simulated over time as rigid bodies. Masses come from the parts' materials; grounded parts stay
   put, parts joined by fixed joints move as one, and revolute, slider, cylindrical and ball joints move

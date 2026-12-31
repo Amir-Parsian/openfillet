@@ -96,9 +96,15 @@ jobs:
         run: |
           which ccx gmsh
           gmsh --version
+      - name: Flow solver (analyze_flow)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends openfoam
+          command -v blockMesh snappyHexMesh checkMesh simpleFoam
       - name: Headless integration tests
         env:
           OPENFILLET_REQUIRE_FEM: "1"  # the stress analysis tests must run, not skip
+          OPENFILLET_REQUIRE_CFD: "1"  # nor the flow analysis tests
         run: python -m pytest -v tests/freecad
       - name: Desktop app finds FreeCAD and starts it as its engine
         if: ${{ !cancelled() }}

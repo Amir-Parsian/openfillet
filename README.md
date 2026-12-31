@@ -191,6 +191,11 @@ installing anything else.
     life), a fracture check for brittle materials such as cast iron, a mesh-convergence check with a
     warning when the peak sits in a sharp inside corner, and large deflections for thin parts that bend
     a lot. See [docs/fem.md](docs/fem.md).
+  - flow analysis (CFD): the flow of air, water or another fluid around a part (drag, lift, the wind's
+    force and moment, with a fixed or moving ground) or through one (pressure drop, loss coefficient, how
+    the flow divides between outlets), laminar or turbulent, with a colour picture of speed or pressure
+    on a cut through the flow or of the pressure on the walls (also on the part in the web app's 3D
+    view), solved with OpenFOAM, which you install separately. See [docs/cfd.md](docs/cfd.md).
   - hand calculations: ISO 286 fits and press fits (holding torque, shrink temperature), tolerance
     stack-ups (worst case and RSS), bearing life (ISO 281), shaft strength, fatigue under repeated loads
     (endurance limit, notch factors, safety factor and life in cycles, also from a stress analysis), DIN 6885
@@ -280,6 +285,10 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
 - Stress analysis: one solid at a time, elastic material: no contact or plasticity; fatigue is a
   stress-life estimate for one load that repeats; buckling is linear (buckling factors, no
   post-buckling); modal analysis without damping or amplitudes ([stress analysis](docs/fem.md#limits)).
+- Flow analysis: steady, incompressible flow of one fluid only: no heat, free surfaces, moving parts or
+  supersonic flow; the drag of smooth rounded shapes at high Reynolds numbers comes out too low; a flow
+  through a part needs the fluid's volume as a solid; run on Linux only so far
+  ([flow analysis](docs/cfd.md#limits)).
 - Hand calculations: fatigue of welds, plastics and printed parts, shaft deflection between bearings,
   angular contact and tapered bearings, V-belts and chains
   ([engineering calculations](docs/engineering.md#limits)).
@@ -294,7 +303,8 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
 don't promise that a part will print or machine ([docs/dfm.md](docs/dfm.md)). Mass assumes a uniform, solid
 material. The stress analysis assumes an elastic material and its fatigue check is an estimate from typical
 values: a design check rather than a certification. It needs Gmsh and CalculiX
-([docs/fem.md](docs/fem.md)). Check dimensions yourself.
+([docs/fem.md](docs/fem.md)). The flow analysis is an estimate on a coarse mesh with a turbulence model, good
+for comparing shapes; it needs OpenFOAM ([docs/cfd.md](docs/cfd.md)). Check dimensions yourself.
 
 **Still changing.** Settings, tool names and the MCP surface may change before 1.0; the
 [changelog](CHANGELOG.md) will say when they do.
@@ -455,6 +465,8 @@ Some examples:
 - *"Check the bracket for FDM printing and fix what would fail."* (see [manufacturing checks](docs/dfm.md))
 - *"Fix the two bolt holes and hang 200 N from the end of the arm: will it hold in PLA? Thicken it until the
   safety factor is 2."* (see [stress analysis](docs/fem.md))
+- *"How much drag does the housing have in air at 60 km/h?"* / *"12 L/min of water goes in at the big port:
+  what is the pressure drop, and how much comes out of each outlet?"* (see [flow analysis](docs/cfd.md))
 - *"Export the body as STEP and STL to ~/exports."*
 - *"Import outline.dxf, pad it 3 mm and add the holes."* / *"Export the top face as DXF for laser cutting."*
 - *"Make an A3 drawing with front, top, right and iso views, dimensions and hole callouts, and export
@@ -952,7 +964,8 @@ python -m pytest tests/freecad                      # integration tests, run wit
 CI (`.github/workflows/ci.yml`) runs on pull requests into main, nightly and when started by hand; a newer
 push to a pull request cancels the run before it. It runs the unit tests on Python 3.8 to 3.13 (on macOS
 and Windows nightly and by hand). It also installs FreeCAD from
-conda-forge to run the headless integration suite (including every benchmark reference solution and the
+conda-forge to run the headless integration suite (including every benchmark reference solution, stress
+analyses with Gmsh and CalculiX, flow analyses with OpenFOAM, and the
 desktop app with a real FreeCAD as its engine), a replay
 of the recorded benchmark cassettes, and a GUI smoke test. The smoke test drives the real chat panel under
 Xvfb, exports a drawing through TechDraw's GUI, then lets an MCP client drive the same window, and uploads
