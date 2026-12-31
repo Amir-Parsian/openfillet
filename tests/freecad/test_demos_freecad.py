@@ -7,6 +7,7 @@ tool changed, re-record the demos (``tests/demo_scripts.py --record openfillet/r
 
 import json
 import os
+import sys
 
 import pytest
 
@@ -14,6 +15,8 @@ from openfillet.config import Profile, Settings
 from openfillet.web import demos
 from openfillet.web.service import FreeCADBackend, FreeCADWorker, ProjectService
 from openfillet.web.store import ProjectStore
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
 @pytest.fixture
@@ -65,6 +68,34 @@ def test_every_demo_replays_cleanly(web, demo_id):
     project = svc.project(pid)
     assert project["demo"] == demo_id and project["turn"] is None
     assert [e["kind"] for e in project["transcript"]].count("user") == len(demo.prompts)
+
+
+def test_the_recorder_records_every_demo_when_run_as_a_program(tmp_path):
+    """``python tests/demo_scripts.py --record DIR``, the command in docs/first-run.md.
+
+    The web service wants the user's consent for the profile's model service before a turn. These tests
+    have it for every service (tests/conftest.py), a program has it for none, so the recorder runs as a
+    process of its own here, with a settings folder in which no service is allowed. Its scripted "service"
+    is never contacted, and the recorder has to allow it for itself, for the recording only."""
+    import subprocess
+
+    import FreeCAD
+
+    settings = tmp_path / "settings"  # where this process would keep consent.json
+    env = dict(os.environ, FREECAD_LIB=os.path.dirname(FreeCAD.__file__),
+               OPENFILLET_CONFIG=str(settings / "config.json"))
+    env.pop("OPENFILLET_ALLOW_REMOTE", None)
+    out = tmp_path / "demos"
+    proc = subprocess.run([sys.executable, os.path.join(ROOT, "tests", "demo_scripts.py"), "--record", str(out)],
+                          env=env, cwd=str(tmp_path), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          universal_newlines=True, timeout=600)
+    assert proc.returncode == 0, proc.stdout[-3000:]  # 1: a tool call or a turn failed, or it could not start
+    shipped = demos.list_demos()
+    assert sorted(os.listdir(str(out))) == sorted("%s.json" % d.id for d in shipped), proc.stdout[-3000:]
+    recorded = demos.list_demos(str(out))  # read as the app reads them
+    assert [(d.id, d.label, d.prompts) for d in recorded] == [(d.id, d.label, d.prompts) for d in shipped]
+    assert all(d.label == "scripted" and d.cassette.interactions for d in recorded)
+    assert not settings.exists()  # the permission was the recording's own: nothing was kept
 
 
 def test_sample_project_builds_the_enclosure(web, App):
