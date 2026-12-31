@@ -5,8 +5,8 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-blue.svg)](pyproject.toml)
 
-**Say what the part should be; the copilot builds it in FreeCAD as real, editable CAD, one undo step at a
-time, with the model of your choice.**
+**Say what the part should be: the copilot builds it in FreeCAD as real, editable CAD, checks it with
+analyses that run on your computer and gets it ready to make, with the model of your choice.**
 
 [![One sentence becomes a pillow-block bearing housing; the bearing is changed in place, the part is checked
 for CNC milling and fixed by hand, a drawing with a section is made, and the part is cut open in the 3D

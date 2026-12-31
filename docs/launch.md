@@ -1,7 +1,7 @@
 # Launch: repository metadata, release checklist and the name
 
 For the repository owner. Done so far: the repository is renamed, released, and has a description, topics and
-the website link. Still to do: the social preview, and setting the newer description and the `text-to-cad`
+the website link. Still to do: the social preview, and setting the newest description and the `text-to-cad`
 topic below, which are not live yet. The plan for finding the first users is in [promotion.md](promotion.md).
 
 - [Repository metadata](#repository-metadata): description, website, topics and the `gh api` commands
@@ -17,21 +17,22 @@ topic below, which are not live yet. The plan for finding the first users is in 
 
 ## Repository metadata
 
-The topics were set on 2026-12-16, the description below on 2026-12-31, and the website is the PyPI page.
+The topics were set on 2026-12-16, the description before the one below on 2026-12-31, and the website is the PyPI page.
 **Not live yet** (checked on 2026-12-31): the topic `text-to-cad`; the repository still has the topic `step`
 in its place. Run the topics command at the end of this section, or change them under **About** on the
 repository's page. A Claude Code cloud session cannot set either: its GitHub proxy refuses changes to
 repository settings, so run the commands yourself.
 
-**Description** (GitHub allows up to 350 characters; this is 313):
+**Description** (GitHub allows up to 350 characters; this is 348):
 
-> AI CAD copilot for FreeCAD: text-to-CAD with any LLM. Describe a part in plain language and it builds
-> real, editable geometry, then checks it with stress, heat, flow and motion analyses that run on your
-> computer. Desktop app, FreeCAD add-on, MCP server and CLI. Bring your own model: Claude, GPT, Gemini or
-> local.
+> AI CAD copilot for FreeCAD: text-to-CAD with any LLM. Say what the part should be and it builds real,
+> editable geometry, checks it with stress, heat, flow and motion analyses that run on your computer, and
+> gets it ready to make: drawings, 3D printing, CNC, sheet metal. Desktop app, FreeCAD add-on, MCP server
+> and CLI. Claude, GPT, Gemini or local.
 
-It names the searches people type: "AI CAD copilot", "FreeCAD", "LLM" and "text-to-CAD", and says that it
-also checks a design, not only models it. GitHub's repository search matches the name, description, topics
+It names the searches people type: "AI CAD copilot", "FreeCAD", "LLM" and "text-to-CAD", and follows the
+order of [what to call it](promotion.md#what-to-call-it): it builds, then checks, then gets the part ready
+to make. GitHub's repository search matches the name, description, topics
 and README; without them the project doesn't appear at all for "text-to-cad FreeCAD".
 
 **Website**: the PyPI page, `https://pypi.org/project/openfillet/`, which shows the install command and the
@@ -47,7 +48,7 @@ The commands, to set them again or change them (they change the live repository)
 
 ```bash
 gh api -X PATCH repos/Amir-Parsian/openfillet \
-  -f description='AI CAD copilot for FreeCAD: text-to-CAD with any LLM. Describe a part in plain language and it builds real, editable geometry, then checks it with stress, heat, flow and motion analyses that run on your computer. Desktop app, FreeCAD add-on, MCP server and CLI. Bring your own model: Claude, GPT, Gemini or local.'
+  -f description='AI CAD copilot for FreeCAD: text-to-CAD with any LLM. Say what the part should be and it builds real, editable geometry, checks it with stress, heat, flow and motion analyses that run on your computer, and gets it ready to make: drawings, 3D printing, CNC, sheet metal. Desktop app, FreeCAD add-on, MCP server and CLI. Claude, GPT, Gemini or local.'
 
 # the website (already set):
 gh api -X PATCH repos/Amir-Parsian/openfillet -f homepage='https://pypi.org/project/openfillet/'

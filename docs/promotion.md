@@ -14,6 +14,7 @@ post and fix what keeps coming up.
 
 - [What changed from the first version](#what-changed-from-the-first-version)
 - [Targets](#targets)
+- [What to call it](#what-to-call-it): the sentence every channel starts from
 - [Why OpenFillet](#why-openfillet): what to say when someone asks
 - [Status](#status): what is done, and what only the owner can do
 - [Calendar](#calendar)
@@ -54,6 +55,32 @@ Each column counts different people, added up over the whole period. [Counting](
 three words. The recorded demo does not count. Set the two later rows on 1 February; if January brought
 fewer than three attempts, don't multiply: go back to
 [when to widen distribution](#when-to-widen-distribution).
+
+## What to call it
+
+**Text-to-CAD first, then what it does with the part.** Every description starts from one sentence, in this
+order:
+
+> Say what the part should be: it builds real, editable CAD in FreeCAD, checks it with analyses that run on
+> your computer and gets it ready to make.
+
+The order is the order of the evidence. Building a part is what the benchmark and the plate test check, and
+what people search for ("text-to-CAD", "AI CAD copilot"). The analyses are what sets it apart from tools that
+only make geometry, so they come second, as the payoff. "Say what the part should be" is also the tagline of
+the demo film and the social cuts, so the README and the films say the same thing.
+
+Each channel leads for its own audience:
+
+| Audience | Lead with | Where it is written |
+|---|---|---|
+| FreeCAD users and mechanical designers | the sentence above | README, `pyproject.toml`, `package.xml`, the GitHub description ([launch.md](launch.md#repository-metadata)), forum posts |
+| Builders of AI agents | FreeCAD as tools for an agent: "FreeCAD for AI agents: 100+ CAD tools…" | `server.json`, MCP directories |
+| Analysts who already use FEA or CFD | the analyses | nowhere yet |
+
+Don't lead with the analyses ("text-to-CAE") until there are validation cases to show: results checked
+against a known answer, published with their meshes. Analysts ask for those first, and without them the
+headline promises more than the project can show. Don't lead with "interface" or "platform" either: nobody
+searches for one, and it says nothing about what comes out.
 
 ## Why OpenFillet
 
