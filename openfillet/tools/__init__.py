@@ -39,6 +39,7 @@ _MODULES = (
     "bolt_calc",
     "modeling_extra",
     "engineering_calc",
+    "fatigue",
 )
 
 

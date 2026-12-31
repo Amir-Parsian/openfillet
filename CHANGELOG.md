@@ -8,6 +8,33 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ## [Unreleased]
 
+### Added
+
+- Fatigue: `fatigue_check` (engineering group) estimates whether a metal part survives a load that repeats, by the
+  stress-life method: the endurance limit from the tensile strength, surface, size and reliability, the fatigue
+  notch factor (shoulder fillets, keyways, retaining ring grooves, or a given Kt), the safety factor with the mean
+  stress (Goodman, Gerber, Soderberg or ASME elliptic), the yield check, the life in cycles, Miner's rule for loads
+  of several sizes, and the shaft diameter needed. It takes the loads on a round shaft, stresses, or the largest
+  stress of an `analyze_stress` result.
+- `analyze_stress` `fatigue`: the same stress-life check on every point of a stress analysis (`stress_ratio`,
+  `cycles`, `surface`, `reliability`, `endurance_limit_mpa`, `factor`), with the sign of each point's stress, so it
+  reports where the part fails first, the safety factor for the wanted life and the estimated life. It uses
+  `fatigue_check`'s material data, so both give the same endurance limit. See [Fatigue](docs/fem.md#fatigue).
+- `analyze_stress` gives brittle materials (a tensile strength, no yield point: grey cast iron, or any material
+  with `tensile_strength_mpa`) a safety factor against fracture from the principal stresses (Coulomb-Mohr with
+  `compressive_strength_mpa`), where they had none before.
+- `analyze_stress` `check_convergence`: solves again with elements 1.5 times smaller and says whether the peak
+  stress depends on the mesh (`convergence`: the change in percent and a verdict).
+- `analyze_stress` warns when the highest stress is at a sharp inside corner (`at_sharp_corner` names the two
+  faces): the stress there is unlimited in theory, so the value depends on the mesh. The convergence check
+  reports "not converged" there whatever the two meshes say.
+- `analyze_stress` `large_deflection`: a static analysis with geometric nonlinearity (CalculiX NLGEOM) for thin
+  or slender parts that bend by more than about half their thickness. The warning about large deflections now
+  names it.
+- Materials: tensile strengths for the built-in metals, and the compressive strength of grey cast iron
+  (`tensile_strength_mpa`, `compressive_strength_mpa` in `set_material`'s properties and the
+  [table](docs/materials.md)).
+
 ### Changed
 
 - The package's description and keywords (PyPI, the FreeCAD Addon Manager) and the README's opening say
@@ -16,6 +43,13 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   16.3k): the working rules for drawings, stress analysis and assemblies moved from the system prompt into the
   descriptions of those tools, which load on request, and the `load_tools` group list is shorter. The
   `standard_parts` group now names the power transmission parts it holds.
+
+### Fixed
+
+- Settings, *Fetch models* in the app: the Model field now lists every model the endpoint offers. Before, the list
+  showed only names that matched the text already in the field, so a profile whose model is not installed (a new
+  Ollama profile, for example) offered nothing to pick. The note under the field says when the profile's model is not
+  one of the fetched ones.
 
 ## [0.5.0] - 2026-12-29
 
