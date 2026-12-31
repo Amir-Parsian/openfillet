@@ -343,7 +343,8 @@ FEATURES: Tuple[Feature, ...] = (
        "rubber mount inclined hot cold heat conduction gradient edge point fatigue cycles endurance life "
        "repeated cyclic cast iron brittle fracture crack convergence mesh independent singularity sharp corner "
        "large deflection nonlinear plasticity plastic yield yielding permanent set springback collapse limit load "
-       "overload bent",
+       "overload bent assembly bonded glued welded two materials bimetal several parts forced vibration harmonic "
+       "shake shaken amplitude damping unbalance response",
        "analyze_stress stress_results",
        "Fix the bottom face, put 500 N down on the top face and check the safety factor."),
     _f("heat", "Heat analysis (FEA)", "Inspect",

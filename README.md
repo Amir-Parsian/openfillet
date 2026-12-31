@@ -190,7 +190,11 @@ installing anything else.
     speed; linear buckling factors; a fatigue check for loads that repeat (safety factor and estimated
     life), a fracture check for brittle materials such as cast iron, a mesh-convergence check with a
     warning when the peak sits in a sharp inside corner, and large deflections for thin parts that bend
-    a lot. See [docs/fem.md](docs/fem.md).
+    a lot; yielding (plastic strain, what stays bent after an overload, and the load at which the part
+    collapses); several parts of different materials bonded where they touch; forced vibration (stress
+    and movement when a load swings at a frequency or the supports are shaken); and heat transfer
+    (`analyze_heat`: heat sources, convection and radiation, steady or over time, with the thermal
+    stress). See [docs/fem.md](docs/fem.md).
   - hand calculations: ISO 286 fits and press fits (holding torque, shrink temperature), tolerance
     stack-ups (worst case and RSS), bearing life (ISO 281), shaft strength, fatigue under repeated loads
     (endurance limit, notch factors, safety factor and life in cycles, also from a stress analysis), DIN 6885
@@ -277,9 +281,11 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
   ([variants](docs/variants.md#limits)).
 - Standard parts: threads on screws and nuts (plain shanks and bores), inch set screws and lock nuts,
   bevel and worm gears; bearings and T-slot profiles are simplified inside ([standard parts](docs/standard-parts.md#limits)).
-- Stress analysis: one solid at a time, elastic material: no contact or plasticity; fatigue is a
-  stress-life estimate for one load that repeats; buckling is linear (buckling factors, no
-  post-buckling); modal analysis without damping or amplitudes ([stress analysis](docs/fem.md#limits)).
+- Stress analysis: parts of an assembly are bonded, with no contact (sliding, lifting off, bolt preload);
+  plasticity is a simple model for ductile metals loaded once; fatigue is a stress-life estimate for one
+  load that repeats; buckling is linear (buckling factors, no post-buckling); forced vibration is a
+  steady sine with one damping ratio; heat transfer takes film coefficients as given and computes no
+  air flow ([stress analysis](docs/fem.md#limits)).
 - Hand calculations: fatigue of welds, plastics and printed parts, shaft deflection between bearings,
   angular contact and tapered bearings, V-belts and chains
   ([engineering calculations](docs/engineering.md#limits)).
@@ -292,8 +298,8 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
 
 **Check before you make a part.** The manufacturing checks are heuristics that catch common mistakes; they
 don't promise that a part will print or machine ([docs/dfm.md](docs/dfm.md)). Mass assumes a uniform, solid
-material. The stress analysis assumes an elastic material and its fatigue check is an estimate from typical
-values: a design check rather than a certification. It needs Gmsh and CalculiX
+material. The stress analysis bonds the parts of an assembly rather than modelling contact, and its fatigue
+check is an estimate from typical values: a design check rather than a certification. It needs Gmsh and CalculiX
 ([docs/fem.md](docs/fem.md)). Check dimensions yourself.
 
 **Still changing.** Settings, tool names and the MCP surface may change before 1.0; the

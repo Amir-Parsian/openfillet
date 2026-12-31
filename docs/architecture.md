@@ -381,9 +381,15 @@ the code that reads and writes an object's material. `tools/material_tools.py` r
   and diagonalised with a Jacobi solver in plain Python, so all of it is unit-tested without FreeCAD.
 
 ### Stress analysis
-`tools/fem_tools.py` registers `analyze_stress` and `stress_results`; the user guide is [fem.md](fem.md).
+`tools/fem_tools.py` registers `analyze_stress` and `stress_results`, and `tools/fem_heat_tools.py`
+`analyze_heat`; the user guide is [fem.md](fem.md).
 The checks on top of a static result (fatigue, fracture of brittle materials, mesh convergence) are in
-`tools/fem_checks.py`, plain Python like the rest.
+`tools/fem_checks.py`, plain Python like the rest. So are yielding (`tools/fem_plastic.py`: the hardening
+curve, the loading and unloading steps and the collapse check, which follows CalculiX's console output
+while it runs), bonded assemblies (`tools/fem_assembly.py`: the solids go to Gmsh as one compound, the
+touching faces are found from the mesh and joined with `*TIE`), forced vibration
+(`tools/fem_harmonic.py`: modal superposition over a `*FREQUENCY` step that also writes the modes'
+stresses) and heat transfer (`tools/fem_heat.py`: the `*HEAT TRANSFER` deck, heat flows and history).
 No FEM workbench objects are made: their API changed between FreeCAD 0.21, 1.0 and 1.1, and they would
 show in the design tree, exports and mass properties. Instead the solid is exported as BREP, Gmsh (`.geo`
 script, one physical surface per `FaceN`) writes a second-order tetrahedral mesh and CalculiX solves an
@@ -391,7 +397,8 @@ input deck written by `tools/fem.py`, which also reads the `.msh`, `.frd` and `.
 but the two programs is unit-tested without FreeCAD. Loads are consistent nodal forces; the support
 reaction must balance them or the solve is repeated once and then refused. The summary is stored as JSON
 in a hidden `CopilotStress` property with a fingerprint of the shape (volume, area, faces, size) to detect
-stale results (`CopilotModes` for a modal analysis, a `*FREQUENCY` step read from the `.dat` eigenvalue
+stale results (`CopilotBuckling`, `CopilotHarmonic` and `CopilotHeat` for those analyses, and
+`CopilotModes` for a modal analysis, a `*FREQUENCY` step read from the `.dat` eigenvalue
 and effective-mass tables and one `.frd` block per mode). The plot is a `Scene` with per-triangle colour
 bands (`scene/fem_plot.py`) drawn by the software renderer, with the legend and markers drawn on the
 image. In the web app the tool also keeps the mesh boundary with a value per vertex in `ctx.state`

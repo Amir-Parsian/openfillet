@@ -10,6 +10,33 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- **Heat transfer** (`analyze_heat`, in the `simulation` tool group): how hot a part gets, with CalculiX. Heat
+  into faces or made inside the part (W), convection (film coefficient and ambient temperature), radiation
+  (emissivity), faces held at temperatures and insulated faces. Without `duration_s` it solves the steady state;
+  with it, the part warms or cools from `initial_c` over that time, with a history, how far it still has to go,
+  and the time at which `target_c` is reached. The result gives the highest, lowest and mean temperature with
+  their places, the heat balance per boundary and a colour plot. With supports it adds the thermal stress and
+  safety factor. See [Heat transfer](docs/fem.md#heat-transfer-analyze_heat).
+- `analyze_stress` `plasticity`: the material yields above its yield strength (von Mises, with no hardening by
+  default, a `tangent_modulus_gpa` or a `hardening_curve`). The load goes on in increments and is taken away
+  again: the result gives the plastic strain and where, the share of the part that yielded, how far it stays
+  bent (`permanent_set_mm`), the residual stress, and whether the part collapses and at what share of the loads.
+  `plot: "plastic_strain"` shows where it yields. See [Plasticity](docs/fem.md#plasticity).
+- `analyze_stress` `objects`: several solids analysed as one assembly, each with its own material, bonded where
+  their faces lie on each other (CalculiX ties between separately meshed parts). Faces are named
+  `Object.FaceN`; the result has a row per part and names the part with the lowest safety factor. Static, modal,
+  buckling and harmonic analyses, with gravity, rotation and `temperature_change` using each part's density and
+  expansion. See [Assemblies](docs/fem.md#assemblies-bonded-parts).
+- `analyze_stress` `analysis: "harmonic"`: forced vibration. The stress and displacement amplitudes when the
+  loads swing as a sine at `excitation_hz`, or the supports are shaken with `shake_g`, for a `damping_ratio`
+  (default 0.02), with the amplification over the static values, the phase lag, and what the amplitudes would be
+  exactly at the nearest natural frequency. Computed by modal superposition with the higher modes taken
+  statically. See [Forced vibration](docs/fem.md#forced-vibration-harmonic-response).
+- Materials: thermal conductivity and specific heat for the built-in metals and plastics
+  (`thermal_conductivity_w_m_k`, `specific_heat_j_kg_k` in `set_material`'s properties and the
+  [table](docs/materials.md#thermal-properties)).
+- [docs/fem.md](docs/fem.md#programs-and-licences) lists the programs the analysis runs (CalculiX and Gmsh,
+  both GPL-2.0-or-later, started as separate programs) and why OpenFillet stays MIT-licensed.
 - **Dynamic simulation of assemblies** (`simulate_dynamics`, loaded with the new `dynamics` tool group): an
   assembly simulated over time as rigid bodies. Masses come from the parts' materials; grounded parts stay
   put, parts joined by fixed joints move as one, and revolute, slider, cylindrical and ball joints move

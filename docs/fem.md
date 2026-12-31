@@ -1,9 +1,10 @@
 # Stress analysis (FEA)
 
 `analyze_stress` answers "will this part hold?". It runs a **linear static finite element analysis** of one
-solid: you say which faces are held and which carry loads, and it reports the highest stress and where it
-is, how far the part bends, and the safety factor against yielding. A colour plot of the stress comes
-with the result, so the copilot (with a vision model) and you can see where the part is loaded.
+solid, or of several solids bonded where they touch: you say which faces are held and which carry loads,
+and it reports the highest stress and where it is, how far the part bends, and the safety factor against
+yielding. A colour plot of the stress comes with the result, so the copilot (with a vision model) and you
+can see where the part is loaded.
 
 It uses the same programs as FreeCAD's FEM workbench: **Gmsh** to mesh the part and **CalculiX** (`ccx`)
 to solve. They run directly, without FEM objects in the document, so the design tree, exports and
@@ -18,6 +19,18 @@ A static analysis can also check **fatigue** under a load that repeats ([Fatigue
 ([Brittle materials](#brittle-materials)), tells you whether the peak stress depends on the mesh
 ([Mesh convergence](#mesh-convergence)) and can include **large deflections**
 ([Large deflections](#large-deflections)).
+
+Beyond the elastic single part:
+
+- **Yielding** (`plasticity`): what happens above the yield strength: how much the part yields, how far it
+  stays bent when the load is taken away, and at what share of the load it collapses
+  ([Plasticity](#plasticity)).
+- **Assemblies** (`objects`): several solids of different materials, bonded where their faces lie on each
+  other, analysed as one ([Assemblies](#assemblies-bonded-parts)).
+- **Forced vibration** (`analysis: "harmonic"`): the stress and movement when the loads swing at a
+  frequency, or the supports are shaken ([Forced vibration](#forced-vibration-harmonic-response)).
+- **Heat** (`analyze_heat`, a tool of its own): temperatures from heat sources, convection and radiation,
+  steady or over time, and the thermal stress they cause ([Heat transfer](#heat-transfer-analyze_heat)).
 
 In the web app the result also colours the part in the 3D view (see [In the 3D view](#in-the-3d-view)).
 
@@ -35,6 +48,10 @@ In chat, ask in your own words:
 - *"The lever is pulled with 300 N and let go, a million times. Does it last?"*
 - *"Is 78 MPa at the hole a real number, or does it depend on the mesh?"*
 - *"The clip bends 8 mm, far more than its thickness. Check it with large deflections."*
+- *"The hook is overloaded to 800 N once. Does it stay bent, or does it give way?"*
+- *"The steel pin is glued into the aluminium arm. Analyse both together."*
+- *"The motor shakes the bracket with 20 N at 2900 rpm. How high is the stress?"*
+- *"The heat sink gets 15 W on its base and cools in still air. How hot does it get, and how fast?"*
 
 The copilot looks up the faces with `get_topology`, assigns or asks for a material, runs the analysis,
 looks at the plot, and reports the numbers. To make a part stronger it changes the geometry where the
@@ -49,7 +66,8 @@ Ctrl+K "stress", "fea" or "safety factor" writes a starter request.
 
 | Parameter | What it is |
 |-----------|------------|
-| `object` | The solid to analyse: a Part feature, a PartDesign Body, a fused part. One solid only; fuse touching parts first. |
+| `object` | The solid to analyse: a Part feature, a PartDesign Body, a fused part. |
+| `objects` | Further solids to analyse together with `object`, bonded where their faces lie on each other, each with its own material (see [Assemblies](#assemblies-bonded-parts)). Faces are then named with their object: `"Bracket.Face3"`. |
 | `fixed_faces` | Faces held completely (no movement): where the part is bolted, clamped, welded or resting on its support. |
 | `supports` | Faces held in some directions only and free to slide in the others: `[{"faces": ["Face1"], "fix": ["z"]}]` for a foot resting on a floor. |
 | `symmetry_faces` | Flat faces on a plane of symmetry: analyse half (or a quarter) of a symmetric part and load. Held normal to the face, free along it. A plane at any angle works (held by an equation per node). |
@@ -69,12 +87,16 @@ Ctrl+K "stress", "fea" or "safety factor" writes a starter request.
 | `fatigue` | Check fatigue under the loads repeated as cycles: `{"stress_ratio": 0, "cycles": 1000000}`, with optional `surface`, `endurance_limit_mpa` and `factor` (see [Fatigue](#fatigue)). Static only. |
 | `check_convergence` | `true` solves again with elements 1.5 times smaller and reports how much the peak stress and the displacement changed (see [Mesh convergence](#mesh-convergence)). Static only; slower. |
 | `large_deflection` | `true` includes large deflections (geometric nonlinearity; see [Large deflections](#large-deflections)). Static only; slower. |
+| `plasticity` | `true` lets the material yield (see [Plasticity](#plasticity)). Static only; slower. |
+| `tangent_modulus_gpa`, `hardening_curve` | Plasticity: how the material hardens after yield: a slope in GPa, or points `[[true stress in MPa, plastic strain], ...]` from a data sheet. Either one turns `plasticity` on. |
 | `mesh` | `coarse` (seconds), `medium` (default) or `fine` (closer stresses at fillets and holes; up to a few minutes). |
-| `plot` | `stress` (default), `displacement`, `temperature` (with `temperatures`) or `none`. |
+| `plot` | `stress` (default), `displacement`, `temperature` (with `temperatures`), `plastic_strain` (with `plasticity`) or `none`. |
 | `view` | The plot's camera: `iso` (default), `front`, `back`, `top`, `bottom`, `left`, `right`. |
-| `analysis` | `static` (default: stresses under the loads), `modal` (natural frequencies; no loads needed) or `buckling` (how many times the loads would buckle the part). |
-| `modes` | Modal and buckling: how many modes, lowest first (default 6 for modal, 4 for buckling, at most 20). |
-| `excitation_hz` | Modal: a frequency the part is shaken at, to check for resonance: a motor's speed in revolutions per second (3000 rpm = 50 Hz), mains hum (50 or 60 Hz, or twice that), a fan's blade-pass frequency. |
+| `analysis` | `static` (default: stresses under the loads), `modal` (natural frequencies; no loads needed), `buckling` (how many times the loads would buckle the part) or `harmonic` (the response to loads that swing at `excitation_hz`). |
+| `modes` | Modal, buckling and harmonic: how many modes, lowest first (default 6 for modal, 4 for buckling, 10 for harmonic, at most 20). |
+| `excitation_hz` | Modal: a frequency the part is shaken at, to check for resonance: a motor's speed in revolutions per second (3000 rpm = 50 Hz), mains hum (50 or 60 Hz, or twice that), a fan's blade-pass frequency. Harmonic: the frequency the loads swing at. |
+| `damping_ratio` | Harmonic: damping as a share of critical damping (default 0.02). |
+| `shake_g` | Harmonic: the supports are shaken with this acceleration amplitude in g, `[x, y, z]`. |
 
 Units are millimetres, newtons and megapascals (N/mm²) throughout.
 
@@ -432,6 +454,200 @@ would have to be multiplied for the part to buckle (CalculiX's linear buckling s
   under `buckling`.
 - It takes forces, pressures, torques, gravity and rotation; not temperature changes or moved faces.
 
+## Plasticity
+
+A linear analysis says where the stress passes the yield strength, not what happens then. Often little
+does: a small zone at a hole or a fillet yields, the stress spreads to its neighbours and the part carries
+on. Sometimes the whole section yields and the part folds. `plasticity: true` tells the two apart. The
+material follows its elastic line up to the yield strength and yields from there (von Mises, isotropic
+hardening; CalculiX's `*PLASTIC`), the load goes on in increments, and a second step takes it away again.
+
+The result has the usual fields (stress, displacement, reaction) for the loaded part and a `plasticity`
+entry:
+
+```json
+"plasticity": {
+  "material_model": "elastic-plastic, yield 235 MPa, no strain hardening (a nominal slope of E / 10 000)",
+  "yields": true,
+  "max_plastic_strain_percent": 0.0364,
+  "location_mm": [1.563, 10.0, 0.0], "faces": ["Face4", "Face5"],
+  "yielded_volume_percent": 5.19,
+  "permanent_set_mm": 0.01674,
+  "permanent_set_at": {"location_mm": [100.0, 10.0, 0.0], "faces": ["Face2", "Face4", "Face5"]},
+  "residual_stress_mpa": 55.42,
+  "verdict": "holds the loads but yields locally (plastic strain up to 0.0364 %) and stays bent by 0.01674 mm after unloading"
+}
+```
+
+(A steel cantilever 100 x 10 x 10 mm with 500 N at its tip: the linear analysis gives 300 MPa at the root,
+above the 235 MPa yield strength.)
+
+- **Does it hold?** While the load grows, the deflection of the loaded faces is followed. When it runs away
+  (the part is less than 2 % as stiff as it was, or the solver finds no equilibrium any more), a plastic
+  mechanism has formed. The result then has `collapses: true` and `collapse_load_percent`, the share of
+  the loads the part carried. Its stresses and strains are those at a slightly lower load
+  (`shown_at_load_percent`), just before it gives way.
+- **How much does it yield?** `max_plastic_strain_percent` with its place, and the share of the volume
+  that yielded. Below 0.2 % the yielding is local; from 5 % a ductile metal is likely to tear, and a
+  warning says so. `plot: "plastic_strain"` shows where.
+- **What stays?** `permanent_set_mm` is how far the part stays bent after unloading and
+  `residual_stress_mpa` the highest stress locked in.
+
+The safety factor against yield is still reported, but it is no longer the answer: below 1 it says that
+the part yields, and the `plasticity` entry says what that does.
+
+**Hardening.** By default the material does not harden: the stress stays at the yield strength (with a
+slope of E / 10 000, which keeps the solver stable; EN 1993-1-5 annex C.6). This is the cautious choice
+and what a limit-load check uses. `tangent_modulus_gpa` gives a linear slope after yield (about 1 % of
+Young's modulus for structural steel) and `hardening_curve` points from a tensile test, as true stress
+against plastic strain from `[yield strength, 0]` on. A material that hardens never collapses outright, so
+the collapse check follows the curve: it reports the load from which the part deforms like the hardening
+slope alone.
+
+It takes several to some tens of times as long as a linear analysis. It works with `large_deflection`,
+and not with `fatigue`, `check_convergence`, `temperatures`, `temperature_change`, several `objects`, or
+modal, buckling and harmonic analyses.
+
+## Assemblies (bonded parts)
+
+`objects` names further solids to analyse together with `object`: a steel pin in an aluminium arm, a
+plate welded to a tube, a bimetal strip, a rubber pad between two plates.
+
+```json
+{"object": "SteelBar", "objects": ["AluBar"],
+ "fixed_faces": ["SteelBar.Face1"],
+ "loads": [{"faces": ["AluBar.Face2"], "force": 10000, "direction": [1, 0, 0]}]}
+```
+
+- **Every part keeps its material**, the one assigned with `set_material`. A `material` given in the call
+  is used for all of them.
+- **Faces are named with their object**, `"AluBar.Face2"`, in every argument and in the result.
+- **Parts are bonded where their faces lie on each other**, as if glued or welded: the faces cannot slide
+  or come apart. The parts are meshed separately and joined with CalculiX ties, so their faces need not
+  have the same outline, but they must touch: a gap of more than about 5 % of the element size is not
+  bridged, and a part that touches nothing stops the analysis with an error that names it. `bonded` in
+  the result lists what was joined, with the area.
+- **Every part is judged against its own strength.** `parts` has a row for each (highest stress and
+  where, safety factor, largest displacement) and `safety.governing_part` names the one with the lowest
+  safety factor.
+- Static, modal, buckling and harmonic analyses work, with gravity and rotation using each part's density
+  and `temperature_change` each part's expansion (which bends a bimetal strip).
+
+**Stress at the joint.** Where two materials meet, or a small part sits on a large one, the stress at the
+edge of the bonded faces is unlimited in theory, like at the edge of a clamped face: the value there
+grows with every refinement. Bonded faces are therefore treated like fixed faces: when a part's peak is
+on one, the result also gives the stress away from it and ranks the parts by that.
+
+Parts that slide on each other, lift off or are pressed together (contact), bolts with preload, and
+`plasticity`, `fatigue` and `temperatures` are not offered for assemblies: analyse the part alone, with
+the forces the others put on it.
+
+## Forced vibration (harmonic response)
+
+A modal analysis says at which frequencies a part resonates. `analysis: "harmonic"` says what happens at
+the frequency it is really shaken at: how far it moves and how high its stress gets when the loads swing
+back and forth as a sine at `excitation_hz`.
+
+- **What swings.** `loads` are the size (amplitude) of the swinging forces: an unbalanced rotor's force, a
+  pump's pressure pulsation. `shake_g` shakes the supports instead, with an acceleration amplitude in g
+  along x, y and z, like a vibration test or a machine's frame; every part of the mass is then loaded by
+  that acceleration, and the movement is relative to the supports. A steady load on top (the part's
+  weight, a preload) is a separate static analysis.
+- **Damping.** `damping_ratio` is the share of critical damping, the same for every mode (default 0.02).
+  Away from a natural frequency it hardly matters. At one, it alone limits the response, to about
+  1 / (2 × damping ratio) times the static value: 25 times at 2 %. It is only ever known roughly: about
+  0.01 to 0.03 for bolted metal parts, less for welded or one-piece parts, 0.05 and more for plastics and
+  rubber mounts.
+
+The result is laid out like a static one, with amplitudes: `stress.max_von_mises_mpa` is the largest von
+Mises stress any point reaches during a cycle, and the safety factor compares it with the yield strength.
+A `harmonic` entry adds the context:
+
+```json
+"harmonic": {
+  "excitation_hz": 50.0, "damping_ratio": 0.02,
+  "natural_frequencies_hz": [834.0, 834.0, 5005.0, 5006.0, 7478.0, 12970.0],
+  "displacement_amplitude_mm": 0.1914, "stress_amplitude_mpa": 60.92,
+  "static": {"max_displacement_mm": 0.1908, "max_von_mises_mpa": 60.68},
+  "amplification": 1.0, "phase_lag_deg": 0.0,
+  "nearest_mode": {"mode": 1, "frequency_hz": 834.0, "ratio": 0.06},
+  "at_resonance": {"mode": 1, "frequency_hz": 834.0, "displacement_amplitude_mm": 4.617,
+                   "stress_amplitude_mpa": 1706.0, "amplification": 24.2}
+}
+```
+
+- `amplification` compares the movement with what the same loads do when they do not swing: about 1 far
+  below the first natural frequency, large near one, below 1 well above it.
+- `at_resonance` is what would happen if the excitation sat exactly on the nearest natural frequency: the
+  number to look at when the speed varies or passes through it on the way up.
+- `phase_lag_deg` is how far the response trails the load: near 0 below a resonance, 90 at it, near 180
+  above.
+
+**Fatigue.** The stress swings between plus and minus the amplitude: a fully reversed cycle (stress ratio
+-1), a million times in under six hours at 50 Hz. Compare the amplitude with the material's endurance
+limit, for example with [`fatigue_check`](engineering.md#fatigue-fatigue_check); the safety factor
+against yield alone is not enough for a part that vibrates all day.
+
+**How it is computed.** The response is put together from the part's mode shapes (modal superposition):
+each mode answers like a mass on a spring with a damper. Only the lowest `modes` are computed, and what
+the higher ones add is taken from a static analysis of the same loads (the mode acceleration method), so
+the result is right from 0 Hz up to about the highest mode computed. A note asks for more `modes` when the
+excitation is above 80 % of it.
+
+It does not go with `gravity`, `rotation`, temperatures or moved faces (steady loads: run them as a
+static analysis), nor with `plasticity`, `large_deflection`, `fatigue` or `check_convergence`.
+
+## Heat transfer (`analyze_heat`)
+
+`analyze_heat` answers "how hot does it get?" for one solid: a heat sink under a chip, a housing around a
+motor, a bracket next to an exhaust. It is a tool of its own in the same `simulation` group, uses the same
+mesh and solver, and stores its result for `stress_results` in the same way.
+
+| Parameter | What it is |
+|-----------|------------|
+| `object` | The solid. |
+| `heat` | Heat going in through faces: `[{"faces": ["Face1"], "power_w": 15}]`, in watts, spread evenly over the faces. Negative takes heat out. |
+| `heat_generation_w` | Heat made inside the part, in watts, spread evenly over its volume (a resistor, a coil). |
+| `convection` | Cooling or heating by a fluid: `[{"faces": ["Face3"], "coefficient": 10, "ambient_c": 25}]`, with the film coefficient in W/(m²·K). Without `faces` it acts on every face that has nothing else on it. |
+| `radiation` | Heat radiated to the surroundings: `[{"emissivity": 0.9, "ambient_c": 25}]`, with or without `faces` like convection. |
+| `temperatures` | Faces held at temperatures: `[{"faces": ["Face2"], "temperature": 80}]` (a cold plate, a part bolted to a large mass). |
+| `insulated_faces` | Faces that exchange no heat, where convection or radiation without `faces` would otherwise act. |
+| `ambient_c` | The surroundings' temperature for convection and radiation entries without their own (default 20 °C). |
+| `duration_s` | Leave it out for the **steady state** (after a long time). With it, the part **warms up or cools down** from `initial_c` for this long. |
+| `initial_c` | Transient: the temperature the whole part starts at (default: `ambient_c`). |
+| `target_c` | Transient: a temperature to time: the result says when the hottest point first passes it. |
+| `fixed_faces`, `supports`, `symmetry_faces` | Give supports to get the **thermal stress** too: the part expands unevenly and the supports hold it. |
+| `report_faces` | Faces to report the mean and extreme temperatures of. |
+| `material`, `conductivity_w_m_k`, `specific_heat_j_kg_k`, `density_kg_m3`, `expansion_um_m_k`, `youngs_modulus_gpa`, `poisson_ratio`, `yield_strength_mpa` | The material and overrides, as for `analyze_stress`. |
+| `mesh`, `plot`, `view` | As for `analyze_stress`; `plot` is `temperature` (default), `stress` (with supports) or `none`. |
+
+Typical film coefficients: 5 to 10 W/(m²·K) for still air (natural convection), 25 to 100 with a fan, 500
+to 5000 for flowing water. Emissivity: about 0.05 for polished metal, 0.8 for anodised aluminium, 0.9 for
+paint and most plastics.
+
+The result gives the highest, lowest and mean temperature with their places, and a **heat balance**: what
+goes in through the sources, what leaves through each convection, radiation and held-temperature boundary,
+and what the part is still storing. In the steady state in and out agree to within 2 %, or a warning says
+so.
+
+A transient result adds a `history` (the hottest, coldest and mean temperature over time), `settling`
+(how fast the part is still changing, and where the mean is heading) and, with `target_c`, the time at
+which it is reached. The time is covered in four stages of growing step length, so the quick start and the
+slow end are both resolved.
+
+**The steady state needs somewhere for the heat to go.** Sources without convection, radiation or a held
+temperature have no steady state (the part would heat for ever), and the tool says so; give `duration_s`
+to see how fast it warms.
+
+**Thermal stress.** With supports, one coupled CalculiX step computes the temperatures and the stress of
+the uneven expansion against the supports; the result then has `stress`, `displacement` and `safety` like
+a static analysis. The part is taken as free of stress at `initial_c` all over. This is for the steady
+state only: with `duration_s`, leave the supports out.
+
+**Material values.** The conductivity and specific heat of the built-in metals and plastics are in the
+[materials table](materials.md). Woods, MDF and magnets have none: pass `conductivity_w_m_k` (and
+`specific_heat_j_kg_k` for a transient analysis).
+
 ## In the 3D view
 
 In the web app, the part analysed last is coloured by the result in the 3D view: von Mises stress (or
@@ -467,6 +683,20 @@ as usual. They live as long as the project is open in the app: after a restart, 
    frequencies and the effective modal mass, its `.frd` file one displacement block per mode.
 5. The results are read in plain Python: peaks, locations, faces, safety factor, the equilibrium check
    (or the frequencies, mode shapes and resonance check) and the plot.
+
+The other analyses change single steps of this:
+
+- **Plasticity** adds `*PLASTIC` to the material and solves two incremental steps, loading and unloading.
+  CalculiX's console output is read while it runs, to follow the load-deflection curve and stop at a
+  collapse.
+- **Assemblies** export the solids as one compound. Gmsh meshes each solid on its own, the faces that lie
+  on each other are found from the mesh, and a `*TIE` joins each pair (the smaller face's nodes follow
+  the larger face's elements). Each solid gets its element set, material and section.
+- **Forced vibration** runs the static analysis and a `*FREQUENCY` step that also writes each mode's
+  stresses, and puts the response together in Python.
+- **Heat** uses a `*HEAT TRANSFER` step (steady, or transient in fixed increments) with `*DFLUX`, `*FILM`
+  and `*RADIATE` on the element faces, or `*COUPLED TEMPERATURE-DISPLACEMENT` for the thermal stress. The
+  heat flows through held faces come from the `.dat` file.
 
 The temporary folder is deleted afterwards (set `OPENFILLET_FEM_KEEP=1` to keep it, with the `.geo`,
 `.msh`, `.inp`, `.frd` and `.dat` files, for a look in Gmsh or CalculiX GraphiX).
@@ -504,19 +734,65 @@ The integration tests compare results with textbook solutions:
 | Cast iron bar in tension, 50 MPa: safety factor against fracture, tensile strength / stress | coarse | 5.00 | 5.00; in compression 16.8 (840 / 50) |
 | Plate with a hole, `check_convergence` | coarse / medium | converged | peak changes by 0.6 % / 0.1 % |
 | L bracket with a sharp inside corner, `check_convergence` | coarse / medium | never converges | peak changes by 5.5 % / 30 %; flagged as a sharp inside corner on both |
+| Steel cantilever 100 x 10 x 10 mm (S235, no hardening), 800 N at the tip, `plasticity`: collapse load, plastic moment / lever arm | coarse / medium | 588 N (618 N with the hinge half a thickness from the clamp) | collapses at 620 N / 640 N |
+| Same with 500 N: yields at the root and holds | coarse / medium | | plastic strain 0.029 % / 0.036 %, stays bent by 0.010 / 0.017 mm |
+| Two bars 100 x 10 x 5 mm bonded into one cantilever, 100 N at the tip: tip deflection of the whole beam | coarse | 0.1905 mm | 0.191 mm (0.758 mm if they could slide) |
+| Bimetal strip, steel on aluminium, 100 x 10 x 1 + 1 mm, heated by 50 K: tip deflection (Timoshenko) | medium | 1.00 mm | within 6 % |
+| Same two bars: first natural frequency of the whole beam | coarse | 835.5 Hz | within 3 % |
+| Steel cantilever 100 x 10 x 10 mm, tip load swinging at its first natural frequency, damping ratio 0.05: amplification, first mode's share / (2 x damping) | coarse | 9.71 | within 4 % |
+| Same at twice the natural frequency: amplification | coarse | 0.295 | within 5 % |
+| `analyze_heat`: bar 100 x 10 x 10 mm, 50 W/(m·K), 2 W into one end, the other end cooled with 500 W/(m²·K) to 20 °C: end temperatures | coarse | 100.0 and 60.0 °C | 100.0 and 60.0 °C |
+| `analyze_heat`: aluminium cube 20 mm at 100 °C cooling in 20 °C air with 50 W/(m²·K): mean temperature after one time constant (80.6 s; lumped mass) | coarse | 49.4 °C | 49.9 °C (the time steps make it 0.5 K late) |
+| `analyze_heat`: the same cube making 1 W and radiating it to 20 °C, emissivity 0.8 (Stefan-Boltzmann) | coarse | 185.2 °C | 185.2 °C |
+| `analyze_heat`: steel bar held between its ends and 100 K warmer: thermal stress E α ΔT | coarse | 252 MPa, compression | 252 MPa |
 
 Deflections converge quickly with 10-node elements; peak stresses at fillets, holes and notches need a
 finer mesh. When a number decides something, run the analysis with `check_convergence: true`: if the
 peak changes by more than a few percent, the mesh is not fine enough there (or the peak is a
 singularity, see below).
 
+## Programs and licences
+
+OpenFillet is MIT-licensed and needs only Python's standard library. The analysis runs two programs that
+are installed separately. OpenFillet starts them as programs and exchanges files with them; it does not
+link to them, import them or ship them. Under the usual reading of the GPL (separate programs that
+exchange data at arm's length are not one combined work) their licences therefore do not extend to
+OpenFillet, to a product built on it or to your parts. If you redistribute the programs themselves (in
+an installer or a container image), their licences apply to that copy: pass on the licence text and
+offer the source. This is a description of how the pieces fit together, not legal advice.
+
+| Program | What for | Licence |
+|---------|----------|---------|
+| [CalculiX](https://www.calculix.de) (`ccx`) | The solver: static, plastic, frequency, buckling and heat transfer steps | GPL-2.0-or-later |
+| [Gmsh](https://gmsh.info) | Meshing the BREP geometry in tetrahedra | GPL-2.0-or-later, with an exception for linking some libraries |
+| SPOOLES, ARPACK (inside `ccx`) | Equation and eigenvalue solvers | Public domain; BSD-3-Clause |
+
+Both are what FreeCAD's FEM workbench uses, so a FreeCAD installation usually has them already. The
+loads, the yield and collapse checks, the forced vibration, the heat balance, the fatigue and fracture
+checks and the plots are OpenFillet's own code, in plain Python.
+
+Other open-source solvers were considered and not used. Elmer (GPL-2.0-or-later) and Code_Aster
+(GPL-3.0) cover the same ground with a heavier installation. FrontISTR and MYSTRAN are MIT-licensed, but
+are not packaged with FreeCAD and would add a second solver to install and test. OpenRadioss (AGPL-3.0)
+is for crash and impact. Of the meshers, Netgen (LGPL-2.1) would also do; TetGen (AGPL-3.0) has the most
+restrictive terms. Python libraries such as scikit-fem and SfePy (BSD-3-Clause) need NumPy and SciPy,
+which OpenFillet does not depend on. Machine-learned surrogate models were not used either: none is
+trustworthy for arbitrary CAD geometry, and a solver that takes seconds on a coarse mesh leaves little
+to gain.
+
 ## Limits
 
-- **Elastic material.** Stress is proportional to strain however high it gets: plastic yielding and
-  creep are not modelled, with or without `large_deflection`. A static analysis's safety factor against
-  yield says nothing about buckling of thin walls or slender columns; `analysis: "buckling"` gives
-  linear buckling factors, but not post-buckling behaviour or how sensitive the part is to
-  imperfections, which can buckle it at a fraction of the linear load.
+- **Elastic material unless you ask.** Without `plasticity`, stress is proportional to strain however
+  high it gets. A static analysis's safety factor against yield says nothing about buckling of thin
+  walls or slender columns; `analysis: "buckling"` gives linear buckling factors, but not post-buckling
+  behaviour or how sensitive the part is to imperfections, which can buckle it at a fraction of the
+  linear load.
+- **Plasticity is a simple model.** Von Mises yielding with isotropic hardening, the same in tension and
+  compression, at small strains: fine for ductile metals loaded once. It does not model creep, the
+  softening and necking before a metal tears (a warning comes from 5 % plastic strain), loads that
+  reverse and yield again (kinematic hardening, ratcheting), or plastics, whose yielding depends on time,
+  temperature and pressure. The collapse load depends on the yield strength you give; real material is
+  usually stronger than its guaranteed minimum. For one solid only.
 - **Fatigue is an estimate.** The stress-life method with endurance limits estimated from the tensile
   strength is a first check, with a scatter of a factor of ten in life. Every stress is taken to cycle in
   step with one load; loads that vary out of step, low-cycle fatigue with yielding, welds, corrosion,
@@ -531,8 +807,12 @@ singularity, see below).
 - **Isotropic material.** 3D-printed parts are weaker between layers, and wood is much weaker and softer
   across the grain; the analysis uses the solid material's values (along the grain for wood). Keep a
   larger safety factor for them.
-- **One solid, no contact.** Assemblies, bolts, press fits and parts that only touch are not analysed;
-  analyse one part at a time with its supports and loads as faces.
+- **Assemblies are bonded; there is no contact.** Several solids are joined rigidly over the faces that
+  lie on each other. Parts that slide, lift off or press on each other, bolt preload, press fits and
+  friction are not modelled: a bolted or clamped joint is less stiff and less strong than the bond.
+  Parts must touch face on face (not along an edge only, and not overlapping). `plasticity`, `fatigue`,
+  `temperatures`, `analyze_heat` and the 3D view's colours are for one solid. The stress at the edge of
+  a bonded face depends on the mesh, like at a fixed face.
 - **Supports.** Faces are held (in all or some directions), moved by a set amount, on a symmetry plane
   or on linear springs. Bolt preload, contact and springs that stiffen or only push (a part lifting off a
   floor) are not offered; a fixed face is stiffer than a real support. A spring's direction does not
@@ -543,10 +823,18 @@ singularity, see below).
   stress anyway). Moments and remote loads treat the faces as joined to a rigid bracket, which stiffens
   them: stresses right at their edges are higher than with a real, flexible bracket. A moment on faces
   that lie along a line (a single edge's width) is refused.
-- **Temperature.** `temperature_change` heats the whole part evenly; `temperatures` gives the steady
-  field between faces held at set temperatures. Heat flux, convection to the air, radiation and
-  transient warming are not offered, nor are temperatures together with `temperature_change`, modal or
-  buckling analyses. Material properties do not change with temperature.
+- **Temperature.** In `analyze_stress`, `temperature_change` heats the whole part evenly and
+  `temperatures` gives the steady field between faces held at set temperatures; neither goes with the
+  other, nor with modal, buckling or harmonic analyses. Heat sources, convection, radiation and warming
+  over time are in `analyze_heat`.
+- **Heat transfer is conduction in one solid.** `analyze_heat` takes film coefficients and emissivities
+  as given: it does not compute the air flow that sets them, and they are the largest uncertainty
+  (natural convection is known to within some tens of percent at best). Radiation goes to surroundings
+  at one temperature; faces that see each other (fins facing fins, cavities) exchange less than that,
+  and a note says so. Material properties do not change with temperature, there is no melting or other
+  phase change, and no contact resistance to neighbouring parts (hold a face at a temperature or put a
+  film coefficient on it instead). The thermal stress is for the steady state. Transient results come
+  from 48 time steps over the duration: a change much faster than a step is smoothed.
 - **Buckling is linear.** The factor assumes a perfect part and elastic material; post-buckling,
   imperfection sensitivity and plastic collapse are not modelled.
 - **Refinement.** `refine_faces`, `refine_edges` and `refine_points` share one `refine_factor`; a point
@@ -560,10 +848,16 @@ singularity, see below).
 - **Mesh sensitivity.** Results come from a mesh of tetrahedra; very small features (text, tiny fillets)
   make the mesh large and slow or exceed the node limit, so remove details that carry no load before you
   analyse.
-- **Modal: no damping, no amplitude, no prestress.** The frequencies and shapes are those of the
-  unloaded, undamped part; how far it moves at resonance, and how loads or bolt preload shift the
-  frequencies, are not computed. Fixed faces make the part stiffer than real supports, so real natural
-  frequencies are usually somewhat lower: keep a margin.
+- **Modal: no prestress.** The frequencies and shapes are those of the unloaded, undamped part; how
+  loads or bolt preload shift the frequencies is not computed. Fixed faces make the part stiffer than
+  real supports, so real natural frequencies are usually somewhat lower: keep a margin.
+- **Forced vibration is linear and steady.** `analysis: "harmonic"` gives the steady response to a sine
+  at one frequency, with one damping ratio for all modes. Near a resonance the result is only as good as
+  that damping ratio, which is rarely known to better than a factor of two, and the frequency itself is
+  off by as much as the modal analysis is. All loads swing in step (no phase between them), and shocks,
+  random vibration (PSD), start-up transients and rotating unbalance as a turning force are not offered.
+  Modes above those computed are included statically, so ask for more `modes` when the excitation is
+  near the highest one.
 - **The 3D view's colours** show the last analysis of the project while it is open in the web app; the
   CLI, MCP server and FreeCAD add-on get the plot image only.
 - **A check, not a certification.** Use it to compare designs and find weak spots early. Parts whose
@@ -582,6 +876,17 @@ singularity, see below).
   the convergence verdict (plain Python). The large-deflection step and the search for sharp inside
   corners are in `fem.py`. Tests: `tests/test_fem_checks.py` and
   `tests/freecad/test_fem_checks_freecad.py`.
+- `openfillet/tools/fem_plastic.py`: yielding (the hardening curve, the loading and unloading steps, the
+  load-deflection curve and the collapse check). Tests: `tests/test_fem_plastic.py` and
+  `tests/freecad/test_fem_plastic_freecad.py`.
+- `openfillet/tools/fem_assembly.py`: several solids as one (face names per object, finding the faces that
+  touch, the ties, the summary per part). Tests: `tests/test_fem_assembly.py` and
+  `tests/freecad/test_fem_assembly_freecad.py`.
+- `openfillet/tools/fem_harmonic.py`: forced vibration by modal superposition. Tests:
+  `tests/test_fem_harmonic.py` and `tests/freecad/test_fem_harmonic_freecad.py`.
+- `openfillet/tools/fem_heat.py` (the heat transfer deck, heat flows, history and settling, in plain
+  Python) and `openfillet/tools/fem_heat_tools.py` (the `analyze_heat` tool). Tests:
+  `tests/test_fem_heat.py` and `tests/freecad/test_fem_heat_freecad.py`.
 - `openfillet/scene/fem_plot.py`: the plot (coloured mesh, legend and marker), drawn by the software
   renderer in `openfillet/scene/raster.py`, and the coloured mesh for the web app's 3D view
   (`view_payload`, served at `GET /api/projects/<id>/results` and drawn by `openfillet/web/static/viewer.js`).

@@ -117,6 +117,38 @@ strength is used for the fatigue check, and for the safety factor of a brittle m
 has no yield point and is checked against fracture instead. Materials with neither strength get no
 safety factor, and MDF, which has no E here, needs `youngs_modulus_gpa`.
 
+### Thermal properties
+
+For heat transfer ([`analyze_heat`](fem.md#heat-transfer-analyze_heat)): the thermal conductivity, and the
+specific heat for warming and cooling over time. Typical room-temperature values, rounded: conductivity
+varies by 10 % and more with the exact alloy and temper, and that of printed plastics with the infill and
+the direction of the layers. `set_material` lists them as `thermal_conductivity_w_m_k` and
+`specific_heat_j_kg_k`. The neodymium magnet, the woods and MDF have none: pass `conductivity_w_m_k` and
+`specific_heat_j_kg_k` to `analyze_heat`.
+
+| Material | Conductivity W/(m·K) | Specific heat J/(kg·K) |
+|---|---:|---:|
+| Aluminium 6061-T6 | 167 | 896 |
+| Aluminium 6082-T6 | 180 | 894 |
+| Aluminium 7075-T6 | 130 | 960 |
+| Structural steel S235 | 53 | 440 |
+| Structural steel S355 | 53 | 440 |
+| Carbon steel 1018 / C15 | 51.9 | 486 |
+| Stainless steel 304 | 16.2 | 500 |
+| Stainless steel 316 | 16.3 | 500 |
+| Brass C36000 (free-cutting) | 115 | 380 |
+| Copper C11000 (Cu-ETP) | 391 | 385 |
+| Titanium Ti-6Al-4V (Grade 5) | 6.7 | 526 |
+| Grey cast iron EN-GJL-250 | 46 | 460 |
+| ABS | 0.17 | 1400 |
+| PLA | 0.13 | 1800 |
+| PETG | 0.21 | 1300 |
+| ASA | 0.17 | 1300 |
+| Nylon PA12 | 0.24 | 1700 |
+| Polycarbonate (PC) | 0.2 | 1170 |
+| Acetal POM-C (copolymer) | 0.31 | 1470 |
+| PEEK | 0.29 | 1100 |
+
 Sources (also cited in `openfillet/tools/materials.py`): ASM Aerospace Specification Metals / MatWeb
 data sheets; Aalco and EN 755-2 (6082); EN 1993-1-1 and EN 10025-2 (structural steel); AZoM and ASTM
 A240 (stainless steel); Copper Development Association (brass, copper); EN 1561 (grey cast iron);
