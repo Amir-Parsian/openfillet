@@ -398,6 +398,16 @@ image. In the web app the tool also keeps the mesh boundary with a value per ver
 (`fem_view`, with the object's `geometry_key`); `GET /results` serves it while the key still matches, and
 the viewer draws it with a banded shader in place of the part's surface, with a legend and a marker.
 
+### Heat transfer analysis
+`tools/heat_tools.py` registers `analyze_heat` and `heat_results`; the user guide is [thermal.md](thermal.md).
+It meshes, runs CalculiX, plots and keeps the result for the 3D view with the stress analysis's functions.
+Everything thermal is in `tools/heat.py`, plain Python: the conditions, a `*HEAT TRANSFER` deck in mm, s,
+tonne and K (power in mW) with `*FILM`, `*RADIATE` and `*DFLUX` on element faces, the readers, and the heat
+flows integrated at the solver's integration points so that heat in and heat out can be compared; a steady
+result that does not balance is refused. A transient analysis is solved with two time-step sizes and
+extrapolated, since CalculiX's time integration is first-order. The summary is stored in a hidden
+`CopilotHeat` property with the same fingerprint.
+
 ### Manufacturing cost
 `tools/costing.py` holds the prices, rates and arithmetic (no FreeCAD, unit-tested); `tools/cost_tools.py`
 registers `estimate_cost` and measures the part: volume, area and tight bounding box; for milling the setups

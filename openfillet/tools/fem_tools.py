@@ -1078,13 +1078,14 @@ VIEW_STATE = "fem_view"
 
 
 def keep_for_view(ctx: FreeCADContext, obj: Any, mesh: fem.Mesh, values: Dict[int, float], title: str, unit: str,
-                  peak_label: str) -> None:
-    """Keep the result coloured on the mesh boundary for the browser's 3D view (see view_result)."""
+                  peak_label: str, low: float = 0.0) -> None:
+    """Keep the result coloured on the mesh boundary for the browser's 3D view (see view_result). The
+    colours run from ``low`` to the largest value."""
     from ..scene.fem_plot import view_payload
     from ..scene.tessellate import geometry_key
 
     hi, peak = _peak(mesh, values)
-    payload = view_payload(mesh.nodes, mesh.tris, mesh.tri_face, values, 0.0, hi)
+    payload = view_payload(mesh.nodes, mesh.tris, mesh.tri_face, values, low, hi)
     previous = ctx.state.get(VIEW_STATE) or {}
     # a new id for every result (and after a restart of the app): the browser shows it again when it changes
     rid = max(int(time.time() * 1000), int(previous.get("payload", {}).get("id", 0)) + 1)

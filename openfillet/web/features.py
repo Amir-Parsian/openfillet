@@ -353,6 +353,15 @@ FEATURES: Tuple[Feature, ...] = (
        "superposition response curve transmissibility fea fem motor unbalance vehicle",
        "analyze_vibration",
        "Shake the bracket at 2 g along Z from 10 to 500 Hz: where does it resonate and does it hold?"),
+    _f("heat", "Heat transfer analysis (temperatures)", "Inspect",
+       "Find how hot a part gets and where, in the steady state or over time: temperatures coloured on the part, "
+       "the heat through each face, and how long it takes to warm up or cool down.",
+       "heat transfer thermal temperature hot cool cooling heatsink heat sink fin fins convection conduction "
+       "radiation emissivity ambient air fan water heat flux power watts dissipate heater chip led electronics "
+       "enclosure steady state transient warm up cool down time constant how long insulated conductivity "
+       "specific heat fea fem calculix simulation",
+       "analyze_heat heat_results",
+       "This heat sink gets 15 W on its base and sits in still air at 25 °C: how hot does it get?"),
     # -- meshes (STL, OBJ, 3MF) -----------------------------------------------------------------------
     _f("mesh-repair", "Repair a mesh (STL, OBJ, 3MF)", "Meshes",
        "Fix an imported mesh: holes, flipped or duplicate triangles, non-manifold parts, self-intersections.",

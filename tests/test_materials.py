@@ -26,6 +26,13 @@ RANGES = {
 # table integrity
 # ----------------------------------------------------------------------
 
+# thermal conductivity in W/(m K) each category must lie in
+THERMAL_RANGES = {
+    "aluminium": (100, 240), "steel": (25, 65), "stainless steel": (12, 30), "copper alloy": (20, 400),
+    "titanium": (5, 25), "cast iron": (30, 70), "magnet": (5, 15), "plastic": (0.1, 0.5), "wood": (0.08, 0.3),
+}
+
+
 def test_table_integrity():
     keys = [m.key for m in mat.MATERIALS]
     names = [m.name for m in mat.MATERIALS]
@@ -45,6 +52,12 @@ def test_table_integrity():
             assert 1 <= m.thermal_expansion_um_m_k <= 200, m.name
         if m.category in ("aluminium", "steel", "stainless steel", "copper alloy", "titanium"):
             assert m.youngs_modulus_gpa and m.poisson_ratio and m.yield_strength_mpa, m.name
+        # every material has the thermal properties the heat analysis needs, W/(m K) and J/(kg K)
+        k_lo, k_hi = THERMAL_RANGES[m.category]
+        assert k_lo <= m.thermal_conductivity_w_m_k <= k_hi, m.name
+        assert 350 <= m.specific_heat_j_kg_k <= 2300, m.name
+        assert m.properties()["thermal_conductivity_w_m_k"] == m.thermal_conductivity_w_m_k
+        assert m.properties()["specific_heat_j_kg_k"] == m.specific_heat_j_kg_k
 
 
 def test_proposal_materials_are_present():

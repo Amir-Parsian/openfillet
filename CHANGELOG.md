@@ -54,6 +54,19 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   rigid floor, each with the peak stress and where it is, the safety factor, a colour plot and the response
   curve or time history (optionally as CSV). `stress_results` returns the last result under `vibration`. See
   [docs/vibration.md](docs/vibration.md).
+- **Heat transfer analysis** (`analyze_heat`, `heat_results`, in the `simulation` tool group): the temperatures
+  of one solid in the steady state or over time, meshed with Gmsh and solved with CalculiX like `analyze_stress`.
+  Faces can be held at a temperature, cooled or heated by convection (a coefficient and an ambient temperature),
+  take a heat flux (a power in W or W/m²) or radiate to their surroundings, and heat can be generated in the
+  solid; faces without a condition are insulated. The result gives the lowest, highest and mean temperature,
+  per condition the faces' mean temperature and the heat flow through them, and the balance of heat in and
+  out (a steady result that does not balance is refused). `analysis: "transient"` follows the part from a
+  starting temperature: a time series with `probes`, the time `until_temperature` is first reached, and whether
+  the end is close to the steady state. A steady problem with nothing to take the heat away is refused with what
+  to add. The temperature plot comes with the result and colours the part in the web app's 3D view. Every
+  built-in material now has a thermal conductivity and a specific heat (`thermal_conductivity_w_m_k`,
+  `specific_heat_j_kg_k` in `set_material`'s properties and the [table](docs/materials.md)). See
+  [docs/thermal.md](docs/thermal.md).
 
 ### Changed
 
