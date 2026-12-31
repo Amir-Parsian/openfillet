@@ -150,6 +150,7 @@ def test_what_cannot_be_an_assembly_is_refused(run, doc):
     assert "is not one of the analysed objects" in refused(objects=["Upper"], fixed_faces=["Far.Face1"])
     assert "plasticity is for one solid" in refused(objects=["Upper"], plasticity=True)
     assert "fatigue is for one solid" in refused(objects=["Upper"], fatigue={"stress_ratio": 0})
+    assert "heat_analysis is for one solid" in refused(objects=["Upper"], heat_analysis=True)
     assert far.Name == "Far"
 
 

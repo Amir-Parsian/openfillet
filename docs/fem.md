@@ -29,10 +29,12 @@ Beyond the elastic single part:
   other, analysed as one ([Assemblies](#assemblies-bonded-parts)).
 - **Forced vibration** (`analysis: "harmonic"`): the stress and movement when the loads swing at a
   frequency, or the supports are shaken ([Forced vibration](#forced-vibration-harmonic-response)).
-- **Heat** (`analyze_heat`, a tool of its own): temperatures from heat sources, convection and radiation,
-  steady or over time, and the thermal stress they cause ([Heat transfer](#heat-transfer-analyze_heat)).
 
 In the web app the result also colours the part in the 3D view (see [In the 3D view](#in-the-3d-view)).
+
+How hot a part gets, with heat sources, cooling by air and radiation, and over time, is a separate
+analysis: [heat transfer](heat.md) (`analyze_heat`). Its temperatures can be turned into thermal stress
+here with `heat_analysis`.
 
 It is a design check, not a certification. Read [Limits](#limits) before you rely on a number.
 
@@ -51,7 +53,6 @@ In chat, ask in your own words:
 - *"The hook is overloaded to 800 N once. Does it stay bent, or does it give way?"*
 - *"The steel pin is glued into the aluminium arm. Analyse both together."*
 - *"The motor shakes the bracket with 20 N at 2900 rpm. How high is the stress?"*
-- *"The heat sink gets 15 W on its base and cools in still air. How hot does it get, and how fast?"*
 
 The copilot looks up the faces with `get_topology`, assigns or asks for a material, runs the analysis,
 looks at the plot, and reports the numbers. To make a part stronger it changes the geometry where the
@@ -78,6 +79,7 @@ Ctrl+K "stress", "fea" or "safety factor" writes a starter request.
 | `rotation` | `{"rpm": 6000, "axis": [0, 0, 1], "point": [0, 0, 0]}`: the centrifugal load of a spinning part (needs a density). |
 | `temperature_change` | Heat (+) or cool (-) the whole part by this many kelvin from 20 °C: thermal stress where the supports stop it expanding (needs the material's thermal expansion, or `expansion_um_m_k`). |
 | `temperatures` | Faces held at temperatures, e.g. `[{"faces": ["Face1"], "temperature": 120}, {"faces": ["Face2"], "temperature": 20}]`: the part conducts heat between them (steady state) and the thermal stress follows. Not with `temperature_change`. |
+| `heat_analysis` | `true`: the thermal stress of the part's last steady [`analyze_heat`](heat.md) result, with its heat sources, convection and radiation. Not with `temperatures` or `temperature_change`. |
 | `refine_faces`, `refine_factor` | Mesh these faces finer (default 3 times smaller elements, growing back over a few elements): closer stresses at a fillet or hole without a fine mesh everywhere. |
 | `refine_edges`, `refine_points` | Mesh finer around edges (`["Edge5"]`: an inside corner, a weld toe) or points (`[[x, y, z]]` in mm), with the same `refine_factor`. |
 | `report_faces` | Faces to report the highest stress, safety factor and displacement on (`faces` in the result): a weld, a bolt seat. |
@@ -90,7 +92,7 @@ Ctrl+K "stress", "fea" or "safety factor" writes a starter request.
 | `plasticity` | `true` lets the material yield (see [Plasticity](#plasticity)). Static only; slower. |
 | `tangent_modulus_gpa`, `hardening_curve` | Plasticity: how the material hardens after yield: a slope in GPa, or points `[[true stress in MPa, plastic strain], ...]` from a data sheet. Either one turns `plasticity` on. |
 | `mesh` | `coarse` (seconds), `medium` (default) or `fine` (closer stresses at fillets and holes; up to a few minutes). |
-| `plot` | `stress` (default), `displacement`, `temperature` (with `temperatures`), `plastic_strain` (with `plasticity`) or `none`. |
+| `plot` | `stress` (default), `displacement`, `temperature` (with `temperatures` or `heat_analysis`), `plastic_strain` (with `plasticity`) or `none`. |
 | `view` | The plot's camera: `iso` (default), `front`, `back`, `top`, `bottom`, `left`, `right`. |
 | `analysis` | `static` (default: stresses under the loads), `modal` (natural frequencies; no loads needed), `buckling` (how many times the loads would buckle the part) or `harmonic` (the response to loads that swing at `excitation_hz`). |
 | `modes` | Modal, buckling and harmonic: how many modes, lowest first (default 6 for modal, 4 for buckling, 10 for harmonic, at most 20). |
@@ -158,6 +160,12 @@ parallel.
   the stress of the uneven expansion follows, all in one CalculiX step. The result gives the lowest and
   highest temperature and `plot: "temperature"` shows the field. Only the held temperatures matter, not
   the conductivity: the steady field between fixed temperatures depends on the shape alone.
+- **The temperatures of a heat analysis** (`heat_analysis: true`) do the same for a part that is heated
+  and cooled in other ways: run [`analyze_heat`](heat.md) first (steady state: heat sources, convection,
+  radiation, held faces), then `analyze_stress` with the supports. It solves those heat conditions again
+  on its own mesh in one step with the stress, so the two meshes need not match; the part is stress-free
+  at 20 °C. It is refused when the part has changed since the heat analysis, or when that was a
+  transient one.
 
 **Material.** `analyze_stress` takes Young's modulus, Poisson's ratio and yield strength from the
 material assigned with `set_material` (see [Materials](materials.md)): the built-in material library, or
@@ -386,7 +394,7 @@ found on the deformed shape.
   stops and says so.
 - The material stays elastic: a large deflection with stress above yield is still not plasticity.
 - It takes a few to some tens of times as long as a linear analysis. It does not go with `temperatures`
-  (use `temperature_change`), nor with modal or buckling analyses.
+  or `heat_analysis` (use `temperature_change`), nor with modal or buckling analyses.
 
 ## Natural frequencies (modal analysis)
 
@@ -512,8 +520,8 @@ the collapse check follows the curve: it reports the load from which the part de
 slope alone.
 
 It takes several to some tens of times as long as a linear analysis. It works with `large_deflection`,
-and not with `fatigue`, `check_convergence`, `temperatures`, `temperature_change`, several `objects`, or
-modal, buckling and harmonic analyses.
+and not with `fatigue`, `check_convergence`, `temperatures`, `temperature_change`, `heat_analysis`,
+several `objects`, or modal, buckling and harmonic analyses.
 
 ## Assemblies (bonded parts)
 
@@ -546,8 +554,8 @@ grows with every refinement. Bonded faces are therefore treated like fixed faces
 on one, the result also gives the stress away from it and ranks the parts by that.
 
 Parts that slide on each other, lift off or are pressed together (contact), bolts with preload, and
-`plasticity`, `fatigue` and `temperatures` are not offered for assemblies: analyse the part alone, with
-the forces the others put on it.
+`plasticity`, `fatigue`, `temperatures` and `heat_analysis` are not offered for assemblies: analyse the
+part alone, with the forces the others put on it.
 
 ## Forced vibration (harmonic response)
 
@@ -604,59 +612,6 @@ excitation is above 80 % of it.
 It does not go with `gravity`, `rotation`, temperatures or moved faces (steady loads: run them as a
 static analysis), nor with `plasticity`, `large_deflection`, `fatigue` or `check_convergence`.
 
-## Heat transfer (`analyze_heat`)
-
-`analyze_heat` answers "how hot does it get?" for one solid: a heat sink under a chip, a housing around a
-motor, a bracket next to an exhaust. It is a tool of its own in the same `simulation` group, uses the same
-mesh and solver, and stores its result for `stress_results` in the same way.
-
-| Parameter | What it is |
-|-----------|------------|
-| `object` | The solid. |
-| `heat` | Heat going in through faces: `[{"faces": ["Face1"], "power_w": 15}]`, in watts, spread evenly over the faces. Negative takes heat out. |
-| `heat_generation_w` | Heat made inside the part, in watts, spread evenly over its volume (a resistor, a coil). |
-| `convection` | Cooling or heating by a fluid: `[{"faces": ["Face3"], "coefficient": 10, "ambient_c": 25}]`, with the film coefficient in W/(m²·K). Without `faces` it acts on every face that has nothing else on it. |
-| `radiation` | Heat radiated to the surroundings: `[{"emissivity": 0.9, "ambient_c": 25}]`, with or without `faces` like convection. |
-| `temperatures` | Faces held at temperatures: `[{"faces": ["Face2"], "temperature": 80}]` (a cold plate, a part bolted to a large mass). |
-| `insulated_faces` | Faces that exchange no heat, where convection or radiation without `faces` would otherwise act. |
-| `ambient_c` | The surroundings' temperature for convection and radiation entries without their own (default 20 °C). |
-| `duration_s` | Leave it out for the **steady state** (after a long time). With it, the part **warms up or cools down** from `initial_c` for this long. |
-| `initial_c` | Transient: the temperature the whole part starts at (default: `ambient_c`). |
-| `target_c` | Transient: a temperature to time: the result says when the hottest point first passes it. |
-| `fixed_faces`, `supports`, `symmetry_faces` | Give supports to get the **thermal stress** too: the part expands unevenly and the supports hold it. |
-| `report_faces` | Faces to report the mean and extreme temperatures of. |
-| `material`, `conductivity_w_m_k`, `specific_heat_j_kg_k`, `density_kg_m3`, `expansion_um_m_k`, `youngs_modulus_gpa`, `poisson_ratio`, `yield_strength_mpa` | The material and overrides, as for `analyze_stress`. |
-| `mesh`, `plot`, `view` | As for `analyze_stress`; `plot` is `temperature` (default), `stress` (with supports) or `none`. |
-
-Typical film coefficients: 5 to 10 W/(m²·K) for still air (natural convection), 25 to 100 with a fan, 500
-to 5000 for flowing water. Emissivity: about 0.05 for polished metal, 0.8 for anodised aluminium, 0.9 for
-paint and most plastics.
-
-The result gives the highest, lowest and mean temperature with their places, and a **heat balance**: what
-goes in through the sources, what leaves through each convection, radiation and held-temperature boundary,
-and what the part is still storing. In the steady state in and out agree to within 2 %, or a warning says
-so.
-
-A transient result adds a `history` (the hottest, coldest and mean temperature over time), `settling`
-(how fast the part is still changing, and where the mean is heading) and, with `target_c`, the time at
-which it is reached. The time is covered in four stages of growing step length, so the quick start and the
-slow end are both resolved.
-
-**The steady state needs somewhere for the heat to go.** Sources without convection, radiation or a held
-temperature have no steady state (the part would heat for ever), and the tool says so; give `duration_s`
-to see how fast it warms.
-
-**Thermal stress.** With supports, one coupled CalculiX step computes the temperatures and the stress of
-the uneven expansion against the supports; the result then has `stress`, `displacement` and `safety` like
-a static analysis. The part is taken as free of stress at `initial_c` all over. This is for the steady
-state only: with `duration_s`, leave the supports out.
-
-**Material values.** The conductivity and specific heat come from the [material library](materials.md),
-which has them for most metals and plastics. Where a row has none (MDF, plywood, some printed and
-laminated materials, and the specific heat of rubbers), the tool asks for `conductivity_w_m_k` (and
-`specific_heat_j_kg_k` for a transient analysis). Wood's value is across the grain; along it wood
-conducts about twice as well.
-
 ## In the 3D view
 
 In the web app, the part analysed last is coloured by the result in the 3D view: von Mises stress (or
@@ -703,9 +658,6 @@ The other analyses change single steps of this:
   the larger face's elements). Each solid gets its element set, material and section.
 - **Forced vibration** runs the static analysis and a `*FREQUENCY` step that also writes each mode's
   stresses, and puts the response together in Python.
-- **Heat** uses a `*HEAT TRANSFER` step (steady, or transient in fixed increments) with `*DFLUX`, `*FILM`
-  and `*RADIATE` on the element faces, or `*COUPLED TEMPERATURE-DISPLACEMENT` for the thermal stress. The
-  heat flows through held faces come from the `.dat` file.
 
 The temporary folder is deleted afterwards (set `OPENFILLET_FEM_KEEP=1` to keep it, with the `.geo`,
 `.msh`, `.inp`, `.frd` and `.dat` files, for a look in Gmsh or CalculiX GraphiX).
@@ -750,10 +702,6 @@ The integration tests compare results with textbook solutions:
 | Same two bars: first natural frequency of the whole beam | coarse | 835.5 Hz | within 3 % |
 | Steel cantilever 100 x 10 x 10 mm, tip load swinging at its first natural frequency, damping ratio 0.05: amplification, first mode's share / (2 x damping) | coarse | 9.71 | within 4 % |
 | Same at twice the natural frequency: amplification | coarse | 0.295 | within 5 % |
-| `analyze_heat`: bar 100 x 10 x 10 mm, 50 W/(m·K), 2 W into one end, the other end cooled with 500 W/(m²·K) to 20 °C: end temperatures | coarse | 100.0 and 60.0 °C | 100.0 and 60.0 °C |
-| `analyze_heat`: aluminium cube 20 mm at 100 °C cooling in 20 °C air with 50 W/(m²·K): mean temperature after one time constant (80.6 s; lumped mass) | coarse | 49.4 °C | 49.9 °C (the time steps make it 0.5 K late) |
-| `analyze_heat`: the same cube making 1 W and radiating it to 20 °C, emissivity 0.8 (Stefan-Boltzmann) | coarse | 185.2 °C | 185.2 °C |
-| `analyze_heat`: steel bar held between its ends and 100 K warmer: thermal stress E α ΔT | coarse | 252 MPa, compression | 252 MPa |
 
 Deflections converge quickly with 10-node elements; peak stresses at fillets, holes and notches need a
 finer mesh. When a number decides something, run the analysis with `check_convergence: true`: if the
@@ -820,7 +768,7 @@ to gain.
   lie on each other. Parts that slide, lift off or press on each other, bolt preload, press fits and
   friction are not modelled: a bolted or clamped joint is less stiff and less strong than the bond.
   Parts must touch face on face (not along an edge only, and not overlapping). `plasticity`, `fatigue`,
-  `temperatures`, `analyze_heat` and the 3D view's colours are for one solid. The stress at the edge of
+  `temperatures`, `heat_analysis` and the 3D view's colours are for one solid. The stress at the edge of
   a bonded face depends on the mesh, like at a fixed face.
 - **Supports.** Faces are held (in all or some directions), moved by a set amount, on a symmetry plane
   or on linear springs. Bolt preload, contact and springs that stiffen or only push (a part lifting off a
@@ -832,18 +780,12 @@ to gain.
   stress anyway). Moments and remote loads treat the faces as joined to a rigid bracket, which stiffens
   them: stresses right at their edges are higher than with a real, flexible bracket. A moment on faces
   that lie along a line (a single edge's width) is refused.
-- **Temperature.** In `analyze_stress`, `temperature_change` heats the whole part evenly and
-  `temperatures` gives the steady field between faces held at set temperatures; neither goes with the
-  other, nor with modal, buckling or harmonic analyses. Heat sources, convection, radiation and warming
-  over time are in `analyze_heat`.
-- **Heat transfer is conduction in one solid.** `analyze_heat` takes film coefficients and emissivities
-  as given: it does not compute the air flow that sets them, and they are the largest uncertainty
-  (natural convection is known to within some tens of percent at best). Radiation goes to surroundings
-  at one temperature; faces that see each other (fins facing fins, cavities) exchange less than that,
-  and a note says so. Material properties do not change with temperature, there is no melting or other
-  phase change, and no contact resistance to neighbouring parts (hold a face at a temperature or put a
-  film coefficient on it instead). The thermal stress is for the steady state. Transient results come
-  from 48 time steps over the duration: a change much faster than a step is smoothed.
+- **Temperature.** `temperature_change` heats the whole part evenly; `temperatures` gives the steady
+  field between faces held at set temperatures; `heat_analysis` takes the steady field of a
+  [heat transfer analysis](heat.md) with heat sources, convection and radiation. The three do not
+  combine with each other, nor with modal, buckling or harmonic analyses or with `plasticity`, and the
+  stress of a transient temperature field is not offered. Material properties do not change with
+  temperature.
 - **Buckling is linear.** The factor assumes a perfect part and elastic material; post-buckling,
   imperfection sensitivity and plastic collapse are not modelled.
 - **Refinement.** `refine_faces`, `refine_edges` and `refine_points` share one `refine_factor`; a point
@@ -881,6 +823,8 @@ to gain.
 - `openfillet/tools/fem_more.py`: moments and remote loads, springs, inclined symmetry planes and face
   temperatures (plain Python; hooked into `fem.py`). Tests: `tests/test_fem_more.py` and
   `tests/freecad/test_fem_more_freecad.py`.
+- `openfillet/tools/heat.py` and `heat_tools.py`: the heat transfer analysis ([heat.md](heat.md)),
+  which shares the mesh, the programs, the plot and the stored results with this one.
 - `openfillet/tools/fem_checks.py`: the fatigue check, the fracture criterion for brittle materials and
   the convergence verdict (plain Python). The large-deflection step and the search for sharp inside
   corners are in `fem.py`. Tests: `tests/test_fem_checks.py` and
@@ -893,9 +837,6 @@ to gain.
   `tests/freecad/test_fem_assembly_freecad.py`.
 - `openfillet/tools/fem_harmonic.py`: forced vibration by modal superposition. Tests:
   `tests/test_fem_harmonic.py` and `tests/freecad/test_fem_harmonic_freecad.py`.
-- `openfillet/tools/fem_heat.py` (the heat transfer deck, heat flows, history and settling, in plain
-  Python) and `openfillet/tools/fem_heat_tools.py` (the `analyze_heat` tool). Tests:
-  `tests/test_fem_heat.py` and `tests/freecad/test_fem_heat_freecad.py`.
 - `openfillet/scene/fem_plot.py`: the plot (coloured mesh, legend and marker), drawn by the software
   renderer in `openfillet/scene/raster.py`, and the coloured mesh for the web app's 3D view
   (`view_payload`, served at `GET /api/projects/<id>/results` and drawn by `openfillet/web/static/viewer.js`).

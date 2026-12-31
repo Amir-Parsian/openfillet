@@ -132,7 +132,7 @@ properties the analyses read, for solid material at room temperature:
 | elongation at break A | how ductile the material is: the stress analysis adds a note below 5 % |
 | fatigue strength | a measured, fully reversed strength of the alloy, used in place of an estimate from the tensile strength. `(limit)` is a fatigue limit; a number of cycles is where it was measured, for metals without a limit |
 | thermal expansion α | thermal stress, shrink fits |
-| thermal conductivity k, specific heat c | heat transfer ([`analyze_heat`](fem.md#heat-transfer-analyze_heat)): how hot a part gets, and with the specific heat and density how fast it warms and cools |
+| thermal conductivity k, specific heat c | the heat transfer analysis ([heat.md](heat.md)): k for the temperatures a part settles at, c with the density for warming up and cooling down over time |
 | bending strength (wood) | for reference: the modulus of rupture along the grain |
 
 **What the numbers are.** Typical values or, where a standard specifies the material, its minimum; the

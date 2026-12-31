@@ -83,6 +83,7 @@ def test_harmonic_needs_a_frequency_and_something_that_swings(run, doc):
                           (dict(excitation_hz=50), "needs what swings"),
                           (dict(excitation_hz=50, loads=load, plasticity=True), "plasticity does not go with a harmonic"),
                           (dict(excitation_hz=50, loads=load, gravity=True), "gravity does not go with a harmonic"),
+                          (dict(excitation_hz=50, loads=load, heat_analysis=True), "heat_analysis does not go with"),
                           (dict(excitation_hz=50, loads=load, temperature_change=20), "temperature_change does not go")):
         res = run.raw("analyze_stress", **dict(base, **args))
         assert res.is_error and message in res.text, res.text

@@ -35,6 +35,7 @@ from . import fem_checks
 from . import fem_harmonic
 from . import fem_more
 from . import fem_plastic
+from . import heat
 from . import materials as mat
 from .fc import FreeCADContext, document_shape, element_index, parse_subelements
 from .registry import (
@@ -44,7 +45,7 @@ from .registry import (
 PROP_RESULT = "CopilotStress"
 PROP_MODAL = "CopilotModes"
 PROP_BUCKLING = "CopilotBuckling"
-PROP_HEAT = "CopilotHeat"
+PROP_HEAT = "CopilotHeat"  # the last analyze_heat (heat_tools)
 PROP_HARMONIC = "CopilotHarmonic"
 VIEWS = ["iso", "front", "back", "top", "bottom", "left", "right"]
 PLOT_SIZE = (960, 640)
@@ -527,15 +528,15 @@ def check_limits(fineness: fem.Fineness) -> fem.Fineness:
                                solve_timeout=nxt.solve_timeout)
 
 
-def solid_of(obj: Any) -> Any:
+def solid_of(obj: Any, what: str = "stress analysis") -> Any:
     if obj.TypeId.startswith("Mesh::") or (getattr(obj, "Shape", None) is None and hasattr(obj, "Mesh")):
-        raise ToolError("%s is a mesh; stress analysis needs a solid. Convert it with mesh_to_solid first" % obj.Label)
+        raise ToolError("%s is a mesh; %s needs a solid. Convert it with mesh_to_solid first" % (obj.Label, what))
     if getattr(obj, "Shape", None) is None:
         raise ToolError("%s has no shape to analyse" % obj.Label)
     shape = document_shape(obj)
     if shape.isNull() or not shape.Solids:
-        raise ToolError("%s is not a solid (check_geometry shows why); stress analysis needs a closed solid"
-                        % obj.Label)
+        raise ToolError("%s is not a solid (check_geometry shows why); %s needs a closed solid"
+                        % (obj.Label, what))
     if len(shape.Solids) > 1:
         raise ToolError("%s has %d separate solids. Fuse them into one solid first (boolean union), or analyse "
                         "them one at a time: parts that only touch are not connected in the analysis"
@@ -875,7 +876,8 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
     if len(members) > 1:
         for option, why in (("plasticity", "yielding"), ("tangent_modulus_gpa", "yielding"),
                             ("hardening_curve", "yielding"), ("fatigue", "the fatigue check"),
-                            ("temperatures", "conduction between faces held at temperatures")):
+                            ("temperatures", "conduction between faces held at temperatures"),
+                            ("heat_analysis", "the thermal stress of a heat analysis")):
             if a.get(option):
                 raise ToolError("%s is for one solid: %s is not offered for several objects. Analyse the part "
                                 "alone, with the forces the others put on it" % (option, why))
@@ -888,8 +890,9 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
     support_faces = [f for sup in supports for f in sup.faces]
     springs = parse_springs(a, nfaces, [f for sup in supports if sup.kind == "fixed" for f in sup.faces])
     face_temps = [] if modal else parse_temperatures(a, nfaces)
-    if a.get("plot") == "temperature" and not face_temps:
-        raise ToolError("plot='temperature' needs temperatures (faces held at temperatures) in a static analysis")
+    if a.get("plot") == "temperature" and not face_temps and not a.get("heat_analysis"):
+        raise ToolError("plot='temperature' needs temperatures (faces held at temperatures) or heat_analysis in a "
+                        "static analysis")
     if a.get("plot") == "plastic_strain" and plastic_spec(a) is None:
         raise ToolError("plot='plastic_strain' needs plasticity=true in a static analysis")
     clamp_faces = [f for sup in supports if sup.kind in ("fixed", "displacement") for f in sup.faces]
@@ -905,7 +908,7 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
         if a.get("excitation_hz") is None:
             raise ToolError("a harmonic analysis needs excitation_hz, the frequency the loads swing at "
                             "(a motor's speed in rpm / 60)")
-        for option in ("gravity", "temperature_change", "temperatures", "rotation", "displacements",
+        for option in ("gravity", "temperature_change", "temperatures", "heat_analysis", "rotation", "displacements",
                        "large_deflection", "check_convergence", "fatigue", "plasticity", "tangent_modulus_gpa",
                        "hardening_curve"):
             if a.get(option):
@@ -918,10 +921,22 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
     rotation = parse_rotation(a["rotation"]) if a.get("rotation") and not modal else None
     dtemp = float(a["temperature_change"]) if a.get("temperature_change") and not modal else None
     moved = any(sup.kind == "displacement" and any(v for v in sup.values.values()) for sup in supports)
+    heat_case: Optional[heat.HeatCase] = None
+    heat_k, heat_at = 0.0, ""
+    if a.get("heat_analysis"):
+        if modal or buckling:
+            raise ToolError("heat_analysis belongs to a static analysis; leave it out of a %s analysis"
+                            % kind_of_analysis)
+        if face_temps or dtemp is not None:
+            raise ToolError("heat_analysis already gives the temperatures (those of the last analyze_heat); leave "
+                            "out temperatures and temperature_change")
+        heat_case, heat_k, stored_heat = stored_heat_case(obj, shape)
+        heat_at = str(stored_heat.get("analysed_at") or "")
     if not modal and not loads and gravity is None and rotation is None and dtemp is None and not moved \
-            and not face_temps:
+            and not face_temps and heat_case is None:
         raise ToolError("no loads: give loads (force in N, pressure in MPa, torque or moment in N*m on faces), "
-                        "gravity=true, rotation, temperature_change, temperatures or displacements that move faces")
+                        "gravity=true, rotation, temperature_change, temperatures, heat_analysis or displacements "
+                        "that move faces")
     if buckling and (dtemp is not None or moved or face_temps):
         raise ToolError("a buckling analysis takes forces, pressures, torques, gravity and rotation; leave out "
                         "temperature_change, temperatures and moved faces")
@@ -944,14 +959,15 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
         for given, option, why in (
                 (converge, "check_convergence", "it compares elastic stress peaks, which yielding flattens"),
                 (a.get("fatigue") is not None, "fatigue", "the stress-life check is for stresses below yield"),
-                (bool(face_temps) or dtemp is not None, "temperatures and temperature_change",
+                (bool(face_temps) or dtemp is not None or heat_case is not None,
+                 "temperatures, temperature_change and heat_analysis",
                  "thermal stress with yielding is not offered")):
             if given:
                 raise ToolError("plasticity does not go with %s (%s); run them as separate analyses"
                                 % (option, why))
-    if nonlinear and face_temps:
-        raise ToolError("large_deflection does not go with temperatures (faces held at temperatures); use "
-                        "temperature_change for the whole part, or leave large_deflection out")
+    if nonlinear and (face_temps or heat_case is not None):
+        raise ToolError("large_deflection does not go with temperatures (faces held at temperatures) or "
+                        "heat_analysis; use temperature_change for the whole part, or leave large_deflection out")
     material, mat_info = elastic_material(ctx, obj, a)
     # an assembly: every part's own material (the one given here is for all of them)
     part_materials = [(material, mat_info)] + [elastic_material(ctx, o, a) for o in members[1:]]
@@ -967,7 +983,7 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
             raise ToolError("%s needs a density%s: assign a material with set_material or pass material"
                             % ("a modal analysis" if modal else "a harmonic analysis" if harmonic
                                else "gravity" if gravity else "rotation", whose))
-        if (dtemp is not None or face_temps) and not m.expansion_per_k:
+        if (dtemp is not None or face_temps or heat_case is not None) and not m.expansion_per_k:
             raise ToolError("a temperature change needs the material's thermal expansion%s: assign a material "
                             "that has one, or pass expansion_um_m_k (e.g. 23 for aluminium, 12 for steel)" % whose)
     fineness = fem.FINENESS[a.get("mesh") or fem.DEFAULT_FINENESS]
@@ -1043,7 +1059,8 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
         mesh = r.mesh
         fem.check_face_numbers(mesh, [(float(f.Area), _xyz(f.CenterOfMass)) for f in shape.Faces], diagonal)
         missing = [f for f in support_faces + [f for ld in loads for f in ld.faces] +
-                   [f for sp in springs for f in sp.faces] + [f for ft in face_temps for f in ft.faces]
+                   [f for sp in springs for f in sp.faces] + [f for ft in face_temps for f in ft.faces] +
+                   (heat_case.faces() if heat_case is not None else [])
                    if f not in set(mesh.tri_face)]
         if missing:
             raise ToolError("the mesh has no elements on Face%d (a face too small for the mesh?). Pick a larger "
@@ -1066,7 +1083,8 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
         plain = all(sup.kind == "fixed" for sup in supports) and len(supports) == 1
         fixed_nodes = fem.support_nodes(mesh, supports)
         general = None if plain and temperature is None and not buckling and not springs and not face_temps \
-            else supports
+            and heat_case is None else supports
+        thermal = heat.Coupled(heat.Boundary(mesh), heat_case, heat_k) if heat_case is not None else None
         if modal:
             _out, r.solve_time = _solve(ccx, workdir, fem.ccx_input(mesh, material, fixed_nodes, {}, modes,
                                                                     supports=general, springs=r.spring_deck,
@@ -1093,7 +1111,8 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
             return plastic_run(r, forces, applied, fixed_nodes, general, limits, deadline)
         deck = fem.ccx_input(mesh, material, fixed_nodes, forces, supports=general, temperature=temperature,
                              buckling=modes if buckling else 0, springs=r.spring_deck,
-                             face_temperatures=face_temps, nonlinear=nonlinear, bodies=r.bodies)
+                             face_temperatures=face_temps, nonlinear=nonlinear, bodies=r.bodies,
+                             thermal=thermal)
         if buckling:
             _out, r.solve_time = _solve(ccx, workdir, deck, limits, deadline, threads)
             r.factors = fem.read_buckling(_read(workdir, "job.dat"))
@@ -1290,8 +1309,12 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
         if spring_deck is not None:
             result["springs"] = [{"springs": sp.describe(), "stiffness_n_mm": fem.sig(k), "nodes": len(ns)}
                                  for sp, k, ns in zip(springs, spring_deck.totals, spring_deck.per_spring)]
-        if face_temps:
+        if face_temps or heat_case is not None:
             result["temperature"] = fem_more.temperature_summary(frd.get("NDTEMP") or {}, mesh.used_nodes())
+        if heat_case is not None:
+            result.setdefault("notes", []).append(
+                "thermal stress of the temperatures of the heat analysis%s, solved again on this mesh; the part "
+                "is stress-free at %g °C" % (" of %s" % heat_at if heat_at else "", fem.REFERENCE_TEMPERATURE))
         if inclined:
             result.setdefault("notes", []).append(
                 "a symmetry plane at an angle holds its faces by equations, whose forces are not in the support "
@@ -1341,6 +1364,8 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
             result["loads"].append("temperature change %+g K (whole part)" % dtemp)
         for ft in face_temps:
             result["loads"].append("temperature: " + ft.describe())
+        if heat_case is not None:
+            result["loads"] += ["heat analysis: " + line for line in heat_case.describe()]
         if plastic is not None and run.outcome is not None and run.outcome.collapsed:
             result.setdefault("notes", []).append(
                 "the part collapses before the full loads are on it: stresses, displacements and reactions are "
@@ -1385,7 +1410,9 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
         elif note:
             result["plot"] = note
     if ctx.state.get("browser_view") and view_values and asm is None:
-        keep_for_view(ctx, obj, mesh, view_values, *view_info)
+        # temperatures are coloured from the coldest, everything else from zero
+        low = min(view_values.values()) if plot == "temperature" else 0.0
+        keep_for_view(ctx, obj, mesh, view_values, *view_info, low=low)
     result["time_s"]["total"] = round(time.monotonic() - started, 2)
     if asm is not None:
         result = asm.localise(result)
@@ -1402,8 +1429,8 @@ VIEW_STATE = "fem_view"
 
 def keep_for_view(ctx: FreeCADContext, obj: Any, mesh: fem.Mesh, values: Dict[int, float], title: str, unit: str,
                   peak_label: str, low: float = 0.0) -> None:
-    """Keep the result coloured on the mesh boundary for the browser's 3D view (see view_result); the
-    colours run from ``low`` to the largest value."""
+    """Keep the result coloured on the mesh boundary for the browser's 3D view (see view_result).
+    The colours run from ``low`` (0 for stresses; the lowest temperature) to the highest value."""
     from ..scene.fem_plot import view_payload
     from ..scene.tessellate import geometry_key
 
@@ -1433,7 +1460,7 @@ def view_result(ctx: FreeCADContext) -> Optional[Dict[str, Any]]:
 
 
 def _prop(result: Dict[str, Any]) -> str:
-    return {"modal": PROP_MODAL, "buckling": PROP_BUCKLING, "heat": PROP_HEAT, "harmonic": PROP_HARMONIC}.get(
+    return {"modal": PROP_MODAL, "buckling": PROP_BUCKLING, "harmonic": PROP_HARMONIC}.get(
         result.get("analysis") or "", PROP_RESULT)
 
 
@@ -1449,7 +1476,7 @@ def store_result(obj: Any, shape: Any, result: Dict[str, Any]) -> None:
     if prop not in obj.PropertiesList:
         obj.addProperty("App::PropertyString", prop, mat.PROP_GROUP,
                         "Last %s analysis (JSON, set by OpenFillet)" % (
-                            {PROP_MODAL: "modal", PROP_BUCKLING: "buckling", PROP_HEAT: "heat",
+                            {PROP_MODAL: "modal", PROP_BUCKLING: "buckling",
                              PROP_HARMONIC: "harmonic"}.get(prop, "stress")))
         try:
             obj.setPropertyStatus(prop, ["Hidden"])
@@ -1458,10 +1485,9 @@ def store_result(obj: Any, shape: Any, result: Dict[str, Any]) -> None:
     setattr(obj, prop, json.dumps(stored, sort_keys=True))
 
 
-def _stored(obj: Any, prop: str, now: Optional[List[float]]) -> Optional[Dict[str, Any]]:
+def _stored(obj: Any, prop: str, now: Optional[List[float]], tool: str = "analyze_stress") -> Optional[Dict[str, Any]]:
     if prop not in obj.PropertiesList or not getattr(obj, prop):
         return None
-    tool = "analyze_heat" if prop == PROP_HEAT else "analyze_stress"
     try:
         data = json.loads(getattr(obj, prop))
     except ValueError:
@@ -1487,20 +1513,46 @@ def stored_result(ctx: FreeCADContext, obj: Any) -> Dict[str, Any]:
         now: Optional[List[float]] = fingerprint(document_shape(obj))
     except Exception:
         now = None
-    static = _stored(obj, PROP_RESULT, now)
-    others = [(name, _stored(obj, prop, now)) for name, prop in (
-        ("modal", PROP_MODAL), ("buckling", PROP_BUCKLING), ("harmonic", PROP_HARMONIC), ("heat", PROP_HEAT))]
-    others = [(name, data) for name, data in others if data is not None]
-    if static is None and not others:
+    heat_result = _stored(obj, PROP_HEAT, now, "analyze_heat")
+    if heat_result is not None:
+        heat_result.pop("inputs", None)  # for analyze_stress's heat_analysis, not for reading
+    found = [("", _stored(obj, PROP_RESULT, now)), ("modal", _stored(obj, PROP_MODAL, now)),
+             ("buckling", _stored(obj, PROP_BUCKLING, now)), ("harmonic", _stored(obj, PROP_HARMONIC, now)),
+             ("heat", heat_result)]
+    present = [(key, data) for key, data in found if data is not None]
+    if not present:
         raise ToolError("%s has no stress, modal, buckling or heat analysis yet; run analyze_stress or "
                         "analyze_heat" % obj.Label)
-    if static is not None and "error" in static and not others:
-        raise ToolError("the stored stress analysis of %s cannot be read; run analyze_stress again" % obj.Label)
-    if static is None:
-        static = others.pop(0)[1]
-    for name, data in others:
-        static[name] = data
-    return static
+    first, result = present[0]
+    if "error" in result and len(present) == 1:
+        raise ToolError("the stored %s analysis of %s cannot be read; run %s again"
+                        % (first or "stress", obj.Label, "analyze_heat" if first == "heat" else "analyze_stress"))
+    for key, data in present[1:]:
+        result[key] = data
+    return result
+
+
+def stored_heat_case(obj: Any, shape: Any) -> Tuple[heat.HeatCase, float, Dict[str, Any]]:
+    """(heat conditions, conductivity in W/(m K), stored result) of the part's last steady analyze_heat,
+    for the thermal stress of its temperatures. A ToolError when there is none or the part has changed."""
+    data = _stored(obj, PROP_HEAT, fingerprint(shape), "analyze_heat")
+    if data is None:
+        raise ToolError("%s has no heat analysis yet: run analyze_heat (steady) first, then analyze_stress with "
+                        "heat_analysis=true" % obj.Label)
+    if "error" in data or not isinstance(data.get("inputs"), dict):
+        raise ToolError("the stored heat analysis of %s cannot be read; run analyze_heat again" % obj.Label)
+    if data.get("stale"):
+        raise ToolError("%s has changed since its heat analysis (%s): the face numbers may no longer be the "
+                        "same. Run analyze_heat again first" % (obj.Label, data.get("analysed_at", "earlier")))
+    if data.get("analysis") != "steady":
+        raise ToolError("heat_analysis needs a steady heat analysis; the last analyze_heat of %s was transient. "
+                        "Run analyze_heat with analysis='steady' first" % obj.Label)
+    inputs = data["inputs"]
+    try:
+        conductivity = float(inputs["conductivity_w_m_k"])
+    except (KeyError, TypeError, ValueError):
+        raise ToolError("the stored heat analysis of %s cannot be read; run analyze_heat again" % obj.Label)
+    return heat.case_from_json(inputs), conductivity, data
 
 
 def register(reg: ToolRegistry) -> None:
@@ -1576,7 +1628,7 @@ def register(reg: ToolRegistry) -> None:
         moved by a given amount, e.g. a snap-fit's deflection: the result gives the force needed), springs
         (elastic supports). Loads: force, pressure, torque, moment, remote (a force at a point) or
         bearing loads on faces, gravity, rotation (rpm), temperature_change, temperatures (faces held hot
-        or cold).
+        or cold), heat_analysis (the temperatures analyze_heat found).
         Hold only what the real support stops, put each load on the faces it acts on (get_topology;
         1 bar = 0.1 MPa) and state assumptions about unclear supports or loads. A peak at a fixed face
         is often an artefact of the ideal clamp: use the value away from it, and say so. To strengthen a
@@ -1598,7 +1650,7 @@ def register(reg: ToolRegistry) -> None:
         (as if glued or welded), each with its own material, and faces are then named 'Object.FaceN';
         say that a bolted or clamped joint is weaker than this bond. The result is stored:
         stress_results answers follow-up questions without solving again. For temperatures from heat
-        sources, convection or radiation use analyze_heat.
+        sources, convection or radiation run analyze_heat first, then heat_analysis here for their stress.
         No contact (parts that slide, lift off or are pressed together): a design check, not a
         certification.
         """,
@@ -1638,6 +1690,8 @@ def register(reg: ToolRegistry) -> None:
                 "temperature": num("°C."),
             }, "required": ["faces", "temperature"]}, "Faces held at temperatures: the part conducts between them "
                                                       "(steady state) and the thermal stress follows."),
+            "heat_analysis": boolean("Static: the thermal stress of the temperatures of this part's last steady "
+                                     "analyze_heat (stress-free at 20 °C).", default=False),
             "refine_edges": array({"type": "string"}, "Edges to mesh finer (a sharp inside corner, a weld toe)."),
             "refine_points": array(vec3("[x, y, z] mm"), "Points to mesh finer around."),
             "gravity": boolean("Add the part's own weight (gravity along -Z; needs a density).", default=False),
@@ -1701,8 +1755,9 @@ def register(reg: ToolRegistry) -> None:
         """
         The last analyze_stress result stored on an object (saved in the document): stresses,
         displacement, safety factor, fatigue and convergence checks, supports, loads, material and mesh
-        (and the last modal, buckling, harmonic and heat analyses under "modal", "buckling", "harmonic"
-        and "heat"), with stale=true when the part has changed since. Use it to answer follow-up questions without solving
+        (and the last modal, buckling, harmonic and analyze_heat results under "modal", "buckling",
+        "harmonic" and "heat"), with stale=true when the part has changed since. Use it to answer follow-up
+        questions without solving
         again.
         """,
         {"object": string("Object name or label.")},

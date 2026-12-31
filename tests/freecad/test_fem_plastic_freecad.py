@@ -151,6 +151,19 @@ def test_plasticity_is_checked_before_anything_is_meshed(run, doc):
 
 
 @needs_solver
+def test_plasticity_does_not_take_the_temperatures_of_a_heat_analysis(run, doc):
+    b = bar(doc)
+    left, right = plane_at(b, "x", 0), plane_at(b, "x", 100)
+    res = run.raw("analyze_heat", object="Bar", material="S235", mesh="coarse", plot="none",
+                  temperatures=[{"faces": [left], "temperature": 20}, {"faces": [right], "temperature": 120}])
+    assert not res.is_error, res.text
+    res = run.raw("analyze_stress", object="Bar", material="S235", mesh="coarse", plot="none", fixed_faces=[left],
+                  heat_analysis=True, plasticity=True)
+    assert res.is_error and "plasticity does not go with temperatures, temperature_change and heat_analysis" \
+        in res.text, res.text
+
+
+@needs_solver
 def test_a_hardening_curve_from_a_data_sheet(run, doc):
     b = bar(doc, 50.0)
     r, _ = analyze(run, object="Bar", supports=uniaxial(b, 50.0), material="S235", mesh="coarse",

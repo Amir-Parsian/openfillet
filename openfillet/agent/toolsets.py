@@ -56,8 +56,8 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
     "cam": ("CNC milling and routing toolpaths and G-code (grbl, LinuxCNC, Mach3/4, Marlin) with machining time",
             ("generate_toolpaths",)),
     "simulation": ("FEA: will a part or bonded parts hold (stress, deflection, safety factor, fatigue, yielding and "
-                   "collapse), natural frequencies and forced vibration, buckling; how hot it gets and how fast "
-                   "(heat sources, convection, radiation), thermal stress",
+                   "collapse), natural frequencies and forced vibration, buckling, thermal stress; heat transfer "
+                   "(how hot a part gets, heat sinks, warming up and cooling down)",
                    ("analyze_stress", "analyze_heat", "stress_results")),
     "flow": ("CFD: the flow of air, water or another fluid around a part (drag, lift, wind load) or through one "
              "(pressure drop, how the flow divides), solved with OpenFOAM",

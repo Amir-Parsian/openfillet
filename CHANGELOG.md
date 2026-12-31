@@ -10,14 +10,6 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
-- **Heat transfer** (`analyze_heat`, in the `simulation` tool group): how hot a part gets, with CalculiX. Heat
-  into faces or made inside the part (W), convection (film coefficient and ambient temperature), radiation
-  (emissivity), faces held at temperatures and insulated faces. Without `duration_s` it solves the steady state;
-  with it, the part warms or cools from `initial_c` over that time, with a history, how far it still has to go,
-  and the time at which `target_c` is reached. The result gives the highest, lowest and mean temperature with
-  their places, the heat balance per boundary and a colour plot. With supports it adds the thermal stress and
-  safety factor. Conductivity and specific heat come from the material library. See
-  [Heat transfer](docs/fem.md#heat-transfer-analyze_heat).
 - `analyze_stress` `plasticity`: the material yields above its yield strength (von Mises, with no hardening by
   default, a `tangent_modulus_gpa` or a `hardening_curve`). The load goes on in increments and is taken away
   again: the result gives the plastic strain and where, the share of the part that yielded, how far it stays
@@ -75,6 +67,16 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   factor, castings that break below 5 % elongation get a note, ductile iron takes the full notch factor in
   fatigue, and materials without cutting data or a typical price make CAM and the cost estimate ask instead of
   guessing. See [docs/materials.md](docs/materials.md).
+- **Heat transfer analysis** (`analyze_heat`, in the `simulation` tool group): how hot a part gets and
+  where, solved with Gmsh and CalculiX like the stress analysis. Heat enters as a power or flux on faces
+  or is generated inside the part; it leaves by convection to air or a liquid, by radiation and through
+  faces held at a temperature. The steady state gives the hottest and coldest points, the heat through
+  every condition with a balance check, the thermal resistance of a heat sink, the largest heat flux and
+  a check against a temperature limit; `analysis: "transient"` follows warming up and cooling down over
+  time and reports when a temperature is reached. The result comes with a colour plot of the temperature
+  (also on the part in the web app's 3D view) and is stored on the part for `stress_results`.
+  `analyze_stress` takes `heat_analysis: true` for the thermal stress of the last steady heat analysis.
+  Thermal conductivity and specific heat come from the material library. See [docs/heat.md](docs/heat.md).
 - **Dynamic simulation of assemblies** (`simulate_dynamics`, loaded with the new `dynamics` tool group): an
   assembly simulated over time as rigid bodies. Masses come from the parts' materials; grounded parts stay
   put, parts joined by fixed joints move as one, and revolute, slider, cylindrical and ball joints move
@@ -149,6 +151,13 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Fixed
 
+- `simulate_dynamics`: a mechanism with a motor at a speed, or a joint with `initial_speed`, now starts with all its
+  parts at the speeds its joints make them move at. Before, the parts of a closed loop (a four-bar, a slider-crank),
+  and of any chain in which a light part moves a heavy one, started too slowly and were jerked to speed in the first
+  steps: a four-bar with its crank at 360 deg/s started with about a sixth too little kinetic energy, and one with a
+  heavy coupler with almost none, which showed in the motor's torque and work and in the joint forces at the start.
+  Where no such speeds exist (a joint driven from a dead point of its mechanism), `notes` now says that the speeds
+  at the start are an estimate.
 - FreeCAD 1.0: redoing the removal of linked objects left the document broken, and FreeCAD crashed when the
   document was closed. In the add-on it happened after collapsing an exploded view (`explode_assembly` with
   `collapse`), then **Undo**, then **Redo** or **Redo turn**; `edit_part` with `remove`, `explode_assembly` run
