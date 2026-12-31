@@ -8,26 +8,38 @@ and reports in the user's units again: joint positions and speeds, the forces in
 a motor has to deliver, what hit what and when.
 
 Parts joined by fixed joints move as one body; grounded parts, and parts the user holds, stay put.
+Gears, belts, racks and screws become couplings between joint positions, and distance, parallel,
+perpendicular and angle joints become mates (see ``engine``). ``loads.py`` turns the forces on one part
+at one moment into loads for a stress analysis.
 """
 
 from __future__ import annotations
 
 import math
+import time
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from . import collide
-from .engine import Axis, Body, Joint, Load, Recording, SimulationError, Spring, World, run, step_count
-from .vec import Vec, add, dot, m_vec, norm, q_rotvec, scale, sub, unit
+from . import collide, concave
+from .engine import (Axis, Body, Coupling, Joint, Load, Mate, Recording, SimulationError, Spring, World, run,
+                     step_count)
+from .vec import Vec, add, cross, dot, m_vec, mt_vec, norm, q_rotvec, scale, sub, unit
 
 MM = 1e-3
 DEG = math.pi / 180.0
 KINDS = {"Revolute": "revolute", "Slider": "slider", "Cylindrical": "cylindrical", "Ball": "ball"}
+COUPLINGS = {"Gears": "gears", "Belt": "belt", "RackPinion": "rack_pinion", "Screw": "screw"}
+MATES = {"Distance": "distance", "Parallel": "parallel", "Perpendicular": "perpendicular", "Angle": "angle"}
+MESH_FIT = 0.02  # pitch radii within 2 % of the distance between the axes: the teeth mesh where the circles touch
 DEFAULT_STEP = 1e-3
 SMALLEST_STEP = 2e-5
 MAX_STEPS = 400000
 MAX_SAMPLES = 2000
 REST = (1e-3, 1e-2, 0.1)  # at rest: slower than 1 mm/s and 0.01 rad/s for 0.1 s
 OVERLAP = 1e-5  # parts that overlap by more than this at the start do not collide with each other (m)
+CONTACT_SHAPES = ("auto", "hull", "real")
+REAL_FROM = 0.02  # auto: a part whose convex hull is emptier than this collides with its real shape
+CELL_BUDGET = 400000  # grid nodes of all real shapes of a run together
+BUILD_LIMIT = 20.0  # seconds a run may spend on building real shapes
 
 
 def r(x: float, digits: int = 4) -> float:
@@ -133,11 +145,21 @@ class Scenario:
         self.crossings: List[Tuple[Axis, float, bool]] = []
         self.skipped: List[str] = []
         self.no_contact: List[List[str]] = []
+        self.mates: Dict[str, Tuple[Dict[str, Any], Mate]] = {}  # joint name -> (its data, the mate)
+        self.couplings: Dict[str, Dict[str, Any]] = {}  # joint name -> its data, the coupling and its sides
+        self.load_info: List[Tuple[str, Load]] = []  # (part name, the force on it)
+        self.watched: Optional[Any] = None  # loads.Watch: the forces on one part at one moment
+        self.outlines: List[Tuple[Body, Any, Dict[str, Any], Dict[str, Any]]] = []  # body, shape, part, its data
+        self.shape_report: List[Dict[str, Any]] = []
+        self.real_overlap = False
         self._bodies()
         self._joints()
-        if len(self.world.joints) > len(self.world.moving()):
+        self._mates()
+        self._couplings()
+        if len(self.world.joints) + len(self.world.mates) > len(self.world.moving()):
             self.world.iterations = 4  # joints in a closed loop (a four-bar, a slider-crank) pull on each other
         self._joint_settings()
+        self._check_drives()
         self._springs()
         self._loads()
         self._velocities()
@@ -164,6 +186,8 @@ class Scenario:
             return n
 
         live = []
+        self.coupling_data: List[Dict[str, Any]] = []
+        self.mate_data: List[Dict[str, Any]] = []
         for j in self.joint_data:
             if not j.get("active", True) or j["name"] in self.ignored:
                 continue
@@ -173,11 +197,25 @@ class Scenario:
             if j["type"] == "Fixed":
                 up[root(j["a"])] = root(j["b"])
                 continue
+            if j["type"] in COUPLINGS:
+                self.coupling_data.append(j)
+                continue
+            if j["type"] in MATES:
+                if not j.get("mate"):
+                    raise SimulationError(
+                        "%s is a %s joint %s, which the simulation cannot follow (it follows distance joints "
+                        "between vertices, straight edges and flat faces). Replace it, or pass ignore_joints=[%r] "
+                        "to run without it (then hold a part with 'hold' if it would fall away)"
+                        % (j["label"], MATES[j["type"]], j.get("problem") or "of a kind it does not know",
+                           j["name"]))
+                self.mate_data.append(j)
+                continue
             if j["type"] not in KINDS:
                 raise SimulationError(
                     "%s is a %s joint, which the simulation cannot follow (it follows fixed, revolute, slider, "
-                    "cylindrical and ball joints). Replace it with one of those, or pass ignore_joints=[%r] to "
-                    "run without it (then hold a part with 'hold' if it would fall away)"
+                    "cylindrical, ball, distance, parallel, perpendicular and angle joints, and gears, belt, "
+                    "rack-and-pinion and screw couplings). Replace it with one of those, or pass "
+                    "ignore_joints=[%r] to run without it (then hold a part with 'hold' if it would fall away)"
                     % (j["label"], j["type"].lower(), j["name"]))
             live.append(j)
         self.live = live
@@ -216,9 +254,12 @@ class Scenario:
         edges."""
         for p in members:
             for shape in p.get("shapes") or [p]:
+                first = len(body.shapes)
                 if shape.get("sphere"):
                     centre, radius = shape["sphere"]
                     body.shapes.append(collide.Sphere(sub(scale(centre, MM), body.x), radius * MM))
+                    body.shapes[-1].owner = p["name"]
+                    self.outlines.append((body, body.shapes[-1], p, shape))
                     continue
                 points = shape.get("points") or []
                 if len(points) < 4:
@@ -236,6 +277,9 @@ class Scenario:
                 hull.floor = [q for q in hull.points if not any(rim.holds(q, tol) for rim in rims)]
                 body.shapes.append(hull)
                 body.shapes += rims
+                for made in body.shapes[first:]:
+                    made.owner = p["name"]  # which part of the body it is, for the loads on one part
+                self.outlines.append((body, hull, p, shape))
 
     def label(self, body_name: str) -> str:
         members = self.members.get(body_name)
@@ -275,6 +319,221 @@ class Scenario:
             self.world.add_joint(joint)
             self.joints[j["name"]] = (j, joint)
 
+    # -- mates: distance, parallel, perpendicular and angle joints ------------------
+    def _mates(self) -> None:
+        for j in self.mate_data:
+            a, b = self.body_of[j["a"]], self.body_of[j["b"]]
+            if a is b or (a.static and b.static):
+                self.skipped.append("%s (both its parts are held, or move as one)" % j["label"])
+                continue
+            pa, pb = scale(_vec(j["point"], "joint point"), MM), scale(_vec(j["point_b"], "joint point"), MM)
+            za, zb = _vec(j["axis"], "joint axis"), _vec(j["axis_b"], "joint axis")
+            if j.get("swap"):  # the second reference is the line or the face the first keeps its distance from
+                a, b, pa, pb, za, zb = b, a, pb, pa, zb, za
+            try:
+                mate = Mate(j["name"], j["mate"], a, b, pa, pb, za, zb)
+            except SimulationError as exc:
+                raise SimulationError("%s; change the joint, or pass ignore_joints=[%r] to run without it"
+                                      % (str(exc).replace(j["name"], j["label"]), j["name"]))
+            self.world.add_mate(mate)
+            self.mates[j["name"]] = (j, mate)
+
+    @staticmethod
+    def _holds(mate: Mate) -> str:
+        return {"distance": "the distance between two points (%.4g mm)" % (mate.gap / MM),
+                "point_line": "the distance of a point from a line (%.4g mm)" % (mate.off / MM),
+                "point_plane": "the height of a point over a face (%.4g mm)" % (mate.height / MM),
+                "line_plane": "a line at its height over a face (%.4g mm) and at its angle to it" % (mate.height / MM),
+                "lines": "two lines parallel and %.4g mm apart" % (mate.off / MM),
+                "plane": "two faces parallel and %.4g mm apart" % (mate.height / MM),
+                "parallel": "two axes parallel",
+                "angle": "the angle between two axes (%.4g deg)" % (mate.turn / DEG)}[mate.kind]
+
+    # -- couplings: gears, belts, racks and screws ----------------------------------
+    def _couplings(self) -> None:
+        for c in self.coupling_data:
+            kind = COUPLINGS[c["type"]]
+            a, b = self.body_of[c["a"]], self.body_of[c["b"]]
+            if a is b or (a.static and b.static):
+                self.skipped.append("%s (both its parts are held, or move as one)" % c["label"])
+                continue
+            info: Dict[str, Any] = {"data": c, "kind": kind, "sides": [], "acts": "joints"}
+            terms: List[Tuple[Axis, float]] = []
+            if kind == "screw":
+                lead = float(c.get("pitch") or 0.0) * MM
+                if not lead:
+                    raise SimulationError("%s has no pitch (the lead of its thread, mm per turn); set it with "
+                                          "edit_joint, or pass ignore_joints=[%r]" % (c["label"], c["name"]))
+                # the second part's travel along the first one's axis is the lead times its turn about it
+                gauge = self.world.add_gauge(Joint(c["name"] + " thread", "free", a, b,
+                                                   scale(_vec(c["point"], "joint point"), MM),
+                                                   _vec(c["axis"], "joint axis")))
+                terms = [(gauge.axes["slide"], 1.0), (gauge.axes["angle"], -lead / (2.0 * math.pi))]
+                info["sides"] = [{"what": "thread", "part_a": c["a"], "part_b": c["b"]},
+                                 {"what": "turn", "part_a": c["a"], "part_b": c["b"]}]
+                info["lead"] = lead
+            else:
+                if c.get("problem") or not c.get("terms"):
+                    raise SimulationError(
+                        "%s is a %s joint, which the simulation cannot follow here: %s. Change that, or pass "
+                        "ignore_joints=[%r] to run without it" % (
+                            c["label"], kind.replace("_", "-and-"),
+                            c.get("problem") or "nothing says which joints it couples", c["name"]))
+                for term in c["terms"]:
+                    motion = "slide" if term["motion"] == "slide" else "angle"
+                    if not float(term["coef"]):
+                        continue
+                    if term["joint"] in self.joints:
+                        data, joint = self.joints[term["joint"]]
+                        if motion not in joint.axes:
+                            raise SimulationError("%s moves %s, which does not %s" % (
+                                c["label"], data["label"], "slide" if motion == "slide" else "turn"))
+                        terms.append((joint.axes[motion], float(term["coef"]) / (MM if motion == "slide" else DEG)))
+                        info["sides"].append({"what": motion, "joint": term["joint"], "part_a": data["a"],
+                                              "part_b": data["b"], "part": term.get("part")})
+                        continue
+                    data = next((j for j in self.joint_data if j["name"] == term["joint"]), None)
+                    if data is None or not data.get("active", True) or data["name"] in self.ignored:
+                        raise SimulationError(
+                            "%s couples %s, which is %s: keep that joint, or pass ignore_joints=[%r] to run "
+                            "without the coupling as well" % (
+                                c["label"], data["label"] if data else term["joint"],
+                                "in ignore_joints" if data is not None and data["name"] in self.ignored
+                                else "suppressed" if data is not None else "not a joint of the assembly", c["name"]))
+                    # a joint between parts that are held or move as one does not move: its term is constant
+                if not terms:
+                    self.skipped.append("%s (nothing it couples can move)" % c["label"])
+                    continue
+            coupling = Coupling(c["name"], terms)
+            info["coupling"] = coupling
+            if kind != "screw":
+                self._mesh(info, a, b)
+            self.world.add_coupling(coupling)
+            self.couplings[c["name"]] = info
+
+    def _own(self, info: Dict[str, Any], body: Body, motion: str) -> Optional[int]:
+        """Which term of a coupling is the joint the gear (or rack) ``body`` itself turns (slides) on."""
+        hits = [n for n, side in enumerate(info["sides"]) if side["what"] == motion and side.get("part") in self.body_of
+                and self.body_of[side["part"]] is body]
+        return hits[0] if len(hits) == 1 else None
+
+    def _mesh(self, info: Dict[str, Any], a: Body, b: Body) -> None:
+        """Let a coupling act where the teeth mesh, if its radii say where that is: spur and helical gears
+        on parallel axes whose pitch radii add up to the distance between the axes, a ring gear around
+        its planet (a belt joint whose radii differ by that distance), and a rack on its pinion. The
+        bearings then carry the tooth force. Otherwise it acts as torques in the joints."""
+        c, kind, coupling = info["data"], info["kind"], info["coupling"]
+        ra, rb = float(c.get("radius") or 0.0) * MM, float(c.get("radius_b") or 0.0) * MM
+        if kind == "rack_pinion":
+            # the rack is the first part and the pinion the second; the radius is the pinion's
+            turn = next((n for n, side in enumerate(info["sides"]) if side["what"] == "angle"), None)
+            run_ = next((n for n, side in enumerate(info["sides"]) if side["what"] == "slide"), None)
+            info["radius"] = ra
+            if turn is None or run_ is None or len(info["sides"]) != 2 or not ra:
+                return
+            info["own"] = (run_, turn)
+            pin, rail = coupling.terms[turn][0].joint, coupling.terms[run_][0].joint
+            if pin.a is not b and pin.b is not b:
+                return
+            centre = pin.pb if pin.b is b else pin.pa
+            lean = sub(scale(_vec(c["point"], "joint point"), MM), b.world(centre))
+            side = dot(lean, unit(cross(m_vec(pin.a.R, pin.za), m_vec(rail.a.R, rail.za))))
+            if abs(side) < 1e-9:
+                return
+            sign = 1.0 if side > 0.0 else -1.0
+
+            def at_rack(pin: Joint = pin, rail: Joint = rail, body: Body = b, centre: Vec = centre,
+                        reach: float = sign * ra) -> Tuple[Vec, Vec]:
+                along = m_vec(rail.a.R, rail.za)
+                out = unit(cross(m_vec(pin.a.R, pin.za), along))
+                return add(body.world(centre), scale(out, reach)), along
+
+            if coupling.mesh(b, a, at_rack):
+                info["acts"], info["pair"] = "teeth", (c["b"], c["a"])
+            return
+        na, nb = self._own(info, a, "angle"), self._own(info, b, "angle")
+        if (na is None and nb is None) or not ra or not rb:
+            return
+        info["own"], info["radii"] = (na, nb), (ra, rb)
+
+        def shaft(n: Optional[int], body: Body, point: Any, axis: Any) -> Tuple[Vec, Vec]:
+            """A gear's axis, as a point and a direction in its body: of the joint it turns on, or (a gear
+            that is held, like a ring gear) of the coupling's own reference on it."""
+            if n is None:
+                return body.local(scale(_vec(point, "joint point"), MM)), mt_vec(body.R, unit(_vec(axis, "joint axis")))
+            j = coupling.terms[n][0].joint
+            return (j.pb if j.b is body else j.pa), mt_vec(body.R, m_vec(j.a.R, j.za))
+
+        (pa_, za_), (pb_, zb_) = shaft(na, a, c["point"], c["axis"]), shaft(nb, b, c["point_b"], c["axis_b"])
+        za, zb = m_vec(a.R, za_), m_vec(b.R, zb_)
+        info["parallel"] = abs(abs(dot(za, zb)) - 1.0) < 1e-6
+        if not info["parallel"]:
+            # bevel gears mesh at their pitch radii too; the radii of crossed helical gears, worms and hypoid
+            # gears only give the ratio of the teeth
+            w = sub(a.world(pa_), b.world(pb_))
+            den = 1.0 - dot(za, zb) ** 2
+            t = (dot(za, zb) * dot(zb, w) - dot(za, w)) / den
+            u = (dot(zb, w) - dot(za, zb) * dot(za, w)) / den
+            gap = norm(sub(add(a.world(pa_), scale(za, t)), add(b.world(pb_), scale(zb, u))))
+            info["meet"] = gap <= 1e-6 and not c.get("hypoid")
+            return
+        between = sub(b.world(pb_), a.world(pa_))
+        apart = norm(sub(between, scale(za, dot(between, za))))
+        inside = kind == "belt"  # a planet in its ring gear turns the way a belt would turn it
+        want = abs(ra - rb) if inside else ra + rb
+        if apart < 1e-9 or abs(apart - want) > MESH_FIT * apart:
+            if kind == "gears":
+                self.notes.append("the pitch radii of %s (%.4g and %.4g mm) do not add up to the distance between "
+                                  "its axes (%.4g mm), so it acts as torques in the joints and the bearing forces "
+                                  "leave out its tooth force" % (c["label"], ra / MM, rb / MM, apart / MM))
+            return
+        if inside:
+            share = -ra / (rb - ra) if ra < rb else ra / (ra - rb)
+        else:
+            share = ra / (ra + rb)
+
+        def at_teeth(a: Body = a, pa_: Vec = pa_, za_: Vec = za_, b: Body = b, pb_: Vec = pb_,
+                     share: float = share) -> Tuple[Vec, Vec]:
+            axis = m_vec(a.R, za_)
+            centre = a.world(pa_)
+            across = sub(b.world(pb_), centre)
+            across = sub(across, scale(axis, dot(across, axis)))
+            return add(centre, scale(across, share)), cross(axis, unit(across))
+
+        if coupling.mesh(a, b, at_teeth):
+            info["acts"], info["pair"] = "teeth", (c["a"], c["b"])
+            info["inside"] = inside
+
+    def _check_drives(self) -> None:
+        """A coupling ties joint positions together, so a joint it turns cannot also be driven or held
+        by a second motor: who delivers what would be anybody's guess, and at different speeds it
+        cannot be done at all."""
+        if not self.couplings:
+            return
+        tied, repeated = self.world.conflicts()
+        names = ", ".join(info["data"]["label"] for info in self.couplings.values())
+        for axes in tied:
+            labels = [self.axis_info[ax]["joint"]["label"] for ax in axes if ax in self.axis_info]
+            if len(labels) > 1:
+                raise SimulationError(
+                    "%s are both driven or given a starting speed, but the joints and couplings between them (%s) "
+                    "leave them one motion: drive one of them and the couplings move the rest"
+                    % (" and ".join(labels), names))
+            raise SimulationError("%s is driven or given a starting speed, but its joints and the couplings (%s) "
+                                  "leave it no way to move: check the couplings, or leave it undriven"
+                                  % (labels[0] if labels else "a joint", names))
+        stuck = [self.axis_info[ax]["joint"]["label"] for ax in self.world.stuck if ax in self.axis_info]
+        if stuck:
+            self.notes.append("%s cannot move: the joints and the couplings (%s) hold %s still (a gear in mesh with one "
+                              "that is held, or meshes that ask for different turns)"
+                              % (", ".join(stuck), names, "it" if len(stuck) == 1 else "them"))
+        if repeated:
+            self.notes.append("%s only %s what the joints and the other couplings say already (a second planet on "
+                              "one sun, a train that closes on itself): how the load is shared between them cannot "
+                              "be known, so trust the sum of their forces, not each one's"
+                              % (", ".join(self.couplings[c.name]["data"]["label"] for c in repeated),
+                                 "repeats" if len(repeated) == 1 else "repeat"))
+
     def _show(self, ax: Axis, value: float, unit: bool = False) -> Any:
         k = DEG if ax.kind == "angle" else MM
         if unit:
@@ -283,6 +542,10 @@ class Scenario:
 
     def joint(self, ref: Any) -> Tuple[Dict[str, Any], Joint]:
         data = _find(self.joint_data, ref, "joint")
+        if data["name"] in self.mates or data["name"] in self.couplings:
+            raise SimulationError("%s is a %s joint: it has no position of its own to drive or measure%s" % (
+                data["label"], (MATES.get(data["type"]) or COUPLINGS[data["type"]]).replace("_", " and "),
+                "; drive one of the joints it couples" if data["name"] in self.couplings else ""))
         if data["name"] not in self.joints:
             why = ("it is suppressed" if not data.get("active", True) else
                    "it is in ignore_joints" if data["name"] in self.ignored else
@@ -390,6 +653,7 @@ class Scenario:
 
     def _springs(self) -> None:
         self.spring_info: List[Dict[str, Any]] = []
+        self.spring_parts: List[Tuple[Optional[str], Optional[str]]] = []
         for n, item in enumerate(self.args.get("springs") or []):
             where = "springs[%d]" % n
             a, pa, la = self._end(item, "a", where)
@@ -411,6 +675,8 @@ class Scenario:
                             None if free is None else float(free) * MM, push)
             self.world.add_spring(spring)
             self.spring_info.append({"spring": name, "between": [la, lb]})
+            self.spring_parts.append((None if item.get("a") is None else self.part(item["a"])["name"],
+                                      None if item.get("b") is None else self.part(item["b"])["name"]))
 
     def _loads(self) -> None:
         for n, item in enumerate(self.args.get("forces") or []):
@@ -432,7 +698,8 @@ class Scenario:
             end = None if item.get("to") is None else float(item["to"])
             if end is not None and end <= start:
                 raise SimulationError("%s: 'to' must be later than 'from'" % where)
-            self.world.add_load(Load(body, force, moment, point, start, end, bool(item.get("follow"))))
+            load = self.world.add_load(Load(body, force, moment, point, start, end, bool(item.get("follow"))))
+            self.load_info.append((part["name"], load))
 
     def _velocities(self) -> None:
         for n, item in enumerate(self.args.get("velocities") or []):
@@ -471,22 +738,168 @@ class Scenario:
                 if deep < -1e-5:
                     self.notes.append("%s starts %.3g mm below the floor and is pushed up onto it"
                                       % (self.label(body.name), -deep / MM))
+        wanted = self._shape_options()
         if not args.get("contacts"):
             return
-        jointed = {frozenset((j.a.name, j.b.name)) for j in world.joints}
+        jointed = {frozenset((j.a.name, j.b.name)) for j in list(world.joints) + list(world.mates)}
+        jointed |= {frozenset((self.body_of[info["data"]["a"]].name, self.body_of[info["data"]["b"]].name))
+                    for info in self.couplings.values()}  # gears mesh: their outlines overlap
         bodies = [b for b in world.bodies if b.shapes]
+        pairs = []
         for i, a in enumerate(bodies):
             for b in bodies[i + 1:]:
                 if a.inv_m == 0.0 and b.inv_m == 0.0:
                     continue
                 if frozenset((a.name, b.name)) in jointed:
                     continue  # their shapes meet at the joint
-                deepest = max([c[3] for sa in a.shapes for sb in b.shapes
-                               for c in collide.pair_contacts(sa, (a.x, a.R), sb, (b.x, b.R))], default=0.0)
-                if deepest > OVERLAP:
-                    self.no_contact.append([self.label(a.name), self.label(b.name)])
+                pairs.append((a, b))
+        overlaps = self._real_shapes(pairs, wanted)
+        for (a, b), (deepest, allowed) in zip(pairs, overlaps):
+            if deepest > allowed:
+                self.no_contact.append([self.label(a.name), self.label(b.name)])
+                if any(s.kind == "solid" for s in a.shapes + b.shapes):
+                    self.real_overlap = True
+                continue
+            world.pairs.append((a, b) if a.inv_m > 0.0 else (b, a))
+
+    def _shape_options(self) -> Tuple[str, set, set]:
+        """What was asked for: ('auto', 'hull' or 'real', the parts to collide with their real shape
+        whatever that says, the parts to collide as their convex hull whatever it says)."""
+        args = self.args
+        mode = str(args.get("contact_shape") or "auto").strip().lower()
+        if mode not in CONTACT_SHAPES:
+            raise SimulationError("contact_shape must be 'auto', 'hull' or 'real', not %r" % args.get("contact_shape"))
+        real = {self.part(ref)["name"] for ref in args.get("real_shapes") or []}
+        hull = {self.part(ref)["name"] for ref in args.get("hull_shapes") or []}
+        both = sorted(real & hull)
+        if both:
+            raise SimulationError("%s is in both real_shapes and hull_shapes: name it in one"
+                                  % ", ".join(self.part(n)["label"] for n in both))
+        if (mode != "auto" or real or hull) and not args.get("contacts"):
+            self.notes.append("contact_shape, real_shapes and hull_shapes are about parts colliding with each "
+                              "other: they have no effect without contacts=true (the floor always meets a part's "
+                              "outermost points)")
+        return mode, real, hull
+
+    def _deepest(self, a: Body, b: Body) -> Tuple[float, float]:
+        """How deep two bodies are in each other where they are now, and how deep they may be and still
+        count as touching (real shapes are only as true as their triangles and their grid)."""
+        deepest = max([c[3] for sa in a.shapes for sb in b.shapes
+                       for c in collide.pair_contacts(sa, (a.x, a.R), sb, (b.x, b.R))], default=0.0)
+        allowed = OVERLAP + max([getattr(s, "slack", 0.0) for s in a.shapes] + [0.0]) \
+            + max([getattr(s, "slack", 0.0) for s in b.shapes] + [0.0])
+        return deepest, allowed
+
+    def _real_shapes(self, pairs: List[Tuple[Body, Body]], wanted: Tuple[str, set, set]) -> List[Tuple[float, float]]:
+        """Give the parts that are to collide with their real shape (holes, hollows and inside corners
+        included) that shape in place of their convex hull, and say for every part which it got and
+        why. Returns, per pair, how deep the two are in each other at the start and how deep they may
+        be."""
+        mode, forced, kept = wanted
+        colliding = {id(body) for pair in pairs for body in pair}
+        why: Dict[int, str] = {}  # outline -> why it collides as it does
+        chosen: Dict[int, bool] = {}
+        dented: Dict[int, bool] = {}
+        for n, (body, shape, part, data) in enumerate(self.outlines):
+            mesh = data.get("mesh")
+            chosen[n] = False
+            if shape.kind == "sphere":
+                why[n] = "a ball collides as an exact sphere"
+            elif part["name"] in kept:
+                why[n] = "named in hull_shapes"
+            elif id(body) not in colliding:
+                why[n] = "there is no part it could collide with (the floor meets a part's outermost points anyway)"
+            elif not mesh or not mesh.get("triangles"):
+                why[n] = "no closed surface of it was available"
+                if part["name"] in forced or mode == "real":
+                    self.notes.append("%s collides as its convex hull: no closed surface of it was available"
+                                      % part["label"])
+            elif mode == "hull" and part["name"] not in forced:
+                why[n] = "contact_shape is 'hull'"
+            else:
+                try:
+                    share, dented[n] = concave.hollow(mesh["points"], mesh["triangles"])
+                except concave.MeshError as exc:
+                    why[n] = "its surface is not closed (%s)" % exc
+                    if part["name"] in forced or mode == "real":
+                        self.notes.append("%s collides as its convex hull: %s" % (part["label"], why[n]))
                     continue
-                world.pairs.append((a, b) if a.inv_m > 0.0 else (b, a))
+                if part["name"] in forced:
+                    chosen[n], why[n] = True, "named in real_shapes"
+                elif mode == "real":
+                    chosen[n], why[n] = True, "contact_shape is 'real'"
+                elif share > REAL_FROM:
+                    chosen[n] = True
+                    why[n] = ("%.3g %% of its convex hull is empty (holes, hollows, inside corners): auto takes the "
+                              "real shape above %g %%" % (share * 100.0, REAL_FROM * 100.0))
+                else:
+                    why[n] = ("it is convex" if not dented[n] else "%.2g %% of its convex hull is empty: auto keeps "
+                              "the hull up to %g %%, name the part in real_shapes to use its real shape"
+                              % (share * 100.0, REAL_FROM * 100.0))
+        first = [self._deepest(a, b) for a, b in pairs]
+        of_body: Dict[int, List[int]] = {}
+        for n, (body, _shape, _part, _data) in enumerate(self.outlines):
+            of_body.setdefault(id(body), []).append(n)
+        if mode == "auto":
+            # parts whose hulls are in each other at the start (a pin in its hole, a part in its nest)
+            for (a, b), (deepest, allowed) in zip(pairs, first):
+                if deepest <= allowed:
+                    continue
+                for body, other in ((a, b), (b, a)):
+                    for n in of_body.get(id(body), []):
+                        if dented.get(n) and not chosen[n]:
+                            chosen[n] = True
+                            why[n] = "its convex hull is in %s at the start, its real shape may not be" % self.label(other.name)
+        todo = [n for n in sorted(chosen) if chosen[n]]
+        cells = max(concave.FEWEST_CELLS, min(concave.CELLS, CELL_BUDGET // max(1, len(todo))))
+        started = time.time()
+        built: Dict[int, Any] = {}
+        changed = set()
+        for n in todo:
+            body, hull, part, data = self.outlines[n]
+            if time.time() - started > BUILD_LIMIT:
+                chosen[n] = False
+                why[n] = "building the real shapes took too long, so this one stayed a convex hull"
+                self.notes.append("%s collides as its convex hull: building the real shapes of %d parts took more than "
+                                  "%g s (name fewer in real_shapes, or the others in hull_shapes)"
+                                  % (part["label"], len(todo), BUILD_LIMIT))
+                continue
+            mesh = data["mesh"]
+            try:
+                solid = concave.Solid([sub(scale(q, MM), body.x) for q in mesh["points"]], mesh["triangles"], cells,
+                                      hull, float(mesh.get("tolerance") or 0.0) * MM)
+            except concave.MeshError as exc:
+                chosen[n] = False
+                why[n] = "its surface is not closed (%s)" % exc
+                self.notes.append("%s collides as its convex hull: %s" % (part["label"], why[n]))
+                continue
+            if hasattr(hull, "owner"):
+                solid.owner = hull.owner  # still that part's shape, for the loads on one part
+            body.shapes[body.shapes.index(hull)] = solid
+            built[n] = solid
+            changed.add(id(body))
+        report: Dict[str, Dict[str, Any]] = {}
+        for n, (body, shape, part, data) in enumerate(self.outlines):
+            kind = "ball" if shape.kind == "sphere" else "real shape" if n in built else "convex hull"
+            item = report.setdefault(part["name"], {"part": part["label"], "collides_as": kind, "why": why[n]})
+            if n in built:
+                solid = built[n]
+                if item["collides_as"] != "real shape":  # another solid of the part stayed a hull
+                    item.update(collides_as="real shape", why=why[n])
+                item["cell_mm"] = r(max(item.get("cell_mm", 0.0), solid.cell / MM), 3)
+                item["triangles"] = item.get("triangles", 0) + len(solid.triangles)
+        if built or forced or kept or mode != "auto" or any(d.get("mesh") for _b, _s, _p, d in self.outlines):
+            self.shape_report = list(report.values())
+        if built:
+            sizes = sorted(s.cell / MM for s in built.values())
+            slack = max(s.slack for s in built.values()) / MM
+            self.notes.append(
+                "real shapes are felt through a grid of %s mm cells: a hole, slot or step smaller than a cell is not "
+                "felt, a wall thinner than a cell can be passed in one time step, and parts that are less than "
+                "%.2g mm in each other at the start count as touching" % ("%.3g" % sizes[0] if sizes[-1] - sizes[0] < 0.05 * sizes[0]
+                                       else "%.3g to %.3g" % (sizes[0], sizes[-1]), slack + OVERLAP / MM))
+        return [self._deepest(a, b) if id(a) in changed or id(b) in changed else found
+                for (a, b), found in zip(pairs, first)]
 
     def _until(self) -> None:
         item = self.args.get("until")
@@ -531,7 +944,17 @@ class Scenario:
     # -- running -----------------------------------------------------------------
     def run(self, time_limit: Optional[float] = None) -> Recording:
         return run(self.world, self.duration, self.samples, self.step, self.crossings, REST,
-                   bool(self.args.get("stop_at_rest")), time_limit)
+                   bool(self.args.get("stop_at_rest")), time_limit,
+                   watch=self.watched.step if self.watched is not None else None)
+
+    def watch(self, ref: Any, at: Optional[float] = None) -> Any:
+        """Keep the forces on one part at one moment of the run (see ``loads``): the moment of the largest
+        joint force on it, or the time ``at`` (s). Call before ``run``; the result is read from what this
+        returns."""
+        from .loads import Watch
+
+        self.watched = Watch(self, ref, at)
+        return self.watched
 
     def placement(self, rec: Recording, part_name: str, index: int) -> Tuple[Tuple[float, float, float, float], Vec]:
         """How a part has moved at a sample: the rotation (a quaternion x, y, z, w) and then the shift (mm)
@@ -632,8 +1055,23 @@ class Scenario:
             if max(moments) > 1e-9:
                 item["moment_Nm"] = {"peak": r(max(moments)), "end": r(moments[-1])}
             joints.append(item)
+        for name, (data, mate) in self.mates.items():
+            item = {"joint": data["label"], "type": MATES[data["type"]], "holds": self._holds(mate)}
+            forces = [norm(f) for f in rec.mates[name]["force"][1:]] or [0.0]
+            peak = max(forces)
+            item["force_N"] = {"peak": r(peak), "at_s": r(rec.times[1 + forces.index(peak)]) if n > 1 else 0.0,
+                               "end": r(forces[-1])}
+            moments = [norm(m) for m in rec.mates[name]["moment"][1:]] or [0.0]
+            if max(moments) > 1e-9:
+                peak = max(moments)
+                item["moment_Nm"] = {"peak": r(peak), "at_s": r(rec.times[1 + moments.index(peak)]) if n > 1 else 0.0,
+                                     "end": r(moments[-1])}
+            joints.append(item)
         if joints:
             out["joints"] = joints[:40]
+        couplings = [self._coupling_report(rec, info) for info in self.couplings.values()]
+        if couplings:
+            out["couplings"] = couplings[:30]
         if self.skipped:
             out["joints_without_effect"] = self.skipped[:20]
         if self.ignored:
@@ -664,6 +1102,12 @@ class Scenario:
             out["not_colliding"] = {"pairs": self.no_contact[:20],
                                     "why": "their shapes (convex hulls) overlap at the start, so they pass through "
                                            "each other"}
+            if self.real_overlap:
+                out["not_colliding"]["why"] = (
+                    "their shapes overlap at the start, so they pass through each other (the real shape where a "
+                    "part collides with it, see contact_shapes; its convex hull otherwise)")
+        if self.shape_report:
+            out["contact_shapes"] = self.shape_report[:40]
 
         events = []
         rested = None
@@ -724,6 +1168,76 @@ class Scenario:
     def _label_of_joint(self, name: str) -> str:
         return next((j["label"] for j in self.joint_data if j["name"] == name), name)
 
+    # -- couplings ---------------------------------------------------------------
+    @staticmethod
+    def _stats(rec: Recording, series: Sequence[float]) -> Dict[str, Any]:
+        """Peak (the largest either way, with its sign and time), RMS and end of a series of sample means."""
+        values = list(series[1:]) or [0.0]
+        peak = max(values, key=abs)
+        return {"peak": r(peak), "at_s": r(rec.times[1 + values.index(peak)]) if len(rec.times) > 1 else 0.0,
+                "rms": r(math.sqrt(sum(v * v for v in values) / len(values))), "end": r(values[-1])}
+
+    def _transmitted(self, rec: Recording, info: Dict[str, Any]) -> List[Tuple[str, str, List[float]]]:
+        """What a coupling puts into each joint over the run: (what, unit, series)."""
+        coupling = info["coupling"]
+        series = rec.couplings[coupling.name]
+        out = []
+        for (ax, coef), side in zip(coupling.terms, info["sides"]):
+            unit_ = "Nm" if ax.kind == "angle" else "N"
+            if info["kind"] == "screw":
+                what = "thread_force" if side["what"] == "thread" else "torque"
+            else:
+                what = "%s_on_%s" % ("torque" if ax.kind == "angle" else "force", self._joint_label(side["joint"]))
+            out.append((what, unit_, [coef * e for e in series]))
+        return out
+
+    def _tooth_force(self, rec: Recording, info: Dict[str, Any]) -> Optional[Tuple[str, List[float]]]:
+        """The force between the two parts of a coupling along their common tangent, where the radii
+        say where they touch: (what it is, its series). None where they only give a ratio."""
+        coupling = info["coupling"]
+        series = rec.couplings[coupling.name]
+        if coupling.pair is not None:
+            return ("rack_force" if info["kind"] == "rack_pinion" else "tooth_force",
+                    [abs(e / coupling.slip) for e in series])
+        if info["kind"] == "rack_pinion" and info.get("own"):
+            return "rack_force", [abs(coupling.terms[info["own"][0]][1] * e) for e in series]
+        if info["kind"] in ("gears", "belt") and info.get("own") and (info.get("parallel") or info.get("meet")):
+            side = 0 if info["own"][0] is not None else 1  # the torque on either gear's own joint, at its radius
+            n, radius = info["own"][side], info["radii"][side]
+            return ("belt_pull" if info["kind"] == "belt" else "tooth_force",
+                    [abs(coupling.terms[n][1] * e) / radius for e in series])
+        return None
+
+    def _coupling_report(self, rec: Recording, info: Dict[str, Any]) -> Dict[str, Any]:
+        data, kind = info["data"], info["kind"]
+        item: Dict[str, Any] = {"coupling": data["label"], "type": kind.replace("_", " and "),
+                                "between": [self.part(data["a"])["label"], self.part(data["b"])["label"]]}
+        if kind == "screw":
+            item["lead_mm"] = r(info["lead"] / MM)
+        elif data.get("ratio") is not None:
+            item["ratio"] = r(float(data["ratio"]), 6)
+            if data.get("relative_to"):
+                item["relative_to"] = data["relative_to"]
+        for what, unit_, series in self._transmitted(rec, info):
+            item["%s_%s" % (what, unit_)] = self._stats(rec, series)
+        tooth = self._tooth_force(rec, info)
+        if tooth is not None:
+            item["%s_N" % tooth[0]] = self._stats(rec, tooth[1])
+        if kind == "screw":
+            item["acts"] = ("as a force along the screw and a torque about it between the two parts (+ on the "
+                            "second); the bearings and guides of the two carry them")
+        elif info["acts"] == "teeth":
+            item["acts"] = ("as a force between the two parts where their pitch circles touch, along the common "
+                            "tangent (no pressure-angle or helix component): the joint forces of the two include it")
+        else:
+            item["acts"] = ("as torques and forces in the joints it couples: the forces of those joints leave out "
+                            "what the %s on their bearings" % ("belt's tension puts" if kind == "belt" else "teeth put"))
+            if tooth is not None and kind != "rack_pinion":
+                item["acts"] += ("; belt_pull_N is the pull of the tight side over the slack one, the torque over the "
+                                 "pulley's radius" if kind == "belt" else
+                                 "; tooth_force_N is the torque over the pitch radius given for the gear")
+        return item
+
     def columns(self, rec: Recording, limit: Optional[int] = None) -> List[Tuple[str, List[float]]]:
         """The recorded series as named columns, in the user's units."""
         cols: List[Tuple[str, List[float]]] = [("t_s", list(rec.times))]
@@ -744,6 +1258,20 @@ class Scenario:
                     if any(x != 0.0 for x in row[what]):
                         cols.append(("%s_%s_%s" % (label, what, effort), row[what]))
             cols.append(("%s_force_N" % data["label"], [norm(f) for f in rec.joints[name]["force"]]))
+        for name, (data, _mate) in self.mates.items():
+            cols.append(("%s_force_N" % data["label"], [norm(f) for f in rec.mates[name]["force"]]))
+            if any(norm(m) > 1e-9 for m in rec.mates[name]["moment"]):
+                cols.append(("%s_moment_Nm" % data["label"], [norm(m) for m in rec.mates[name]["moment"]]))
+        for info in self.couplings.values():
+            label = info["data"]["label"]
+            tooth = self._tooth_force(rec, info)
+            through = [("%s_%s_%s" % (label, what, unit_), series) for what, unit_, series in self._transmitted(rec, info)]
+            if tooth is not None:
+                cols.append(("%s_%s_N" % (label, tooth[0]), tooth[1]))
+                short.append(cols[-1])
+            elif through:
+                short.append(through[0])
+            cols += through
         for s in self.world.springs:
             cols.append(("%s_length_mm" % s.name, [x / MM for x in rec.springs[s.name]["length"]]))
             cols.append(("%s_force_N" % s.name, rec.springs[s.name]["force"]))

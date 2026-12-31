@@ -119,7 +119,9 @@ Both:
 | `plot` | What the attached picture shows. |
 
 The summary is stored on the object and saved with the document; `flow_results` returns it later, with
-`stale: true` when the part has changed since.
+`stale: true` when the part has changed since. Each run is also kept as a study with its setup, so that it can be
+run again after the model changed, old and new numbers side by side
+([the saved studies](simulation-app.md#simulations-the-saved-studies)).
 
 ### The picture
 

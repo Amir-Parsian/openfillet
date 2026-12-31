@@ -106,7 +106,9 @@ that analysis repeats. The analysis already has the part's notches in its mesh, 
 refine the mesh there: a coarse mesh underestimates the peak. When the peak is at a fixed face, the result
 names the largest stress away from the supports, which is often the better number to check.
 `analyze_stress` can also do this check itself, on every point of the part and with the sign of its
-stress: see its [`fatigue` option](fem.md#fatigue). Both use the same material data.
+stress: see its [`fatigue` option](fem.md#fatigue). Both use the same material data. An analysis in
+which the part yielded (`plasticity`) is refused: its stress is capped near the yield strength, and a
+part that yields under its load is outside a stress-life check.
 
 Notches on a shaft:
 

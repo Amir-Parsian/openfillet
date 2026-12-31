@@ -365,6 +365,14 @@ FEATURES: Tuple[Feature, ...] = (
        "large deflection nonlinear",
        "analyze_stress stress_results",
        "Fix the bottom face, put 500 N down on the top face and check the safety factor."),
+    _f("vibration", "Vibration, shock and drop (FEA)", "Inspect",
+       "How much a part moves and how high its stress gets when it is shaken over a range of frequencies, hit "
+       "by a shock pulse or dropped: resonance peaks, safety factor, response curve.",
+       "vibration response harmonic frequency sweep shaker sine shake shaking resonance amplification damping "
+       "base excitation acceleration g shock pulse half sine impact drop fall dropped height transient modal "
+       "superposition response curve transmissibility fea fem motor unbalance vehicle",
+       "analyze_vibration",
+       "Shake the bracket at 2 g along Z from 10 to 500 Hz: where does it resonate and does it hold?"),
     _f("heat", "Heat transfer (FEA)", "Inspect",
        "Find how hot a part gets and where: heat sources, cooling by air or liquid, radiation and held "
        "temperatures, in the steady state or over time, coloured on the part.",
@@ -374,6 +382,28 @@ FEATURES: Tuple[Feature, ...] = (
        "melt insulation insulated internal heat generation joule calculix fea simulation",
        "analyze_heat stress_results",
        "The bottom face takes 15 W from a chip and the rest cools in 25 °C air: how hot does it get?"),
+    _f("stress-assembly", "Stress analysis of several parts", "Inspect",
+       "Check parts together under a load, each with its own material: bonded where they touch, or in contact "
+       "(free to lift off and slide, with friction); the force every joint carries.",
+       "fea fem finite element stress assembly several parts multiple bodies multi-body bonded glued welded "
+       "tie contact friction sliding separate lift off gap bearing pressure joint force transmitted interface "
+       "bracket on plate shaft hub pin hole bolted clamp stack two materials bimetal calculix simulation",
+       "analyze_assembly_stress",
+       "Fix the base plate, pull the bracket with 500 N and show the stress in both parts."),
+    _f("studies", "Simulation studies: rerun after a change", "Inspect",
+       "Every stress analysis and dynamics run is kept with its setup. After changing the part, run the stale "
+       "ones again and compare old and new numbers.",
+       "simulation simulations study studies saved rerun run again repeat stale outdated compare before after "
+       "list history analysis analyses results rename delete",
+       "simulation_studies", "Rerun the stale simulation studies and tell me what changed."),
+    _f("topology-optimisation", "Topology optimisation", "Inspect",
+       "Find where material can be removed from a part and keep it stiff: the lightest layout that carries the "
+       "loads to the supports, as a shape to remodel from.",
+       "topology optimisation optimization optimize lightweight lighten light weight reduce mass save material "
+       "remove material generative design simp stiffness stiff compliance load path truss ribs pockets lattice "
+       "design space bracket organic shape fea calculix",
+       "optimize_topology",
+       "Keep the bolt faces fixed, put 800 N down on the end face and show where I can remove half the material."),
     _f("flow", "Flow analysis (CFD)", "Inspect",
        "Air or water flowing around a part (drag, lift, wind load) or through one (pressure drop, how the flow "
        "divides), with a picture of the flow. Needs OpenFOAM installed.",

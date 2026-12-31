@@ -607,7 +607,7 @@ class FreeCADContext(ToolContext):
 
     def invoke(self, tool: Tool, args: Dict[str, Any]) -> Any:
         if not tool.mutates:
-            return self.resolve(tool.func(self, args))
+            return self._ran(tool, args, self.resolve(tool.func(self, args)))
 
         doc = self.active_doc(create=True)
         self.ensure_undo(doc)
@@ -652,6 +652,14 @@ class FreeCADContext(ToolContext):
         if undo_after is None or (undo_after and undo_after[0] == name and undo_after != undo_before):
             self.turn_transactions.append((doc.Name, name))
             self.redo_turns = []  # FreeCAD drops its redo steps when a new one is committed
+        return self._ran(tool, args, result)
+
+    def _ran(self, tool: Tool, args: Dict[str, Any], result: Any) -> Any:
+        """After a tool has run successfully: the runs of analysis tools are kept in the document as
+        simulation studies (see studies.py). Returns the result."""
+        from .studies import record_run
+
+        record_run(self, tool, args, result)
         return result
 
     def _drawings_follow(self, doc, bad: Dict[str, str]) -> bool:

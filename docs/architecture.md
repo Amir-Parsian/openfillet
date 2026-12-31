@@ -52,7 +52,7 @@ runs on the user's machine and needs no network:
 | Work | Engine | Code |
 |---|---|---|
 | Geometry, drawings, toolpaths | FreeCAD (OpenCascade, TechDraw, CAM) | `tools/`, `cam/` |
-| Stress, natural frequencies, buckling (FEM) | Gmsh and CalculiX, installed programs | `tools/fem.py` |
+| Stress of one part or several, yielding, natural frequencies, buckling, vibration and shock, topology optimisation (FEM) | Gmsh and CalculiX, installed programs | `tools/fem.py`, `fem_assembly.py`, `vibration.py`, `topology.py` |
 | Heat transfer (FEM) | Gmsh and CalculiX, installed programs | `tools/heat.py` |
 | Flow around and through parts (CFD) | OpenFOAM, an installed program | `cfd/` |
 | Rigid-body motion | the `dynamics` package, plain Python | `dynamics/` |
@@ -274,6 +274,19 @@ moves a heavy one), which the first steps of a run show, they are gone over unti
 guess mixed from the ones before it (Anderson acceleration). The tool changes nothing in the document; for
 frames it places the parts and puts them back, like `motion_study`.
 
+Gears, belts, racks and screws are equations between joint coordinates (`Coupling`), read from the same
+rows `motion_study` builds (`assembly_motion.coupling_equations`); a screw's two coordinates come from a
+measuring joint without locked directions between screw and nut. A coupling and the joints it reaches
+are solved as one system (`_Group`), since they cannot agree one after the other; where the pitch radii
+say where the teeth touch, the coupling acts as a pair of forces there instead of torques in the joints.
+A world with couplings, mates or joints solved together is stepped with the usual sweeps and is not gone
+over until it agrees: what those add up over a step is not among what that mixing carries along.
+Before a run, `World.conflicts` looks for driven joints that the couplings leave no freedom (the rank of
+the constraint rows in the bodies' velocities). Distance, parallel, perpendicular and angle joints are
+`Mate`s: rows on a point of one body against a point, line or plane of the other. `loads.py` watches one
+part during the run and writes what acted on it in one step, in the part's own coordinates, as
+`part_loads` and as arguments for `analyze_stress`.
+
 Hands-on mode (user guide [hands-on.md](hands-on.md)) uses a second, separate engine. `simulate_dynamics`
 is for numbers: it refuses what it cannot simulate exactly, runs to the end and reports. Hands-on mode is
 for feel: it has to answer the mouse within a frame, so it runs in the page (`web/static/physics.js`), and
@@ -281,7 +294,10 @@ it never refuses. `scene/handson.py` reads the document with the same code (`par
 and `dynamics/handson.py` turns that into bodies: parts joined by fixed joints, and loose parts that lie in
 another's outline, become one body; couplings are left out and said so in `notes`; parts without a
 material get a default density. The two engines share the description of a model and the collision shapes
-(`collide.py` computes the hulls the page uses), not their steppers.
+(`collide.py` computes the hulls the page uses), not their steppers. In the 3D view both move the parts
+through the viewer's `setPoses`, as the playback of a `simulate_dynamics` run does, so only one of the
+two is on at a time: opening a run's timeline leaves hands-on mode, and starting hands-on mode closes
+the timeline.
 
 `tools/assembly_import.py` holds `import_assembly`; the matching of identical solids (principal axes of
 inertia, checked on the vertices) is plain Python in `tools/body_match.py`.
@@ -541,6 +557,16 @@ image. In the web app the tool also keeps the mesh boundary with a value per ver
 (`fem_view`, with the object's `geometry_key`); `GET /results` serves it while the key still matches, and
 the viewer draws it with a banded shader in place of the part's surface, with a legend and a marker.
 
+### Topology optimisation
+`tools/topology_tools.py` registers `optimize_topology`; the user guide is [topology.md](topology.md). It
+meshes the design space once with the stress analysis's functions and runs CalculiX some tens of times.
+The method is in `tools/topology.py`, plain Python: SIMP densities on the elements, a sensitivity filter
+that sets the smallest member, the optimality-criteria update, and the cut of the final shape from the
+smoothed density (loose pieces dropped, the boundary smoothed without leaving the design space's faces).
+The loop solves on linear tetrahedra with one material per density level and reads the elements' strain
+energies; the design space and the result are each solved once with the stress analysis's own deck, and
+the reported numbers come from those. The result is a `Mesh::Feature` in one undo step.
+
 ### Flow analysis
 `tools/cfd_tools.py` registers `analyze_flow` and `flow_results`; the user guide is [cfd.md](cfd.md). Like
 the stress analysis it makes no workbench objects and drives the programs itself: OpenFOAM's `blockMesh`,
@@ -577,6 +603,27 @@ The summary is stored as JSON in a hidden `CopilotFlow` property with the stress
 fingerprint. The pictures (`scene/flow_plot.py`) are a cut through the cells, drawn as filled polygons with
 direction arrows, or the wall faces as a `Scene` with colour bands; the web app's 3D view gets the wall
 pressure through the same `fem_view` state and `GET /results` as a stress result.
+
+### Saved studies and playback
+`tools/studies.py` keeps a record of every successful run of a study tool (`STUDY_TOOLS`) as JSON in the
+document's hidden `CopilotStudies` property: tool, arguments without their output paths, the result's
+summary and key numbers, and a fingerprint of what it ran on (a solid's shape fingerprint and material; an
+assembly's parts, placements, materials and joints), which is how the list says `stale`. Runs are recorded
+where tools are invoked (`FreeCADContext.invoke`), so chat, ribbon commands and MCP all count.
+`simulation_studies` lists, reruns (through the registry's normal validation and `ctx.invoke`, reporting
+old and new key numbers), renames and deletes; it is one of the ribbon's `COMMAND_TOOLS`, so the page's
+Simulations panel uses `POST /command` without a model service and each action is one version. The user
+guide is [simulation-app.md](simulation-app.md).
+
+For playback, `simulate_dynamics` ends in the web app with `simulation_view.keep_for_view`: per moving part
+its centre of gravity and, per sample, where that point is and the part's rotation as a quaternion (at most
+300 samples, fewer for many parts), the tool's CSV columns thinned to about 400 points for the chart, and
+the events. It is kept in `ctx.state` with the assembly's fingerprint; `GET /simulation` serves it while
+the fingerprint still matches (`ETag`, gzip) and `GET /simulation.csv` the full series. In the page,
+`static/simmath.js` holds the arithmetic (slerp, pose matrices, chart scales and thinning; unit-tested with
+node) and `static/simulation.js` the timeline, chart and panel. The viewer draws an object moved with a
+`u_model` matrix per object (`setPoses`) in all its shaders, the picking pass included, and transforms
+pick rays into the object's frame, so selection keeps naming faces of the model.
 
 ### Manufacturing cost
 `tools/costing.py` holds the prices, rates and arithmetic (no FreeCAD, unit-tested); `tools/cost_tools.py`

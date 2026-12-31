@@ -12,7 +12,8 @@ modal analysis: hidden JSON strings) so ``stress_results`` can report it later, 
 part has changed since. In the web app the coloured result is also kept for the 3D view
 (:func:`view_result`). A static analysis can add a fatigue check, a fracture check for brittle
 materials and a mesh-convergence check (:mod:`openfillet.tools.fem_checks`), and can include large
-deflections. See docs/fem.md.
+deflections, yielding (:mod:`openfillet.tools.fem_plastic`) and, for a part that is free to move,
+inertia relief (:mod:`openfillet.tools.fem_relief`). See docs/fem.md.
 """
 
 from __future__ import annotations
@@ -32,6 +33,8 @@ from typing import Any, Dict, List, Optional, Tuple
 from . import fem
 from . import fem_checks
 from . import fem_more
+from . import fem_plastic
+from . import fem_relief
 from . import heat
 from . import materials as mat
 from .fc import FreeCADContext, document_shape, element_index, parse_subelements
@@ -42,6 +45,7 @@ from .registry import (
 PROP_RESULT = "CopilotStress"
 PROP_MODAL = "CopilotModes"
 PROP_BUCKLING = "CopilotBuckling"
+PROP_VIBRATION = "CopilotVibration"  # the last analyze_vibration result (vibration_tools.py)
 PROP_HEAT = "CopilotHeat"  # the last analyze_heat (heat_tools)
 VIEWS = ["iso", "front", "back", "top", "bottom", "left", "right"]
 PLOT_SIZE = (960, 640)
@@ -145,12 +149,13 @@ def _quantity(material: Any, name: str, unit: str) -> Optional[float]:
 
 
 def library_mechanics(material: Any) -> Dict[str, Optional[float]]:
-    """Young's modulus (MPa), Poisson's ratio and the yield, tensile and compressive strengths (MPa) of a
-    FreeCAD library material."""
+    """Young's modulus (MPa), Poisson's ratio, the yield, tensile and compressive strengths (MPa) and the
+    elongation at break (percent) of a FreeCAD library material."""
     return {"e": _quantity(material, "YoungsModulus", "MPa"), "nu": _quantity(material, "PoissonRatio", ""),
             "yield": _quantity(material, "YieldStrength", "MPa"),
             "tensile": _quantity(material, "UltimateTensileStrength", "MPa"),
-            "compressive": _quantity(material, "CompressiveStrength", "MPa")}
+            "compressive": _quantity(material, "CompressiveStrength", "MPa"),
+            "elongation": _quantity(material, "UltimateStrain", "")}  # percent in FreeCAD's library
 
 
 def _library_material(uuid: Optional[str]) -> Any:
@@ -192,8 +197,9 @@ def elastic_material(ctx: FreeCADContext, obj: Any, a: Dict[str, Any]) -> Tuple[
             builtin = mat.BY_NAME.get(assigned.name)
             if builtin is None and assigned.stored_in == "ShapeMaterial":
                 library = _library_material(_shape_material_uuid(obj.Document, assigned.owner))
-    e = nu = yld = alpha = uts = ucs = None
+    e = nu = yld = alpha = uts = ucs = elong = None
     if builtin is not None:
+        elong = builtin.elongation_percent
         alpha = builtin.thermal_expansion_um_m_k * 1e-6 if builtin.thermal_expansion_um_m_k else None
         e = builtin.youngs_modulus_gpa * 1000.0 if builtin.youngs_modulus_gpa else None
         nu, yld = builtin.poisson_ratio, builtin.yield_strength_mpa
@@ -222,6 +228,9 @@ def elastic_material(ctx: FreeCADContext, obj: Any, a: Dict[str, Any]) -> Tuple[
         mech = library_mechanics(library)
         e, nu, yld = mech["e"], mech["nu"], mech["yield"]
         uts, ucs = mech.get("tensile"), mech.get("compressive")
+        elong = mech.get("elongation")
+    if a.get("elongation_percent") is not None:
+        elong = float(a["elongation_percent"])
     if a.get("youngs_modulus_gpa") is not None:
         e = float(a["youngs_modulus_gpa"]) * 1000.0
     if a.get("poisson_ratio") is not None:
@@ -250,6 +259,7 @@ def elastic_material(ctx: FreeCADContext, obj: Any, a: Dict[str, Any]) -> Tuple[
         yld = None
     uts = uts if uts and uts > 0 else None
     ucs = ucs if ucs and ucs > 0 else None
+    elong = elong if elong and elong > 0 else None
     if yld and uts and uts < yld:
         raise ToolError("the tensile strength (%g MPa) is below the yield strength (%g MPa); check the values"
                         % (uts, yld))
@@ -257,13 +267,16 @@ def elastic_material(ctx: FreeCADContext, obj: Any, a: Dict[str, Any]) -> Tuple[
     # measured fatigue data belong to the table's own strength, not to a given one
     own = builtin is not None and a.get("tensile_strength_mpa") is None
     em = fem.ElasticMaterial(label, e, nu, density, yld, alpha, uts, ucs,
-                             builtin.category if builtin is not None else "", builtin.key if own else "")
+                             builtin.category if builtin is not None else "", builtin.key if own else "",
+                             elongation_percent=elong)
     info: Dict[str, Any] = {"name": label, "source": source or "given", "youngs_modulus_gpa": fem.sig(e / 1000.0),
                             "poisson_ratio": nu}
     if yld:
         info["yield_strength_mpa"] = fem.sig(yld)
-    if uts and (not yld or a.get("fatigue") is not None):  # only where it is used: fracture of brittle materials, fatigue
-        info["tensile_strength_mpa"] = fem.sig(uts)
+    if uts and (not yld or a.get("fatigue") is not None or a.get("plasticity")):
+        info["tensile_strength_mpa"] = fem.sig(uts)  # only where it is used: brittle fracture, fatigue, hardening
+    if elong and a.get("plasticity"):
+        info["elongation_percent"] = fem.sig(elong)
     if density:
         info["density_kg_m3"] = fem.sig(density)
     if alpha and a.get("temperature_change"):
@@ -623,6 +636,9 @@ def _plot_values(sol: fem.Solution, kind: str) -> Tuple[Dict[int, float], str, s
         return dict(getattr(sol, "temperature", None) or {}), "TEMPERATURE", "C"
     if kind == "displacement":
         return {n: fem.norm(u[:3]) for n, u in sol.displacement.items()}, "DISPLACEMENT", "mm"
+    if kind == "plastic_strain":  # in percent; zero everywhere when nothing has yielded
+        strain = getattr(sol, "plastic_strain", None) or {}
+        return {n: 100.0 * strain.get(n, 0.0) for n in sol.von_mises}, "EQUIVALENT PLASTIC STRAIN", "PERCENT"
     return dict(sol.von_mises), "VON MISES STRESS", "MPa"
 
 
@@ -635,12 +651,20 @@ def _plot(sol: fem.Solution, kind: str, view: str, summary: Dict[str, Any], mate
         hi = max(values.values()) if values else 0.0
         return _render(sol.mesh, values, view, title, unit, "MAX %s C" % fem_label(hi),
                        ["MIN %s C  MAX %s C" % (fem_label(lo), fem_label(hi))], low=lo)
+    plasticity = summary.get("plasticity") or {}
     if kind == "displacement":
         peak_text = "MAX %s mm" % fem_label(summary["displacement"]["max_displacement_mm"])
+    elif kind == "plastic_strain":
+        peak_text = "MAX %s PERCENT" % fem_label(plasticity.get("max_plastic_strain_percent") or 0.0)
     else:
         peak_text = "MAX %s MPa" % fem_label(summary["stress"]["max_von_mises_mpa"])
-    lines = ["FIXED: %s" % " ".join("FACE%d" % f for f in fixed)[:70],
+    lines = ["FREE PART: INERTIA RELIEF" if summary.get("inertia_relief") else
+             "FIXED: %s" % " ".join("FACE%d" % f for f in fixed)[:70],
              "LOADS: %s" % " ".join("FACE%d" % f for ld in loads for f in ld.faces)[:70]]
+    if plasticity.get("yielded"):
+        lines.append("YIELDED: %s PERCENT OF THE VOLUME" % fem_label(plasticity["yielded_volume_percent"]))
+    elif plasticity:
+        lines.append("NO YIELDING")
     sf = summary.get("safety", {}).get("safety_factor")
     if sf is not None and kind != "displacement":
         if material.yield_strength_mpa:
@@ -700,6 +724,23 @@ def _summary_line(label: str, out: Dict[str, Any]) -> str:
     text += "."
     if out.get("large_deflection"):
         text += " Large deflections included."
+    plasticity = out.get("plasticity")
+    if plasticity:
+        text += " Plastic analysis: %s" % plasticity["verdict"]
+        if plasticity.get("yielded"):
+            text += " (largest plastic strain %g %%)" % plasticity["max_plastic_strain_percent"]
+        text += "."
+        left = plasticity.get("permanent")
+        if left and plasticity.get("yielded"):
+            text += " After unloading %g mm of deformation stays, with residual stress up to %g MPa." % (
+                left["max_displacement_mm"], left["max_residual_stress_mpa"])
+        elif left:
+            text += " After unloading nothing stays."
+    relief = out.get("inertia_relief")
+    if relief:
+        text += (" Free part (inertia relief): the loads accelerate it at %g m/s^2 and %g rad/s^2, and its "
+                 "inertia balances them." % (fem.sig(fem.norm(relief["acceleration_m_s2"])),
+                                             fem.sig(fem.norm(relief["angular_acceleration_rad_s2"]))))
     fatigue = out.get("fatigue")
     if fatigue:
         text += " Fatigue: %s" % fatigue["verdict"]
@@ -763,7 +804,14 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
     obj = ctx.get(a["object"])
     shape = solid_of(obj)
     nfaces = len(shape.Faces)
-    supports = parse_supports(a, nfaces)
+    relief = bool(a.get("inertia_relief"))
+    if relief:
+        held = [key for key in ("fixed_faces", "supports", "symmetry_faces", "displacements", "springs") if a.get(key)]
+        if held:
+            raise ToolError("inertia_relief analyses a part that is free to move, with its own inertia balancing "
+                            "the loads, so nothing holds it: leave out %s (or leave out inertia_relief to analyse "
+                            "the part as held there)" % ", ".join(held))
+    supports = [] if relief else parse_supports(a, nfaces)
     support_faces = [f for sup in supports for f in sup.faces]
     springs = parse_springs(a, nfaces, [f for sup in supports if sup.kind == "fixed" for f in sup.faces])
     face_temps = [] if modal else parse_temperatures(a, nfaces)
@@ -773,6 +821,17 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
     clamp_faces = [f for sup in supports if sup.kind in ("fixed", "displacement") for f in sup.faces]
     loads = [] if modal else parse_loads(a.get("loads") or [], nfaces, support_faces)
     gravity = (0.0, 0.0, -fem.GRAVITY_MM_S2) if a.get("gravity") and not modal else None
+    gravity_text = "gravity (self-weight), -Z"
+    if a.get("gravity_direction") is not None and not modal:  # gravity along another direction of the document
+        down = _vec(a["gravity_direction"], "gravity_direction")
+        if not fem.norm(down) > 0:
+            raise ToolError("gravity_direction must not be [0, 0, 0]: give the direction gravity pulls in, e.g. "
+                            "[0, 0, -1] for down along Z, or leave it and gravity out for no weight")
+        gravity = (fem.GRAVITY_MM_S2 * down[0] / fem.norm(down), fem.GRAVITY_MM_S2 * down[1] / fem.norm(down),
+                   fem.GRAVITY_MM_S2 * down[2] / fem.norm(down))
+        if gravity != (0.0, 0.0, -fem.GRAVITY_MM_S2):
+            gravity_text = "gravity (self-weight) along [%s]" % ", ".join("%g" % fem.sig(c / fem.GRAVITY_MM_S2)
+                                                                         for c in gravity)
     rotation = parse_rotation(a["rotation"]) if a.get("rotation") and not modal else None
     dtemp = float(a["temperature_change"]) if a.get("temperature_change") and not modal else None
     moved = any(sup.kind == "displacement" and any(v for v in sup.values.values()) for sup in supports)
@@ -802,19 +861,52 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
     excitation = a.get("excitation_hz")
     nonlinear = bool(a.get("large_deflection"))
     converge = bool(a.get("check_convergence"))
+    plastic, unload = bool(a.get("plasticity")), bool(a.get("unload"))
     for given, option in ((nonlinear, "large_deflection"), (converge, "check_convergence"),
-                          (a.get("fatigue") is not None, "fatigue")):
+                          (a.get("fatigue") is not None, "fatigue"), (plastic, "plasticity"), (unload, "unload"),
+                          (relief, "inertia_relief")):
         if given and (modal or buckling):
             raise ToolError("%s belongs to a static analysis; leave it out of a %s analysis"
                             % (option, kind_of_analysis))
+    if unload and not plastic:
+        raise ToolError("unload belongs to a plastic analysis (an elastic part springs back completely): set "
+                        "plasticity=true with it, or leave it out")
+    if a.get("plot") == "plastic_strain" and not plastic:
+        raise ToolError("plot='plastic_strain' needs plasticity=true")
+    if plastic:
+        for given, why in (
+                (a.get("fatigue") is not None, "fatigue: the stress-life check needs elastic stresses, and a part "
+                 "that yields under its repeated load is not a fatigue design. Run the two separately"),
+                (converge, "check_convergence: it would solve the plastic analysis twice. Check the mesh with a "
+                 "linear analysis first, then run plasticity on the mesh that converged"),
+                (dtemp is not None or bool(face_temps), "temperature_change and temperatures: yielding under "
+                 "thermal stress is not supported. Leave one out"),
+                (heat_case is not None, "heat_analysis: yielding under thermal stress is not supported. Leave one "
+                 "out"),
+                (relief, "inertia_relief: yielding of a free part is not supported. Leave one out"),
+                (unload and moved, "unload with displacements: unload takes forces away, and a moved face stays "
+                 "moved. Give the force instead (support_reactions_n of a run with displacements reports it)")):
+            if given:
+                raise ToolError("plasticity does not go with %s" % why)
+    if relief:
+        if nonlinear:
+            raise ToolError("inertia_relief does not go with large_deflection: a free part's large movement is its "
+                            "rigid-body motion, which simulate_dynamics follows. Leave one out")
+        if dtemp is not None or face_temps or heat_case is not None:
+            raise ToolError("inertia_relief does not go with temperature_change, temperatures or heat_analysis. "
+                            "Leave one out")
     if nonlinear and (face_temps or heat_case is not None):
         raise ToolError("large_deflection does not go with temperatures (faces held at temperatures) or "
                         "heat_analysis; use temperature_change for the whole part, or leave large_deflection out")
     material, mat_info = elastic_material(ctx, obj, a)
     fatigue = parse_fatigue(a.get("fatigue"), material)
-    if (gravity is not None or rotation is not None or modal) and not material.density_kg_m3:
+    if (gravity is not None or rotation is not None or modal or relief) and not material.density_kg_m3:
         raise ToolError("%s needs a density: assign a material with set_material or pass material"
-                        % ("a modal analysis" if modal else "gravity" if gravity else "rotation"))
+                        % ("a modal analysis" if modal else "inertia relief (the part's mass balances the loads)"
+                           if relief else "gravity" if gravity else "rotation"))
+    hardening = fem_plastic.curve(material.yield_strength_mpa, material.tensile_strength_mpa,
+                                  material.elongation_percent, material.youngs_modulus_mpa,
+                                  large_strain=nonlinear) if plastic else None
     if (dtemp is not None or face_temps or heat_case is not None) and not material.expansion_per_k:
         raise ToolError("a temperature change needs the material's thermal expansion: assign a material that has "
                         "one, or pass expansion_um_m_k (e.g. 23 for aluminium, 12 for steel)")
@@ -841,7 +933,8 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
     def solve_on(size: float, limits: fem.Fineness, deadline: float) -> SimpleNamespace:
         """Mesh with elements of ``size`` and solve; everything the result is made from."""
         r = SimpleNamespace(reactions=[], reaction=None, frd={}, solve_time=0.0, applied=[0.0, 0.0, 0.0],
-                            scale=None, freqs=[], masses={}, shapes=[], factors=[])
+                            scale=None, freqs=[], masses={}, shapes=[], factors=[], plastic=None, body=None,
+                            relief=None)
         r.mesh, r.size, r.mesh_time = _mesh(gmsh, workdir, brep, nfaces, size, limits, deadline, refine,
                                             refine_edges, refine_points)
         mesh = r.mesh
@@ -882,14 +975,28 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
         if gravity is not None:
             forces, weight = fem.body_loads(mesh, material.density_kg_m3 or 0.0, gravity, forces)
             applied = [applied[k] + weight[k] for k in range(3)]
-        if rotation is not None:
+        if rotation is not None and not relief:
             forces, spin = fem.centrifugal_loads(mesh, material.density_kg_m3 or 0.0, rotation[0], rotation[1],
                                                  rotation[2], forces)
             applied = [applied[k] + spin[k] for k in range(3)]
-        r.applied, r.scale = applied, fem.load_scale(forces, applied)
+        restraint: List[Tuple[int, int]] = []
+        given = 0.0
+        if relief:
+            # a free part spins about its centre of mass, and its inertia takes the loads: add the inertia
+            # forces, and hold six directions that then carry nothing
+            r.body = fem_relief.rigid_body(mesh, material.density_kg_m3 or 0.0)
+            if rotation is not None:
+                forces = fem_relief.spin_loads(r.body, rotation[0], rotation[1], forces)
+            given = fem.load_scale(forces, applied)  # the size of the loads before they are balanced
+            forces, r.relief = fem_relief.balance(mesh, r.body, forces)
+            applied = list(r.relief["residual_force"])
+            restraint = fem_relief.restraint(mesh, r.body)
+            fixed_nodes = sorted({n for n, _dof in restraint})
+        r.applied, r.scale = applied, max(given, fem.load_scale(forces, applied))
         deck = fem.ccx_input(mesh, material, fixed_nodes, forces, supports=general, temperature=temperature,
                              buckling=modes if buckling else 0, springs=r.spring_deck,
-                             face_temperatures=face_temps, nonlinear=nonlinear, thermal=thermal)
+                             face_temperatures=face_temps, nonlinear=nonlinear, restraint=restraint,
+                             thermal=thermal)
         if buckling:
             _out, r.solve_time = _solve(ccx, workdir, deck, limits, deadline, threads)
             r.factors = fem.read_buckling(_read(workdir, "job.dat"))
@@ -914,6 +1021,71 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
                                 "(another mesh), and check that the part is one valid solid "
                                 "(check_geometry)" % ([fem.sig(c) for c in r.reaction or []],
                                                       [fem.sig(c) for c in applied]))
+        if relief:
+            held = fem_relief.restraint_reactions(fem_relief.read_node_forces(dat), forces, restraint)
+            r.relief["reactions"] = held
+            if held is not None and max(abs(c) for c in held) > fem_relief.REACTION_TOLERANCE * (r.scale or 0.0):
+                raise ToolError("inertia relief: the nodes that stop the part drifting carry force (up to %s N "
+                                "for loads of about %s N), so the loads and the inertia forces are not in "
+                                "balance and the result cannot be trusted. Try mesh='coarse' or 'fine' (another "
+                                "mesh)" % (fem.sig(max(abs(c) for c in held), 3), fem.sig(r.scale or 0.0, 3)))
+            r.frd["DISP"], r.relief["shift"], r.relief["turn"] = fem_relief.mean_axes(mesh, r.body, r.frd["DISP"])
+        if hardening is not None:
+            # the elastic solution above says whether anything yields and how much an elastic part gives
+            elastic = fem.solution(mesh, r.frd, r.reaction)
+            held_before = list(r.reactions)
+            r.plastic = SimpleNamespace(
+                solved=False, linear_peak=max(elastic.von_mises.values()), ratio=None, strain={}, elements={},
+                moved=False,
+                linear_displacement=max(fem.norm(u[:3]) for u in elastic.displacement.values()), unloaded=None)
+            if r.plastic.linear_peak > fem_plastic.NO_YIELD_MARGIN * (material.yield_strength_mpa or 0.0):
+                more = limits.solve_timeout * (fem_plastic.TIME_FACTOR - 1.0)
+                slow = dataclasses.replace(limits, solve_timeout=limits.solve_timeout * fem_plastic.TIME_FACTOR)
+                deck = fem.ccx_input(mesh, material, fixed_nodes, forces, supports=general, springs=r.spring_deck,
+                                     nonlinear=nonlinear, plastic=hardening.points, unload=unload)
+                try:
+                    _out, took = _solve(ccx, workdir, deck, slow, deadline + more, threads)
+                except fem.ProgramError as exc:
+                    if "did not converge" in str(exc):
+                        raise fem_plastic.collapse_error(_read(workdir, "job.sta"), nonlinear)
+                    if "took longer than" in str(exc):
+                        raise fem.ProgramError(
+                            "the plastic solution took longer than %d seconds and was stopped: it solves the part "
+                            "many times over as the yielding spreads. Use mesh='coarse' with refine_faces where "
+                            "the stress peaks, or analyse half the part with symmetry_faces"
+                            % int(slow.solve_timeout))
+                    raise
+                r.solve_time += took
+                steps = fem_plastic.split_steps(fem.read_frd_blocks(_read(workdir, "job.frd")))
+                if r.spring_deck is not None:
+                    steps = [{k: {n: v for n, v in d.items() if n not in r.spring_deck.ground} for k, d in st.items()}
+                             for st in steps]
+                if not steps or not steps[0].get("DISP") or not steps[0].get("STRESS"):
+                    raise ToolError("CalculiX wrote no results for the plastic solution")
+                dat = _read(workdir, "job.dat")
+                printed = fem.read_reaction_list(dat)
+                r.reactions = printed[:len(printed) // 2] if unload else printed  # those under load
+                r.reaction = fem.support_reaction(r.reactions[-1] if r.reactions else None, forces, fixed_nodes)
+                loaded = steps[0]
+                r.plastic.strain = fem_plastic.nodal_strain(loaded)
+                loaded["STRESS"] = fem_plastic.clamp(loaded["STRESS"], r.plastic.strain, hardening)
+                strains = fem_plastic.read_element_strains(dat)
+                r.plastic.elements = strains[0] if strains else {}
+                given = fem_plastic.load_work(forces, elastic.displacement)
+                if given > 0 and not moved:
+                    r.plastic.ratio = fem_plastic.load_work(forces, loaded["DISP"]) / given
+                elif moved and not any(any(f) for f in forces.values()):
+                    # moved faces alone: the force they meet, elastic over plastic (the same secant stiffness)
+                    count = len(supports) + len(springs)
+                    before = fem_plastic.moved_work(supports, held_before, count)
+                    after = fem_plastic.moved_work(supports, r.reactions, count)
+                    if before > 0 and after > 0:
+                        r.plastic.ratio, r.plastic.moved = before / after, True
+                if unload and len(steps) > 1 and steps[1].get("DISP") and steps[1].get("STRESS"):
+                    after = steps[1]
+                    after["STRESS"] = fem_plastic.clamp(after["STRESS"], fem_plastic.nodal_strain(after), hardening)
+                    r.plastic.unloaded = after
+                r.frd, r.plastic.solved = loaded, True
         return r
 
     convergence: Optional[Dict[str, Any]] = None
@@ -996,8 +1168,42 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
     else:
         sol = fem.solution(mesh, frd, reaction)
         min_dim = min(bb.XLength, bb.YLength, bb.ZLength)
+        plasticity: Optional[Dict[str, Any]] = None
+        if run.plastic is not None and run.plastic.solved:
+            plasticity = fem_plastic.summarize(
+                mesh, hardening, run.plastic.strain, run.plastic.elements, run.plastic.ratio,
+                material.yield_strength_mpa or 0.0, run.plastic.linear_peak, run.plastic.linear_displacement, size,
+                diagonal, moved=run.plastic.moved)
+            sol.plastic_strain = run.plastic.strain
+        elif run.plastic is not None:
+            plasticity = fem_plastic.no_yielding(material.yield_strength_mpa or 0.0, run.plastic.linear_peak, False)
+            plasticity["hardening"] = hardening.hardening
         summary = fem.summarize(sol, material, clamp_faces, applied, size, diagonal, min_dim, scale=scale,
-                                report_faces=report_faces, nonlinear=nonlinear)
+                                report_faces=report_faces, nonlinear=nonlinear,
+                                plastic=bool(plasticity and plasticity["yielded"]))
+        if plasticity is not None:
+            if unload:
+                left = run.plastic.unloaded
+                if plasticity["yielded"] and left is not None:
+                    plasticity["permanent"] = fem_plastic.permanent(
+                        mesh, left["DISP"], {n: fem.von_mises(st) for n, st in left["STRESS"].items()}, size,
+                        diagonal)
+                else:
+                    plasticity["permanent"] = fem_plastic.no_yielding(1.0, 1.0, True)["permanent"]
+            summary["plasticity"] = plasticity
+            if plasticity["yielded"]:
+                fem_plastic.face_rows(mesh, run.plastic.strain, summary.get("faces") or [])
+                summary.setdefault("notes", []).append(
+                    "plastic analysis: stress and displacement are those under the full loads with the material "
+                    "yielding (von Mises, isotropic hardening); the loads go on once, in one direction")
+        if relief:
+            summary["inertia_relief"] = fem_relief.summary(run.body, run.relief, run.relief.get("reactions"),
+                                                           scale or 0.0)
+            if rotation is not None and fem.norm(fem._sub(rotation[2], run.body.centre)) > 1e-6 * diagonal \
+                    and a["rotation"].get("point") is not None:
+                summary.setdefault("notes", []).append(
+                    "a free part spins about its centre of mass: the rotation's point is not used (a force that "
+                    "holds it on another axis belongs in loads)")
         if nonlinear:
             summary["large_deflection"] = True
             summary.setdefault("notes", []).append(
@@ -1041,18 +1247,23 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
             result.setdefault("notes", []).append(
                 "a symmetry plane at an angle holds its faces by equations, whose forces are not in the support "
                 "reaction: the equilibrium check was skipped")
-        kind = "displacement" if plot == "displacement" else "stress"
+        kind = plot if plot in ("displacement", "plastic_strain") else "stress"
         if plot == "temperature":
             kind = "temperature"
             sol.temperature = {n: v[0] for n, v in (frd.get("NDTEMP") or {}).items() if v}
         view_values = _plot_values(sol, kind)[0]
         view_info = (("Displacement", "mm", "max %s mm" % fem_label(summary["displacement"]["max_displacement_mm"]))
                      if kind == "displacement" else
+                     ("Equivalent plastic strain", "%", "max %s %%" % fem_label(
+                         summary["plasticity"]["max_plastic_strain_percent"]))
+                     if kind == "plastic_strain" else
                      ("Temperature", "°C", "max %s °C" % fem_label(result["temperature"]["max_c"]))
                      if kind == "temperature" else
                      ("Von Mises stress", "MPa", "max %s MPa" % fem_label(summary["stress"]["max_von_mises_mpa"])))
     result["material"] = mat_info
     result["supports"] = [sup.describe() for sup in supports] + [sp.describe() for sp in springs]
+    if relief:
+        result["supports"] = ["none: a free part, its inertia balances the loads (inertia relief)"]
     if any(sup.kind == "symmetry" for sup in supports):
         result.setdefault("notes", []).append(
             "symmetry faces model the half (or quarter) of a symmetric part and load: give the loads on the part "
@@ -1061,10 +1272,11 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
         if a.get("loads") or a.get("gravity"):
             result["note"] = "loads and gravity do not change the natural frequencies of a linear analysis; ignored"
     else:
-        result["loads"] = [ld.describe() for ld in loads] + (["gravity (self-weight), -Z"] if gravity else [])
+        result["loads"] = [ld.describe() for ld in loads] + ([gravity_text] if gravity else [])
         if rotation is not None:
             result["loads"].append("rotation %g rpm about [%s] through [%s]" % (
-                rotation[0], ", ".join("%g" % c for c in rotation[1]), ", ".join("%g" % c for c in rotation[2])))
+                rotation[0], ", ".join("%g" % c for c in rotation[1]),
+                ", ".join("%g" % fem.sig(c) for c in (run.body.centre if relief else rotation[2]))))
         if dtemp is not None:
             result["loads"].append("temperature change %+g K (whole part)" % dtemp)
         for ft in face_temps:
@@ -1097,7 +1309,7 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
             what = ("buckling mode %d shape" if buckling else "mode %d shape") % shown
         else:
             data, note = _plot(sol, kind, view, summary, material, fixed, loads)
-            what = "%s plot" % kind
+            what = "%s plot" % kind.replace("_", " ")
         result["time_s"]["plot"] = round(time.monotonic() - t0, 2)
         if data:
             from ..llm.types import ImageBlock
@@ -1194,8 +1406,8 @@ def _stored(obj: Any, prop: str, now: Optional[List[float]], tool: str = "analyz
 
 
 def stored_result(ctx: FreeCADContext, obj: Any) -> Dict[str, Any]:
-    """The last static analysis, with the last modal, buckling and heat ones under "modal", "buckling"
-    and "heat" (or the first of those there is, with the others under their names)."""
+    """The last static analysis, with the last modal, buckling, vibration and heat ones under "modal",
+    "buckling", "vibration" and "heat" (or the first of those there is, with the others under their names)."""
     try:
         now: Optional[List[float]] = fingerprint(document_shape(obj))
     except Exception:
@@ -1204,15 +1416,17 @@ def stored_result(ctx: FreeCADContext, obj: Any) -> Dict[str, Any]:
     if heat_result is not None:
         heat_result.pop("inputs", None)  # for analyze_stress's heat_analysis, not for reading
     found = [("", _stored(obj, PROP_RESULT, now)), ("modal", _stored(obj, PROP_MODAL, now)),
-             ("buckling", _stored(obj, PROP_BUCKLING, now)), ("heat", heat_result)]
+             ("buckling", _stored(obj, PROP_BUCKLING, now)),
+             ("vibration", _stored(obj, PROP_VIBRATION, now, "analyze_vibration")), ("heat", heat_result)]
     present = [(key, data) for key, data in found if data is not None]
     if not present:
-        raise ToolError("%s has no stress, modal, buckling or heat analysis yet; run analyze_stress or "
-                        "analyze_heat" % obj.Label)
+        raise ToolError("%s has no stress, modal, buckling, vibration or heat analysis yet; run analyze_stress, "
+                        "analyze_vibration or analyze_heat" % obj.Label)
     first, result = present[0]
     if "error" in result and len(present) == 1:
         raise ToolError("the stored %s analysis of %s cannot be read; run %s again"
-                        % (first or "stress", obj.Label, "analyze_heat" if first == "heat" else "analyze_stress"))
+                        % (first or "stress", obj.Label, {"heat": "analyze_heat", "vibration": "analyze_vibration"}
+                           .get(first, "analyze_stress")))
     for key, data in present[1:]:
         result[key] = data
     return result
@@ -1325,9 +1539,14 @@ def register(reg: ToolRegistry) -> None:
         check_convergence solves again on a finer mesh and says whether the peak stress is
         mesh-independent or a singularity: use it before a number decides something.
         large_deflection solves thin or slender parts that bend a lot (the result warns when a linear
-        analysis is not enough). The result is stored: stress_results answers follow-up questions
-        without solving again.
-        Elastic material (no plasticity) and no contact: a design check, not a certification.
+        analysis is not enough). plasticity lets a ductile material yield where the linear stress
+        exceeds its yield strength: the result says whether nothing yields, it yields locally (a
+        notch), through a section, or tears, and with unload what stays bent after the loads are
+        taken away; use it to judge an overload, not to size a part that should stay elastic.
+        inertia_relief analyses a part that is free to move (a link of a mechanism, with the joint
+        forces from simulate_dynamics as loads): no supports, its own inertia balances the loads.
+        The result is stored: stress_results answers follow-up questions without solving again.
+        No contact, creep or cyclic plasticity: a design check, not a certification.
         """,
         {
             "object": string("Object name or label of the solid to analyse."),
@@ -1366,6 +1585,17 @@ def register(reg: ToolRegistry) -> None:
             "refine_edges": array({"type": "string"}, "Edges to mesh finer (a sharp inside corner, a weld toe)."),
             "refine_points": array(vec3("[x, y, z] mm"), "Points to mesh finer around."),
             "gravity": boolean("Add the part's own weight (gravity along -Z; needs a density).", default=False),
+            "gravity_direction": vec3("Direction gravity pulls in, in the document's axes, when it is not -Z, e.g. "
+                                      "[0, -1, 0]; giving it adds the weight (9.81 m/s^2) like gravity=true"),
+            "inertia_relief": boolean("Static: the part is free to move and its inertia balances the loads; give "
+                                      "no supports. Needs a density. With rotation it spins about its centre of "
+                                      "mass.", default=False),
+            "plasticity": boolean("Static: let the material yield (needs a yield strength; hardening from the "
+                                  "tensile strength and elongation). Much slower: use mesh 'coarse' with "
+                                  "refine_faces.", default=False),
+            "unload": boolean("With plasticity: take the loads away again and report the permanent deformation "
+                              "and residual stress.", default=False),
+            "elongation_percent": num("Optional elongation at break in percent, for plasticity.", minimum=0.01),
             "material": string("Optional material for this analysis instead of the assigned one, e.g. 'S355'."),
             "youngs_modulus_gpa": num("Optional Young's modulus in GPa (for materials without one).", minimum=0.0001),
             "poisson_ratio": num("Optional Poisson's ratio.", minimum=-0.99, maximum=0.499),
@@ -1383,7 +1613,8 @@ def register(reg: ToolRegistry) -> None:
             "mesh": enum("Mesh fineness: coarse (fast check, seconds), medium (default), fine (closer stresses "
                          "at fillets and holes, minutes).", list(fem.FINENESS), default=fem.DEFAULT_FINENESS),
             "plot": enum("Picture to return: von Mises stress (default), displacement, temperature (with "
-                         "temperatures), or none.", ["stress", "displacement", "temperature", "none"], default="stress"),
+                         "temperatures), plastic_strain (with plasticity), or none.",
+                         ["stress", "displacement", "temperature", "plastic_strain", "none"], default="stress"),
             "view": enum("Camera direction of the plot.", VIEWS, default="iso"),
             "analysis": enum("static (stresses under the loads, default), modal (natural frequencies) or "
                              "buckling (how many times the loads would buckle it).",
@@ -1404,10 +1635,11 @@ def register(reg: ToolRegistry) -> None:
         "stress_results",
         """
         The last analyze_stress result stored on an object (saved in the document): stresses,
-        displacement, safety factor, fatigue and convergence checks, supports, loads, material and mesh
-        (and the last modal, buckling and analyze_heat results under "modal", "buckling" and "heat"), with
-        stale=true when the part has changed since. Use it to answer follow-up questions without solving
-        again.
+        displacement, safety factor, fatigue, convergence, plasticity and inertia-relief results, supports,
+        loads, material and mesh (and the last modal, buckling, analyze_vibration and analyze_heat results
+        under "modal", "buckling", "vibration" and "heat"; one of those alone when there is no stress
+        analysis), with stale=true when the part has changed since. Use it to answer follow-up questions
+        without solving again.
         """,
         {"object": string("Object name or label.")},
         required=["object"],

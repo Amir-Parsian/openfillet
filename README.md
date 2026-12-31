@@ -156,8 +156,11 @@ installing anything else.
     views and drawings, the parts separated on a board, bill of materials, mass, centre of gravity and
     inertia, removing, replacing and patterning parts, holes in mating parts that don't line up
   - dynamic simulation: an assembly over time as rigid bodies under gravity, motors, springs, dampers
-    and forces, with joint limits and friction, a floor and contact between parts; joint forces, motor
-    torque, power and work, events with their times, a CSV of every sample and an animated GIF
+    and forces, with joint limits and friction, a floor and contact between parts, also in holes,
+    hollows and inside corners (a pin drops into its hole, a ball stays in a bowl); gears, belts, racks
+    and screws couple their joints, and distance, parallel, perpendicular and angle joints hold; joint
+    and tooth forces, motor torque, power and work, events with their times, a CSV of every sample and
+    an animated GIF; and the forces on one part at its worst moment, ready for a stress analysis
     ([docs/dynamics.md](docs/dynamics.md))
   - files: STEP, IGES, BREP, STL, OBJ and 3MF import/export
   - meshes: measure imported STL/OBJ/3MF/PLY meshes (volume, watertightness), repair them, convert
@@ -201,6 +204,8 @@ installing anything else.
     made parts, bought standard parts with price breaks, sheet metal nested on stock sheets and fitting
     labour, with the largest costs; quote sheets (.md, .csv) to share, and costs in the bill of
     materials; an estimate, not a quote. See [docs/part-cost.md](docs/part-cost.md).
+  - simulation: which analysis answers which question, and how they work together, is in
+    [docs/simulation.md](docs/simulation.md)
   - stress analysis (FEA): will the part hold? Fixed, sliding, symmetry (at any angle), moved and
     elastic (spring) faces; forces, pressures, torques, moments, remote and bearing loads, its own
     weight, spinning, heating and faces held hot or cold; mesh refinement at faces, edges and points;
@@ -209,8 +214,16 @@ installing anything else.
     FreeCAD's FEM workbench; natural frequencies and mode shapes with a resonance check against a motor's
     speed; linear buckling factors; a fatigue check for loads that repeat (safety factor and estimated
     life), a fracture check for brittle materials such as cast iron, a mesh-convergence check with a
-    warning when the peak sits in a sharp inside corner, and large deflections for thin parts that bend
-    a lot. See [docs/fem.md](docs/fem.md).
+    warning when the peak sits in a sharp inside corner, large deflections for thin parts that bend
+    a lot, yielding (plasticity: how far the part gives, and what stays bent when the load is taken
+    off), and moving parts that only their own inertia holds (inertia relief), with the loads a dynamic
+    simulation found. See [docs/fem.md](docs/fem.md).
+  - stress analysis of several parts together, each with its material, bonded or in contact with
+    friction: each part's stress and safety factor and the force every connection carries. See
+    [docs/fem-assembly.md](docs/fem-assembly.md).
+  - vibration, shock and drop: how much a part moves and whether it holds when it is shaken over a
+    range of frequencies, hit by a shock pulse or dropped on a floor, with damping. See
+    [docs/vibration.md](docs/vibration.md).
   - heat transfer (FEA): how hot does the part get? Heat sources (power or flux on faces, or generated
     inside the part), cooling by air or liquid (convection), radiation and faces held at a temperature;
     the steady state, or warming up and cooling down over time; the hottest and coldest points, the heat
@@ -218,11 +231,18 @@ installing anything else.
     temperature limit, the time to reach a temperature, and a colour temperature plot (also on the part
     in the web app's 3D view); the thermal stress of the result with the stress analysis. See
     [docs/heat.md](docs/heat.md).
+  - topology optimisation: where material can be removed from a part while it stays stiff under its
+    loads; the result is a mesh to remodel from, with a stress check of it. See
+    [docs/topology.md](docs/topology.md).
   - flow analysis (CFD): the flow of air, water or another fluid around a part (drag, lift, the wind's
     force and moment, with a fixed or moving ground) or through one (pressure drop, loss coefficient, how
     the flow divides between outlets), laminar or turbulent, with a colour picture of speed or pressure
     on a cut through the flow or of the pressure on the walls (also on the part in the web app's 3D
     view), solved with OpenFOAM, which you install separately. See [docs/cfd.md](docs/cfd.md).
+  - simulation in the app: a dynamics run plays in the 3D view on a timeline, with charts of joint
+    positions, speeds, forces, torque, power and energy; every analysis is kept as a study that can
+    be run again after the model changed, old and new numbers side by side. See
+    [docs/simulation-app.md](docs/simulation-app.md).
   - hand calculations: ISO 286 fits and press fits (holding torque, shrink temperature), tolerance
     stack-ups (worst case and RSS), bearing life (ISO 281), shaft strength, fatigue under repeated loads
     (endurance limit, notch factors, safety factor and life in cycles, also from a stress analysis), DIN 6885
@@ -314,8 +334,9 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
 - Sheet metal: flanges on a flange's side edges, forms other than embosses, ribs, louvres and extruded
   holes, unfolding parts with rounded edges ([sheet metal](docs/sheet-metal.md#limits)).
 - Assemblies: FreeCAD's own exploded-view objects ([assemblies](docs/assemblies.md#limits)).
-- Dynamic simulation: flexible parts, gears, belts and screws, contact in holes and hollows (parts collide
-  as their convex hulls) ([dynamic simulation](docs/dynamics.md#limits)).
+- Dynamic simulation: flexible parts, backlash and losses in gears, belts and screws, belt tension and
+  the separating force of gear teeth, features smaller than about 1/35 of a part in contact
+  ([dynamic simulation](docs/dynamics.md#limits)).
 - Hands-on mode: parts that reach into each other's holes and hollows (they touch as their convex hulls),
   gears, belts and screws, flexible parts; it is for feel, and the dynamic simulation is for numbers
   ([hands-on mode](docs/hands-on.md#limits)).
@@ -323,9 +344,16 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
   ([variants](docs/variants.md#limits)).
 - Standard parts: threads on screws and nuts (plain shanks and bores), inch set screws and lock nuts,
   bevel and worm gears; bearings and T-slot profiles are simplified inside ([standard parts](docs/standard-parts.md#limits)).
-- Stress analysis: one solid at a time, elastic material: no contact or plasticity; fatigue is a
-  stress-life estimate for one load that repeats; buckling is linear (buckling factors, no
-  post-buckling); modal analysis without damping or amplitudes ([stress analysis](docs/fem.md#limits)).
+- Stress analysis: plasticity for one solid and one load application only (no cyclic plasticity, creep
+  or fracture); fatigue is a stress-life estimate for one load that repeats; buckling is linear
+  (buckling factors, no post-buckling) ([stress analysis](docs/fem.md#limits)). Several parts together
+  are elastic only, without bolt preload, press fits or sliding to a new position
+  ([several parts](docs/fem-assembly.md#limits)).
+- Vibration: random vibration (PSD), loads out of step with each other, a measured shock history,
+  rebound after a drop ([vibration](docs/vibration.md#limits)).
+- Topology optimisation: one load case, stiffness as the only goal, no manufacturing constraints
+  (draw direction, overhangs); the result is a mesh to remodel, not an editable solid
+  ([topology optimisation](docs/topology.md#limits)).
 - Heat transfer: one solid of one material with constant properties; the convection coefficient is
   your estimate (the flow analysis does not compute it), radiation goes to the surroundings only, and
   joints have no contact resistance ([heat transfer](docs/heat.md#limits)).
@@ -345,11 +373,12 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
 
 **Check before you make a part.** The manufacturing checks are heuristics that catch common mistakes; they
 don't promise that a part will print or machine ([docs/dfm.md](docs/dfm.md)). Mass assumes a uniform, solid
-material. The stress analysis assumes an elastic material and its fatigue check is an estimate from typical
-values: a design check rather than a certification. It needs Gmsh and CalculiX
-([docs/fem.md](docs/fem.md)). The heat transfer analysis uses the same two programs and depends on the
-convection coefficient you assume ([docs/heat.md](docs/heat.md)). The flow analysis is an estimate on a coarse mesh with a turbulence model, good
-for comparing shapes; it needs OpenFOAM ([docs/cfd.md](docs/cfd.md)). Check dimensions yourself.
+material. The stress and vibration analyses are design checks rather than certifications: they idealise
+supports, joints and materials, and the fatigue check is an estimate from typical values. They need Gmsh and
+CalculiX ([docs/fem.md](docs/fem.md)). The heat transfer analysis uses the same two programs and depends on
+the convection coefficient you assume ([docs/heat.md](docs/heat.md)). The flow analysis is an estimate on a
+coarse mesh with a turbulence model, good for comparing shapes; it needs OpenFOAM
+([docs/cfd.md](docs/cfd.md)). Check dimensions yourself.
 
 **Still changing.** Settings, tool names and the MCP surface may change before 1.0; the
 [changelog](CHANGELOG.md) will say when they do.
@@ -507,11 +536,17 @@ Some examples:
   [Assemblies](docs/assemblies.md))
 - *"Let the arm fall onto its stop: how fast does it hit, and what torque would a motor need to lift it
   back in half a second?"* (see [dynamic simulation](docs/dynamics.md))
+- *"Run the crank at 300 rpm, take the forces on the connecting rod at its worst moment and check its
+  stress."* (see [dynamic simulation](docs/dynamics.md#loads-for-a-stress-analysis))
 - *"Check the bracket for FDM printing and fix what would fail."* (see [manufacturing checks](docs/dfm.md))
 - *"Make the bracket efficient to 3D print in PETG, then slice it for my Prusa MK4."* (see
   [designing for 3D printing](docs/print-design.md))
 - *"Fix the two bolt holes and hang 200 N from the end of the arm: will it hold in PLA? Thicken it until the
   safety factor is 2."* (see [stress analysis](docs/fem.md))
+- *"The bracket sits on a machine that shakes at 2 g between 20 and 500 Hz: does it hold?"* (see
+  [vibration](docs/vibration.md))
+- *"The bracket is bolted at the two holes and carries 800 N at the end. Where can I remove half the
+  material?"* (see [topology optimisation](docs/topology.md))
 - *"The underside takes 15 W from an LED and the rest cools in 25 °C air: how hot does it get? Add fins
   until it stays under 70 °C."* (see [heat transfer](docs/heat.md))
 - *"How much drag does the housing have in air at 60 km/h?"* / *"12 L/min of water goes in at the big port:
@@ -595,7 +630,7 @@ With an MCP client, the client decides what it sends to its own model: the tool 
 reads them, the document summary and the copilot's prompt.
 
 **The computing happens on your computer.** The model decides what to do and explains the results, but it
-does not work them out: geometry, drawings, stress, heat and flow analysis, dynamic simulation, slicing, toolpaths and the
+does not work them out: geometry, drawings, stress, vibration, heat and flow analysis, dynamic simulation, slicing, toolpaths and the
 calculations are computed by FreeCAD and the programs their guides name (Gmsh and CalculiX, OpenFOAM, your
 slicer),
 on your machine and without a network. Only the conversation with the model goes out, and with a local

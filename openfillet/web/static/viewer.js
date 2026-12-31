@@ -17,8 +17,11 @@
  * triad, a grid on the XY plane, perspective or orthographic projection, a section plane (stencil-capped
  * cut of closed solids) and on-screen measuring with snapping. Their geometry is in viewmath.js.
  *
- * Hands-on mode (handson.js) draws the parts where its physics has them: setPoses gives each object a
- * matrix, setFloor a floor with the parts' shadows on it, and setInteraction hands it the pointer.
+ * Objects can be shown moved without changing the scene (setPoses: a matrix per object): every shader
+ * takes it as u_model, and picks, fits and the section plane follow. Points handed out (selection,
+ * measurements) stay in model coordinates. Two things use it, one at a time: the playback of a dynamics
+ * run (simulation.js), and hands-on mode (handson.js), which draws the parts where its physics has them
+ * and also gets a floor with the parts' shadows on it (setFloor) and the pointer (setInteraction).
  */
 "use strict";
 
@@ -124,7 +127,7 @@
   // ------------------------------------------------------------------ shaders
   // Every program that draws the model cuts it with the section plane: u_clip = (normal, offset), and
   // fragments with dot(normal, position) > offset are dropped while u_clip_on is set. u_model is where the
-  // object is (setModel): the identity, except for a part that hands-on mode has moved.
+  // object is shown (setModel): the identity, except for a part that a played run or hands-on mode has moved.
   const CLIP = `
     uniform vec4 u_clip; uniform float u_clip_on;
     bool clipped(vec3 p) { return u_clip_on > 0.5 && dot(u_clip.xyz, p) > u_clip.w; }`;
@@ -289,6 +292,8 @@
       float e = unpack(texture2D(u_shadow, (i + vec2(1.5, 1.5)) / size)) < d ? 1.0 : 0.0;
       return mix(mix(a, b, f.x), mix(c, e, f.x), f.y);
     }`;
+  // u_model puts an object where it is shown: the identity, except while a simulation run is played
+  // (setPoses), when it is the part's rigid motion since the start of the run.
   const VS_SURFACE = `
     attribute vec3 a_pos; attribute vec3 a_nrm;
     uniform mat4 u_mvp; uniform mat4 u_model;
@@ -474,7 +479,12 @@
     attribute vec3 a_pos; attribute vec4 a_id;
     uniform mat4 u_mvp; uniform mat4 u_model;
     varying vec4 v_id; varying vec3 v_world;
-    void main() { vec4 world = u_model * vec4(a_pos, 1.0); gl_Position = u_mvp * world; v_id = a_id; v_world = world.xyz; }`;
+    void main() {
+      vec4 world = u_model * vec4(a_pos, 1.0);
+      gl_Position = u_mvp * world;
+      v_id = a_id;
+      v_world = world.xyz;
+    }`;
   const FS_ID = `
     precision highp float;
     varying vec4 v_id; varying vec3 v_world;
@@ -537,6 +547,9 @@
       this.hoverName = null; // an object highlighted from outside the view (the design tree)
       this.marks = new Map(); // object name -> Set of faces / edges shown in COLORS.marked (none: the whole object)
       this.result = null; // an analysis result coloured on its part (setResults)
+      this.poses = null; // object name -> 4 x 4 matrix it is shown moved by (setPoses); none: where the document has it
+      this.modelBounds = null; // the model's box as loaded; ``bounds`` also takes in where the parts are moved to
+      this.poseBox = null;
       this.resultOn = true; // false: the user turned the colours off
       this.flash = new Map(); // object name -> start time
       this.camera = null;
@@ -552,8 +565,7 @@
       this.grid = null; // what the grid shows: {minor, major, center, radius}
       this.section = { on: false, mode: "x", normal: [1, 0, 0], offset: 0, flip: false, base: 0, face: null };
       this.measure = { on: false, picks: [], result: null, hover: null, seq: 0, pending: false, error: "" };
-      // hands-on mode (handson.js; see setPoses, setFloor, setInteraction)
-      this.poses = null; // object name -> where it is drawn (a 4 x 4 matrix); none: where the document has it
+      // hands-on mode (handson.js; see setFloor, setInteraction)
       this.floor = null; // the height (mm) of the floor that is drawn, with the parts' shadows on it
       this.interaction = null; // what takes the pointer over the parts
       this.hoverSet = null; // objects highlighted together (the parts of one body)
@@ -660,6 +672,10 @@
       for (let i = 0; i < n; i++) {
         const info = gl.getActiveUniform(p, i);
         uniforms[info.name.replace("[0]", "")] = gl.getUniformLocation(p, info.name); // an array by its own name
+      }
+      if (uniforms.u_model) { // the identity unless an object is drawn moved (see setModel)
+        gl.useProgram(p);
+        gl.uniformMatrix4fv(uniforms.u_model, false, IDENTITY);
       }
       return { p, u: uniforms };
     }
@@ -793,9 +809,10 @@
         this.objects.push(o);
       }
       const b = data.bounds;
-      this.bounds = b ? { min: [b[0], b[1], b[2]], max: [b[3], b[4], b[5]] } : null;
-      this.modelBounds = this.bounds;
-      this.poses = null; // the parts are where the document has them again (hands-on mode starts over below)
+      this.modelBounds = b ? { min: [b[0], b[1], b[2]], max: [b[3], b[4], b[5]] } : null;
+      // Poses stay: a played run goes on over the new model (simulation.js looks at it again), and
+      // hands-on mode starts over below (modelChanged), which clears its own.
+      this.updateBounds();
       this.hoverSet = null;
       const before = this.env;
       this.env = data.environment || PLAIN;
@@ -865,11 +882,61 @@
       this.hoverName = null;
       this.note.hidden = true;
       this.label.hidden = true;
-      this.bounds = null;
-      this.modelBounds = null;
       this.poses = null;
+      this.poseBox = null;
+      this.modelBounds = null;
+      this.bounds = null;
       this.clearMeasure();
       this.render();
+    }
+
+    // -------------------------------------------------------------- poses: parts shown moved
+    /** Show objects moved without changing the model: ``poses`` is a Map from object names to 4 x 4
+     *  matrices (column-major rigid motions from where the model has the object); null or an empty one
+     *  shows everything where the document has it. ``box`` ({min, max}, or null) holds the moved objects
+     *  (all of a played run, or where hands-on mode has them now): the view's depth range and the section
+     *  plane take it in next to the model's own box; leave it out to keep the last one. What is selected
+     *  or hidden stays; faces and edges are picked where they are shown. While measuring, the model is
+     *  shown where the document has it (measurements are of the model). The caller draws (render). */
+    setPoses(poses, box) {
+      this.poses = poses && poses.size ? poses : null;
+      if (box !== undefined || !this.poses) this.poseBox = (this.poses && box) || null;
+      this.updateBounds();
+      this.pickDirty = true;
+    }
+
+    /** The matrix ``o`` is shown moved by, or null where the model has it. */
+    pose(o) {
+      return this.poses && !this.measure.on ? this.poses.get(o.name) || null : null;
+    }
+
+    /** Where a point of ``o`` (model coordinates) is shown. */
+    shown(o, p) {
+      const m = this.pose(o);
+      if (!m) return p;
+      return [m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12], m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13],
+        m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14]];
+    }
+
+    /** How far the shown geometry of an object reaches from a point (mm): 0 for an object not shown. */
+    reachOf(name, point) {
+      const o = this.objects.find((x) => x.name === name);
+      let far = 0;
+      if (!o) return 0;
+      for (const pts of [o.positions, o.edgePositions]) {
+        for (let i = 0; i + 2 < pts.length; i += 3) {
+          const d = (pts[i] - point[0]) ** 2 + (pts[i + 1] - point[1]) ** 2 + (pts[i + 2] - point[2]) ** 2;
+          if (d > far) far = d;
+        }
+      }
+      return Math.sqrt(far);
+    }
+
+    updateBounds() {
+      const b = this.modelBounds;
+      const e = this.poseBox;
+      if (!b || !e) { this.bounds = b || e || null; return; }
+      this.bounds = { min: b.min.map((x, k) => Math.min(x, e.min[k])), max: b.max.map((x, k) => Math.max(x, e.max[k])) };
     }
 
     disposeObjects() {
@@ -915,20 +982,9 @@
       const [r, u] = basis(cam);
       let x0 = Infinity; let x1 = -Infinity; let y0 = Infinity; let y1 = -Infinity;
       const each = points || ((fn) => {
-        const moved = [0, 0, 0];
         for (const o of this.objects) {
           if (this.hidden.has(o.name)) continue;
-          const pose = this.poses && this.poses.get(o.name);
-          for (const pts of [o.positions, o.edgePositions]) {
-            for (let i = 0; i < pts.length; i += 3) {
-              if (!pose) { fn(pts, i); continue; }
-              const x = pts[i]; const y = pts[i + 1]; const z = pts[i + 2];
-              moved[0] = pose[0] * x + pose[4] * y + pose[8] * z + pose[12];
-              moved[1] = pose[1] * x + pose[5] * y + pose[9] * z + pose[13];
-              moved[2] = pose[2] * x + pose[6] * y + pose[10] * z + pose[14];
-              fn(moved, 0);
-            }
-          }
+          for (const pts of [o.positions, o.edgePositions]) this.eachShown(o, pts, 0, pts.length / 3, fn);
         }
       });
       each((pts, i) => {
@@ -965,6 +1021,20 @@
       return cam;
     }
 
+    /** Call fn(array, i) for the points from..to of ``pts`` (3 numbers each) of ``o``, where they are shown. */
+    eachShown(o, pts, from, to, fn) {
+      const m = this.pose(o);
+      if (!m) { for (let v = from; v < to; v++) fn(pts, v * 3); return; }
+      const moved = [0, 0, 0];
+      for (let v = from; v < to; v++) {
+        const x = pts[v * 3]; const y = pts[v * 3 + 1]; const z = pts[v * 3 + 2];
+        moved[0] = m[0] * x + m[4] * y + m[8] * z + m[12];
+        moved[1] = m[1] * x + m[5] * y + m[9] * z + m[13];
+        moved[2] = m[2] * x + m[6] * y + m[10] * z + m[14];
+        fn(moved, 0);
+      }
+    }
+
     /** Zoom to the selected objects, faces and edges that are shown (or to ``items``, a Map like
      *  ``selected``, seen from ``direction``). False when none of them is. */
     fitSelection(items, direction) {
@@ -974,18 +1044,18 @@
       for (const [name, s] of items || this.selected) {
         const o = byName.get(name);
         if (!o || this.hidden.has(name)) continue;
-        if (!s.elements.size) { parts.push([o.positions, 0, o.positions.length / 3], [o.edgePositions, 0, o.edgePositions.length / 3]); continue; }
+        if (!s.elements.size) { parts.push([o, o.positions, 0, o.positions.length / 3], [o, o.edgePositions, 0, o.edgePositions.length / 3]); continue; }
         for (const el of s.elements) {
           const n = Number(el.replace(/^\D+/, "")) - 1;
           if (el.startsWith("Face") && n < o.faces) {
-            for (let t = o.faceTris[n] * 3; t < o.faceTris[n + 1] * 3; t++) parts.push([o.positions, o.indices[t], o.indices[t] + 1]);
+            for (let t = o.faceTris[n] * 3; t < o.faceTris[n + 1] * 3; t++) parts.push([o, o.positions, o.indices[t], o.indices[t] + 1]);
           } else if (el.startsWith("Edge") && n < o.edges) {
-            parts.push([o.edgePositions, o.edgeVerts[n], o.edgeVerts[n + 1]]);
+            parts.push([o, o.edgePositions, o.edgeVerts[n], o.edgeVerts[n + 1]]);
           }
         }
       }
       const cam = this.fitted(direction || this.camera.direction, basis(this.camera)[1], null, (fn) => {
-        for (const [pts, from, to] of parts) for (let v = from; v < to; v++) fn(pts, v * 3);
+        for (const [o, pts, from, to] of parts) this.eachShown(o, pts, from, to, fn);
       });
       if (!cam) return false;
       this.animateTo(cam);
@@ -1849,10 +1919,11 @@
       gl.disableVertexAttribArray(1);
     }
 
-    /** Where an object is drawn: where hands-on mode has moved it to (setPoses), else where it is in the
-     *  document. ``o`` null: nothing is moved (what is drawn is not an object). */
+    /** Where an object is drawn: where a played run or hands-on mode has moved it to (setPoses), else
+     *  where it is in the document. ``o`` null: nothing is moved (what is drawn is not an object). Every
+     *  draw with a program that has u_model sets it first. */
     setModel(program, o) {
-      this.gl.uniformMatrix4fv(program.u.u_model, false, (o && this.poses && this.poses.get(o.name)) || IDENTITY);
+      this.gl.uniformMatrix4fv(program.u.u_model, false, (o && this.pose(o)) || IDENTITY);
     }
 
     /** Hands-on mode: every part's shadow on the floor, from a light a little off the vertical (SHADOW).
@@ -1876,7 +1947,7 @@
       gl.stencilOp(gl.KEEP, gl.KEEP, gl.INCR);
       gl.enableVertexAttribArray(0);
       for (const o of list) {
-        const pose = this.poses && this.poses.get(o.name);
+        const pose = this.pose(o);
         gl.uniformMatrix4fv(P.u.u_model, false, pose ? multiply(flat, pose) : flat);
         gl.bindBuffer(gl.ARRAY_BUFFER, o.gl.pos);
         gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
@@ -2055,7 +2126,7 @@
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.pick.fb);
       let seen = false;
       for (let i = 0; i < pts.length && !seen; i += step) {
-        const s = this.project(pts[i], m);
+        const s = this.project(this.shown(o, pts[i]), m);
         if (!s) continue;
         const x = Math.round(s[0] * dpr) - 1;
         const y = Math.round(this.canvas.height - 1 - s[1] * dpr) - 1;
@@ -2073,7 +2144,10 @@
       if (!hit) return null;
       const m = this.matrices();
       const ray = this.ray(cssX, cssY, m);
-      if (hit.kind === "edge") return VM.closestOnPolylineToRay(this.edgePoints(hit.obj, hit.index), ray.origin, ray.dir, m.dist * 4 + this.sceneSize());
+      if (hit.kind === "edge") {
+        const pts = this.edgePoints(hit.obj, hit.index).map((p) => this.shown(hit.obj, p));
+        return VM.closestOnPolylineToRay(pts, ray.origin, ray.dir, m.dist * 4 + this.sceneSize());
+      }
       if (hit.kind === "face") return this.pointOnFace(hit.obj, hit.index, cssX, cssY);
       return this.pointOnTriangles(hit.obj, 0, hit.obj.triCount, ray);
     }
@@ -2088,35 +2162,16 @@
       if (!hit) return null;
       const o = hit.obj;
       const m = this.matrices();
-      let ray = this.ray(cssX, cssY, m);
-      const p = this.poses && this.poses.get(o.name);
-      if (p) { // look at the object where the document has it: turn the line of sight back by the object's pose
-        const back = (v) => [p[0] * v[0] + p[1] * v[1] + p[2] * v[2], p[4] * v[0] + p[5] * v[1] + p[6] * v[2],
-          p[8] * v[0] + p[9] * v[1] + p[10] * v[2]];
-        ray = { origin: back(sub(ray.origin, [p[12], p[13], p[14]])), dir: back(ray.dir) };
-      }
-      let at = this.pointOnTriangles(o, 0, o.triCount, ray);
+      const ray = this.ray(cssX, cssY, m);
+      let at = this.pointOnTriangles(o, 0, o.triCount, ray); // where the object is shown
       if (!at && hit.kind === "edge") {
-        at = VM.closestOnPolylineToRay(this.edgePoints(o, hit.index), ray.origin, ray.dir, m.dist * 4 + this.sceneSize());
+        const pts = this.edgePoints(o, hit.index).map((q) => this.shown(o, q));
+        at = VM.closestOnPolylineToRay(pts, ray.origin, ray.dir, m.dist * 4 + this.sceneSize());
       }
-      if (!at) return null;
-      if (p) {
-        at = [p[0] * at[0] + p[4] * at[1] + p[8] * at[2] + p[12], p[1] * at[0] + p[5] * at[1] + p[9] * at[2] + p[13],
-          p[2] * at[0] + p[6] * at[1] + p[10] * at[2] + p[14]];
-      }
-      return { object: o.name, point: at };
+      return at ? { object: o.name, point: at } : null;
     }
 
     // -------------------------------------------------------------- hands-on mode (handson.js)
-    /** Draw objects somewhere else than the document has them: a Map from object names to 4 x 4 matrices
-     *  (column-major) that move their triangles, and the box {min, max} that holds everything now. Null:
-     *  back where the document has them. */
-    setPoses(poses, bounds) {
-      this.poses = poses || null;
-      this.bounds = (poses && bounds) || this.modelBounds || null;
-      this.pickDirty = true;
-    }
-
     /** A floor at height ``z`` (mm) with the grid and the parts' shadows on it; null takes it away. */
     setFloor(z) {
       this.floor = z === null || z === undefined ? null : z;
@@ -2195,14 +2250,25 @@
       return { center: scale(center, 1 / area), normal, planar, area };
     }
 
-    /** Where the line of sight through a canvas point (CSS pixels) meets face ``f`` of ``o``, nearest the eye. */
-    pointOnFace(o, f, cssX, cssY) {
-      return this.pointOnTriangles(o, o.faceTris[f], o.faceTris[f + 1], this.ray(cssX, cssY));
+    /** Where the line of sight through a canvas point (CSS pixels) meets face ``f`` of ``o``, nearest the eye.
+     *  ``modelled``: the point in the model's coordinates even while ``o`` is shown moved (see setPoses). */
+    pointOnFace(o, f, cssX, cssY, modelled) {
+      return this.pointOnTriangles(o, o.faceTris[f], o.faceTris[f + 1], this.ray(cssX, cssY), modelled);
     }
 
-    /** Where a line of sight first meets triangles t0..t1 of ``o`` on the side the section keeps, or null. */
-    pointOnTriangles(o, t0, t1, ray) {
-      const { origin, dir } = ray;
+    /** Where a line of sight first meets triangles t0..t1 of ``o`` on the side the section keeps, or null:
+     *  the point where it is shown, or with ``modelled`` where the model has it (the same unless ``o`` is
+     *  shown moved). */
+    pointOnTriangles(o, t0, t1, ray, modelled) {
+      const pose = this.pose(o);
+      let { origin, dir } = ray;
+      if (pose) { // into the object's own frame: the inverse of a rigid motion
+        const rel = sub(origin, [pose[12], pose[13], pose[14]]);
+        const back = (v) => [pose[0] * v[0] + pose[1] * v[1] + pose[2] * v[2], pose[4] * v[0] + pose[5] * v[1] + pose[6] * v[2],
+          pose[8] * v[0] + pose[9] * v[1] + pose[10] * v[2]];
+        origin = back(rel);
+        dir = back(dir);
+      }
       const clip = this.clipPlane();
       const p = o.positions;
       const at = (v) => [p[v * 3], p[v * 3 + 1], p[v * 3 + 2]];
@@ -2224,11 +2290,11 @@
         const d = dot(e2, qv) / det;
         if (d >= bestT) continue;
         const hit = add(a, add(scale(e1, bu), scale(e2, bv)));
-        if (clip && dot(clip, hit) > clip[3] + 1e-6 * this.sceneSize()) continue; // cut away
+        if (clip && dot(clip, this.shown(o, hit)) > clip[3] + 1e-6 * this.sceneSize()) continue; // cut away
         bestT = d;
         best = hit;
       }
-      return best;
+      return best && pose && !modelled ? this.shown(o, best) : best;
     }
 
     /** What was picked last and is still selected, {object, label, element (null: the whole object)},
@@ -2408,13 +2474,7 @@
       const o = r && this.objects.find((x) => x.name === r.object);
       this.peakLabel.hidden = true;
       if (!r || !this.resultOn || !r.src.peak || !o || this.hidden.has(o.name)) return;
-      let peak = r.src.peak;
-      const p = this.poses && this.poses.get(o.name);
-      if (p) { // hands-on mode has moved the part
-        peak = [p[0] * peak[0] + p[4] * peak[1] + p[8] * peak[2] + p[12], p[1] * peak[0] + p[5] * peak[1] + p[9] * peak[2] + p[13],
-          p[2] * peak[0] + p[6] * peak[1] + p[10] * peak[2] + p[14]];
-      }
-      const s = this.project(peak, m);
+      const s = this.project(this.shown(o, r.src.peak), m);
       if (!s) return;
       this.overlay.append(svg("circle", { cx: s[0].toFixed(1), cy: s[1].toFixed(1), r: 7, class: "rm-ring-halo" }));
       this.overlay.append(svg("circle", { cx: s[0].toFixed(1), cy: s[1].toFixed(1), r: 7, class: "rm-ring" }));
@@ -2468,7 +2528,7 @@
       }
       const o = hit.obj;
       const element = hit.kind === "face" ? `Face${hit.index + 1}` : hit.kind === "edge" ? `Edge${hit.index + 1}` : null;
-      const point = hit.kind === "face" && at ? this.pointOnFace(o, hit.index, at[0], at[1]) : null;
+      const point = hit.kind === "face" && at ? this.pointOnFace(o, hit.index, at[0], at[1], true) : null;
       const entry = () => {
         const points = new Map();
         if (point) points.set(element, point);
@@ -2981,6 +3041,7 @@
       ms.on = !!on;
       if (!ms.on) { this.clearMeasure(); this.setMeasureHover(null); }
       this.canvas.classList.toggle("measuring", ms.on);
+      if (this.poses) this.pickDirty = true; // the model is where the document has it while measuring
       this.renderMeasurePanel();
       this.toolsChanged();
       this.render();

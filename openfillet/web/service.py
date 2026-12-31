@@ -295,6 +295,25 @@ class FreeCADBackend:
 
         return view_result(ctx)
 
+    def simulation(self, ctx: Any) -> Optional[Dict[str, Any]]:
+        """The last dynamics run for the 3D view's playback and chart, or None (none yet, or the
+        assembly has changed since); see openfillet/tools/simulation_view.py."""
+        from ..tools.simulation_view import view_run
+
+        return view_run(ctx)
+
+    def simulation_csv(self, ctx: Any) -> Optional[Tuple[str, str]]:
+        """(file name, CSV text) of every sample of that run, or None."""
+        from ..tools.simulation_view import view_csv
+
+        return view_csv(ctx)
+
+    def studies(self, ctx: Any) -> List[Dict[str, Any]]:
+        """The document's saved simulation studies (openfillet/tools/studies.py), newest first."""
+        from ..tools.studies import list_studies
+
+        return list_studies(ctx)
+
     def physics(self, ctx: Any) -> Dict[str, Any]:
         """The model as rigid bodies, joints and a floor for the 3D view's hands-on mode (see
         openfillet/dynamics/handson.py)."""
@@ -1104,6 +1123,17 @@ class ProjectService:
         except ToolError as exc:
             raise StoreError(str(exc), 409)
 
+    def _view(self, pid: str, what: str, default: Any = None) -> Any:
+        """What the backend holds for the page under ``what`` (a backend without it: ``default``)."""
+        rt = self._rt(pid)
+        get = getattr(self.backend, what, None)
+        if get is None:
+            return default
+        try:
+            return self.in_project(rt, lambda: get(rt.ctx))
+        except ToolError as exc:
+            raise StoreError(str(exc), 409)
+
     def physics(self, pid: str) -> Dict[str, Any]:
         """What the 3D view simulates in hands-on mode: the model's bodies with their mass and outlines,
         the joints between them and the floor (see openfillet/dynamics/handson.py). Read from the model
@@ -1116,6 +1146,28 @@ class ProjectService:
             return self.in_project(rt, lambda: get(rt.ctx))
         except ToolError as exc:
             raise StoreError(str(exc), 409)
+
+    def simulation(self, pid: str) -> Optional[Dict[str, Any]]:
+        """The last dynamics run (simulate_dynamics) to play in the 3D view and chart, or None. Like
+        results(): it lives as long as the project is open here, and goes when its assembly changes."""
+        return self._view(pid, "simulation")
+
+    def simulation_csv(self, pid: str) -> Tuple[str, str]:
+        """(file name, text): every sample of that run as CSV."""
+        from .store import safe_filename
+
+        found = self._view(pid, "simulation_csv")
+        if not found:
+            raise StoreError("there is no dynamics run to download; run the simulation again", 404)
+        try:
+            name = safe_filename(found[0])
+        except StoreError:
+            name = "dynamics.csv"
+        return name, found[1]
+
+    def studies(self, pid: str) -> List[Dict[str, Any]]:
+        """The model's saved simulation studies for the Simulations panel, newest first."""
+        return self._view(pid, "studies", []) or []
 
     def properties(self, pid: str, name: str, element: str = "") -> Dict[str, Any]:
         """What the Properties panel shows for an object, or for one of its faces or edges:

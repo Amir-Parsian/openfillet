@@ -114,6 +114,87 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   [table](docs/materials.md)).
 - Rename a project in the project list: double-click its name, or press F2 on it. Enter or clicking elsewhere
   saves and Esc cancels; it works for any project, not only the open one. **⋯ → Rename / edit…** is unchanged.
+- `analyze_vibration`: how much a part moves and how high its stress gets when it is shaken, hit or dropped,
+  by modal superposition with damping on the same mesher and solver as `analyze_stress`. A frequency sweep
+  under vibrating loads or a shaken base (resonance peaks, amplification, the worst frequency, the force on
+  the supports), a shock pulse (half sine, rectangular, sawtooth, or a load applied suddenly) and a drop onto a
+  rigid floor, each with the peak stress and where it is, the safety factor, a colour plot and the response
+  curve or time history (optionally as CSV). `stress_results` returns the last result under `vibration`. See
+  [docs/vibration.md](docs/vibration.md).
+- **Stress analysis of several parts** (`analyze_assembly_stress`, in the new `assembly_stress` tool group): a linear
+  static analysis of several solids together, each with its own material. Parts are joined where their faces
+  touch, which is found from the geometry (flat and curved faces, with the touching area): **bonded** by
+  default, in **contact** for the pairs you name (they can separate and slide, with optional friction), or not
+  connected. Supports and loads go on faces of named objects as in `analyze_stress`; an assembly's name stands
+  for all its solid parts. The result gives each part's peak stress, displacement and safety factor, the force
+  and moment every connection carries (normal and shear for a flat one), whether a contact is closed, open or
+  partly open with its peak pressure, the support reaction against the loads, and one colour plot of all parts.
+  A part that nothing holds is refused by name; a part held only by contact gets soft springs whose share of
+  the load is reported and must be negligible. Checked with CalculiX against beam and bar formulas: two bonded
+  halves bend like the fused solid, a steel and aluminium bar stretches by the sum of its parts, two stacked
+  beams deflect four times as much in frictionless contact as bonded, a pressed contact carries the force and
+  a pulled one opens, friction holds a block below μN. See [docs/fem-assembly.md](docs/fem-assembly.md).
+- **Simulation in the app** ([guide](docs/simulation-app.md)). A dynamics run can be played in the 3D view: a
+  timeline under the view (play and pause, scrubber, 1× to 0.1×, loop, Space to play) moves the parts through
+  the run without changing the model, with the run's events (a stop reached, first contact) as marks on the
+  bar. Selecting, hiding, the section plane and the design tree keep working meanwhile; the timeline and
+  hands-on mode take turns, since both move the parts in the view. A chart under the
+  timeline draws up to four of the run's quantities (joint positions and speeds, joint forces, motor torque
+  and power, spring forces, energy) with a scale per unit and a cursor that follows the timeline and can be
+  dragged; **Download CSV** gives every sample.
+- **Saved studies** (`simulation_studies`, in the `simulation` tool group, and **Simulations** in the app's
+  sidebar): every successful run of an analysis (`analyze_stress`, `analyze_vibration`, `analyze_heat`,
+  `analyze_assembly_stress`, `analyze_flow`, `simulate_dynamics`) is kept in the model's file with its
+  setup, summary and key numbers, and marked stale when what it ran on has changed. A study can be shown
+  again in the 3D view, renamed, deleted and run again, one or all stale ones, with the old and new numbers
+  side by side ("safety factor 2.1 → 1.6"). The sidebar's buttons work without a model service, and each is
+  one undo step.
+- `simulate_dynamics` follows couplings: gears (spur, helical, bevel, crossed helical, worm, hypoid, trains and
+  planetary trains), belts, rack and pinion, and screws tie their joints together by the ratio, pass torque both
+  ways and feel each other's inertia. `couplings` reports what each transmits over time (peak, RMS, end): the
+  torque or force it puts into each joint, and the tooth force at the pitch radius, the belt pull or the thread
+  force. Where the pitch radii say where the teeth touch (parallel gears, a planet in its ring, a rack) the
+  bearings carry the tooth force. A second motor on a coupled joint is refused with the reason. Couplings are
+  ideal: no losses, no backlash.
+- `simulate_dynamics` holds distance joints (between vertices, straight edges and flat faces), parallel,
+  perpendicular and angle joints, and reports the force and moment they carry. A distance joint on a round face or
+  an origin element is refused by name.
+- `simulate_dynamics` `loads_on` (with `loads_at`): every force and moment on one part at the moment of its
+  largest joint force, or at a given time, in the part's own coordinates, with the part's acceleration and a check
+  that they balance (`part_loads`), and the same as `analyze_stress_arguments`: loads with the joints' faces,
+  gravity, rotation and inertia relief. See [Loads for a stress analysis](docs/dynamics.md#loads-for-a-stress-analysis).
+- `analyze_stress` `plasticity`: lets a ductile material yield (CalculiX `*PLASTIC`, hardening from the yield
+  strength to the tensile strength at the elongation at break) and says whether nothing yields, the part yields
+  locally, through a section, or tears; `unload` reports the permanent deformation and residual stress, and
+  `plot: "plastic_strain"` shows where it yields. The tensile strength and elongation come from the
+  [material library](docs/materials.md). `fatigue_check` with `object` refuses an analysis in which
+  the part yielded. See [Beyond yield](docs/fem.md#beyond-yield-plasticity).
+- `analyze_stress` `inertia_relief`: analyses a part that is free to move, such as a link under the joint forces
+  from `simulate_dynamics`: no supports, the part's inertia balances the loads (with `rotation` for its spin),
+  and the result gives the acceleration they cause. `gravity_direction` points gravity along any direction of
+  the document. See [Moving parts](docs/fem.md#moving-parts-inertia-relief).
+- `simulate_dynamics`: parts collide with their **real shape** where it matters, so a pin drops into a hole and
+  stands on its bottom, a ball rolls in a bowl or along a channel and stays in it, and a part stops in the inside
+  corner of a bracket. `contact_shape` chooses: `auto` (the default) takes the real shape of a part of whose convex
+  hull more than 2 % is empty, or that has another part inside its hull at the start, and convex hulls for the
+  rest, so runs of convex parts are as before; `hull` and `real` take one for all parts; `real_shapes` and
+  `hull_shapes` name parts either way. The result says what each part collided as and why (`contact_shapes`) and
+  what resolution the real shapes had. Overlap at the start (`not_colliding`) is judged on the shapes that
+  collide. See [Floor and contact](docs/dynamics.md#floor-and-contact).
+- **Topology optimisation** (`optimize_topology`, in the new `topology` tool group): "where can I remove material
+  and keep the part stiff?". Given a solid as the design space, supports and loads as for `analyze_stress`
+  (forces, pressures, torques, moments, remote and bearing loads; symmetry faces) and the share of the material
+  to keep (`keep_percent`), it finds the stiffest layout of that much material with Gmsh and CalculiX (SIMP
+  with a sensitivity filter) and adds it to the document as a mesh object named after the part, with the design
+  space hidden (one undo step). `keep_faces` and `keep_depth_mm` keep material behind chosen faces,
+  `min_member_mm` sets the smallest member, `symmetry` mirrors the result, and `export` writes an STL. The
+  result gives the mass kept and saved, the stiffness against the full design space, a stress check of the kept
+  material with its safety factor, whether the kept material joins all supports and loads in one piece, the
+  iteration history and a colour plot; in the web app the shape is coloured by its stress in the 3D view. One
+  load case, stiffness only, no manufacturing constraints: the result is a shape to remodel from and verify
+  with `analyze_stress`. See [docs/topology.md](docs/topology.md).
+- A guide to the analyses: which one answers which question and how they work together
+  ([docs/simulation.md](docs/simulation.md)).
 - **The plate test** ([docs/plate-test.md](docs/plate-test.md)): two requests that anyone can send to their own
   model and check in FreeCAD. A plate with four holes is made and then widened by 20 mm; the holes must stay 10 mm
   from the edges and the model must stay editable. The page gives the requests, the measurements of a passing

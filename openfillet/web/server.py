@@ -34,6 +34,13 @@ JSON API (all paths under ``/api``)::
     GET    /projects/<id>/results             the last stress or modal analysis (analyze_stress) coloured
                                            on its part for the 3D view: {result: null | {object, title,
                                            unit, lo, hi, peak, positions, indices, values, ...}}; ETag
+    GET    /projects/<id>/simulation          the last dynamics run (simulate_dynamics) to play in the 3D
+                                           view and chart: {simulation: null | {assembly, duration_s,
+                                           motion, chart, events, ...}} (openfillet/tools/
+                                           simulation_view.py); ETag / If-None-Match, gzip
+    GET    /projects/<id>/simulation.csv      every sample of that run as a CSV file
+    GET    /projects/<id>/studies             the saved simulation studies: {studies: [{id, name, tool,
+                                           summary, numbers, age, stale, view?}]} (tools/studies.py)
     GET    /projects/<id>/physics             the model as rigid bodies for the 3D view's hands-on mode:
                                            {floor, gravity, bodies, joints, notes}
                                            (openfillet/dynamics/handson.py)
@@ -85,6 +92,7 @@ and only for a few minutes (:func:`login_ticket`).
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import hmac
 import html
@@ -152,6 +160,9 @@ ROUTES: List[Tuple[str, "re.Pattern[str]", str]] = [
         ("GET", r"/api/projects/%s/tree" % _PID, "tree"),
         ("GET", r"/api/projects/%s/properties" % _PID, "properties"),
         ("GET", r"/api/projects/%s/results" % _PID, "results"),
+        ("GET", r"/api/projects/%s/simulation" % _PID, "simulation"),
+        ("GET", r"/api/projects/%s/simulation\.csv" % _PID, "simulation_csv"),
+        ("GET", r"/api/projects/%s/studies" % _PID, "studies"),
         ("GET", r"/api/projects/%s/physics" % _PID, "physics"),
         ("POST", r"/api/projects/%s/attachments" % _PID, "attach"),
         ("GET", r"/api/projects/%s/attachments/(?P<aid>[0-9a-f]{24})" % _PID, "attachment"),
@@ -652,6 +663,31 @@ class Handler(BaseHTTPRequestHandler):
         body = json.dumps({"result": result}, separators=(",", ":")).encode("utf-8")
         self._headers(200, "application/json; charset=utf-8", len(body), headers)
         self.wfile.write(body)
+
+    def h_simulation(self, pid: str) -> None:
+        run = self.svc.simulation(pid)
+        etag = '"s%s-%s"' % (run["id"], run.get("study") or "") if run else '"none"'
+        headers = {"Cache-Control": "no-cache", "ETag": etag, "Vary": "Accept-Encoding"}
+        if etag in [t.strip() for t in (self.headers.get("If-None-Match") or "").split(",")]:
+            self._headers(304, "application/json; charset=utf-8", None, headers)
+            return
+        body = json.dumps({"simulation": run}, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        if run and "gzip" in (self.headers.get("Accept-Encoding") or "").lower():
+            body = gzip.compress(body, 5)
+            headers["Content-Encoding"] = "gzip"
+        self._headers(200, "application/json; charset=utf-8", len(body), headers)
+        self.wfile.write(body)
+
+    def h_simulation_csv(self, pid: str) -> None:
+        name, text = self.svc.simulation_csv(pid)
+        body = text.encode("utf-8")
+        self._headers(200, "text/csv; charset=utf-8", len(body), {
+            "Cache-Control": "no-store", "Content-Disposition": content_disposition(name),
+            "Content-Security-Policy": "default-src 'none'; sandbox"})
+        self.wfile.write(body)
+
+    def h_studies(self, pid: str) -> None:
+        self._json({"studies": self.svc.studies(pid)})
 
     def h_physics(self, pid: str) -> None:
         self._json(self.svc.physics(pid))

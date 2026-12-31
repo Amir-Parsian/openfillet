@@ -468,6 +468,7 @@
     els.stop.disabled = !busy;
     els.undo.disabled = busy;
     if (window.CopilotHistory) window.CopilotHistory.busy(busy);
+    if (window.CopilotSimulation && state.simReady) window.CopilotSimulation.busyChanged();
     renderRibbon();
     if (state.project) {
       const p = state.projects.find((x) => x.id === state.project.id);
@@ -1262,6 +1263,7 @@
     clearTimeout(m.timer);
     Object.assign(m, { pid: null, etag: null, again: null, fit: false });
     Object.assign(state.results, { pid: null, etag: null, again: false });
+    if (window.CopilotSimulation && state.simReady) window.CopilotSimulation.reset();
     if (!state.viewer) return;
     state.viewer.clear();
     renderSelection([]);
@@ -1305,7 +1307,10 @@
       if (m.again) { const again = m.again; m.again = null; refreshMesh(again); }
       // the model may have changed: read the shown properties again (after load() dropped stale picks)
       else if (state.project && state.project.id === pid) updateProperties(true);
-      if (state.project && state.project.id === pid) refreshResults();
+      if (state.project && state.project.id === pid) {
+        refreshResults();
+        if (window.CopilotSimulation && state.simReady) window.CopilotSimulation.refresh();  // the dynamics run, the studies
+      }
     }
   }
 
@@ -1395,6 +1400,23 @@
     els.input.value = text;
     els.input.focus();
     els.input.setSelectionRange(text.length, text.length);
+  }
+
+  /** Simulation in the app (simulation.js): the playback and chart of a dynamics run under the 3D view,
+   *  and the saved studies in the sidebar. */
+  function wireSimulation() {
+    if (!window.CopilotSimulation || !window.CopilotSimMath) return;
+    window.CopilotSimulation.init({
+      h, api, toast,
+      projectId: () => (state.project ? state.project.id : null),
+      busy: () => state.busy,
+      viewer: () => state.viewer,
+      changed: afterCommand,
+      showView: () => { if (els.viewerPane.hidden) setViewerCollapsed(false); },
+      section: $("#studies"), toggle: $("#studies-toggle"), what: $("#studies-what"), body: $("#studies-body"),
+    });
+    state.simReady = true;
+    if (state.viewer) window.CopilotSimulation.toolsChanged(state.viewer.tools());
   }
 
   function wireRibbon() {
@@ -1495,6 +1517,7 @@
     els.measureBtn.setAttribute("aria-pressed", String(t.measure));
     els.handsonBtn.setAttribute("aria-pressed", String(!!t.handsOn));
     els.viewerHint.textContent = t.handsOn ? HANDS_ON_HINT : VIEW_HINT;
+    if (window.CopilotSimulation && state.simReady) window.CopilotSimulation.toolsChanged(t); // before the return below
     // an environment shows the model as a picture would: without edge lines and without the grid
     const plain = t.environment === "plain";
     for (const [b, what] of [[els.edgesBtn, "Show or hide edges"], [els.gridBtn, "Show or hide the grid on the XY plane (G)"]]) {
@@ -2177,6 +2200,13 @@
       detail: "The faces, edges and objects picked for the next message", keywords: ["deselect", "unselect", "none"],
       kbd: "Esc", disabled: noView || (v.selection().length ? "" : "Nothing is selected") });
 
+    // simulation: the playback of a dynamics run and the saved studies (simulation.js)
+    if (window.CopilotSimulation && state.simReady) {
+      for (const c of window.CopilotSimulation.commands()) {
+        projectCmd(c.id, c.title, c.run, { detail: c.detail, keywords: c.keywords, disabled: needProject || c.disabled || "" });
+      }
+    }
+
     // panels
     const viewShown = !els.viewerPane.hidden;
     projectCmd("panel-view", viewShown ? "Hide the 3D view" : "Show the 3D view", () => setViewerCollapsed(viewShown), {
@@ -2492,6 +2522,7 @@
     wireEdit();
     wireSearch();
     createViewer();
+    wireSimulation();
     window.CopilotReady = true;  // compat.js shows an error page if this never happens
     try {
       const [info, profiles] = await Promise.all([api("GET", "/api/info"), api("GET", "/api/profiles")]);

@@ -11,7 +11,8 @@ property                        unit       used by
 ``yield_strength_mpa``          MPa        the safety factor of ductile materials; springback; fatigue (Langer)
 ``tensile_strength_mpa``        MPa        fracture of brittle materials, fatigue, thread engagement, bend force
 ``compressive_strength_mpa``    MPa        brittle materials (Coulomb-Mohr)
-``elongation_percent``          %          at break: how ductile the material is (a low value is flagged)
+``elongation_percent``          %          at break: how ductile the material is (a low value is flagged);
+                                           the end of the hardening curve of a plastic analysis
 ``fatigue_strength_mpa``        MPa        measured, fully reversed, at ``fatigue_cycles`` (instead of an estimate)
 ``thermal_expansion_um_m_k``    um/(m K)   thermal stress, shrink fits
 ``thermal_conductivity_w_m_k``  W/(m K)    heat transfer analysis (analyze_heat) and its thermal stress

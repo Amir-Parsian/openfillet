@@ -1,0 +1,112 @@
+/* Simulation in the app (simulation.js): the timeline and chart of a dynamics run under the 3D view, and
+   the saved studies in the sidebar. */
+
+/* the four colours of the chart's lines: told apart without colour vision too (blue, orange, green, purple
+   of different lightness), on the light and on the dark panel */
+.sim-dock {
+  --sim-c0: #1f6fd0; --sim-c1: #c75a00; --sim-c2: #1b8a5a; --sim-c3: #8a3fc4;
+  flex: 0 1 auto; max-height: 60%; overflow: auto; padding: 6px 8px 8px; box-sizing: border-box;
+  background: var(--panel); color: var(--text); border-top: 1px solid var(--border); font-size: 12.5px;
+}
+@media (prefers-color-scheme: dark) {
+  .sim-dock { --sim-c0: #6ea8ff; --sim-c1: #ffa04d; --sim-c2: #5fd39a; --sim-c3: #c79bf2; }
+}
+
+/* the timeline ----------------------------------------------------------- */
+.sim-bar { display: flex; align-items: center; gap: 4px; }
+.sim-play { min-width: 30px; font-size: 13px; line-height: 1.2; }
+.sim-track { position: relative; flex: 1; min-width: 60px; height: 24px; display: flex; align-items: center; }
+.sim-scrub { width: 100%; margin: 0; accent-color: var(--accent); }
+.sim-ticks { position: absolute; inset: 0; pointer-events: none; }
+.sim-tick {
+  position: absolute; top: 1px; width: 9px; height: 7px; margin-left: -4.5px; padding: 0; border: 0;
+  background: transparent; cursor: pointer; pointer-events: auto;
+}
+/* a small mark above the track; the button around it is the larger target */
+.sim-tick::before {
+  content: ""; position: absolute; left: 3px; top: 0; width: 3px; height: 7px; border-radius: 1px; background: var(--warn);
+}
+.sim-tick:hover::before { background: var(--text); }
+.sim-time { flex: none; min-width: 92px; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sim-speed {
+  flex: none; padding: 2px 4px; border: 1px solid var(--border); border-radius: 5px; background: var(--panel); font-size: 12.5px;
+}
+.sim-title { margin: 3px 2px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sim-note { margin: 4px 2px 0; color: var(--warn); }
+
+/* the chart -------------------------------------------------------------- */
+.sim-chart { margin-top: 6px; }
+.sim-chart-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.sim-legend { display: flex; flex-wrap: wrap; gap: 3px 6px; list-style: none; margin: 0; padding: 0; flex: 1 1 auto; min-width: 0; }
+.sim-key {
+  display: flex; align-items: center; gap: 5px; max-width: 100%; padding: 1px 2px 1px 6px;
+  border: 1px solid var(--border); border-radius: 999px; background: var(--sunken);
+}
+.sim-swatch { flex: none; width: 10px; height: 3px; border-radius: 2px; background: currentColor; }
+.sim-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.sim-value { flex: none; font-variant-numeric: tabular-nums; color: var(--text); font-weight: 600; white-space: nowrap; }
+.sim-remove {
+  flex: none; border: 0; background: transparent; cursor: pointer; color: var(--muted); padding: 0 4px; border-radius: 999px;
+  font-size: 11px;
+}
+.sim-remove:hover { color: var(--text); }
+.sim-add {
+  flex: 0 1 150px; min-width: 96px; max-width: 100%; padding: 2px 4px; border: 1px solid var(--border); border-radius: 5px;
+  background: var(--panel); font-size: 12.5px;
+}
+a.sim-csv { flex: none; text-decoration: none; border-color: var(--border); }
+.sim-plot { display: block; width: 100%; margin-top: 4px; touch-action: none; cursor: ew-resize; user-select: none; -webkit-user-select: none; }
+.sim-c0 { color: var(--sim-c0); }
+.sim-c1 { color: var(--sim-c1); }
+.sim-c2 { color: var(--sim-c2); }
+.sim-c3 { color: var(--sim-c3); }
+.sim-frame { fill: none; stroke: var(--border); stroke-width: 1; }
+.sim-grid { stroke: var(--border); stroke-width: 1; opacity: 0.55; }
+.sim-event { stroke: var(--warn); stroke-width: 1; stroke-dasharray: 2 3; opacity: 0.8; }
+.sim-axis { fill: var(--muted); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.sim-axis.sim-c0 { fill: var(--sim-c0); }
+.sim-axis.sim-c1 { fill: var(--sim-c1); }
+.sim-axis.sim-c2 { fill: var(--sim-c2); }
+.sim-axis.sim-c3 { fill: var(--sim-c3); }
+.sim-unit { font-weight: 600; }
+.sim-line { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
+.sim-dot { fill: currentColor; stroke: var(--panel); stroke-width: 1.5; }
+.sim-cursor { stroke: var(--text); stroke-width: 1; }
+
+/* the studies in the sidebar (a section like Properties, above it) ---------- */
+.studies { max-height: 38%; }
+.studies-actions { margin: 2px 0 6px; }
+.studies-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.study { padding: 5px 7px 4px; border: 1px solid var(--border); border-left-width: 3px; border-radius: 6px; font-size: 12.5px; }
+.study.stale { border-left-color: var(--warn); }
+.study.running { border-left-color: var(--accent); }
+.study-head { display: flex; align-items: baseline; gap: 6px; }
+.study-name { flex: 1; min-width: 0; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.study-rename {
+  flex: 1; min-width: 0; padding: 1px 4px; border: 1px solid var(--accent); border-radius: 4px; background: var(--panel);
+  font-size: 12.5px;
+}
+.study-badge {
+  flex: none; padding: 0 6px; border-radius: 10px; font-size: 11px; font-weight: 600; white-space: nowrap;
+  color: var(--muted); border: 1px solid var(--border);
+}
+.study-badge.stale { color: var(--warn); border-color: var(--warn); }
+.study-badge.running { color: var(--accent); border-color: var(--accent); }
+.study-summary, .study-changes, .study-note, .study-meta { margin: 2px 0 0; overflow-wrap: anywhere; line-height: 1.35; }
+.study-summary, .study-changes { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.study-changes { -webkit-line-clamp: 4; color: var(--accent); font-variant-numeric: tabular-nums; }
+.study-buttons { display: flex; flex-wrap: wrap; margin: 3px 0 0 -4px; }
+.study-act { font-size: 12px; padding: 1px 4px; color: var(--accent); }
+.study-act:disabled { color: var(--muted); cursor: default; opacity: 0.7; }
+.study-act:disabled:hover { background: transparent; border-color: transparent; }
+
+/* narrow screens, where the 3D view, the chat and the files are stacked and the page scrolls: the 3D view
+   keeps its height and the timeline and chart add to the pane */
+@media (max-width: 1000px) {
+  .viewer-pane.sim-open { height: auto; }
+  .viewer-pane.sim-open .viewer { flex: none; height: 46vh; min-height: 220px; }
+  .sim-dock { max-height: none; overflow: visible; }
+}
+@media (max-width: 720px) {
+  .studies { flex: none; max-height: none; }
+}

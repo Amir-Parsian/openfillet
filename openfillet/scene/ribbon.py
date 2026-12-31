@@ -38,6 +38,7 @@ COMMAND_TOOLS = ("fillet", "chamfer", "shell", "hole", "extrude", "pocket", "mea
 # ... and the web Properties panel's edits and the feature commands of the web ribbon and design tree
 COMMAND_TOOLS += ("set_property", "suppress_feature", "reorder_feature", "set_tip", "reattach_sketch")
 COMMAND_TOOLS += ("slice_for_print",)  # the web ribbon's Slice command
+COMMAND_TOOLS += ("simulation_studies",)  # the web app's Simulations panel: rerun, rename, delete
 COMMAND_TOOLS += ("explode_assembly",)  # the Assembly group: exploded, on a board, assembled again
 COMMAND_TOOLS += ("set_environment",)  # the 3D view's Environment menu
 # commands that change the model outside an undo step (a colour or an appearance is kept on the object, the

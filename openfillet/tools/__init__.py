@@ -36,7 +36,10 @@ _MODULES = (
     "python_tools",
     "print_tools",
     "fem_tools",
+    "vibration_tools",
     "heat_tools",
+    "fem_assembly_tools",
+    "topology_tools",
     "cfd_tools",
     "cam_tools",
     "cost_tools",
@@ -44,6 +47,7 @@ _MODULES = (
     "modeling_extra",
     "engineering_calc",
     "fatigue",
+    "studies",
 )
 
 

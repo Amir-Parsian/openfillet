@@ -29,7 +29,8 @@ from .vec import (IDENTITY_M, IDENTITY_Q, ZERO, Mat, Quat, Vec, add, cross, dot,
 ZERO_M: Mat = (0.0,) * 9  # type: ignore[assignment]
 TWO_PI = 2.0 * math.pi
 
-JOINT_KINDS = ("fixed", "revolute", "slider", "cylindrical", "ball")
+JOINT_KINDS = ("fixed", "revolute", "slider", "cylindrical", "ball", "free")
+MATE_KINDS = ("distance", "point_line", "point_plane", "line_plane", "lines", "plane", "parallel", "angle")
 
 
 class SimulationError(Exception):
@@ -69,6 +70,7 @@ class Body:
         self.Iw: Mat = self.inv_I
         self.xn, self.qn, self.Rn = self.x, self.q, self.R
         self.vp, self.wp = ZERO, ZERO
+        self.v0, self.w0 = ZERO, ZERO  # the velocities at the start of the last step
         self.force: Vec = ZERO
         self.torque: Vec = ZERO
 
@@ -263,7 +265,7 @@ class Axis:
 
 # which of a joint's six relative motions it locks: 0-2 along u, v and the axis, 3-5 about them
 LOCKED = {"fixed": (0, 1, 2, 3, 4, 5), "revolute": (0, 1, 2, 3, 4), "slider": (0, 1, 3, 4, 5),
-          "cylindrical": (0, 1, 3, 4), "ball": (0, 1, 2)}
+          "cylindrical": (0, 1, 3, 4), "ball": (0, 1, 2), "free": ()}
 DRIVE, STOP, FRICTION, SPRING = 0, 1, 2, 3
 
 
@@ -271,7 +273,10 @@ class Joint:
     """A joint between two bodies. ``point`` and the axes are in world coordinates as the bodies are
     now: the joint keeps the two bodies' points there together, and its ``axis`` (Z) is the axis a
     revolute or cylindrical joint turns about and a slider or cylindrical joint slides along. Angles
-    are those of body ``b`` about the axis relative to body ``a``, travel is ``b``'s along it."""
+    are those of body ``b`` about the axis relative to body ``a``, travel is ``b``'s along it.
+
+    A ``free`` joint holds nothing: it only measures the angle and the travel of ``b`` against ``a``,
+    for a coupling between the two (a screw). It goes into ``World.gauges``, not ``World.joints``."""
 
     def __init__(self, name: str, kind: str, a: Body, b: Body, point: Sequence[float],
                  axis: Sequence[float] = (0.0, 0.0, 1.0), start: float = 0.0, start_slide: float = 0.0) -> None:
@@ -288,11 +293,11 @@ class Joint:
         self.qa: Quat = q_conj(a.q)  # frames that coincide now: Q = q_body * q_local = identity
         self.qb: Quat = q_conj(b.q)
         self.axes: Dict[str, Axis] = {}
-        if kind in ("revolute", "cylindrical"):
+        if kind in ("revolute", "cylindrical", "free"):
             self.axes["angle"] = Axis(self, "angle", start)
         if kind == "slider":
             self.axes["slide"] = Axis(self, "slide", start)
-        if kind == "cylindrical":
+        if kind in ("cylindrical", "free"):
             self.axes["slide"] = Axis(self, "slide", start_slide)
         for ax in self.axes.values():
             ax.reset()
@@ -472,7 +477,10 @@ class Joint:
             ax._acc[mode] += lam[n0 + p]
         return True
 
-    def solve(self, t: float, h: float, targets: Optional[Dict[Axis, float]] = None, limits: bool = True) -> None:
+    def _held(self, t: float, targets: Optional[Dict[Axis, float]] = None, limits: bool = True
+              ) -> Tuple[List[Tuple[Axis, int, float]], List[Axis]]:
+        """What holds each axis in this step: (axis, a drive, stop or friction, how far the axis is from
+        where that wants it), and the axes with a spring too stiff for the step."""
         extra: List[Tuple[Axis, int, float]] = []
         springs: List[Axis] = []
         for ax in self.axes.values():
@@ -500,6 +508,10 @@ class Joint:
                 extra.append((ax, FRICTION, q - ax._vn))
             if ax.stiff and ax.stiffness > 0.0 and ax._side == 0:
                 springs.append(ax)
+        return extra, springs
+
+    def solve(self, t: float, h: float, targets: Optional[Dict[Axis, float]] = None, limits: bool = True) -> None:
+        extra, springs = self._held(t, targets, limits)
         if not extra or not self._block(extra, h):
             self._plain()
         for ax in springs:
@@ -532,6 +544,471 @@ def _invert(m: List[List[float]]) -> Optional[List[List[float]]]:
                     for j in range(2 * n):
                         other[j] -= f * row[j]
     return [row[n:] for row in a]
+
+
+# ----------------------------------------------------------------------
+# rows: what one unknown of a constraint does to the bodies it touches
+# ----------------------------------------------------------------------
+
+def _put(row: Dict[Body, List[Vec]], body: Body, lin: Sequence[float], ang: Sequence[float], k: float) -> None:
+    """Add to ``row`` a force ``k * lin`` through the centre of mass of ``body`` and a moment ``k * ang``."""
+    if body.inv_m == 0.0:
+        return
+    old = row.get(body)
+    if old is None:
+        row[body] = [scale(lin, k), scale(ang, k)]
+    else:
+        row[body] = [add(old[0], scale(lin, k)), add(old[1], scale(ang, k))]
+
+
+def _weigh(row: Dict[Body, List[Vec]]) -> Dict[Body, Tuple[Vec, Vec, Vec, Vec]]:
+    """Each entry of a row with what it moves: (force, moment, shift and turn per unit of it)."""
+    return {b: (e[0], e[1], scale(e[0], b.inv_m), m_vec(b.Iw, e[1])) for b, e in row.items()}
+
+
+def _coupled(ri: Dict[Body, Any], rj: Dict[Body, Any]) -> float:
+    """How far a unit of row ``rj`` moves what row ``ri`` measures."""
+    total = 0.0
+    for body, entry in ri.items():
+        other = rj.get(body)
+        if other is not None:
+            total += dot(entry[0], other[2]) + dot(entry[1], other[3])
+    return total
+
+
+def _factor(m: List[List[float]]) -> Tuple[List[List[float]], List[bool]]:
+    """The Cholesky factor of a symmetric matrix that is positive definite but for rows that repeat
+    others (two stops reached at once, two couplings that say the same): those are left out, which
+    gives them no force. Returns the factor and which rows are in."""
+    n = len(m)
+    low = [[0.0] * n for _ in range(n)]
+    used = [False] * n
+    for j in range(n):
+        row = low[j]
+        s = m[j][j]
+        for k in range(j):
+            s -= row[k] * row[k]
+        if not s > 1e-10 * m[j][j]:
+            continue
+        d = math.sqrt(s)
+        row[j] = d
+        used[j] = True
+        for i in range(j + 1, n):
+            other = low[i]
+            x = m[i][j]
+            for k in range(j):
+                x -= other[k] * row[k]
+            other[j] = x / d
+    return low, used
+
+
+def _solve_factored(low: List[List[float]], used: List[bool], rhs: List[float]) -> List[float]:
+    n = len(rhs)
+    x = [0.0] * n
+    for i in range(n):
+        if used[i]:
+            row = low[i]
+            v = rhs[i]
+            for k in range(i):
+                v -= row[k] * x[k]
+            x[i] = v / row[i]
+    for i in range(n - 1, -1, -1):
+        if used[i]:
+            v = x[i]
+            for k in range(i + 1, n):
+                v -= low[k][i] * x[k]
+            x[i] = v / low[i][i]
+    return x
+
+
+class Coupling:
+    """One equation between joint positions: the sum of ``coef`` times each axis's value stays what it
+    is now. Two wheels geared 2 : 1 are ``[(small, 0.5), (large, 1.0)]`` (they turn opposite ways; with
+    -0.5 the same way, as on a belt), a screw is the travel of its nut less lead / 2 pi times its
+    angle, and a planet gear's equation has its carrier as a third term.
+
+    What holds the equation acts in the joints: a torque about each turning axis and a force along
+    each sliding one, ``coef`` times ``effort``, so no energy is gained or lost. After ``mesh`` it acts
+    as two opposite forces between two bodies at a point instead, as the teeth of two gears do, which
+    moves the joints the same way and loads the bearings of the two as well."""
+
+    def __init__(self, name: str, terms: Sequence[Tuple[Axis, float]], offset: Optional[float] = None) -> None:
+        self.name = name
+        self.terms: List[Tuple[Axis, float]] = [(ax, float(c)) for ax, c in terms if float(c) != 0.0]
+        if not self.terms:
+            raise SimulationError("%s couples nothing" % name)
+        self.offset = sum(c * ax.value for ax, c in self.terms) if offset is None else float(offset)
+        self.pair: Optional[Tuple[Body, Body, Callable[[], Tuple[Vec, Vec]]]] = None
+        self.slip = 1.0  # mesh: how far the two bodies slide past each other at the point per unit of the equation
+        self.effort = 0.0  # what each axis got per unit of its coefficient in the last step
+        self.force = 0.0  # mesh: the force on the second body along ``direction`` at ``point``
+        self.point: Vec = ZERO
+        self.direction: Vec = ZERO
+        self._acc = 0.0
+        self._row: Dict[Body, Any] = {}
+
+    def mesh(self, a: Body, b: Body, locate: Callable[[], Tuple[Vec, Vec]]) -> bool:
+        """Transmit through a force on ``b`` and its opposite on ``a``, at the point and along the
+        direction that ``locate()`` returns for where the bodies are (where the pitch circles of two
+        gears touch, along their common tangent). False, and nothing changes, when sliding there is
+        not what the equation measures: the radii do not fit where the axes are, or the joints of the
+        equation do not say what carries what."""
+        point, t = locate()
+
+        def node(body: Body) -> Optional[Body]:
+            return body if body.inv_m > 0.0 else None  # everything held is one frame
+
+        def behind(first: Optional[Body], without: Joint) -> List[Optional[Body]]:
+            """What moves with ``first`` when the joint ``without`` moves: what the other joints tie to it."""
+            found = [first]
+            for body in found:
+                for ax, _c in self.terms:
+                    j = ax.joint
+                    if j is without:
+                        continue
+                    ends = (node(j.a), node(j.b))
+                    if body in ends:
+                        other = ends[1] if ends[0] is body else ends[0]
+                        if other not in found:
+                            found.append(other)
+            return found
+
+        slip = None
+        for ax, c in self.terms:
+            j = ax.joint
+            fore, back = behind(node(j.b), j), behind(node(j.a), j)
+            z = m_vec(j.a.R, j.za)
+            v = cross(z, sub(point, j.b.world(j.pb))) if ax.kind == "angle" else z
+            g = 0.0
+            for body, sense in ((b, 1.0), (a, -1.0)):
+                with_b, with_a = node(body) in fore, node(body) in back
+                if with_b == with_a:
+                    return False  # in a loop of the joints, or on none of them
+                if with_b:
+                    g += sense * dot(v, t)
+            if slip is None:
+                if abs(g) < 1e-12:
+                    return False
+                slip = g / c
+            elif abs(g - slip * c) > 1e-6 * max(abs(g), abs(slip * c)):
+                return False
+        if slip is None:
+            return False
+        self.pair, self.slip = (a, b, locate), slip
+        return True
+
+    def error(self) -> float:
+        return sum(c * ax.measure() for ax, c in self.terms) - self.offset
+
+    def bodies(self) -> List[Body]:
+        if self.pair is not None:
+            return [self.pair[0], self.pair[1]]
+        return [body for ax, _c in self.terms for body in (ax.joint.a, ax.joint.b)]
+
+    def prepare(self) -> None:
+        """The row of this step: what a unit of the coupling's force does to each body."""
+        row: Dict[Body, List[Vec]] = {}
+        if self.pair is not None:
+            a, b, locate = self.pair
+            self.point, self.direction = locate()
+            t = self.direction
+            _put(row, b, t, cross(sub(self.point, b.x), t), 1.0)
+            _put(row, a, t, cross(sub(self.point, a.x), t), -1.0)
+        else:
+            for ax, c in self.terms:
+                j = ax.joint
+                _put(row, j.b, ax.lin, ax.ang_b, c)
+                _put(row, j.a, ax.lin, ax.ang_a, -c)
+        self._row = _weigh(row)
+        self._acc = 0.0
+
+    def finish(self, h: float) -> None:
+        lam = self._acc / (h * h)
+        if self.pair is not None:
+            self.force, self.effort = lam, lam * self.slip
+        else:
+            self.effort = lam
+
+    def efforts(self) -> List[float]:
+        """The torque (turning axes) or force (sliding ones) each term's joint got in the last step, on
+        the joint's second body about or along its axis."""
+        return [c * self.effort for _ax, c in self.terms]
+
+
+LOCK, HOLD, COUPLE = 0, 1, 2
+
+
+class _Group:
+    """Joints and the couplings between them, solved as one system: the locked motions of every joint
+    in the group, what holds their axes (drives, stops, friction, stiff springs) and the couplings. A
+    coupling moves a joint against the inertia of everything behind the other joint, which solving one
+    joint after the other only finds slowly (a light pinion that drives a heavy wheel)."""
+
+    def __init__(self, joints: Sequence[Joint], couplings: Sequence[Coupling]) -> None:
+        self.joints, self.couplings = list(joints), list(couplings)
+        moving = [{b for b in (j.a, j.b) if b.inv_m > 0.0} for j in self.joints]
+        self._share = [[bool(x & y) for y in moving] for x in moving]
+        self._rows: List[Dict[Body, Any]] = []
+        self._k: Optional[List[List[float]]] = None
+        self._factors: Dict[Any, Tuple[List[List[float]], List[bool]]] = {}
+
+    def prepare(self) -> None:
+        self._k = None
+        self._factors = {}
+
+    def _build(self) -> None:
+        rows: List[Dict[Body, Any]] = []
+        for j in self.joints:
+            if j._rows is None:
+                j._build_rows()
+            lin, ang_a, ang_b, _k = j._rows
+            for i in range(6):
+                row: Dict[Body, List[Vec]] = {}
+                _put(row, j.b, lin[i], ang_b[i], 1.0)
+                _put(row, j.a, lin[i], ang_a[i], -1.0)
+                rows.append(_weigh(row))
+        rows += [c._row for c in self.couplings]
+        n, nj = len(rows), len(self.joints)
+        k = [[0.0] * n for _ in range(n)]
+        for p in range(nj):
+            own = self.joints[p]._rows[3]
+            for i in range(6):
+                k[6 * p + i][6 * p:6 * p + 6] = own[i]
+            for q in range(p + 1, nj):
+                if not self._share[p][q]:
+                    continue
+                for i in range(6 * p, 6 * p + 6):
+                    for j2 in range(6 * q, 6 * q + 6):
+                        k[i][j2] = k[j2][i] = _coupled(rows[i], rows[j2])
+        for c in range(6 * nj, n):
+            for i in range(c + 1):
+                k[c][i] = k[i][c] = _coupled(rows[c], rows[i])
+        self._rows, self._k = rows, k
+
+    def _factored(self, ids: Sequence[int], soft: Sequence[float]) -> Tuple[List[List[float]], List[bool]]:
+        key = (tuple(ids), tuple(soft))
+        found = self._factors.get(key)
+        if found is None:
+            k = self._k
+            m = [[k[i][j] for j in ids] for i in ids]  # type: ignore[index]
+            for i, extra in enumerate(soft):
+                if extra:
+                    m[i][i] += extra
+            found = self._factors[key] = _factor(m)
+        return found
+
+    def solve(self, t: float, h: float, targets: Optional[Dict[Axis, float]] = None, limits: bool = True) -> None:
+        if self._k is None:
+            self._build()
+        k = self._k
+        ids: List[int] = []
+        err: List[float] = []
+        soft: List[float] = []
+        owner: List[Tuple[Any, ...]] = []
+        for p, j in enumerate(self.joints):
+            now = j._errors()
+            for i in j.locked:
+                ids.append(6 * p + i)
+                err.append(now[i])
+                soft.append(0.0)
+                owner.append((LOCK, j, i))
+            extra, springs = j._held(t, targets, limits)
+            for ax, mode, e in extra:
+                ids.append(6 * p + ax.row)
+                err.append(e)
+                soft.append(0.0)
+                owner.append((HOLD, ax, mode))
+            for ax in springs:
+                give = 1.0 / (ax.stiffness * h * h)
+                ids.append(6 * p + ax.row)
+                err.append(ax.measure() - ax.rest + give * ax._acc[SPRING])
+                soft.append(give)
+                owner.append((HOLD, ax, SPRING))
+        base = 6 * len(self.joints)
+        for c, coupling in enumerate(self.couplings):
+            ids.append(base + c)
+            err.append(coupling.error() * (coupling.slip if coupling.pair is not None else 1.0))
+            soft.append(0.0)
+            owner.append((COUPLE, coupling))
+        n = len(ids)
+        low, used = self._factored(ids, soft)
+        lam = _solve_factored(low, used, [-e for e in err])
+        held: Dict[int, float] = {}  # rows that give way: the friction that slips, the stop that lets go
+        for i, who in enumerate(owner):
+            if who[0] != HOLD:
+                continue
+            ax, mode = who[1], who[2]
+            total = ax._acc[mode] + lam[i]
+            if mode == FRICTION:
+                limit = ax.friction * h * h
+                if abs(total) > limit:
+                    held[i] = math.copysign(limit, total) - ax._acc[mode]
+            elif mode == STOP and total * ax._side > 0.0:
+                held[i] = -ax._acc[mode]
+        if held:
+            rest = [i for i in range(n) if i not in held]
+            low, used = self._factored([ids[i] for i in rest], [soft[i] for i in rest])
+            rhs = [-(err[i] + sum(k[ids[i]][ids[p]] * value for p, value in held.items())) for i in rest]  # type: ignore[index]
+            solved = _solve_factored(low, used, rhs)
+            lam = [0.0] * n
+            for i, value in zip(rest, solved):
+                lam[i] = value
+            for i, value in held.items():
+                lam[i] = value
+        pushes: Dict[Body, List[Vec]] = {}
+        rows = self._rows
+        for i, value in enumerate(lam):
+            if value == 0.0:
+                continue
+            for body, entry in rows[ids[i]].items():
+                acc = pushes.get(body)
+                if acc is None:
+                    pushes[body] = [scale(entry[0], value), scale(entry[1], value)]
+                else:
+                    acc[0], acc[1] = add(acc[0], scale(entry[0], value)), add(acc[1], scale(entry[1], value))
+        for body, (f, moment) in pushes.items():
+            body.push(f, moment)
+        for i, who in enumerate(owner):
+            value = lam[i]
+            if who[0] == LOCK:
+                j, row_id = who[1], who[2]
+                if row_id < 3:
+                    j._lam_f = add(j._lam_f, scale(j._rows[0][row_id], value))
+                else:
+                    j._lam_t = add(j._lam_t, scale(j._rows[2][row_id], value))
+            elif who[0] == HOLD:
+                who[1]._acc[who[2]] += value
+            else:
+                who[1]._acc += value
+
+
+class Mate:
+    """Two bodies that keep a distance or a direction between them, as the Assembly workbench's
+    distance, parallel, perpendicular and angle joints do. ``point_a`` and ``axis_a`` belong to body
+    ``a``, ``point_b`` and ``axis_b`` to ``b`` (world coordinates as the bodies are now), and what the
+    mate holds stays as it is now:
+
+    * ``distance``: the distance between the two points (a rod with a ball joint at each end);
+    * ``point_line``: the distance of b's point from a's line (through its point, along its axis);
+    * ``point_plane``: the height of b's point over a's plane (through its point, across its axis);
+    * ``line_plane``: that height, and the angle of b's axis to a's (a line that stays in a plane);
+    * ``lines``: the two axes parallel, and their distance;
+    * ``plane``: the two axes parallel, and that height (two faces that slide on each other, or stay
+      a gap apart);
+    * ``parallel``: the two axes parallel;
+    * ``angle``: the angle between the two axes (90 degrees: perpendicular).
+
+    ``force`` and ``moment`` are what it did to body ``b`` in the last step, the force at b's point."""
+
+    ROWS = {"distance": ("gap",), "point_line": ("off",), "point_plane": ("height",), "line_plane": ("turn", "height"),
+            "lines": ("u", "v", "off"), "plane": ("u", "v", "height"), "parallel": ("u", "v"), "angle": ("turn",)}
+
+    def __init__(self, name: str, kind: str, a: Body, b: Body, point_a: Sequence[float], point_b: Sequence[float],
+                 axis_a: Sequence[float] = (0.0, 0.0, 1.0), axis_b: Sequence[float] = (0.0, 0.0, 1.0)) -> None:
+        if kind not in MATE_KINDS:
+            raise SimulationError("unknown mate kind %r" % kind)
+        self.name, self.kind, self.a, self.b = name, kind, a, b
+        self.rows = self.ROWS[kind]
+        za, zb = unit(axis_a), unit(axis_b)
+        if kind != "distance" and (norm(za) == 0.0 or (norm(zb) == 0.0 and set(self.rows) & {"u", "v", "turn"})):
+            raise SimulationError("an axis of %s has no direction" % name)
+        if norm(za) == 0.0:
+            za = (0.0, 0.0, 1.0)
+        x, y = perpendicular(za)
+        self.pa, self.pb = a.local(point_a), b.local(point_b)
+        self.za, self.xa, self.ya = mt_vec(a.R, za), mt_vec(a.R, x), mt_vec(a.R, y)
+        self.zb = mt_vec(b.R, zb)
+        self.sense = -1.0 if dot(za, zb) < 0.0 else 1.0  # parallel axes may point opposite ways
+        d = sub(point_b, point_a)
+        self.gap = norm(d)
+        self.height = dot(d, za)
+        self.off = norm(sub(d, scale(za, self.height)))
+        self.turn = math.acos(max(-1.0, min(1.0, dot(za, zb))))
+        if "gap" in self.rows and self.gap < 1e-9:
+            raise SimulationError("the two points of %s are in one place: that is a ball joint" % name)
+        if "off" in self.rows and self.off < 1e-9:
+            raise SimulationError("%s has no distance to keep: its point is on the line" % name)
+        if "turn" in self.rows and math.sin(self.turn) < 1e-3:
+            raise SimulationError("the axes of %s are parallel, where the angle between them has no direction to "
+                                  "hold it in" % name)
+        if "u" in self.rows and math.sin(self.turn) > 1e-3:
+            raise SimulationError("the axes of %s are %.3g degrees from parallel" % (
+                name, math.degrees(min(self.turn, math.pi - self.turn))))
+        self.rb: Vec = ZERO
+        self._dirs: List[Tuple[Vec, Vec, Vec]] = []
+        self._frame: Tuple[Vec, Vec] = (x, y)
+        self._weighed: List[Dict[Body, Any]] = []
+        self._factor: Optional[Tuple[List[List[float]], List[bool]]] = None
+        self._lam_f: Vec = ZERO
+        self._lam_t: Vec = ZERO
+        self.force: Vec = ZERO
+        self.moment: Vec = ZERO
+
+    def prepare(self) -> None:
+        a, b = self.a, self.b
+        rb = m_vec(b.R, self.pb)
+        ra_line = sub(add(b.x, rb), a.x)  # the point of a that is where b's point is now
+        za = m_vec(a.R, self.za)
+        u, v = m_vec(a.R, self.xa), m_vec(a.R, self.ya)
+        d = sub(add(b.x, rb), a.world(self.pa))
+        dirs: List[Tuple[Vec, Vec, Vec]] = []
+        for what in self.rows:
+            if what in ("u", "v", "turn"):
+                n = u if what == "u" else v if what == "v" else unit(cross(za, m_vec(b.R, self.zb)))
+                dirs.append((ZERO, n, n))
+                continue
+            n = za if what == "height" else unit(d) if what == "gap" else unit(sub(d, scale(za, dot(d, za))))
+            dirs.append((n, cross(ra_line, n), cross(rb, n)))
+        self.rb, self._dirs, self._frame = rb, dirs, (u, v)
+        self._weighed = []
+        for lin, ang_a, ang_b in dirs:
+            row: Dict[Body, List[Vec]] = {}
+            _put(row, b, lin, ang_b, 1.0)
+            _put(row, a, lin, ang_a, -1.0)
+            self._weighed.append(_weigh(row))
+        self._factor = None
+        self._lam_f, self._lam_t = ZERO, ZERO
+
+    def _errors(self) -> List[float]:
+        a, b = self.a, self.b
+        za = m_vec(a.R, self.za)
+        zb = m_vec(b.R, self.zb)
+        d = sub(b.world(self.pb), a.world(self.pa))
+        out = []
+        for what in self.rows:
+            if what in ("u", "v"):
+                out.append(dot(cross(za, scale(zb, self.sense)), self._frame[0 if what == "u" else 1]))
+            elif what == "turn":
+                out.append(math.acos(max(-1.0, min(1.0, dot(za, zb)))) - self.turn)
+            elif what == "height":
+                out.append(dot(d, za) - self.height)
+            elif what == "gap":
+                out.append(norm(d) - self.gap)
+            else:
+                out.append(norm(sub(d, scale(za, dot(d, za)))) - self.off)
+        return out
+
+    def solve(self, t: float = 0.0, h: float = 0.0, targets: Optional[Dict[Axis, float]] = None,
+              limits: bool = True) -> None:
+        rows = self._weighed
+        if self._factor is None:
+            self._factor = _factor([[_coupled(ri, rj) for rj in rows] for ri in rows])
+        lam = _solve_factored(self._factor[0], self._factor[1], [-e for e in self._errors()])
+        f = t_a = t_b = ZERO
+        for value, (lin, ang_a, ang_b), what in zip(lam, self._dirs, self.rows):
+            f = add(f, scale(lin, value))
+            t_a = add(t_a, scale(ang_a, value))
+            t_b = add(t_b, scale(ang_b, value))
+            if what in ("u", "v", "turn"):
+                self._lam_t = add(self._lam_t, scale(ang_b, value))
+            else:
+                self._lam_f = add(self._lam_f, scale(lin, value))
+        self.b.push(f, t_b)
+        self.a.push(scale(f, -1.0), scale(t_a, -1.0))
+
+    def finish(self, h: float) -> None:
+        self.force = scale(self._lam_f, 1.0 / (h * h))
+        self.moment = scale(self._lam_t, 1.0 / (h * h))
 
 
 class Spring:
@@ -631,10 +1108,13 @@ class Load:
 
 
 class _Contact:
-    __slots__ = ("a", "b", "la", "lb", "n", "ra", "rb", "w", "acc", "fric", "slides", "pa0", "pb0", "pre")
+    __slots__ = ("a", "b", "la", "lb", "n", "ra", "rb", "w", "acc", "fric", "slides", "pa0", "pb0", "pre", "sa", "sb",
+                 "kick")
 
-    def __init__(self, a: Body, la: Vec, b: Body, lb: Vec, n: Vec, rolling: bool = False) -> None:
+    def __init__(self, a: Body, la: Vec, b: Body, lb: Vec, n: Vec, rolling: bool = False, sa: Any = None,
+                 sb: Any = None) -> None:
         self.a, self.la, self.b, self.lb, self.n = a, la, b, lb, n
+        self.sa, self.sb = sa, sb  # the shapes that touch
         self.ra, self.rb = m_vec(a.Rn, la), m_vec(b.Rn, lb)
         self.pa0, self.pb0 = add(a.xn, self.ra), add(b.xn, self.rb)  # where the two points were before the step
         if rolling:
@@ -642,6 +1122,7 @@ class _Contact:
             self.ra, self.rb = m_vec(a.R, la), m_vec(b.R, lb)
         self.w = a.mobility(n, cross(self.ra, n)) + b.mobility(n, cross(self.rb, n))
         self.acc = 0.0
+        self.kick = 0.0  # the blow of an impact along n, on top of what ``acc`` pushed with
         self.fric: Vec = ZERO
         self.slides = False  # in the last solve: the friction was not enough to hold it
         self.pre = dot(sub(add(a.vp, cross(a.wp, self.ra)), add(b.vp, cross(b.wp, self.rb))), n)
@@ -655,8 +1136,18 @@ class World:
         self.ground = Body("ground", static=True)
         self.bodies: List[Body] = []
         self.joints: List[Joint] = []
+        self.gauges: List[Joint] = []  # free joints that only measure, for couplings
+        self.couplings: List[Coupling] = []
+        self.mates: List[Mate] = []
+        self.together: List[List[Joint]] = []  # joints to solve as one system each (see _plan)
+        self.stuck: List[Axis] = []  # coupled axes that cannot move (see conflicts)
         self.springs: List[Spring] = []
         self.loads: List[Load] = []
+        self.contacts: List[_Contact] = []  # those of the last step
+        self.before = 0.0
+        self._order: List[Any] = []
+        self._groups: List[_Group] = []
+        self._planned: Optional[Tuple[int, ...]] = None
         self.floor: Optional[Tuple[Vec, float]] = None  # the plane n.p = d that bodies rest on
         self.pairs: List[Tuple[Body, Body]] = []  # bodies that collide with each other
         self.friction = 0.5
@@ -681,6 +1172,18 @@ class World:
         self.joints.append(joint)
         return joint
 
+    def add_gauge(self, joint: Joint) -> Joint:
+        self.gauges.append(joint)
+        return joint
+
+    def add_coupling(self, coupling: Coupling) -> Coupling:
+        self.couplings.append(coupling)
+        return coupling
+
+    def add_mate(self, mate: Mate) -> Mate:
+        self.mates.append(mate)
+        return mate
+
     def add_spring(self, spring: Spring) -> Spring:
         self.springs.append(spring)
         return spring
@@ -698,7 +1201,178 @@ class World:
     def axes(self) -> List[Axis]:
         return [ax for j in self.joints for ax in j.axes.values()]
 
+    def _plan(self) -> List[Any]:
+        """What each step solves, in order: the joints one by one, those that couplings tie together as
+        one group each, then the mates. Without couplings and mates that is the joints as they are.
+
+        Joints listed in ``together`` are one group as well. Solved one by one, the joints of a body
+        agree on their forces over a few steps, which is soon enough for the motion; solved together
+        they agree within the step, which the forces of a single step need (see ``loads``)."""
+        size = (len(self.joints), len(self.couplings), len(self.mates), len(self.together))
+        if self._planned == size:
+            return self._order
+        self._planned = size
+        self._groups = []
+        if not self.couplings and not self.together:
+            self._order = list(self.joints) + list(self.mates)
+            return self._order
+        sets: List[Tuple[List[Coupling], set]] = []
+        for joints in self.together:
+            merged0: Tuple[List[Coupling], set] = ([], {j for j in joints if j in self.joints})
+            for other in [x for x in sets if x[1] & merged0[1]]:
+                sets.remove(other)
+                merged0 = (other[0] + merged0[0], other[1] | merged0[1])
+            sets.append(merged0)
+        # a coupling takes the joints of its equation, and every joint on a body it pushes
+        for c in self.couplings:
+            touched = {b for b in c.bodies() if b.inv_m > 0.0}
+            mine = {ax.joint for ax, _c in c.terms}
+            members = {j for j in self.joints if j in mine or j.a in touched or j.b in touched}
+            merged: Tuple[List[Coupling], set] = ([c], members)
+            for other in [x for x in sets if x[1] & members]:
+                sets.remove(other)
+                merged = (other[0] + merged[0], other[1] | merged[1])
+            sets.append(merged)
+        group_of: Dict[Joint, _Group] = {}
+        loose: List[_Group] = []
+        for couplings, members in sets:
+            group = _Group([j for j in self.joints if j in members], couplings)
+            self._groups.append(group)
+            for j in group.joints:
+                group_of[j] = group
+            if not group.joints:
+                loose.append(group)
+        order: List[Any] = []
+        for j in self.joints:
+            group = group_of.get(j)
+            if group is None:
+                order.append(j)
+            elif group not in order:
+                order.append(group)
+        self._order = order + loose + list(self.mates)
+        return self._order
+
     # -- energy --------------------------------------------------------------
+    def conflicts(self) -> Tuple[List[List[Axis]], List[Coupling]]:
+        """What the couplings make impossible or leave open, as the bodies are now. First the axes that
+        are driven (or given a starting speed) but not free to be: a list of one is an axis the joints
+        and couplings leave no way to move, a longer list are axes tied to each other, of which only
+        one can be driven. Then the couplings that say nothing new: what the joints and the other
+        couplings say already (the second and third planet on one sun), so that how they share the
+        load cannot be known. ``stuck`` then lists the coupled axes that are not driven and cannot move
+        either (a gear in mesh with a held one, a ring of three gears)."""
+        self.stuck = []
+        if not self.couplings:
+            return [], []
+        self._begin(False, 1e-3)
+        # bodies that a chain of joints, mates and couplings ties to a coupling
+        group: Dict[Body, Body] = {}
+
+        def root(b: Body) -> Body:
+            while group.setdefault(b, b) is not b:
+                group[b] = b = group[group[b]]
+            return b
+
+        def tie(bodies: Sequence[Body]) -> None:
+            moving = [b for b in bodies if b.inv_m > 0.0]
+            for b in moving[1:]:
+                group[root(b)] = root(moving[0])
+
+        for j in self.joints:
+            tie((j.a, j.b))
+        for mate in self.mates:
+            tie((mate.a, mate.b))
+        for c in self.couplings:
+            tie(list(c._row))
+        coupled = {root(b) for c in self.couplings for b in c._row}
+        column: Dict[Body, int] = {}
+        for b in self.moving():
+            if root(b) in coupled:
+                column[b] = 6 * len(column)
+
+        def flat(entries: Sequence[Tuple[Body, Sequence[float], Sequence[float]]]) -> Optional[List[float]]:
+            v = [0.0] * (6 * len(column))
+            hit = False
+            for body, lin, ang in entries:
+                at = column.get(body)
+                if at is not None:
+                    hit = True
+                    for k in range(3):
+                        v[at + k] += lin[k]
+                        v[at + 3 + k] += ang[k]
+            return v if hit else None
+
+        def two(j: Any, lin: Sequence[float], ang_a: Sequence[float], ang_b: Sequence[float]) -> Optional[List[float]]:
+            return flat([(j.b, lin, ang_b), (j.a, scale(lin, -1.0), scale(ang_a, -1.0))])
+
+        held: List[List[float]] = []
+        for j in self.joints:
+            if j._rows is None:
+                j._build_rows()
+            lin, ang_a, ang_b, _k = j._rows
+            held += [v for v in (two(j, lin[i], ang_a[i], ang_b[i]) for i in j.locked) if v is not None]
+        for mate in self.mates:
+            held += [v for v in (two(mate, *d) for d in mate._dirs) if v is not None]
+        driven = [ax for ax in self.axes() if ax.drive is not None or ax.initial_rate is not None]
+        driven = [ax for ax in driven if two(ax.joint, ax.lin, ax.ang_a, ax.ang_b) is not None]
+        rows = len(held) + len(self.couplings) + len(driven)
+        if rows * rows * len(column) > 2e8:
+            return [], []  # too large a mechanism to check in reasonable time
+
+        basis: List[Tuple[List[float], Dict[int, float]]] = []
+
+        def left(v: List[float], which: Optional[int] = None) -> Optional[Dict[int, float]]:
+            """Add a row to the basis. None if it says something new; otherwise how it follows from the
+            driven rows before it (their index -> share), empty when from the joints alone."""
+            size = math.sqrt(sum(x * x for x in v))
+            if size == 0.0:
+                return {}
+            v = [x / size for x in v]
+            mix: Dict[int, float] = {} if which is None else {which: 1.0 / size}
+            for _again in range(2):  # twice: what is left after the first pass is not yet exactly across
+                for e, share in basis:
+                    k = sum(x * y for x, y in zip(v, e))
+                    if k != 0.0:
+                        v = [x - k * y for x, y in zip(v, e)]
+                        for key, value in share.items():
+                            mix[key] = mix.get(key, 0.0) - k * value
+            rest = math.sqrt(sum(x * x for x in v))
+            if rest > 1e-7:
+                basis.append(([x / rest for x in v], {key: value / rest for key, value in mix.items()}))
+                return None
+            top = max([abs(value) for value in mix.values()] or [0.0])
+            return {key: value for key, value in mix.items() if key != which and abs(value) > 1e-6 * top}
+
+        for v in held:
+            left(v)
+        repeated: List[Coupling] = []
+        for c in self.couplings:
+            v = flat([(body, entry[0], entry[1]) for body, entry in c._row.items()])
+            if v is not None and left(v) is not None:
+                repeated.append(c)
+        gauged = set(self.gauges)
+        for c in self.couplings:
+            for ax, _coef in c.terms:
+                if ax in driven or ax in self.stuck or ax.joint in gauged:
+                    continue
+                v = two(ax.joint, ax.lin, ax.ang_a, ax.ang_b)
+                size = math.sqrt(sum(x * x for x in v)) if v is not None else 0.0
+                if size == 0.0:
+                    continue
+                v = [x / size for x in v]
+                for _again in range(2):
+                    for e, _share in basis:
+                        k = sum(x * y for x, y in zip(v, e))
+                        v = [x - k * y for x, y in zip(v, e)]
+                if math.sqrt(sum(x * x for x in v)) <= 1e-7:
+                    self.stuck.append(ax)  # what the joints and couplings hold already
+        tied: List[List[Axis]] = []
+        for n, ax in enumerate(driven):
+            others = left(two(ax.joint, ax.lin, ax.ang_a, ax.ang_b) or [], n)
+            if others is not None:
+                tied.append([driven[k] for k in sorted(others)] + [ax])
+        return tied, repeated
+
     def kinetic_energy(self) -> float:
         return sum(b.kinetic_energy() for b in self.bodies)
 
@@ -753,6 +1427,16 @@ class World:
                 b.force, b.torque = ZERO, ZERO
         for j in self.joints:
             j.prepare(explicit, h)
+        if self.couplings or self.mates or self.together:
+            self._plan()
+            for j in self.gauges:
+                j.prepare(False, h)
+            for c in self.couplings:
+                c.prepare()
+            for group in self._groups:
+                group.prepare()
+            for mate in self.mates:
+                mate.prepare()
         for s in self.springs:
             s.prepare(explicit, h)
 
@@ -774,13 +1458,15 @@ class World:
         for b in moving:
             b.x = sub(b.x, scale(b.v, h))
             b.turn(scale(b.w, -h))
+        plan = self._plan()  # the joints, with those that couplings tie together as one group, and the mates
 
         def sweep() -> None:
-            for j in self.joints:
-                j.solve(self.time, h, targets, limits=False)
+            for unit_ in plan:
+                unit_.solve(self.time, h, targets, limits=False)
 
         back = [(b.x, b.q, b.R) for b in moving]
-        axes = [(ax, ax.value, ax._raw) for ax in self.axes()]
+        measured = self.axes() + [ax for gauge in self.gauges for ax in gauge.axes.values()]
+        axes = [(ax, ax.value, ax._raw) for ax in measured]
         try:
             settled = _settle(moving, sweep, START_SWEEPS, START_TOLERANCE) is not None
         except (ArithmeticError, ValueError):  # the numbers ran away
@@ -802,6 +1488,9 @@ class World:
         for ax in self.axes():
             ax.restore()
             ax.rate = (ax.value - targets[ax]) / h if ax in targets else ax.speed()
+        for gauge in self.gauges:
+            for ax in gauge.axes.values():
+                ax.restore()
         return settled
 
     def step(self, h: float) -> None:
@@ -815,9 +1504,15 @@ class World:
         wrong. With ``settling`` the sweeps therefore go on until the joints agree (see ``_settle``),
         which takes some ten sweeps a step. Whether a mechanism needs that is found out before its
         first step (see ``_slow``), unless ``settling`` is set."""
+        # Couplings, mates and joints solved together stay with the usual sweeps: what they add up over a
+        # step is not among what ``_agree`` mixes (see ``_done``), and those tied by a coupling are
+        # solved as one group, which agrees within the step already.
+        tied = bool(self.couplings or self.mates or self.together)
         if self.settling is None:
-            self.settling = bool(self.joints) and self._slow(h)
+            self.settling = bool(self.joints) and not tied and self._slow(h)
+        settling = bool(self.settling) and not tied
         t1 = self.time + h
+        self.before = self.time  # when the last step began
         self._begin(True, h)
         for load in self.loads:
             load.apply(self.time)
@@ -829,25 +1524,27 @@ class World:
             f = b.force
             v = (b.v[0] + h * (g[0] + f[0] * m), b.v[1] + h * (g[1] + f[1] * m), b.v[2] + h * (g[2] + f[2] * m))
             w = _spin(b, add(b.w, scale(m_vec(b.Iw, b.torque), h)), h)
+            b.v0, b.w0 = b.v, b.w
             b.v, b.w, b.vp, b.wp = v, w, v, w
             b.x = (b.x[0] + h * v[0], b.x[1] + h * v[1], b.x[2] + h * v[2])
             b.turn(scale(w, h))
-        contacts = self._contacts()
+        contacts = self.contacts = self._contacts()
         mu = self.friction
+        order = self._plan()  # the joints, with those that couplings tie together as one group, and the mates
 
         def sweep() -> None:
-            for j in self.joints:
-                j.solve(t1, h)
+            for unit_ in order:
+                unit_.solve(t1, h)
             for s in self.springs:
                 s.solve(h)
             if contacts:
                 _solve_contacts(contacts, mu)
 
-        rubbing = self._rubbing(h) if self.settling else []
+        rubbing = self._rubbing(h) if settling else []
         sweeps = max(1, self.iterations)
         for _ in range(sweeps):
             sweep()
-        if self.settling:
+        if settling:
             self._agree(sweep, sweeps, h, contacts, rubbing)
         inv_h = 1.0 / h
         for b in self.bodies:
@@ -857,6 +1554,12 @@ class World:
             b.w = scale(q_rotvec(q_mul(b.q, q_conj(b.qn))), inv_h)
         for j in self.joints:
             j.finish(h, True)
+        for j in self.gauges:
+            j.finish(h, False)
+        for c in self.couplings:
+            c.finish(h)
+        for mate in self.mates:
+            mate.finish(h)
         for s in self.springs:
             s.finish(h)
         self.touching = {}
@@ -875,9 +1578,11 @@ class World:
                 a, b = c.a, c.b
                 now = dot(sub(a.velocity_at(c.ra), b.velocity_at(c.rb)), c.n)
                 want = -self.restitution * c.pre if c.pre < -slow else 0.0
-                fn = scale(c.n, (max(want, 0.0) - now) / c.w)
+                blow = (max(want, 0.0) - now) / c.w
+                fn = scale(c.n, blow)
                 a.kick(fn, cross(c.ra, fn))
                 b.kick(scale(fn, -1.0), cross(fn, c.rb))
+                c.kick += blow
         self.time = t1
 
     def _slow(self, h: float) -> bool:
@@ -1046,14 +1751,15 @@ class World:
                 for shape in b.shapes:
                     for p, height in collide.floor_points(shape, pose, n, d):
                         on_floor = sub(b.world(p), scale(n, height))
-                        out.append(_Contact(b, p, ground, on_floor, n, shape.kind != "hull"))
+                        out.append(_Contact(b, p, ground, on_floor, n, shape.kind in collide.ROUND, shape))
         for a, b in self.pairs:
             pose_a, pose_b = (a.x, a.R), (b.x, b.R)
+            before = ((a.xn, a.Rn), (b.xn, b.Rn))
             for sa in a.shapes:
                 for sb in b.shapes:
-                    rolling = sa.kind != "hull" or sb.kind != "hull"
-                    for pa, pb, n, _depth in collide.pair_contacts(sa, pose_a, sb, pose_b):
-                        out.append(_Contact(a, pa, b, pb, n, rolling))
+                    rolling = sa.kind in collide.ROUND or sb.kind in collide.ROUND
+                    for pa, pb, n, _depth in collide.pair_contacts(sa, pose_a, sb, pose_b, before):
+                        out.append(_Contact(a, pa, b, pb, n, rolling, sa, sb))
         return out
 
 
@@ -1278,6 +1984,8 @@ class Recording:
             for j in world.joints for kind in j.axes}
         self.joints: Dict[str, Dict[str, List[Vec]]] = {j.name: {"force": [], "moment": []} for j in world.joints}
         self.springs: Dict[str, Dict[str, List[float]]] = {s.name: {"length": [], "force": []} for s in world.springs}
+        self.couplings: Dict[str, List[float]] = {c.name: [] for c in world.couplings}  # their ``effort``
+        self.mates: Dict[str, Dict[str, List[Vec]]] = {m.name: {"force": [], "moment": []} for m in world.mates}
         self.contacts: Dict[Tuple[str, str], List[float]] = {}
         self.kinetic: List[float] = []
         self.potential: List[float] = []
@@ -1297,13 +2005,15 @@ def step_count(duration: float, samples: int, h: float) -> Tuple[int, float]:
 
 def run(world: World, duration: float, samples: int, h: float,
         crossings: Sequence[Tuple[Axis, float, bool]] = (), rest: Optional[Tuple[float, float, float]] = None,
-        stop_at_rest: bool = False, time_limit: Optional[float] = None, max_events: int = 40) -> Recording:
+        stop_at_rest: bool = False, time_limit: Optional[float] = None, max_events: int = 40,
+        watch: Optional[Callable[[World, float], None]] = None) -> Recording:
     """Advance the world by ``duration`` in steps of at most ``h``, sampling ``samples`` times.
 
     ``crossings`` lists (axis, value, stop): the time the axis first passes the value is recorded as an
     event, and with ``stop`` the run ends there. ``rest`` is (speed, angular speed, time): when every
     body stayed slower than that for that long, the event "rest" is recorded (and the run ends, with
-    ``stop_at_rest``). ``time_limit`` is how many seconds of computing the run may take.
+    ``stop_at_rest``). ``time_limit`` is how many seconds of computing the run may take. ``watch`` is
+    called with the world and the step after every step, while the forces of that step can be read.
     """
     per, h = step_count(duration, samples, h)
     rec = Recording(world)
@@ -1322,7 +2032,7 @@ def run(world: World, duration: float, samples: int, h: float,
         if len(rec.events) < max_events:
             rec.events.append(dict({"t": world.time - start, "event": kind}, **data))
 
-    def sample(joint_sums, axis_sums, spring_sums, contact_sums, n: int) -> None:
+    def sample(joint_sums, axis_sums, spring_sums, contact_sums, n: int, more=None) -> None:
         rec.times.append(world.time - start)
         for b in world.bodies:
             rec.poses[b.name].append((b.x, b.q))
@@ -1345,6 +2055,12 @@ def run(world: World, duration: float, samples: int, h: float,
         for key in set(rec.contacts) | set(contact_sums):
             series = rec.contacts.setdefault(key, [0.0] * (len(rec.times) - 1))
             series.append(contact_sums.get(key, 0.0) * k)
+        for c in world.couplings:
+            rec.couplings[c.name].append(more.get(c, 0.0) * k if more else 0.0)
+        for mate in world.mates:
+            f, m = more.get(mate, (ZERO, ZERO)) if more else (ZERO, ZERO)
+            rec.mates[mate.name]["force"].append(scale(f, k))
+            rec.mates[mate.name]["moment"].append(scale(m, k))
         rec.kinetic.append(world.kinetic_energy())
         rec.potential.append(world.potential_energy())
 
@@ -1356,6 +2072,7 @@ def run(world: World, duration: float, samples: int, h: float,
         axis_sums: Dict[Axis, Tuple[float, float, float, float, float]] = {}
         spring_sums: Dict[Spring, float] = {}
         contact_sums: Dict[Tuple[str, str], float] = {}
+        more: Dict[Any, Any] = {}
         done = 0
         for _ in range(per):
             before = [(p[0].value, world.time) for p in pending]
@@ -1378,6 +2095,13 @@ def run(world: World, duration: float, samples: int, h: float,
                     at_stop[ax] = ax.hit is not None
             for s in world.springs:
                 spring_sums[s] = spring_sums.get(s, 0.0) + s.force
+            for c in world.couplings:
+                more[c] = more.get(c, 0.0) + c.effort
+            for mate in world.mates:
+                f, m = more.get(mate, (ZERO, ZERO))
+                more[mate] = (add(f, mate.force), add(m, mate.moment))
+            if watch is not None:
+                watch(world, h)
             for key, (force, speed) in world.touching.items():
                 contact_sums[key] = contact_sums.get(key, 0.0) + force
                 if not touching.get(key):
@@ -1407,7 +2131,7 @@ def run(world: World, duration: float, samples: int, h: float,
             if time_limit is not None and _time.time() - began > time_limit:
                 rec.stopped = "time"
                 break
-        sample(joint_sums, axis_sums, spring_sums, contact_sums, done)
+        sample(joint_sums, axis_sums, spring_sums, contact_sums, done, more)
         if rec.stopped:
             break
     rec.unsettled = world.unsettled - unsettled

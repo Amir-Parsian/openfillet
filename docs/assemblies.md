@@ -384,7 +384,9 @@ same for the project's model.
   forces or contact, and it doesn't stop parts at a collision: they pass through each other, and the
   result says from which step. Collisions between steps are not seen, so use enough steps for thin
   parts. For motion over time under gravity, motors, springs and contact, see
-  [Dynamic simulation](dynamics.md).
+  [Dynamic simulation](dynamics.md). It follows the same gears, belt, rack-and-pinion and screw joints
+  and reports what they transmit (torque, tooth force), and it holds distance, parallel,
+  perpendicular and angle joints.
 - Through gears and belts a motion study follows coupled parts whose axes are parallel, bevel
   gears whose axes meet, and crossed helical gears, worm drives and hypoid gears whose axes cross
   without meeting. A `gears` joint between crossed axes is taken as crossed helical gears meshing

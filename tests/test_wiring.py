@@ -40,10 +40,12 @@ NOT_UNDONE_WRITERS = {
     "generate_toolpaths",
     "shop_rates",
     "simulate_dynamics",
+    "analyze_assembly_stress",  # its run is kept in the document as a simulation study
     "set_environment", "render_image",
 }
 # Tools that reach beyond the document and local files (run code or another program).
-OPEN_WORLD = {"run_python", "slice_for_print", "analyze_stress", "analyze_heat", "analyze_flow"}
+OPEN_WORLD = {"run_python", "slice_for_print", "analyze_stress", "analyze_vibration", "analyze_heat",
+              "analyze_assembly_stress", "optimize_topology", "analyze_flow", "simulation_studies"}
 
 
 def test_every_tool_is_in_at_most_one_group_and_groups_name_real_tools():

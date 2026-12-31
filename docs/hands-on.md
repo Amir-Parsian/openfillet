@@ -31,6 +31,9 @@ its own weight.
 
 The pointer becomes a hand over a part you can take. Pointing at a part shows its name and weight.
 
+The timeline of a dynamics run ([simulation in the app](simulation-app.md)) moves the parts too, so it
+closes when hands-on mode starts, and opening it leaves hands-on mode.
+
 ### What you feel
 
 While you hold a part, a line runs from where you hold it to where your hand is, with the pull written

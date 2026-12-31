@@ -59,14 +59,23 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
                  ("print_guidelines", "plan_print", "slice_for_print")),
     "cam": ("CNC milling and routing toolpaths and G-code (grbl, LinuxCNC, Mach3/4, Marlin) with machining time",
             ("generate_toolpaths",)),
-    "simulation": ("FEA: will a part hold (stress, deflection, safety factor, fatigue), vibration, buckling, "
-                   "thermal stress; heat transfer (how hot a part gets, heat sinks, warming up and cooling down)",
-                   ("analyze_stress", "analyze_heat", "stress_results")),
+    # The other analyses are groups of their own: together their definitions would not fit a 32k context
+    # window next to two or three other groups (tests/freecad/test_tool_groups_freecad.py).
+    "simulation": ("FEA: will a part hold (stress, deflection, safety factor, fatigue, yielding), natural "
+                   "frequencies, buckling, thermal stress; heat transfer (how hot a part gets, heat sinks, warming "
+                   "up and cooling down); saved studies to rerun",
+                   ("analyze_stress", "analyze_heat", "stress_results", "simulation_studies")),
+    "assembly_stress": ("FEA of several parts, bonded or in contact",
+                        ("analyze_assembly_stress",)),
+    "vibration": ("a part shaken, hit by a shock or dropped", ("analyze_vibration",)),
+    "topology": ("topology optimisation: where a part can lose material",
+                 ("optimize_topology",)),
     "flow": ("CFD: the flow of air, water or another fluid around a part (drag, lift, wind load) or through one "
              "(pressure drop, how the flow divides), solved with OpenFOAM",
              ("analyze_flow", "flow_results")),
     "dynamics": ("simulating an assembly over time as rigid bodies: gravity, motors, springs, dampers, forces, "
-                 "joint limits and friction, a floor and contact; joint forces, motor torque and power",
+                 "joint limits and friction, gears, a floor and contact; joint forces, motor torque and power, "
+                 "loads on a part for a stress analysis",
                  ("simulate_dynamics",)),
     "variants": ("design variants and configurations: parameter tables and sweeps, each checked, measured and "
                  "exported; best variant, goal seek",
@@ -88,7 +97,7 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
 # Groups that wait for ``load_tools`` with every tool set (see the module's docstring).
 ON_REQUEST: Tuple[str, ...] = ("drawings", "assemblies", "standard_parts", "sheet_metal", "printing", "simulation",
                                "threads", "variants", "cam", "costing", "recognition", "engineering", "dynamics",
-                               "flow", "rendering")
+                               "assembly_stress", "vibration", "topology", "flow", "rendering")
 
 
 def group_of(tool: str) -> str:
