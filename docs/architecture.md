@@ -1080,6 +1080,14 @@ Guidelines:
 - Accept object names *or* labels (`ctx.get`), and sub-elements as `Face3` / `Edge7`.
 - Set `risky=True` for anything that can cause harm outside the document; `requires_gui=True` for
   operations that need a 3D view the user looks at (the FreeCAD GUI, or the web app's browser viewer).
+- Mind the fixed prompt. Every request carries the system prompt and the definition of every tool that
+  is not waiting for `load_tools`, and `tests/test_context_size.py` limits both: all of it for a large
+  context window, and half of a 32k window for a local model. Put a specialised tool in a group in
+  `agent/toolsets.py` (in `ON_REQUEST` when most conversations never need it). Say how to use it in its
+  description, which is only sent once the group is loaded. In the system prompt, one sentence on when
+  to load the group is enough; don't repeat there what the description says. When the test fails, make
+  room (move a rarely used tool into a group, remove wording that is said twice) rather than raising
+  the limit.
 
 ## Adding a provider
 
