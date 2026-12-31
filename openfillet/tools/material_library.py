@@ -14,8 +14,8 @@ property                        unit       used by
 ``elongation_percent``          %          at break: how ductile the material is (a low value is flagged)
 ``fatigue_strength_mpa``        MPa        measured, fully reversed, at ``fatigue_cycles`` (instead of an estimate)
 ``thermal_expansion_um_m_k``    um/(m K)   thermal stress, shrink fits
-``thermal_conductivity_w_m_k``  W/(m K)    heat conduction (reference; steady face temperatures do not need it)
-``specific_heat_j_kg_k``        J/(kg K)   heating and cooling (reference)
+``thermal_conductivity_w_m_k``  W/(m K)    heat transfer analysis (analyze_heat) and its thermal stress
+``specific_heat_j_kg_k``        J/(kg K)   heat transfer analysis: warming up and cooling down over time
 ``flexural_strength_mpa``       MPa        wood and boards: the modulus of rupture along the grain (reference)
 ==============================  =========  ====================================================================
 

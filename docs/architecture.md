@@ -53,6 +53,7 @@ runs on the user's machine and needs no network:
 |---|---|---|
 | Geometry, drawings, toolpaths | FreeCAD (OpenCascade, TechDraw, CAM) | `tools/`, `cam/` |
 | Stress, natural frequencies, buckling (FEM) | Gmsh and CalculiX, installed programs | `tools/fem.py` |
+| Heat transfer (FEM) | Gmsh and CalculiX, installed programs | `tools/heat.py` |
 | Flow around and through parts (CFD) | OpenFOAM, an installed program | `cfd/` |
 | Rigid-body motion | the `dynamics` package, plain Python | `dynamics/` |
 | Hands-on mode in the 3D view | its own rigid-body engine, plain JavaScript in the page | `web/static/physics.js` |
@@ -60,7 +61,7 @@ runs on the user's machine and needs no network:
 | Hand calculations, standard sizes, cost, manufacturability | plain Python on tables with their sources | `tools/` |
 
 Only the conversation with the model needs a network, and with a local model not even that. An analysis
-OpenFillet does not have yet (heat transfer, ...) follows the same rules:
+OpenFillet does not have yet follows the same rules:
 
 - **A solver computes it, not the model.** Plain Python where that is enough (as `dynamics` is), otherwise
   an established program the user installs (as CalculiX is), run by absolute path, without a shell and
@@ -440,6 +441,20 @@ it. See [materials.md](materials.md) for the user-facing behaviour.
 - **Maths:** per solid, `MatrixOfInertia` (unit density, mm^5, about the solid's centre of mass on the
   global axes) is scaled by density to kg*mm^2; tensors are combined with the parallel-axis theorem
   and diagonalised with a Jacobi solver in plain Python, so all of it is unit-tested without FreeCAD.
+
+### Heat transfer
+`tools/heat_tools.py` registers `analyze_heat` (user guide: [heat.md](heat.md)) and `tools/heat.py` holds
+everything that needs no FreeCAD: the conditions, the CalculiX heat transfer deck (steady, or transient
+with automatic time increments and results at 20 time points), and the heat accounting. It reuses the
+stress analysis's mesh, program runner, plot and stored results (below). Heat loads, convection and
+radiation are written as loads on element faces, which CalculiX integrates over curved faces; areas and
+heat totals use the same three-point rule on the 6-node triangles, so a power in W is applied exactly
+on curved faces too. The heat through a held face is CalculiX's reaction (`RFL`), which leaves out loads
+applied to the held nodes themselves, so those are added back; heat in and out of a steady result must
+agree within 1 % or the direct solver repeats the solve and the result is then refused. The summary is
+stored in a hidden `CopilotHeat` property together with the conditions, which is what
+`analyze_stress(heat_analysis=true)` reads: it writes the same conditions into its coupled
+temperature-displacement step (`heat.Coupled`), so the stress mesh need not match the heat mesh.
 
 ### Stress analysis
 `tools/fem_tools.py` registers `analyze_stress` and `stress_results`; the user guide is [fem.md](fem.md).

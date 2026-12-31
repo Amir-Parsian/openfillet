@@ -50,6 +50,16 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   factor, castings that break below 5 % elongation get a note, ductile iron takes the full notch factor in
   fatigue, and materials without cutting data or a typical price make CAM and the cost estimate ask instead of
   guessing. See [docs/materials.md](docs/materials.md).
+- **Heat transfer analysis** (`analyze_heat`, in the `simulation` tool group): how hot a part gets and
+  where, solved with Gmsh and CalculiX like the stress analysis. Heat enters as a power or flux on faces
+  or is generated inside the part; it leaves by convection to air or a liquid, by radiation and through
+  faces held at a temperature. The steady state gives the hottest and coldest points, the heat through
+  every condition with a balance check, the thermal resistance of a heat sink, the largest heat flux and
+  a check against a temperature limit; `analysis: "transient"` follows warming up and cooling down over
+  time and reports when a temperature is reached. The result comes with a colour plot of the temperature
+  (also on the part in the web app's 3D view) and is stored on the part for `stress_results`.
+  `analyze_stress` takes `heat_analysis: true` for the thermal stress of the last steady heat analysis.
+  Thermal conductivity and specific heat come from the material library. See [docs/heat.md](docs/heat.md).
 - **Dynamic simulation of assemblies** (`simulate_dynamics`, loaded with the new `dynamics` tool group): an
   assembly simulated over time as rigid bodies. Masses come from the parts' materials; grounded parts stay
   put, parts joined by fixed joints move as one, and revolute, slider, cylindrical and ball joints move

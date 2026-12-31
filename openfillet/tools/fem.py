@@ -790,7 +790,8 @@ def _fmt(x: float) -> str:
 def ccx_input(mesh: Mesh, material: ElasticMaterial, fixed_nodes: Sequence[int],
               forces: Dict[int, List[float]], modes: int = 0, supports: Optional[Sequence[Support]] = None,
               temperature: Optional[Tuple[float, float]] = None, buckling: int = 0,
-              springs: Any = None, face_temperatures: Sequence[Any] = (), nonlinear: bool = False) -> str:
+              springs: Any = None, face_temperatures: Sequence[Any] = (), nonlinear: bool = False,
+              thermal: Any = None) -> str:
     """A CalculiX input deck (C3D10 elements): a linear static step with the loads as nodal forces, or
     with ``modes`` > 0 a frequency step for the lowest natural frequencies and their mode shapes, or with
     ``buckling`` > 0 a linear buckling step for the lowest buckling factors of the loads.
@@ -800,10 +801,13 @@ def ccx_input(mesh: Mesh, material: ElasticMaterial, fixed_nodes: Sequence[int],
     ``supports`` replaces ``fixed_nodes`` (all held in place) with fixed, sliding, symmetry and moved faces;
     ``temperature`` (from, to) in degrees C heats or cools the whole part (needs the expansion).
     ``springs`` (a :class:`fem_more.SpringDeck`) adds elastic supports; ``face_temperatures`` holds faces at
-    temperatures, solved with the stress in one coupled step (see :mod:`fem_more`)."""
-    if supports or springs is not None or face_temperatures:
+    temperatures, solved with the stress in one coupled step (see :mod:`fem_more`). ``thermal`` (a
+    :class:`heat.Coupled`) solves a whole heat case (held temperatures, heat loads, convection,
+    radiation) in that step instead, for the thermal stress of an analyze_heat result."""
+    if supports or springs is not None or face_temperatures or thermal is not None:
         return _ccx_general(mesh, material, forces, modes, list(supports or []), temperature, buckling,
-                            springs=springs, face_temperatures=face_temperatures, nonlinear=nonlinear)
+                            springs=springs, face_temperatures=face_temperatures, nonlinear=nonlinear,
+                            thermal=thermal)
     if temperature is not None or buckling:
         fixed_faces = sorted({f for t, f in zip(mesh.tris, mesh.tri_face) if set(t) <= set(fixed_nodes)})
         return _ccx_general(mesh, material, forces, modes, [Support(fixed_faces, {1: 0.0, 2: 0.0, 3: 0.0})],
@@ -856,8 +860,9 @@ def static_step(nonlinear: bool) -> List[str]:
 def _ccx_general(mesh: Mesh, material: ElasticMaterial, forces: Dict[int, List[float]], modes: int,
                  supports: Sequence[Support], temperature: Optional[Tuple[float, float]], buckling: int,
                  fixed_nodes: Optional[List[int]] = None, springs: Any = None,
-                 face_temperatures: Sequence[Any] = (), nonlinear: bool = False) -> str:
+                 face_temperatures: Sequence[Any] = (), nonlinear: bool = False, thermal: Any = None) -> str:
     from . import fem_more
+    from . import heat
 
     out: List[str] = ["** written by OpenFillet (analyze_stress); units mm, N, MPa, t/mm^3", "*NODE, NSET=Nall"]
     nodes = mesh.nodes
@@ -895,14 +900,18 @@ def _ccx_general(mesh: Mesh, material: ElasticMaterial, forces: Dict[int, List[f
         if sup.normal is not None:
             equations += fem_more.plane_equations(mesh.face_nodes(sup.faces), sup.normal, taken)
     out += fem_more.equation_lines(equations)
+    if thermal is not None:
+        out += heat.constants_lines(thermal.case)
+        face_temperatures = thermal.case.temperatures
     out += ["*MATERIAL, NAME=MAT", "*ELASTIC", "%s,%s" % (_fmt(material.youngs_modulus_mpa),
                                                           _fmt(material.poisson_ratio))]
     tsets = fem_more.temperature_sets(mesh.face_nodes, face_temperatures) if face_temperatures else []
-    if tsets:
+    heated = bool(tsets) or thermal is not None  # the temperatures are solved with the stress
+    if heated:
         if not material.expansion_per_k:
             raise ToolError("face temperatures need the material's thermal expansion")
         out += ["*EXPANSION, ZERO=%s" % _fmt(REFERENCE_TEMPERATURE), _fmt(material.expansion_per_k),
-                "*CONDUCTIVITY", _fmt(fem_more.CONDUCTIVITY)]
+                "*CONDUCTIVITY", _fmt(thermal.conductivity_w_m_k if thermal is not None else fem_more.CONDUCTIVITY)]
         for name, _t, ns in tsets:
             _nset(out, name, ns)
     if temperature is not None:
@@ -916,7 +925,7 @@ def _ccx_general(mesh: Mesh, material: ElasticMaterial, forces: Dict[int, List[f
     out.append("*SOLID SECTION, ELSET=Eall, MATERIAL=MAT")
     if temperature is not None:
         out += ["*INITIAL CONDITIONS, TYPE=TEMPERATURE", "Nall,%s" % _fmt(temperature[0])]
-    elif tsets:
+    elif heated:
         out += ["*INITIAL CONDITIONS, TYPE=TEMPERATURE", "Nall,%s" % _fmt(REFERENCE_TEMPERATURE)]
     boundary = ["*BOUNDARY"]
     for name, dof, value, _ns in sets:
@@ -928,7 +937,7 @@ def _ccx_general(mesh: Mesh, material: ElasticMaterial, forces: Dict[int, List[f
     if modes > 0:
         out += boundary + ["*STEP", "*FREQUENCY", "%d" % modes, "*NODE FILE", "U", "*END STEP"]
         return "\n".join(out) + "\n"
-    if tsets:
+    if heated:
         step = ["*STEP", "*COUPLED TEMPERATURE-DISPLACEMENT, STEADY STATE", "1.,1."]
     else:
         step = ["*STEP", "*BUCKLE", "%d" % buckling] if buckling else static_step(nonlinear)
@@ -942,10 +951,12 @@ def _ccx_general(mesh: Mesh, material: ElasticMaterial, forces: Dict[int, List[f
                     out.append("%d,%d,%s" % (n, k + 1, _fmt(f[k])))
     if temperature is not None:
         out += ["*TEMPERATURE", "Nall,%s" % _fmt(temperature[1])]
+    if thermal is not None:
+        out += heat.load_lines(thermal.boundary, thermal.case)
     if buckling:
         out += ["*NODE FILE", "U", "*END STEP"]
         return "\n".join(out) + "\n"
-    out += ["*NODE FILE", "U" + (",NT" if tsets else ""), "*EL FILE", "S"]
+    out += ["*NODE FILE", "U" + (",NT" if heated else ""), "*EL FILE", "S"]
     for i in range(len(supports) + (len(springs.per_spring) if springs is not None else 0)):
         out += ["*NODE PRINT, NSET=NR%d, TOTALS=ONLY" % (i + 1), "RF"]
     out += ["*NODE PRINT, NSET=Nfixed, TOTALS=ONLY", "RF", "*END STEP"]
