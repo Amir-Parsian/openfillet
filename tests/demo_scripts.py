@@ -14,10 +14,15 @@ demo no longer replays cleanly)::
     /path/to/freecad/python tests/demo_scripts.py --record openfillet/resources/demos
     FREECAD_LIB=/path/to/freecad/lib python tests/demo_scripts.py --record openfillet/resources/demos
 
+The app asks for consent before a turn goes to a model service that is not on this computer
+(``openfillet/llm/consent.py``), and the scripted "service" has such an address. It is never contacted, so
+the recorder allows it, and only it, while a script is recorded (``scripted_service_allowed``).
+
 A real model's conversation can be recorded the same way and shipped as a demo with
 ``"label": "recorded"``: see ``record()``.
 """
 
+import contextlib
 import json
 import os
 import sys
@@ -234,11 +239,30 @@ def profile():
                    api_key="none", max_tokens=4000, options={"max_tokens_param": "max_tokens"})
 
 
+@contextlib.contextmanager
+def scripted_service_allowed():
+    """Consent for the recorder's own "service", in this process and only inside the ``with`` block.
+
+    The web service refuses a turn until the user has allowed the profile's model service, and ``BASE_URL``
+    is not on this computer by its address. No data goes there: ``ScriptedHttp`` answers in this process.
+    So the block gets a consent store of its own that allows that one origin and nothing else, kept in
+    memory (the user's ``consent.json`` is neither read nor written), and the store the process had comes
+    back afterwards."""
+    from openfillet.llm import consent
+
+    previous = consent.set_store(consent.ConsentStore(None, session=[BASE_URL]))
+    try:
+        yield
+    finally:
+        consent.set_store(previous)
+
+
 def record(demo_id, out_dir, data_dir, steps=None, prof=None, label="scripted", source=None):
     """Play one demo through the web service with FreeCAD and write its demo file. Returns (path, events).
 
     With ``prof`` (a real model's Profile) and ``steps=None``, the real model answers and is recorded
-    instead; then pass ``label="recorded"``."""
+    instead; then pass ``label="recorded"``. That model's service receives the conversation, so it needs the
+    user's consent like any other use of it: the recorder allows nothing but its own scripted service."""
     from dataclasses import asdict
 
     from openfillet import __version__
@@ -249,6 +273,7 @@ def record(demo_id, out_dir, data_dir, steps=None, prof=None, label="scripted", 
     from openfillet.web.store import ProjectStore
 
     spec = DEMOS[demo_id]
+    scripted = label == "scripted"  # the script answers in this process; otherwise prof's service does
     prof = prof or profile()
     settings = Settings(profiles=[prof], active_profile=prof.id)
     meta = {"demo": demo_id, "order": spec["order"], "title": spec["title"], "summary": spec["summary"],
@@ -260,7 +285,7 @@ def record(demo_id, out_dir, data_dir, steps=None, prof=None, label="scripted", 
 
     def provider_factory(p):
         provider = make_provider(p)
-        inner = ScriptedHttp(steps if steps is not None else spec["steps"]) if label == "scripted" else provider.http
+        inner = ScriptedHttp(steps if steps is not None else spec["steps"]) if scripted else provider.http
         provider.http = RecordingHttp(inner, cassette)
         return provider
 
@@ -276,10 +301,11 @@ def record(demo_id, out_dir, data_dir, steps=None, prof=None, label="scripted", 
         if res.get("import_error"):
             raise RuntimeError("cannot import %s: %s" % (name, res["import_error"]))
     events = []
-    for prompt in spec["prompts"]:
-        turn = svc.turn(pid, svc.start_turn(pid, prompt))
-        worker.run(until=lambda: turn.done)
-        events += turn.events
+    with scripted_service_allowed() if scripted else contextlib.nullcontext():
+        for prompt in spec["prompts"]:
+            turn = svc.turn(pid, svc.start_turn(pid, prompt))
+            worker.run(until=lambda: turn.done)
+            events += turn.events
     path = os.path.join(out_dir, "%s.json" % demo_id)
     cassette.save(path)
     return path, events

@@ -198,13 +198,23 @@ upload, since the standard library cannot. See [attachments.md](attachments.md).
 
 The model can therefore experiment safely, and the user gets one Ctrl+Z step per AI action.
 
-One exception: FreeCAD 1.0 corrupts a document when it undoes the creation of an object whose link
-properties are set (an `App::Link`, an assembly joint). The freed object stays in the document's object
-list, and the next recompute crashes. Undoing a change to a link is safe, and so is undoing the creation
-of an object that links to nothing. So on FreeCAD < 1.1, tools create such objects inside
-`ctx.link_creation_step(doc, tool)`, which commits them as an undo step of their own ("Copilot: add_part
-(prepare)") and continues in the tool's main transaction. `undo_turn` undoes both, the `undo` tool undoes
-the pair as one step, and if the tool fails, `invoke()` undoes the prepare step after aborting.
+One exception: FreeCAD 1.0 corrupts a document when an undo or redo step removes an object whose link
+properties are set (an `App::Link`, an assembly joint), which is what undoing its creation and redoing its
+removal do. The step stops half way, the freed object stays in the document's object list, and the next
+recompute or close crashes. A step that changes a link is safe, and so is one that creates or removes an
+object that links to nothing. So on FreeCAD < 1.1 a tool that creates or removes such objects takes two
+undo steps:
+
+- **Creating**: the tool creates the objects inside `ctx.link_creation_step(doc, tool)`, which commits them
+  as an undo step of their own ("Copilot: add_part (prepare)"), and links them in its main transaction.
+- **Removing**: the tool calls `ctx.link_removal_step(doc, tool, objects)` first, which empties their links
+  in the "(prepare)" step, and removes them in its main transaction. `explode_assembly` (collapsing, and
+  dropping the link of a part that left the assembly), `edit_part` with `remove` and `delete_objects` do.
+
+Both must come before the tool changes anything else. `undo_turn` and `redo_turn` take both steps, the
+`undo` tool undoes and redoes the pair as one step, and if the tool fails, `invoke()` undoes the prepare
+step after aborting. The links in question are the single cross-document ones (`App::PropertyXLink`,
+`App::PropertyXLinkSub`, `App::PropertyXLinkSubHidden`); lists of them and plain links are safe.
 
 ### Assemblies
 `tools/assembly_tools.py` holds the assembly tools (`create_assembly`, `add_part`, `add_joint`,
@@ -413,9 +423,13 @@ filament and cost from the output. Without a slicer, `slicing/printers.py` gives
 estimate. The user guide is [printing.md](printing.md).
 
 ### Materials and mass
-`tools/materials.py` holds the curated material table (with sources), name lookup, unit helpers and
-the code that reads and writes an object's material. `tools/material_tools.py` registers
-`set_material` and `mass_properties`. See [materials.md](materials.md) for the user-facing behaviour.
+`tools/material_library.py` is the data: the `Material` rows with their properties, notes and sources,
+the categories, and the generator of the tables in materials.md (no FreeCAD, no other imports).
+`tools/materials.py` holds the name lookup, unit helpers, the report behind `list_materials` and the code
+that reads and writes an object's material. `tools/material_tools.py` registers `set_material`,
+`list_materials` and `mass_properties`. The analyses take their numbers from the library, not from tables
+of their own: `fatigue.PUBLISHED` (measured fatigue strengths) and `bolt_calc.TENSILE` are derived from
+it. See [materials.md](materials.md) for the user-facing behaviour.
 
 - **Lookup order:** an exact FreeCAD library name, a generic name (recorded as an assumption), a table
   name or alias, then a FreeCAD library name without its category or "Generic". Unknown names raise
@@ -839,11 +853,35 @@ Design decisions, and the TechDraw behaviour behind them (checked on FreeCAD 1.0
   FreeCAD that lacks one, pumps events (without user input), and waits until each view's drawn
   size matches the size predicted from the model (or, if it cannot be predicted, until its edges
   stop changing). FreeCAD 26.x computes views synchronously when there is no Qt application.
+  Two more things make a drawing follow a change of the model. A view that is still waiting for its
+  result does nothing when it is recomputed, so a second change made before the first result was
+  handed over is never projected: `settle()` remembers, per view, the model (`model_signature()`),
+  direction and section plane it last showed, and touches and recomputes a view that shows something
+  else. And TechDraw measures a view's dimensions only once its second thread, which finds the faces,
+  has ended, so `settle()` returns only when Qt's thread pool is idle and the results are handed over
+  (`finish_background()`); before, a dimension could read one change behind its view.
 - **Managed dimensions.** Dimensions reference view edges and vertices (`References2D`), so
   TechDraw, the GUI and the DXF writer all use them. Dimensions the copilot places carry the side
   of the view they belong to (`CopilotPlace`) and what they measure (`CopilotRole`, used to avoid
   duplicates). Each `add_dimensions` call stacks them again by size, recomputes the margins and
   lays the page out again.
+- **Dimensions that follow the model.** The references are numbers, and a change of the model can
+  renumber a view's edges and vertices or take them away: FreeCAD 1.0 gives only visible edges
+  their vertices, so a hole that ends up behind material loses its centre point, and its position
+  dimension measures 0. `refresh_dimensions()` therefore re-derives the references of the landmark
+  dimensions (`overall:`, `holes:`, `holepos:`) whenever the model differs from the one noted in the
+  page's settings (`landmarks.model`). It runs in `arrange()`, `get_drawing_info`, `export_drawing`,
+  `add_dimensions` and `set_tolerance`. An overall size goes between the view's outermost vertices
+  again. A hole dimension carries `CopilotLandmark`: the hole's cylindrical face (solid, face
+  number, the solid's face count, a point on the axis, the radius). The hole is found again by the
+  reference TechDraw kept, if that still sits on a hole; otherwise by its record: the face number
+  while the solid has the faces it had (or when holes have moved and every recorded number is still
+  a hole's), else the axis and radius. The callout's text and the
+  roles are written anew from the holes as they are. Where a view has no vertex at a hole's centre,
+  `centre_vertex()` makes a cosmetic vertex (their tags are kept in `landmarks.points` and renewed on
+  the next change). `FreeCADContext.invoke` calls the same refresh (`follow_model()`) when a tool's
+  recompute leaves a dimension invalid, a diameter whose edge number now belongs to a line, for
+  example, so that a change of the model is not rolled back because of its drawing.
 - **Exports.** `render_page()` draws the page onto a `Canvas` (sheet, projected edges, centre lines,
   sections, details, dimensions, balloons, parts list, notes), each item on a layer and each
   dimension in a group with its DXF geometry; `to_svg()`, `to_pdf()` and `to_dxf()` write it, so the

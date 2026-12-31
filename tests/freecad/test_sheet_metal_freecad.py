@@ -293,7 +293,7 @@ def test_gauge_press_brake_bend_order_and_blank(run, doc):
     assert pb["v_die_mm"] == 12 and "Stainless steel 304" in pb["material"]
     f1 = next(b for b in res["bends"] if b["id"] == "F1")
     assert f1["bend_to_deg"] > 90 and f1["springback_deg"] > 0 and f1["to_grain"] == "along the grain"
-    assert f1["force_kn"] == pytest.approx(1.42 * 515 * t * t * 0.1 / 12, rel=0.01)  # 100 mm bend
+    assert f1["force_kn"] == pytest.approx(1.42 * 505 * t * t * 0.1 / 12, rel=0.01)  # 100 mm bend, 304's own Rm
     assert [o["bend"] for o in res["bend_order"]][:2] in (["F3", "F4"], ["F4", "F3"])
     flat = flat_of(doc, res)
     blank = res["blank"]

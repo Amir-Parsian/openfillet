@@ -103,7 +103,9 @@ def test_die_and_force():
 def test_material_numbers_come_from_the_table_where_known():
     props = shop.bending_properties("hard", find_material("304").material)
     assert props["youngs_modulus_gpa"] == 193 and props["yield_strength_mpa"] == 215
-    assert props["tensile_strength_mpa"] == 515 and "Stainless steel 304" in props["source"]
+    assert props["tensile_strength_mpa"] == 505 and props["source"] == "Stainless steel 304"  # all the table's own
+    mdf = shop.bending_properties("medium", find_material("MDF").material)  # nothing but its density
+    assert mdf["tensile_strength_mpa"] == 380 and mdf["density"] == 750 and "typical" in mdf["source"]
     given = shop.bending_properties("medium", None, 450)
     assert given["tensile_strength_mpa"] == 450 and "given" in given["source"]
     assert shop.bending_properties("soft")["density"] == 2680

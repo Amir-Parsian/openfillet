@@ -190,6 +190,8 @@ def test_ribbon_shows_an_assembly_exploded_on_a_board_and_assembled(panel, App):
     back = {getattr(o, "ExplodedLayout", "") or "exploded": o.Visibility for o in doc.Objects
             if getattr(o, "ExplodedFrom", "")}
     assert back == {"exploded": True, "board": False} and not asm.Visibility
+    assert rib.tool_context().redo_turn() >= 1 and asm.Visibility  # (FreeCAD 1.0 could not redo this)
+    assert not [o for o in doc.Objects if getattr(o, "ExplodedFrom", "") or getattr(o, "BoardFor", "")]
 
     # two assemblies and nothing selected: nothing says which one, so the commands are not offered
     run("create_assembly", label="Second")

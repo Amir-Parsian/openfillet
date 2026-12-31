@@ -511,17 +511,29 @@ def estimate(ctx: FreeCADContext, a: Dict[str, Any], obj=None) -> Dict[str, Any]
     if process == "injection_molding" and (category or "plastic") != "plastic":
         raise ToolError("injection moulding is for plastics, and %s is %s (die casting is not modelled)"
                         % (name, category))
+    typical = None
     if price is None and process == "injection_molding":
         price = costing.pellet_price(key)
+        if key and key not in costing.PELLET_PRICE_PER_KG:  # a library plastic without a pellet price
+            price_source = "table, typical moulding plastic (late 2025)"
+            typical = ("no pellet price for %s in the table: the price of a commodity moulding plastic was used "
+                       "(%s %s per kg). Give price_per_kg for a better estimate"
+                       % (name, costing._fmt(price), currency))
     if process == "metal_printing":
         if category not in METALS:
             raise ToolError("metal printing is for metals, and %s is %s" % (name, category or "not a metal"))
         if price is None:
             price = costing.powder_price(key, category)
+    if process in ("cnc", "cnc_turning") and category in costing.NOT_MACHINED:
+        raise ToolError("%s cannot be estimated as %s: %s" % (name, process, costing.NOT_MACHINED[category]))
     if price is None and process != "sla":
         price = costing.price_per_kg(key, category)
         if price is None:
             raise ToolError("no price for %s; give price_per_kg (%s per kg)" % (name, currency))
+        if category and key not in costing.PRICE_PER_KG:
+            price_source = "table, typical for %s (late 2025)" % category
+            typical = ("no price for %s in the table: the typical price of %s was used (%s %s per kg). Give "
+                       "price_per_kg for a better estimate" % (name, category, costing._fmt(price), currency))
     if currency != "EUR" and price_source.startswith("table"):
         note_currency = ("the default prices and rates are in EUR; with currency %s give price_per_kg and the rates "
                          "in %s (no exchange rates are applied)" % (currency, currency))
@@ -638,6 +650,8 @@ def estimate(ctx: FreeCADContext, a: Dict[str, Any], obj=None) -> Dict[str, Any]
         out["process_chosen"] = why
     if msource == "assumed":
         out["notes"].append("no material given or assigned: %s assumed" % name)
+    if typical:
+        out["notes"].append(typical)
     if note_currency:
         out["notes"].append(note_currency)
     if not out["notes"]:

@@ -686,7 +686,7 @@ def register(reg: ToolRegistry) -> None:
         doc = ctx.active_doc()
         asm = _explode_target(ctx, a.get("assembly"))
         if a["collapse"]:
-            return _collapse(doc, asm, exploded_copies(doc, asm))
+            return _collapse(ctx, asm, exploded_copies(doc, asm))
         if a["layout"] == "board":
             if a.get("steps"):
                 raise ToolError("steps move the parts of an exploded view; a board layout arranges them itself "
@@ -757,7 +757,9 @@ def make_exploded(ctx: FreeCADContext, asm, copies: List[Any], steps: List[Dict[
     copy = copies[0] if copies else None
     existing = {getattr(o, PART_PROP, ""): o for o in (copy.Group if copy is not None else [])}
     new_parts = [p for p in parts if p.Name not in existing]
+    stale = [link for name, link in existing.items() if name not in {p.Name for p in parts}]
     with ctx.link_creation_step(doc, "explode_assembly"):
+        ctx.unlink(stale)  # the links of parts that left the assembly, removed below
         if copy is None:
             copy = doc.addObject("App::Part", "Exploded")
             _add_prop(copy, "App::PropertyString", EXPLODED_PROP, "The assembly this exploded view shows")
@@ -769,10 +771,9 @@ def make_exploded(ctx: FreeCADContext, asm, copies: List[Any], steps: List[Dict[
             _add_prop(link, "App::PropertyString", PART_PROP, "The assembly part this link shows")
             setattr(link, PART_PROP, p.Name)
             made[p.Name] = link
-    for name, link in list(existing.items()):
-        if name not in {p.Name for p in parts}:
-            copy.removeObject(link)
-            doc.removeObject(link.Name)
+    for link in stale:
+        copy.removeObject(link)
+        doc.removeObject(link.Name)
     existing.update(made)
     copy.Label = "%s (exploded)" % asm.Label
     copy.Placement = asm_pl
@@ -932,7 +933,10 @@ def make_board(ctx: FreeCADContext, asm, copies: List[Any], spacing: float, plat
     copy = copies[0] if copies else None
     existing = {getattr(o, PART_PROP, ""): o for o in (copy.Group if copy is not None else [])}
     made: Dict[str, Any] = {}
+    keys = {it["key"] for it in items}
+    stale = {key: link for key, link in existing.items() if key not in keys}
     with ctx.link_creation_step(doc, "explode_assembly"):
+        ctx.unlink(stale.values())  # the links of parts that left the assembly, removed below
         if copy is None:
             copy = doc.addObject("App::Part", "Board")
             _add_prop(copy, "App::PropertyString", EXPLODED_PROP, "The assembly whose parts this board shows")
@@ -945,12 +949,10 @@ def make_board(ctx: FreeCADContext, asm, copies: List[Any], spacing: float, plat
                 _add_prop(link, "App::PropertyString", PART_PROP, "The assembly part this link shows")
                 setattr(link, PART_PROP, it["key"])
                 made[it["key"]] = link
-    keys = {it["key"] for it in items}
-    for key, link in list(existing.items()):
-        if key not in keys:
-            copy.removeObject(link)
-            doc.removeObject(link.Name)
-            del existing[key]
+    for key, link in stale.items():
+        copy.removeObject(link)
+        doc.removeObject(link.Name)
+        del existing[key]
     existing.update(made)
     copy.Label = "%s (on a board)" % asm.Label
     copy.Placement = App.Placement()
@@ -1575,28 +1577,32 @@ def _gear_couplings(asm, driven) -> List[Any]:
             and api.joint_type(j) in COUPLED_TYPES]
 
 
-def _collapse(doc, asm, copies: List[Any]) -> Dict[str, Any]:
+def _collapse(ctx: FreeCADContext, asm, copies: List[Any]) -> Dict[str, Any]:
     """Show the assembly again and remove its exploded view and board layout (a copy that a drawing
     shows is only hidden).
 
     FreeCAD starts the undo step at the first change other than to Visibility, and records what is
     shown from then on. So the assembly is shown last, after the copies went: Undo hides it again when
     it brings them back."""
+    doc = asm.Document
+    users = {copy.Name: sorted({o.Name for o in copy.InList if o.TypeId.startswith("TechDraw::")})
+             for copy in copies}
+    ctx.link_removal_step(doc, "explode_assembly",
+                          [link for copy in copies if not users[copy.Name] for link in copy.Group])
     if not copies:
         asm.Visibility = True
         return {"collapsed": asm.Name, "note": "%s was not exploded" % asm.Name}
     out: Dict[str, Any] = {"collapsed": asm.Name, "shown": asm.Name}
     kept = []
     for copy in copies:
+        name = copy.Name  # a deleted object has no name
         for plate in board_plates(doc, copy):
             doc.removeObject(plate.Name)
-        users = [o for o in copy.InList if o.TypeId.startswith("TechDraw::")]
-        if users:
+        if users[name]:
             copy.Placement = copy.Placement  # (starts the undo step when nothing was removed)
             copy.Visibility = False
-            kept.append("%s (used by %s)" % (copy.Name, ", ".join(sorted({u.Name for u in users}))[:200]))
+            kept.append("%s (used by %s)" % (name, ", ".join(users[name])[:200]))
             continue
-        name = copy.Name  # a deleted object has no name
         for link_name in [link.Name for link in copy.Group]:
             doc.removeObject(link_name)
         doc.removeObject(name)

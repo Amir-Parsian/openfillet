@@ -144,14 +144,16 @@ def bending_properties(material_class: str, table_material: Any = None,
     out["source"] = "typical %s (%s class)" % (base["name"], material_class)
     if table_material is not None:
         took = []
-        for key in ("youngs_modulus_gpa", "yield_strength_mpa"):
+        for key in ("youngs_modulus_gpa", "yield_strength_mpa", "tensile_strength_mpa"):
             value = getattr(table_material, key, None)
             if value:
                 out[key] = float(value)
                 took.append(key)
         if getattr(table_material, "density", None):
             out["density"] = float(table_material.density)
-        if took:
+        if "tensile_strength_mpa" in took:
+            out["source"] = table_material.name
+        elif took:
             out["source"] = "%s (E and yield); tensile strength of typical %s" % (table_material.name, base["name"])
     if tensile_strength_mpa:
         out["tensile_strength_mpa"] = float(tensile_strength_mpa)
