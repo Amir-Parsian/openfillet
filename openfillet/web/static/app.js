@@ -92,6 +92,8 @@
     viewerHint: $("#viewer-hint"),
     objectsBtn: $("#objects-btn"),
     objectsMenu: $("#objects-menu"),
+    envBtn: $("#env-btn"),
+    envMenu: $("#env-menu"),
     selection: $("#selection"),
     selectionChips: $("#selection-chips"),
     selectionClear: $("#selection-clear"),
@@ -1230,7 +1232,7 @@
   function closeMenus() {
     let closed = false;
     for (const [b, m] of [[els.downloadMore, els.downloadMenu], [els.projectMore, els.projectMenu],
-      [els.objectsBtn, els.objectsMenu]]) {
+      [els.objectsBtn, els.objectsMenu], [els.envBtn, els.envMenu]]) {
       if (!m.hidden) closed = true;
       m.hidden = true;
       b.setAttribute("aria-expanded", "false");
@@ -1429,6 +1431,48 @@
     }
   }
 
+  // -- the environment the model is shown in: ready-made ones, or one the user describes to the copilot --
+  function renderEnvMenu() {
+    const menu = els.envMenu;
+    menu.textContent = "";
+    const now = state.viewer ? state.viewer.tools() : { environment: "plain", environmentName: "Plain" };
+    const item = (label, hint, checked, run) => {
+      const b = h("button", { type: "button", role: "menuitemradio", "aria-checked": String(checked), title: hint || "" },
+        h("span", { text: label }), h("span", { class: "hint", text: checked ? "✓" : "" }));
+      b.addEventListener("click", () => { closeMenus(); run(); });
+      menu.append(b);
+    };
+    for (const e of ((state.info.commands || {}).environments || [])) {
+      const b = h("button", { type: "button", role: "menuitemradio", "aria-checked": String(e.id === now.environment),
+        title: e.summary || "" });
+      const dots = h("span", { class: "env-dots" });
+      for (const c of e.colors || []) {
+        const dot = h("span", {});
+        dot.style.background = `rgb(${c.map((x) => Math.round(x * 255)).join(",")})`;
+        dots.append(dot);
+      }
+      b.append(h("span", { class: "env-name" }, dots, h("span", { text: e.name })),
+        h("span", { class: "hint", text: e.id === now.environment ? "✓" : "" }));
+      b.addEventListener("click", () => { closeMenus(); setEnvironment(e.id, e.name); });
+      menu.append(b);
+    }
+    if (now.environment === "custom") item(now.environmentName, "The environment you described", true, () => {});
+    menu.append(h("hr", {}));
+    item("Describe your own…", "Tell the copilot what the surroundings should look like", false,
+      () => askCopilot("Set up the environment: "));
+  }
+
+  async function setEnvironment(id, name) {
+    if (!state.project) return;
+    if (state.busy) { toast("Wait until the copilot has finished.", "info"); return; }
+    const pid = state.project.id;
+    try {
+      const res = await api("POST", projectUrl(pid, "/command"), { tool: "set_environment", args: { preset: id } });
+      if (res.changed && state.project && state.project.id === pid) afterCommand();
+      toast(`Environment: ${name}.`, "ok", 2500);
+    } catch (err) { toast(err.message, "error"); }
+  }
+
   function setViewerCollapsed(collapsed) {
     els.workspace.classList.toggle("viewer-collapsed", collapsed);
     els.viewerPane.hidden = collapsed;
@@ -1451,6 +1495,14 @@
     els.measureBtn.setAttribute("aria-pressed", String(t.measure));
     els.handsonBtn.setAttribute("aria-pressed", String(!!t.handsOn));
     els.viewerHint.textContent = t.handsOn ? HANDS_ON_HINT : VIEW_HINT;
+    // an environment shows the model as a picture would: without edge lines and without the grid
+    const plain = t.environment === "plain";
+    for (const [b, what] of [[els.edgesBtn, "Show or hide edges"], [els.gridBtn, "Show or hide the grid on the XY plane (G)"]]) {
+      b.disabled = !plain;
+      b.title = plain ? what : `${what}: in the Plain environment (this one is ${t.environmentName})`;
+    }
+    els.envBtn.classList.toggle("on", !plain);
+    if (!els.envMenu.hidden) renderEnvMenu();
     if (t.handsOn) return; // hands-on mode looks in perspective while it is on: not what the user chose
     try { localStorage.setItem(VIEW_PREFS, JSON.stringify({ grid: t.grid, projection: t.projection })); } catch (_) { /* private mode */ }
   }
@@ -1529,6 +1581,12 @@
       if (open) { els.objectsMenu.hidden = false; els.objectsBtn.setAttribute("aria-expanded", "true"); }
     });
     els.objectsMenu.addEventListener("click", (e) => e.stopPropagation());
+    els.envBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      renderEnvMenu();
+      toggleMenu(els.envBtn, els.envMenu);
+    });
+    els.envMenu.addEventListener("click", (e) => e.stopPropagation());
     els.selectionClear.addEventListener("click", () => { if (state.viewer) state.viewer.clearSelection(); });
   }
 

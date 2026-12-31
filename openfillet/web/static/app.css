@@ -683,6 +683,16 @@ body.dragging .files-expand { background: var(--accent-soft); color: var(--accen
 .objects-menu .swatch { width: 12px; height: 12px; border-radius: 3px; border: 1px solid var(--border); flex: none; }
 .objects-menu .oname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .objects-menu .empty { padding: 4px 6px; color: var(--muted); }
+.env-menu { min-width: 210px; max-height: 70vh; overflow-y: auto; }
+.env-menu hr { border: 0; border-top: 1px solid var(--border); margin: 4px 2px; }
+.env-menu .env-name { display: inline-flex; align-items: center; gap: 8px; }
+.env-menu .env-dots { display: inline-flex; width: 30px; }
+.env-menu .env-dots span { width: 10px; height: 10px; border: 1px solid var(--border); margin-right: -1px; }
+.env-menu .env-dots span:first-child { border-radius: 3px 0 0 3px; }
+.env-menu .env-dots span:last-child { border-radius: 0 3px 3px 0; }
+.vbtn.on { border-color: var(--accent-soft); }
+.vbtn:disabled { opacity: 0.45; cursor: default; }
+.vbtn:disabled:hover { background: transparent; border-color: transparent; }
 
 /* selection chips --------------------------------------------------------- */
 .selection { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }

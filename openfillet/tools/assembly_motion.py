@@ -715,9 +715,12 @@ def _spacing(a: Dict[str, Any], copies: List[Any]) -> float:
 
 
 def make_exploded(ctx: FreeCADContext, asm, copies: List[Any], steps: List[Dict[str, Any]], auto: Optional[bool],
-                  spacing: float, show: bool = True) -> Dict[str, Any]:
+                  spacing: float, show: bool = True, tool: str = "explode_assembly") -> Dict[str, Any]:
     """Make (or redo) the exploded copy of ``asm``: explode_assembly's work. ``copies`` are its existing
-    exploded copies (the first is reused). With ``show`` the copy is shown instead of the assembly."""
+    exploded copies (the first is reused). With ``show`` the copy is shown instead of the assembly.
+
+    ``tool`` is the tool that is running. Another tool than explode_assembly gives its own name and
+    calls this before it changes anything (see FreeCADContext.link_creation_step)."""
     doc = asm.Document
     parts = api.components(asm)
     if not parts:
@@ -758,7 +761,7 @@ def make_exploded(ctx: FreeCADContext, asm, copies: List[Any], steps: List[Dict[
     existing = {getattr(o, PART_PROP, ""): o for o in (copy.Group if copy is not None else [])}
     new_parts = [p for p in parts if p.Name not in existing]
     stale = [link for name, link in existing.items() if name not in {p.Name for p in parts}]
-    with ctx.link_creation_step(doc, "explode_assembly"):
+    with ctx.link_creation_step(doc, tool):
         ctx.unlink(stale)  # the links of parts that left the assembly, removed below
         if copy is None:
             copy = doc.addObject("App::Part", "Exploded")

@@ -5,6 +5,9 @@ from __future__ import annotations
 import os
 from typing import Any, Dict, List
 
+from ..scene.appearance import stored_look
+from ..scene.appearance_library import describe as describe_look
+from ..scene.environment import stored as stored_environment
 from ..tools.drawing_pages import drawing_summary
 from ..tools.materials import object_material
 from ..untrusted import clean, quote
@@ -81,6 +84,15 @@ def _limits_text(limits: Dict[str, float]) -> str:
     return ", ".join(out)
 
 
+def _look_name(obj: Any) -> str:
+    """The object's appearance for show (set_appearance), "" for none."""
+    try:
+        look = stored_look(obj)
+    except Exception:
+        return ""
+    return describe_look(look) if look else ""
+
+
 def _material_name(obj: Any) -> str:
     try:
         assigned = object_material(obj)
@@ -144,6 +156,9 @@ def document_context(ctx: Any, max_objects: int = 40) -> str:
             material = _material_name(o)
             if material:
                 desc += " [%s]" % quote(material)
+            look = _look_name(o)
+            if look:
+                desc += " looks like %s" % quote(look)
             if not getattr(o, "Visibility", True):
                 desc += " (hidden)"
             st = getattr(o, "State", []) or []
@@ -169,6 +184,12 @@ def document_context(ctx: Any, max_objects: int = 40) -> str:
             lines.append(desc)
         if len(top) > max_objects:
             lines.append("- ... %d more (use get_document_info)" % (len(top) - max_objects))
+    try:
+        env = stored_environment(doc, getattr(ctx, "state", None))
+    except Exception:
+        env = None
+    if env is not None and not env.plain:
+        lines.append("Environment (set_environment): %s" % quote(env.describe(), 200))
 
     if ctx.Gui is not None:
         try:

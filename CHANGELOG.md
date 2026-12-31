@@ -33,9 +33,13 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   from a density and viscosity. The result says whether the flow settled and warns about what limits it;
   `keep_case` keeps the case for ParaView. It runs **OpenFOAM** (the openfoam.com releases, v1912 or newer),
   which is installed separately and found on its own (`OPENFILLET_OPENFOAM` points at another place); tested
-  on Linux with v1912. Before its first analysis an installation's solver must get a flow with a known answer
-  right: a build that computes wrongly, as conda-forge's openfoam 2412 package does, is refused. The case writer, the readers and the force and flow calculations are a new pure-Python package,
-  `openfillet.cfd`. See [docs/cfd.md](docs/cfd.md).
+  on Linux with v1912 (Ubuntu 24.04's package) and v2412 (openfoam.com's package and conda-forge's). Before
+  its first analysis an installation's solver must get a flow with a known answer right: a build that
+  computes wrongly is refused. conda-forge's openfoam 2412 package does so with ordinary solver settings (it
+  transposes a temporary field wrongly, which puts a quarter too much viscous drag on a flow); the solver
+  settings keep the velocity gradient (`cache { grad(U); }`), which avoids the fault, so that package passes
+  the check and can be used. The case writer, the readers and the force and flow calculations are a new
+  pure-Python package, `openfillet.cfd`. See [docs/cfd.md](docs/cfd.md).
 - **Material library**: the built-in material table grows from 24 to 104 materials in 17 categories (wrought
   and cast aluminium, carbon, alloy and stainless steels, grey and ductile cast irons, copper alloys, titanium,
   nickel alloys, magnesium, zinc, lead, tungsten alloy, engineering and printing plastics, rubbers, G-10 and
@@ -134,6 +138,20 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 - `slice_for_print` takes `walls` (perimeters) and `brim` (width in mm) and passes them to PrusaSlicer, the
   OrcaSlicer family and CuraEngine. Its rough estimate without a slicer now follows the layer height and
   the nozzle (thicker layers print faster) and the wall count.
+- **Appearances, environments and rendered pictures**, for showing a design. `set_appearance` takes an
+  `appearance` from a new library of 64 looks (woods, metals, plastics, glass, paints, stone, carbon fibre,
+  leather, ...; near names such as "brushed aluminum" are understood): each brings its colour, gloss and a
+  solid pattern (grain, brushing, veins, weave, printed layers), plastics, paints and glass keep the part's
+  colour, and `roughness`, `metallic`, `pattern_scale`, `grain` and `glow` adjust it. It is a look, apart
+  from the engineering material. `set_environment` sets where the model stands (backdrop, up to three
+  lights, floor, shadows, reflections): one of ten ready-made environments (studio, product white, dark
+  showroom, daylight, sunset, night, workshop, gallery, neon, blueprint), or one the user describes, which
+  the copilot turns into settings. `render_image` renders the picture and can save it as a PNG;
+  `list_appearances` lists the library. The last three are in the new `rendering` tool group. Both are
+  saved in the FCStd file. In the app, the 3D view shows them live (WebGL, the same shading as the
+  rendered pictures), with an **Environment** menu and an **Appearance** command in the ribbon; the
+  Properties panel and the copilot's document summary name a part's appearance. FreeCAD's own 3D view
+  shows the colour only. See [docs/appearance.md](docs/appearance.md).
 
 ### Changed
 
@@ -159,6 +177,12 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   16.3k): the working rules for drawings, stress analysis and assemblies moved from the system prompt into the
   descriptions of those tools, which load on request, and the `load_tools` group list is shorter. The
   `standard_parts` group now names the power transmission parts it holds.
+- More room for the conversation with a small context window, about 1,750 tokens: for a 32k window (a local
+  model) the fixed prompt is 14.4k of the 16.4k allowed instead of 16.1k. With such a window, and with the lean
+  tool set, the material and mass tools (new group `materials`), `loft` and `sweep` (group `shaping`) and
+  `suppress_feature` and `set_tip` (group `sketch_rework`) now load on request like the other specialised
+  tools; larger windows keep them in every request. The system prompt no longer repeats what the descriptions
+  of `hole`, `add_standard_part`, `add_text` and `sheet_metal` say.
 - The install page ([docs/install.md](docs/install.md)) is in the order you need it: install and start, update,
   uninstall, then what the installer does. Uninstalling is now step by step with commands for each system: how to
   tell which way the installer chose, the Start menu and PATH entries, FreeCAD, and your settings, projects, cache
@@ -166,6 +190,14 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Fixed
 
+- Web and desktop app: **Redo did nothing after Undo** in a project with an assembly, a PartDesign body or a part
+  turned to an odd angle, and after a restart the first Undo in such a project changed nothing. FreeCAD saves such a
+  model differently once it has loaded it from its file (the last digit of a rotation, a sketch's attacher engine,
+  the numbers in an element map), and the version history took that for a change of yours: it recorded a version
+  named *Changes not yet in the history*, which emptied the redo stack. The history now looks at how FreeCAD saves a
+  version it has loaded and takes both for the same model. Drawing an assembly in the 3D view no longer counts as a
+  change either (FreeCAD measured the bounding box of a part's triangles once it had them). See
+  [docs/history.md](docs/history.md#how-it-works).
 - `simulate_dynamics`: a mechanism with a motor at a speed, or a joint with `initial_speed`, now starts with all its
   parts at the speeds its joints make them move at. Before, the parts of a closed loop (a four-bar, a slider-crank),
   and of any chain in which a light part moves a heavy one, started too slowly and were jerked to speed in the first
@@ -205,6 +237,13 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   reference is a Line)" when it renumbers the view edge a hole callout points at.
 - `check_printability` no longer reports a face that is exactly at the overhang limit as an overhang. Rounding in
   the face's normal put a 45° chamfer a hair over 45°, so the fix the check itself proposes failed the check.
+- FreeCAD 1.0, in the add-on: **Undo turn** left an exploded drawing in place, and the `undo` tool took back only
+  part of it. `create_drawing` with `exploded` on an assembly that had no exploded view yet was recorded as three
+  undo steps, two of them under `explode_assembly`'s name. It is now two, "Copilot: create_drawing (prepare)" and
+  "Copilot: create_drawing", which the copilot's undo and redo and **Undo turn** / **Redo turn** treat as one.
+  `explode_assembly` and the other tools that create links also left a third step, which did nothing, when they
+  were the first to read an assembly's shape (a sub-assembly in a document that was just opened). Newer FreeCAD
+  versions record one step and were not affected.
 - `generate_toolpaths` cuts as many holding tabs as asked for, on every FreeCAD release. FreeCAD 26.3 made 5 when
   asked for 4 (and none when asked for 1 round a disc), and FreeCAD 1.0 made none on a part in separate pieces and
   named tabs it had not cut. The tool now places the tabs itself: evenly round the outline, clear of the corners, and

@@ -275,6 +275,17 @@ def test_case_of_a_passage_has_flow_rate_inlets_and_pressure_outlets():
         case.fields(setup)
 
 
+def test_solver_settings_keep_the_velocity_gradient():
+    # conda-forge's openfoam 2412 computes the viscous forces wrongly unless the solver keeps the velocity
+    # gradient instead of working it out again as a temporary (see case.fv_solution)
+    settings = case.fv_solution()
+    assert settings.endswith("cache\n{\n    grad(U) ;\n}\n")
+    assert "grad(U) cellLimited Gauss linear 1;" in case.fv_schemes(False)  # the gradient the momentum terms name
+    # every case is solved with them: a part in a stream, a passage, and the check of an installation's solver
+    for files in (case.case_files(around_setup(), 50), case.case_files(through_setup(), 50), selfcheck.case_files()):
+        assert files["system/fvSolution"] == settings
+
+
 # ----------------------------------------------------------------------
 # finding and starting OpenFOAM
 # ----------------------------------------------------------------------
@@ -405,6 +416,8 @@ def test_fatal_errors_are_read_from_the_output():
     assert openfoam.fatal(output).startswith("keyword div(phi,U) is undefined")
     assert openfoam.fatal("End\n") == ""
     assert "apt install openfoam" in openfoam.INSTALL_HELP and openfoam.ENV_VAR in openfoam.INSTALL_HELP
+    assert "conda create -n openfoam -c conda-forge openfoam" in openfoam.INSTALL_HELP  # passes the check now
+    assert "%" not in openfoam.INSTALL_HELP
 
 
 def python(code):
@@ -839,7 +852,7 @@ def duct_solution(drag=1.0, zigzag=0.0):
 def test_solver_check_tells_a_right_solution_from_a_wrong_one():
     assert selfcheck.judge(*duct_solution()) is None
     assert selfcheck.judge(*duct_solution(drag=1.03)) is None  # within what a coarse run may leave
-    # a fifth too much viscous drag, as conda-forge's openfoam 2412 computes
+    # a fifth too much viscous drag, as conda-forge's openfoam 2412 computes when it does not keep the gradient
     assert selfcheck.judge(*duct_solution(drag=1.22)) == (
         "the viscous forces it computes are off by up to 18 % of the pressure gradient")
     wrong = selfcheck.judge(*duct_solution(zigzag=0.2))
@@ -885,7 +898,8 @@ def test_solver_check_runs_once_per_installation(tmp_path):
     assert "simulationType laminar;" in files["constant/turbulenceProperties"]
     assert "type noSlip;" in files["0/U"] and "uniform (0.001 0 0)" in files["0/U"]
     assert "endTime 400;" in files["system/controlDict"] and "nu 1e-06;" in files["constant/transportProperties"]
-    assert files["system/fvSchemes"] == case.fv_schemes(False)  # the settings the analyses run with
+    # the settings the analyses run with, or passing the check would say nothing about them
+    assert files["system/fvSchemes"] == case.fv_schemes(False) and files["system/fvSolution"] == case.fv_solution()
 
     good = openfoam.Install("direct", "/good/bin", script="/good")
     foam = DuctFoam()
@@ -906,6 +920,7 @@ def test_solver_check_runs_once_per_installation(tmp_path):
         text = str(err.value)
         assert "this OpenFOAM build (2412, programs in /conda/bin) fails a check of its flow solver" in text
         assert "lopsided" in text and "cannot be trusted" in text and openfoam.ENV_VAR in text
+        assert "Install another build" in text and "conda-forge" not in text  # no package is named as faulty
     assert len(wrong.calls) == 2  # not solved again to say it again
 
     # the other OpenFOAM is told apart before its solver is tried

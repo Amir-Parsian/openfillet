@@ -270,6 +270,29 @@ def test_link_creation_step_is_one_step_when_undo_is_safe():
     assert doc.UndoNames == ["Copilot: add_part"]
 
 
+def test_link_creation_step_drops_what_was_recorded_while_the_tool_looked():
+    """FreeCAD 1.0 records the shape cache it adds to an assembly whose shape is read for the first time.
+    A tool that reads one before it creates links (create_drawing with exploded) still takes two steps."""
+    doc = FakeDoc()
+    ctx = fake_context(doc)
+    with tool_transaction(doc, ctx, "create_drawing"):
+        doc.change()  # the shape cache
+        with ctx.link_creation_step(doc, "create_drawing"):
+            doc.change()  # the exploded copy and its links
+        doc.change()  # what the links show, and the page
+    main = "Copilot: create_drawing"
+    assert doc.UndoNames == [main, main + PREPARE_SUFFIX]
+    assert ctx.turn_transactions == [("Doc", main + PREPARE_SUFFIX), ("Doc", main)]
+
+    doc = FakeDoc()
+    ctx = fake_context(doc, split=False)  # one step holds everything: nothing is dropped
+    with tool_transaction(doc, ctx, "create_drawing"):
+        doc.change()
+        with ctx.link_creation_step(doc, "create_drawing"):
+            pass
+    assert doc.UndoNames == [main]
+
+
 class FakeLinked:
     """An object with one link property; setting it changes the document."""
 

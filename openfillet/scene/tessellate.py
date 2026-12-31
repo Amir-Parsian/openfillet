@@ -12,7 +12,8 @@ diagonal). When the model would exceed the triangle limit, it is tessellated
 again with a coarser tolerance and the scene says so.
 
 Scenes are cached in ``ctx.state`` and rebuilt only when an object's shape,
-placement or colour changes; unchanged objects keep their triangles.
+placement, colour or appearance changes, or the document's environment; unchanged
+objects keep their triangles.
 """
 
 from __future__ import annotations
@@ -23,8 +24,13 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from ..tools.fc import document_placement, document_shape
 from ..tools.registry import ToolError
-from .appearance import object_appearance
+from .appearance import object_appearance, object_surface
+from .appearance_library import Surface
+from .environment import stored as stored_environment
 from .model import Scene, SceneObject
+
+# (geometry key, object key, colour, opacity, surface)
+Keys = Tuple[str, str, Tuple[float, float, float], float, Surface]
 
 DEFAULT_MAX_TRIANGLES = 2000000
 RELATIVE_DEFLECTION = 0.001  # linear deflection as a fraction of the object's bounding-box diagonal
@@ -120,32 +126,35 @@ def geometry_key(obj: Any, exact: bool = True) -> str:
     return _hash(obj.Name, obj.TypeId, geom, _placement_key(obj))
 
 
-def _keys(objs: List[Any]) -> List[Tuple[str, str, Tuple[float, float, float], float]]:
+def _keys(objs: List[Any]) -> List[Keys]:
     out = []
     for i, o in enumerate(objs):
         gkey = geometry_key(o)
         color, opacity = object_appearance(o, i)
-        out.append((gkey, _hash(gkey, o.Label, color, opacity), color, opacity))
+        surface = object_surface(o, color)
+        out.append((gkey, _hash(gkey, o.Label, color, opacity, surface.key()), color, opacity, surface))
     return out
 
 
 def get_scene(ctx: Any, max_triangles: int = DEFAULT_MAX_TRIANGLES) -> Scene:
     """The current scene, from the cache when nothing shown has changed. Runs on the FreeCAD thread."""
-    ctx.active_doc()  # ToolError when there is no document
+    doc = ctx.active_doc()  # ToolError when there is no document
     objs = scene_objects(ctx)
     keys = _keys(objs)
-    key = _hash(max_triangles, *[k[1] for k in keys])
+    environment = stored_environment(doc, ctx.state)
+    key = _hash(max_triangles, environment.key(), *[k[1] for k in keys])
     cache: Dict[int, Scene] = ctx.state.setdefault(_CACHE, {})
     cached = cache.get(max_triangles)
     if cached is not None and cached.key == key:
         return cached
     scene = build_scene(objs, keys, max_triangles, previous=cached)
+    scene.environment = environment
     scene.key = key
     cache[max_triangles] = scene
     return scene
 
 
-def build_scene(objs: List[Any], keys: Optional[List[Tuple[str, str, Tuple[float, float, float], float]]] = None,
+def build_scene(objs: List[Any], keys: Optional[List[Keys]] = None,
                 max_triangles: int = DEFAULT_MAX_TRIANGLES, previous: Optional[Scene] = None) -> Scene:
     keys = keys if keys is not None else _keys(objs)
     coarseness = 1.0
@@ -161,7 +170,7 @@ def build_scene(objs: List[Any], keys: Optional[List[Tuple[str, str, Tuple[float
     raise AssertionError("unreachable")  # pragma: no cover
 
 
-def _build(objs: List[Any], keys: List[Tuple[str, str, Tuple[float, float, float], float]], coarseness: float,
+def _build(objs: List[Any], keys: List[Keys], coarseness: float,
            max_triangles: int, previous: Optional[Scene], last: bool) -> Scene:
     reusable = {o.geometry_key: o for o in previous.objects} if previous is not None else {}
     scene = Scene(coarseness=coarseness)
@@ -198,14 +207,14 @@ def _build(objs: List[Any], keys: List[Tuple[str, str, Tuple[float, float, float
         prepared.append((obj, okeys, ready, shape, tol))
 
     edge_budget = [MAX_EDGE_POINTS]
-    for obj, (gkey, okey, color, opacity), ready, shape, tol in prepared:
+    for obj, (gkey, okey, color, opacity, surface), ready, shape, tol in prepared:
         if ready is not None:
             so = SceneObject(ready.name, obj.Label, ready.type, ready.kind, color, opacity, ready.closed, gkey, okey,
                              ready.positions, ready.indices, ready.face_tris, ready.face_verts, ready.edge_positions,
-                             ready.edge_verts)
+                             ready.edge_verts, surface=surface, box=ready.box)
         else:
             so = SceneObject(obj.Name, obj.Label, obj.TypeId, "mesh" if shape is None else "shape", color, opacity,
-                             geometry_key=gkey, key=okey)
+                             geometry_key=gkey, key=okey, surface=surface)
             try:
                 if shape is None:
                     _read_mesh(obj, so)

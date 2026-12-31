@@ -31,7 +31,7 @@
 | `dynamics` | stdlib | Rigid-body simulation: bodies, joints, springs, contact, the time stepper; assemblies as plain data in, reports out (no FreeCAD). Also the model as bodies and joints for the page's hands-on mode |
 | `cfd` | stdlib | Flow analysis: fluids, the OpenFOAM case, finding and running OpenFOAM, reading its mesh and fields, forces and flows (no FreeCAD) |
 | `agent` | `llm`, `tools` | UI-agnostic loop with event callbacks and an executor hook |
-| `scene` | `tools`, `dynamics`; FreeCAD imported lazily | The model as named triangles, colours, software renderer, PNG; the page's design tree and properties; the model read for hands-on mode |
+| `scene` | `tools`, `dynamics`; FreeCAD imported lazily | The model as named triangles, colours, software renderer, PNG; the page's design tree and properties; the appearance library, environments and the picture renderer; the model read for hands-on mode |
 | `gui` | everything; Qt | Panel, settings, commands; projects, ribbon, properties and search in the panel ([addon-panel.md](addon-panel.md)) |
 | `web` | `agent`, `tools`; stdlib HTTP | Projects, uploads/downloads, chat over Server-Sent Events, the interface (HTML/JS), settings |
 | `desktop` | stdlib; `config` for paths | The desktop app's launcher: finds FreeCAD, runs it as the engine, opens the window. Never imports FreeCAD |
@@ -59,6 +59,7 @@ runs on the user's machine and needs no network:
 | Hands-on mode in the 3D view | its own rigid-body engine, plain JavaScript in the page | `web/static/physics.js` |
 | Slicing | an installed slicer | `slicing/` |
 | Hand calculations, standard sizes, cost, manufacturability, print plans | plain Python on tables with their sources | `tools/` |
+| Rendered pictures, appearances and environments | plain Python (the app's 3D view draws the same in WebGL) | `scene/` |
 
 Only the conversation with the model needs a network, and with a local model not even that. An analysis
 OpenFillet does not have yet follows the same rules:
@@ -216,6 +217,13 @@ Both must come before the tool changes anything else. `undo_turn` and `redo_turn
 `undo` tool undoes and redoes the pair as one step, and if the tool fails, `invoke()` undoes the prepare
 step after aborting. The links in question are the single cross-document ones (`App::PropertyXLink`,
 `App::PropertyXLinkSub`, `App::PropertyXLinkSubHidden`); lists of them and plain links are safe.
+
+`tool` is the name of the tool that is running, also in a helper that another tool calls: `make_exploded`
+takes it as an argument, because `create_drawing` makes an exploded copy too. What the tool's transaction
+holds when the prepare step opens is rolled back. That is not always nothing, even though the tool has only
+looked: FreeCAD 1.0 adds a shape cache (the hidden property `_Part_ShapeCache`) to a container whose shape
+is read for the first time and records it, which would otherwise be a third undo step that nothing takes
+back.
 
 ### Assemblies
 `tools/assembly_tools.py` holds the assembly tools (`create_assembly`, `add_part`, `add_joint`,
@@ -460,6 +468,45 @@ it. See [materials.md](materials.md) for the user-facing behaviour.
   global axes) is scaled by density to kg*mm^2; tensors are combined with the parallel-axis theorem
   and diagonalised with a Jacobi solver in plain Python, so all of it is unit-tested without FreeCAD.
 
+### Appearances, environments and rendered pictures
+A look for show, kept apart from the engineering material. See [appearance.md](appearance.md) for the
+user-facing behaviour. All of it is plain Python in `scene/` and tested without FreeCAD.
+
+- **Data.** `scene/appearance_library.py` is the library: each `Appearance` is a colour, PBR-style
+  numbers (metallic, roughness, clearcoat, emission, opacity) and an optional solid pattern with a second
+  colour and a size in millimetres. `find_appearance` resolves names, aliases and near names, and raises
+  `ToolError` with the closest ones. An object stores a small JSON spec (the name and the settings changed
+  for it) in its `CopilotAppearance` property; `resolve` turns the spec and the object's colour into the
+  `Surface` that is drawn. `scene/environment.py` holds `Environment` (backdrop, sky, up to three
+  lights, ambient, camera light, `Ground`, shadows, exposure), the ten `PRESETS` and `build`, which
+  validates the settings of `set_environment` on top of a preset or the current environment. The
+  environment is stored as JSON in the document's `Meta` (a preset as its id), so it travels with the FCStd
+  file. There is no description parser: the model reads the user's description and fills in the tool's
+  parameters, as it does for every other tool.
+- **One shading, two implementations.** `scene/shading.py` is the reference: linear light, a GGX
+  highlight and a clearcoat, light from a sky gradient, a procedural reflection of the surroundings for
+  metals, the patterns (functions of the point in millimetres over a fixed 256 × 256 noise table), a tone
+  curve with a shoulder. `web/static/viewer.js` has the same in GLSL, with the same constants and the same
+  noise table (generated by the same generator in `viewmath.js`; both sides' tests pin its bytes). The
+  result is affine in the pattern's colour, which lets the Python renderer evaluate the lights once per
+  normal and material and the pattern once per pixel.
+- **The renderer** (`scene/render.py`, `render_image`): a G-buffer at twice the size (object, normal,
+  depth), a shadow map from the first light with a blurred coverage mask for the floor's soft shadow, the
+  floor at the model's lowest point fading into the backdrop, a mirrored pass for reflecting floors, and
+  see-through parts composited over the picture in linear light. It has a size limit and a time limit
+  (`RenderTimeout`), like `capture_view`'s renderer.
+- **The 3D view** does the same passes in WebGL 1 without libraries: a depth pass into a packed RGBA
+  shadow map, a blurred floor mask, a mirror pass into a texture, then the picture; see-through parts
+  read a copy of the picture so far. In environments other than plain, edges and the grid are not drawn.
+  Hands-on mode moves parts with a matrix per object (`u_model`): they are lit and cast shadows where
+  they are drawn, keep their pattern where the document has them, and the environment's floor takes the
+  place of hands-on mode's grid and flat shadows (`floorZ`, `floorBox`, `gridShown`).
+  `tests/test_web_viewer.py` renders the same scene in a headless browser and with `render.py` and
+  compares the colours on a lattice of points, so the two cannot drift apart unnoticed.
+- **What shows where.** The scene payload (`/mesh`) carries each object's `surface` and the document's
+  `environment`. FreeCAD's own 3D view gets the appearance's colour and transparency only (Coin has no
+  pattern or environment), so in the add-on and over MCP the look shows in `render_image` pictures.
+
 ### Heat transfer
 `tools/heat_tools.py` registers `analyze_heat` (user guide: [heat.md](heat.md)) and `tools/heat.py` holds
 everything that needs no FreeCAD: the conditions, the CalculiX heat transfer deck (steady, or transient
@@ -507,9 +554,14 @@ Python that is unit-tested with a stand-in for the programs:
   with the reason.
 - `selfcheck.py` does not take an installation's word for it: before the first analysis its `simpleFoam`
   solves slow flow along a square duct of box cells, where every cell's balance of pressure gradient and
-  viscous forces is known exactly. A build that misses it by more than 5 % is refused (conda-forge's
-  openfoam 2412 is 22 % off, with a lopsided solution, though it runs without an error). Checked once per
-  installation and session; about a second.
+  viscous forces is known exactly. A build that misses it by more than 5 % is refused. Checked once per
+  installation and session; about a second. The check found conda-forge's openfoam 2412, which ran without
+  an error and was far off, with a lopsided solution: that build transposes a temporary tensor field
+  wrongly, as the momentum equation's viscous term does with the velocity gradient. `case.py`'s solver
+  settings therefore keep the gradient (`cache { grad(U); }` in `fvSolution`), which is then not a
+  temporary; the build passes and matches openfoam.com's v2412 digit for digit, and builds that were right
+  give the numbers they gave (a turbulent passage within 0.001 %). The check runs with the same settings, so
+  it remains the guard for the next build.
 - `analysis.py` runs the solver in batches of 50 iterations. After each batch `results.py` reads the mesh
   and the fields and works out the force on the part or the pressures and flows at the openings; the run
   stops when the last three values agree within 1 %, at the iteration limit or at the time limit, and an
@@ -1080,6 +1132,14 @@ Guidelines:
 - Accept object names *or* labels (`ctx.get`), and sub-elements as `Face3` / `Edge7`.
 - Set `risky=True` for anything that can cause harm outside the document; `requires_gui=True` for
   operations that need a 3D view the user looks at (the FreeCAD GUI, or the web app's browser viewer).
+- Mind the fixed prompt. Every request carries the system prompt and the definition of every tool that
+  is not waiting for `load_tools`, and `tests/test_context_size.py` limits both: all of it for a large
+  context window, and half of a 32k window for a local model. Put a specialised tool in a group in
+  `agent/toolsets.py` (in `ON_REQUEST` when most conversations never need it). Say how to use it in its
+  description, which is only sent once the group is loaded. In the system prompt, one sentence on when
+  to load the group is enough; don't repeat there what the description says. When the test fails, make
+  room (move a rarely used tool into a group, remove wording that is said twice) rather than raising
+  the limit.
 
 ## Adding a provider
 
