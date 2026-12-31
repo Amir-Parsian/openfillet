@@ -27,9 +27,11 @@
 |---|---|---|
 | `llm` | stdlib | Neutral `Message` model; one adapter per wire protocol; every request passes the consent gate for remote services (`consent.py`, see [addon-index.md](addon-index.md)) |
 | `drawing2d` | stdlib | 2D geometry, DXF and SVG readers and writers (no FreeCAD) |
-| `tools` | `llm.types`, `drawing2d`, `dynamics`, `cfd`; FreeCAD imported lazily | Registry, validation, FreeCAD tool modules |
+| `tools` | `llm.types`, `drawing2d`, `dynamics`, `cfd`, `cam`, `slicing`; `scene` (plots, pictures) and FreeCAD imported lazily | Registry, validation, FreeCAD tool modules |
 | `dynamics` | stdlib | Rigid-body simulation: bodies, joints, springs, contact, the time stepper; assemblies as plain data in, reports out (no FreeCAD). Also the model as bodies and joints for the page's hands-on mode |
 | `cfd` | stdlib | Flow analysis: fluids, the OpenFOAM case, finding and running OpenFOAM, reading its mesh and fields, forces and flows (no FreeCAD) |
+| `cam` | stdlib | Feeds and speeds, G-code posting and timing, the SVG preview, the material-removal simulation (no FreeCAD; the toolpaths come from FreeCAD's CAM workbench in `tools/cam_tools.py`) |
+| `slicing` | stdlib; `desktop.freecad`'s path helpers | Finding and running an installed slicer, its profiles, 3MF writing, results and the estimate without a slicer (no FreeCAD) |
 | `agent` | `llm`, `tools` | UI-agnostic loop with event callbacks and an executor hook |
 | `scene` | `tools`, `dynamics`; FreeCAD imported lazily | The model as named triangles, colours, software renderer, PNG; the page's design tree and properties; the appearance library, environments and the picture renderer; the model read for hands-on mode |
 | `gui` | everything; Qt | Panel, settings, commands; projects, ribbon, properties and search in the panel ([addon-panel.md](addon-panel.md)) |
@@ -37,7 +39,7 @@
 | `desktop` | stdlib; `config` for paths | The desktop app's launcher: finds FreeCAD, runs it as the engine, opens the window. Never imports FreeCAD |
 | `bench` | `agent`, `tools`; FreeCAD imported lazily | Benchmark tasks, checks, measuring, runner, cassettes, reports |
 | `mcp` | `agent` (context, prompt), `tools`; stdlib HTTP | MCP protocol, stdio transport, Streamable HTTP endpoint, `--connect` relay |
-| `cli` | `agent`, `web`, `desktop`, `bench`, `mcp` | `app` (the default), headless runner, `serve`, `bench`, `mcp` |
+| `cli` | `agent`, `web`, `desktop`, `bench`, `mcp` | `app` (the default), headless runner, `explode`, `serve`, `bench`, `mcp` |
 
 Only `gui` imports Qt, and nothing imports FreeCAD at module import time. So everything except the GUI
 can be unit-tested with plain Python.
@@ -1111,7 +1113,9 @@ Design decisions, and the TechDraw behaviour behind them (checked on FreeCAD 1.0
   `--allow-python` (or the GUI's *Offer run_python*) is set, so the input schemas are the agent's.
   Annotations come from the tool flags: tools without `mutates` are `readOnlyHint`, except a few that
   change state outside an undo transaction (`CHANGES_STATE`) and the tools that write files (they take
-  `overwrite`), which are also `destructiveHint`. Headless, `set_view` is the only tool that needs a 3D
+  `overwrite`), which are also `destructiveHint`, like the tools in `DESTRUCTIVE` (`delete_objects`,
+  `run_python`, `manage_document`, `run_variants`, `simulation_studies`). The tools that run an installed
+  program (`RUNS_PROGRAMS`: the slicer, Gmsh and CalculiX, OpenFOAM) and `risky` ones are `openWorldHint`. Headless, `set_view` is the only tool that needs a 3D
   view; `capture_view` renders in software. The `freecad://context` resource is
   `document_context()`, because clients don't get it attached to messages. The `openfillet` prompt is
   `build_system_prompt()` with an MCP note.

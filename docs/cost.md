@@ -145,9 +145,9 @@ What this shows, plainly:
   tools for looking at a model, sketching, the basic features, holes, import and export.
 - **Specialised groups on request.** Some groups wait for `load_tools` with the full tool set too
   (`ON_REQUEST` in `openfillet/agent/toolsets.py`: drawings, assemblies, standard parts, external threads,
-  sheet metal, slicing for printing, stress analysis and the other analyses (several parts, vibration,
-  heat, topology optimisation, flow, dynamics), design variants, CNC toolpaths, part cost estimates, hand
-  calculations and feature recognition): work that most conversations never need, so their definitions do
+  sheet metal, 3D printing (design rules, print plans and slicing), stress analysis and the other analyses
+  (several parts, vibration, heat, topology optimisation, flow, dynamics), design variants, CNC toolpaths,
+  part cost estimates, hand calculations, feature recognition and rendered pictures): work that most conversations never need, so their definitions do
   not cost every request. The `load_tools` description lists them with their tools, and the model loads
   one when the request calls for it.
 - **Budgets are checked before compaction too**, so a summary request is not sent once a budget is

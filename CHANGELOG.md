@@ -262,6 +262,11 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   magnet should not carry load.
 - The package's description and keywords (PyPI, the FreeCAD Addon Manager) and the README's opening say
   "AI CAD copilot" and "text-to-CAD", so the project is found by those searches.
+- The descriptions name the engineering analyses too: PyPI's summary and keywords, the FreeCAD Addon
+  Manager's description and tags, the MCP Registry entry (`server.json`, from the next release) and the MCP
+  server's instructions, which clients with tool search show their model first. The README's opening says
+  which programs compute the analyses, and [docs/install.md](docs/install.md#programs-for-the-analyses-and-for-printing)
+  lists the optional programs (Gmsh and CalculiX, OpenFOAM, a slicer) with where to install each.
 - `explode_assembly` run again without `steps` or `auto` keeps the moves the exploded view was made with
   and redoes them from the assembly as it is now, and without `spacing` it keeps the view's spacing.
   Before, it replaced them with the automatic explode at spacing 1; `auto=true` and `spacing=1` still do

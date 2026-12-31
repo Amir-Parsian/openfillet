@@ -11,10 +11,12 @@ which one fits a question and how they work together.
 | At which frequencies does it resonate? Does it buckle? | `analyze_stress` with `analysis: "modal"` or `"buckling"` | [Natural frequencies](fem.md#natural-frequencies-modal-analysis), [Buckling](fem.md#buckling) |
 | Does it survive a load that repeats a million times? | `analyze_stress` with `fatigue`, or `fatigue_check` | [Fatigue](fem.md#fatigue), [hand calculations](engineering.md) |
 | Do these parts hold together, glued, welded or pressed on each other? | `analyze_assembly_stress` | [Several parts](fem-assembly.md) |
+| Where do several bonded parts resonate, buckle or swing when shaken? A bimetal strip heated, a rotor spun? | `analyze_assembly_stress` with `analysis`, `temperature_change` or `rotation` | [Frequencies, buckling and vibration](fem-assembly.md#frequencies-buckling-and-vibration), [Temperature and spinning](fem-assembly.md#temperature-and-spinning) |
 | What happens when it is shaken, hit or dropped? | `analyze_vibration` | [Vibration, shock and drop](vibration.md) |
 | How hot does it get, where, and how fast? Is the heat sink enough? | `analyze_heat` | [Heat transfer](heat.md) |
 | How does the mechanism move? Which forces, which motor torque? | `simulate_dynamics` | [Dynamic simulation](dynamics.md) |
 | Do the parts collide anywhere over a joint's range? (no time, no forces) | `motion_study` | [Assemblies](assemblies.md#motion-studies) |
+| How heavy is it in the hand, how far does the lid swing? (for feel, in the app's 3D view) | **Hands-on** in the 3D view | [Hands-on mode](hands-on.md) |
 | Where can I remove material and keep the part stiff? | `optimize_topology` | [Topology optimisation](topology.md) |
 | How much drag or wind load? How much pressure does the flow lose, and how does it divide? | `analyze_flow` | [Flow analysis](cfd.md) |
 | A fit, a bearing, a shaft, a key, a beam, a belt by formula | the hand calculations | [Engineering calculations](engineering.md) |

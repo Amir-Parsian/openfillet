@@ -4,9 +4,9 @@ In the web and desktop app a simulation is more than the numbers in the chat:
 
 - a [dynamics run](dynamics.md) (`simulate_dynamics`) can be **played in the 3D view** with a
   [timeline](#the-timeline), and its time series drawn in a [chart](#the-chart);
-- every stress analysis and every dynamics run is kept as a [study](#simulations-the-saved-studies) in
-  the model's file, listed in the sidebar, and can be run again after a change with old and new numbers
-  side by side.
+- every run of an analysis (stress of one part or several, vibration, heat, flow) and every dynamics
+  run is kept as a [study](#simulations-the-saved-studies) in the model's file, listed in the sidebar,
+  and can be run again after a change with old and new numbers side by side.
 
 Nothing here needs a model service or an API key: the timeline, the chart and the list's buttons work on
 what is already in the project. The copilot has the same list as the tool `simulation_studies`.

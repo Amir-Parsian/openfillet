@@ -8,6 +8,7 @@ window is a separate install: see [The FreeCAD add-on](addon-panel.md).
 - [Uninstall](#uninstall)
 - [What the installer does](#what-the-installer-does), and its [options](#options)
 - [FreeCAD: `openfillet install-freecad`](#freecad-openfillet-install-freecad)
+- [Programs for the analyses and for printing](#programs-for-the-analyses-and-for-printing) (optional)
 
 ## Install
 
@@ -263,6 +264,21 @@ is found, it offers this download itself and then carries on; without a terminal
 its message names the command. A FreeCAD release is several hundred MB; GitHub allows 60 anonymous API
 requests an hour, which is plenty for this. To remove it again, see
 [Uninstall, step 3](#3-remove-freecad).
+
+## Programs for the analyses and for printing
+
+Modelling, drawings, CNC toolpaths, the dynamic simulation, hands-on mode, the hand calculations, cost
+estimates and rendered pictures need nothing but FreeCAD. A few tools run another program that you install
+yourself, only if you want what it does:
+
+| Program | What for | How to install it |
+|---|---|---|
+| Gmsh and CalculiX | Stress of one part or several, vibration, heat transfer, topology optimisation | Included with the FreeCAD AppImage and the Windows and macOS downloads; otherwise see [Installing Gmsh and CalculiX](fem.md#installing-gmsh-and-calculix) |
+| OpenFOAM (openfoam.com, v1912 or newer) | Flow analysis (CFD) | [Installing OpenFOAM](cfd.md#installing-openfoam) |
+| PrusaSlicer, OrcaSlicer, Bambu Studio, ElegooSlicer or CuraEngine | G-code for 3D printing (`slice_for_print`); without one it gives a rough estimate | [Supported slicers](printing.md#supported-slicers) |
+
+They run on your computer, without a network. A tool that needs a program it cannot find says so and how
+to install it.
 
 ## The benchmark
 

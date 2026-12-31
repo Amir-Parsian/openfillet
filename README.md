@@ -46,6 +46,13 @@ copilot builds or changes it through FreeCAD tools. It sketches, extrudes, pocke
 exports, and it makes dimensioned 2D drawings (PDF, SVG, DXF). Every step is one undo step, and it can
 check its own work by measuring the geometry and looking at the 3D view.
 
+It also checks a design and gets it ready to make. Ask whether a part holds, how hot it gets, how
+much drag it has or how a mechanism moves, and the copilot sets up the analysis: stress, vibration and
+heat transfer with Gmsh and CalculiX, flow with OpenFOAM, the motion of an assembly with OpenFillet's own
+rigid-body solver, and topology optimisation. Those programs work out the numbers on your computer; the model
+picks the analysis and explains the result. To make the part, it slices it for 3D printing, writes CNC
+toolpaths, unfolds sheet metal into flat patterns and estimates the cost.
+
 ![The OpenFillet desktop app: the chat that built a mounting plate and its drawing, two edges picked in
 the 3D view with the Fillet and Chamfer commands above them, and their properties in the sidebar](docs/images/hero.png)
 
@@ -100,7 +107,7 @@ installing anything else.
 - **Streaming chat.** Replies stream in. Each tool call shows as a line you can click to expand, and
   Stop cancels mid-reply. The copilot's screenshots show under their step (click to enlarge), every
   message and code block has a copy button, and **Retry** and **Edit** run a request again.
-- **100 CAD tools**:
+- **About 120 CAD tools**:
   - inspect: document overview, object details, topology with geometric filters (for example "top
     edges"), selection, measure, geometry check, mass properties (mass, centre of mass, inertia)
   - feature recognition: the holes of a STEP import with their screw sizes ("M6 clearance", "M8 tap
@@ -501,9 +508,10 @@ For a local model, start Ollama (`ollama serve`), pull a model with tool-calling
 *Ollama (local)* profile. Small local models often struggle with 30+ tools. In **Settings → Behaviour →
 Enabled tools**, you can disable tools you don't need.
 
-The system prompt and tool definitions take about 22k tokens on every request (about 15k when the
-profile's context window is small: the drawing, assembly, 2D export and manufacturing-check tools are
-then left out until the model asks for them), more than the context Ollama gives a model by default
+The system prompt and tool definitions take about 23k tokens on every request; the specialised tools
+(drawings, assemblies, the analyses, CAM, printing, costing and others) wait until the model asks for
+them. When the profile's context window is small, about 15k: the 2D export, manufacturing check, mesh,
+material, shaping and sketch rework tools wait too. Both are more than the context Ollama gives a model by default
 (4k tokens on GPUs with less than 24 GiB), and Ollama silently cuts what does not fit. The *Ollama (local)* profile therefore talks to Ollama's native API and asks for the
 profile's **Context window** as `num_ctx` (32k tokens when left on *Automatic*; more needs more GPU
 memory). Ollama's OpenAI-compatible `/v1` endpoint cannot set it; to use it anyway, put `"num_ctx": 0` in
@@ -684,7 +692,10 @@ How you work in the app:
    vertices, edge midpoints and circle centres, and Esc clears. Exact values come from FreeCAD; values
    worked out from the displayed mesh are labelled approximate. **Hands-on** (H) gives the parts
    their weight and puts them on a floor: drag a part to lift it, push it or move it on its joint, and
-   read how hard your hand pulls; Esc puts everything back ([Hands-on mode](docs/hands-on.md)). Drag
+   read how hard your hand pulls; Esc puts everything back ([Hands-on mode](docs/hands-on.md)).
+   **Environment** sets the backdrop, lights and floor the model stands in
+   ([Appearances and environments](docs/appearance.md)), and after a dynamic simulation a timeline
+   under the view plays the run ([Simulation in the app](docs/simulation-app.md)). Drag
    the bar between the chat and the view (or focus it and use the arrow keys) to share the width; the
    button beside the app name hides the sidebar, and the slim **Projects** bar brings it back.
 4. **Pick faces and edges.** Click a face or edge to select it, Shift+click to add more, Esc to clear.
@@ -717,8 +728,9 @@ How you work in the app:
    - **Feature:** Suppress or Unsuppress, Move (before or after another feature of its Body) and Set
      tip for PartDesign features; Re-attach for sketches (to XY, XZ, YZ or a face picked with the
      sketch, with an offset).
-   - **Part:** Material (from the materials table), Colour, Mass (with the material's density) and
-     Delete (asks first, and again if other features use the object).
+   - **Part:** Material (from the materials table), Colour, Appearance (a look from the
+     [appearance library](docs/appearance.md), apart from the material), Mass (with the material's
+     density) and Delete (asks first, and again if other features use the object).
    - **Assembly:** Explode (the parts moved apart along their joints), Board (the parts separated,
      lying side by side on a board) and Assemble (back to the assembly). They are there when a part
      of an assembly is selected, and with nothing selected when the model has one assembly
@@ -951,9 +963,11 @@ FreeCAD's own output and the server's log go to stderr.
 ### What the client gets
 
 - **Tools**: the same names, descriptions and input schemas the app's copilot uses. Read-only tools are
-  marked `readOnlyHint`. `delete_objects`, `run_python`, `manage_document` and the tools that write
-  files (`export_file`, `export_2d`, `export_drawing`, `bill_of_materials`), which can overwrite them,
-  are marked `destructiveHint`.
+  marked `readOnlyHint`. `delete_objects`, `run_python`, `manage_document`, `run_variants`,
+  `simulation_studies` (it can delete a study) and the tools that write files, which can overwrite them
+  (`export_file`, `export_drawing`, `slice_for_print`, `render_image` and the others with an `overwrite`
+  parameter), are marked `destructiveHint`. The tools that run an installed program (the slicer, Gmsh
+  and CalculiX, OpenFOAM) are marked `openWorldHint`.
 - **Resource** `freecad://context`: the summary of the document and your selection that the copilot
   attaches to every message. Clients don't receive it automatically, so the server's instructions ask
   the model to read it first.
@@ -1051,6 +1065,11 @@ openfillet/
   drawing2d/  DXF and SVG readers and writers, 2D geometry (standard library, no FreeCAD)
   dynamics/   rigid-body simulation (standard library, no FreeCAD): simulate_dynamics, and the model as
               bodies and joints for the 3D view's hands-on mode
+  cfd/        flow analysis (standard library, no FreeCAD): the OpenFOAM case, finding and checking
+              OpenFOAM, reading its results, forces and flows
+  cam/        CNC without FreeCAD: feeds and speeds, G-code posting and timing, the SVG preview and the
+              material-removal simulation (the toolpaths come from FreeCAD's CAM workbench)
+  slicing/    finding and running an installed slicer, its profiles, 3MF writing, print estimates
   desktop/    the desktop app: FreeCAD discovery, the engine process, the window, the launcher
   gui/        Qt dock panel, settings dialog, main-thread executor, FreeCAD commands (the add-on)
   scene/      the model as triangles (tessellation with face/edge names), colours, software renderer + PNG
@@ -1059,7 +1078,7 @@ openfillet/
   bench/      benchmark: tasks, checks, FreeCAD measuring, runner, cassettes, reports; suite/ holds the
               built-in tasks, fixtures, reference solutions and custom checks (shipped with the package)
   mcp/        MCP server: protocol, stdio transport, Streamable HTTP for the GUI, --connect relay
-  cli.py      `app` (the default), headless runner, `serve`, `bench` and `mcp`
+  cli.py      `app` (the default), headless runner, `explode`, `serve`, `bench` and `mcp`
 InitGui.py    FreeCAD add-on entry point
 bench/        benchmark cassettes (recorded provider exchanges that CI replays)
 ```
