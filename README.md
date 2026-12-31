@@ -204,6 +204,13 @@ installing anything else.
     life), a fracture check for brittle materials such as cast iron, a mesh-convergence check with a
     warning when the peak sits in a sharp inside corner, and large deflections for thin parts that bend
     a lot. See [docs/fem.md](docs/fem.md).
+  - heat transfer (FEA): how hot does the part get? Heat sources (power or flux on faces, or generated
+    inside the part), cooling by air or liquid (convection), radiation and faces held at a temperature;
+    the steady state, or warming up and cooling down over time; the hottest and coldest points, the heat
+    through every condition with its balance, the thermal resistance of a heat sink, a check against a
+    temperature limit, the time to reach a temperature, and a colour temperature plot (also on the part
+    in the web app's 3D view); the thermal stress of the result with the stress analysis. See
+    [docs/heat.md](docs/heat.md).
   - flow analysis (CFD): the flow of air, water or another fluid around a part (drag, lift, the wind's
     force and moment, with a fixed or moving ground) or through one (pressure drop, loss coefficient, how
     the flow divides between outlets), laminar or turbulent, with a colour picture of speed or pressure
@@ -308,6 +315,9 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
 - Stress analysis: one solid at a time, elastic material: no contact or plasticity; fatigue is a
   stress-life estimate for one load that repeats; buckling is linear (buckling factors, no
   post-buckling); modal analysis without damping or amplitudes ([stress analysis](docs/fem.md#limits)).
+- Heat transfer: one solid of one material with constant properties; the convection coefficient is
+  your estimate (the flow analysis does not compute it), radiation goes to the surroundings only, and
+  joints have no contact resistance ([heat transfer](docs/heat.md#limits)).
 - Flow analysis: steady, incompressible flow of one fluid only: no heat, free surfaces, moving parts or
   supersonic flow; the drag of smooth rounded shapes at high Reynolds numbers comes out too low; a flow
   through a part needs the fluid's volume as a solid; run on Linux only so far
@@ -326,7 +336,8 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
 don't promise that a part will print or machine ([docs/dfm.md](docs/dfm.md)). Mass assumes a uniform, solid
 material. The stress analysis assumes an elastic material and its fatigue check is an estimate from typical
 values: a design check rather than a certification. It needs Gmsh and CalculiX
-([docs/fem.md](docs/fem.md)). The flow analysis is an estimate on a coarse mesh with a turbulence model, good
+([docs/fem.md](docs/fem.md)). The heat transfer analysis uses the same two programs and depends on the
+convection coefficient you assume ([docs/heat.md](docs/heat.md)). The flow analysis is an estimate on a coarse mesh with a turbulence model, good
 for comparing shapes; it needs OpenFOAM ([docs/cfd.md](docs/cfd.md)). Check dimensions yourself.
 
 **Still changing.** Settings, tool names and the MCP surface may change before 1.0; the
@@ -490,6 +501,8 @@ Some examples:
   [designing for 3D printing](docs/print-design.md))
 - *"Fix the two bolt holes and hang 200 N from the end of the arm: will it hold in PLA? Thicken it until the
   safety factor is 2."* (see [stress analysis](docs/fem.md))
+- *"The underside takes 15 W from an LED and the rest cools in 25 °C air: how hot does it get? Add fins
+  until it stays under 70 °C."* (see [heat transfer](docs/heat.md))
 - *"How much drag does the housing have in air at 60 km/h?"* / *"12 L/min of water goes in at the big port:
   what is the pressure drop, and how much comes out of each outlet?"* (see [flow analysis](docs/cfd.md))
 - *"Export the body as STEP and STL to ~/exports."*
@@ -571,7 +584,7 @@ With an MCP client, the client decides what it sends to its own model: the tool 
 reads them, the document summary and the copilot's prompt.
 
 **The computing happens on your computer.** The model decides what to do and explains the results, but it
-does not work them out: geometry, drawings, stress and flow analysis, dynamic simulation, slicing, toolpaths and the
+does not work them out: geometry, drawings, stress, heat and flow analysis, dynamic simulation, slicing, toolpaths and the
 calculations are computed by FreeCAD and the programs their guides name (Gmsh and CalculiX, OpenFOAM, your
 slicer),
 on your machine and without a network. Only the conversation with the model goes out, and with a local
