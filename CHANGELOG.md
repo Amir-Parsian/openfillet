@@ -45,6 +45,8 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 - Materials: tensile strengths for the built-in metals, and the compressive strength of grey cast iron
   (`tensile_strength_mpa`, `compressive_strength_mpa` in `set_material`'s properties and the
   [table](docs/materials.md)).
+- Rename a project in the project list: double-click its name, or press F2 on it. Enter or clicking elsewhere
+  saves and Esc cancels; it works for any project, not only the open one. **⋯ → Rename / edit…** is unchanged.
 
 ### Changed
 
