@@ -485,10 +485,9 @@ def register(reg: ToolRegistry) -> None:
     @reg.tool(
         "set_appearance",
         """
-        How objects look: show or hide them, their color or transparency, or an appearance for show
-        from the library (a look, not a material): Oak, Brushed aluminium, Chrome, Glass, Carbon fibre,
-        ... Plastics, paints, rubber and glass take the color you give: a red button is
-        "Glossy plastic" with a red color.
+        Show or hide objects, set their color or transparency, or give them an appearance for show
+        from the library (a look, not a material): Oak, Brushed aluminium, Chrome, Glass, ...
+        Plastics, paints and glass take the color you give: a red button is "Glossy plastic" in red.
         """,
         {
             "objects": array({"type": "string"}, "Object names or labels."),
@@ -496,11 +495,12 @@ def register(reg: ToolRegistry) -> None:
             "color": array({"type": "number"}, "RGB color with components 0-1, e.g. [0.8, 0.2, 0.2].", minItems=3, maxItems=3),
             "transparency": integer("0 (opaque) to 100.", minimum=0, maximum=100),
             "appearance": string("Library name, e.g. Oak or Glossy plastic; near names work. Default removes it."),
-            "roughness": num("Gloss: 0 mirror to 1 matte.", minimum=0, maximum=1),
-            "metallic": num("0 or 1.", minimum=0, maximum=1),
-            "pattern_scale": num("Pattern size: 2 is twice as coarse.", minimum=0.05, maximum=50),
-            "grain": enum("Direction of grain, brushing or layers (auto: the longest side).", ["auto", "x", "y", "z"]),
-            "glow": num("Glow in its colour: 1-2 a lit lamp or button.", minimum=0, maximum=4),
+            # the library checks the ranges of these (make_spec); the schema stays short for small context windows
+            "roughness": num("0 mirror to 1 matte."),
+            "metallic": num("0 or 1."),
+            "pattern_scale": num("2: twice as coarse."),
+            "grain": enum("Direction of grain or layers.", ["auto", "x", "y", "z"]),
+            "glow": num("1-2: a lit lamp or button."),
         },
         required=["objects"],
         category="view",

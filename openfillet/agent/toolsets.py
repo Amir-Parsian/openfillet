@@ -56,8 +56,8 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
     "cam": ("CNC milling and routing toolpaths and G-code (grbl, LinuxCNC, Mach3/4, Marlin) with machining time",
             ("generate_toolpaths",)),
     "simulation": ("FEA: will a part hold (stress, deflection, safety factor, fatigue), vibration, buckling, "
-                   "thermal stress",
-                   ("analyze_stress", "stress_results")),
+                   "thermal stress; heat transfer (how hot a part gets, heat sinks, warming up and cooling down)",
+                   ("analyze_stress", "analyze_heat", "stress_results")),
     "flow": ("CFD: the flow of air, water or another fluid around a part (drag, lift, wind load) or through one "
              "(pressure drop, how the flow divides), solved with OpenFOAM",
              ("analyze_flow", "flow_results")),
@@ -72,8 +72,8 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
                 ("estimate_cost", "estimate_assembly_cost", "shop_rates")),
     "shaping": ("draft, split, offset a solid, compression springs",
                 ("draft", "split", "offset_solid", "spring")),
-    "rendering": ("pictures for show: the appearance library, the environment (backdrop, lights, floor, shadows; "
-                  "ready-made or described) and rendered pictures",
+    "rendering": ("pictures for show: the appearance library, the environment (backdrop, lights, floor, shadows) "
+                  "and rendered pictures",
                   ("list_appearances", "set_environment", "render_image")),
     "engineering": ("hand calculations: ISO fits and press fits, tolerance stacks, bearing life, shafts, fatigue "
                     "under repeated loads, keys and keyways, beams, timing belts",
