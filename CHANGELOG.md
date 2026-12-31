@@ -10,6 +10,13 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- **Export and import projects** as one `.ofproj` file (a zip archive): the model, its files, every
+  conversation, the version history (optional) and the usage record. **⋯ → Export project…** in the app,
+  **Import project…** in the sidebar or dropping the file on the app; `openfillet project list | export |
+  import` on the command line, without FreeCAD. An import is a new project, never a replacement; paths
+  that leave the project folder are skipped, a damaged model is refused and the unpacked size is limited.
+  New `GET /api/projects/<id>/archive` and `POST /api/projects/import`. See
+  [docs/projects.md](docs/projects.md).
 - **Hands-on mode** in the app's 3D view (the **Hands-on** button, or H): the parts get their weight and
   lie on a floor under gravity, and you handle them with the mouse. Drag a part to lift it, carry it, push
   another with it or let it drop; a part on a joint moves as the joint lets it, as far as its limits (press

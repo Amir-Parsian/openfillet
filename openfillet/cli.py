@@ -39,6 +39,7 @@ import json
 import os
 import shlex
 import sys
+import time
 from typing import Any, Dict, List, Optional
 
 from . import __version__
@@ -89,7 +90,7 @@ def apply_standalone_defaults(args: argparse.Namespace) -> None:
 
     if not args.config:
         args.config = config_path(standalone=True)
-    if getattr(args, "command", None) == "serve" and not args.data:
+    if getattr(args, "command", None) in ("serve", "project") and not args.data:
         args.data = data_dir(standalone=True)
 
 
@@ -422,6 +423,78 @@ def cmd_config_path(args) -> int:
     from .config import config_path
 
     print(args.config or config_path())
+    return 0
+
+
+def _project_store(args):
+    from .config import data_dir
+    from .web.store import ProjectStore
+
+    return ProjectStore(args.data or data_dir())
+
+
+def _find_project(store, ref: str):
+    """A project by its id, the start of its id, or its name (case ignored)."""
+    projects = store.list()
+    ref = (ref or "").strip()
+    for match in (lambda p: p.id == ref, lambda p: p.name.casefold() == ref.casefold(),
+                  lambda p: len(ref) >= 4 and p.id.startswith(ref.lower())):
+        found = [p for p in projects if match(p)]
+        if len(found) == 1:
+            return found[0]
+        if len(found) > 1:
+            raise SystemExit("openfillet: %r names %d projects: %s. Give its id."
+                             % (ref, len(found), ", ".join("%s (%s)" % (p.name, p.id) for p in found)))
+    raise SystemExit("openfillet: no project %r in %s ('openfillet project list' lists them)" % (ref, store.root))
+
+
+def _size(n: float) -> str:
+    return "%.1f MB" % (n / 1048576.0) if n >= 1048576 else "%.0f KB" % (n / 1024.0)
+
+
+def cmd_project(args) -> int:
+    """List, export and import the desktop app's projects (no FreeCAD needed)."""
+    from .web import archive, project_lock
+    from .web.store import StoreError
+
+    store = _project_store(args)
+    if args.action == "list":
+        projects = store.list()
+        if not projects:
+            print("No projects in %s" % store.root)
+        for p in projects:
+            print("%s  %s  %s" % (p.id, time.strftime("%Y-%m-%d %H:%M", time.localtime(p.updated)), p.name))
+        return 0
+    if args.action == "export":
+        project = _find_project(store, args.project)
+        out = args.output or archive.archive_name(project)
+        if os.path.isdir(out):
+            out = os.path.join(out, archive.archive_name(project))
+        if not out.lower().endswith(archive.EXTENSION):
+            out += archive.EXTENSION
+        holder = project_lock.holder(store.project_dir(project.id))
+        if holder is not None:
+            print("Note: the project is open in %s; the archive holds what it last saved."
+                  % project_lock.describe(holder), file=sys.stderr)
+        result = archive.export_project(store, project.id, out, include_history=not args.no_history)
+        print("Exported %s to %s (%d files, %s%s)" % (project.name, result["path"], result["files"],
+                                                      _size(os.path.getsize(result["path"])),
+                                                      "" if result["history"] else ", without version history"))
+        return 0
+    # import
+    try:
+        project, notes = archive.import_project(store, os.path.abspath(os.path.expanduser(args.file)), args.name or "")
+    except StoreError as exc:
+        print("openfillet: %s" % exc, file=sys.stderr)
+        return 1
+    print("Imported %s as project %s in %s" % (project.name, project.id, store.root))
+    if project.profile:
+        settings = _settings(args)
+        if settings.get_profile(project.profile) is None:
+            store.update(project.id, lambda p: setattr(p, "profile", ""))
+            notes.append("The model profile the project used is not set up here, so it uses your default model.")
+    for note in notes:
+        print("Note: %s" % note)
     return 0
 
 
@@ -1106,6 +1179,28 @@ def build_parser() -> argparse.ArgumentParser:
     add_freecad_argument(explode)
     explode.set_defaults(func=cmd_explode)
 
+    project = sub.add_parser("project", help="list, export and import the app's projects (.ofproj files)",
+                             description="List the desktop app's projects, export one as an .ofproj file (its "
+                                         "model, files, conversations and version history), or import an .ofproj "
+                                         "file as a new project. Needs no FreeCAD.")
+    project_sub = project.add_subparsers(dest="action", metavar="ACTION")
+    project_sub.required = True
+    p_list = project_sub.add_parser("list", help="list the projects, the most recently changed first")
+    p_export = project_sub.add_parser("export", help="write a project to an .ofproj file")
+    p_export.add_argument("project", help="the project's name or id (or the start of its id)")
+    p_export.add_argument("output", nargs="?",
+                          help="the file or folder to write (default: the project's name.ofproj, here)")
+    p_export.add_argument("--no-history", action="store_true",
+                          help="leave out the earlier versions of the model (a smaller file)")
+    p_import = project_sub.add_parser("import", help="add an .ofproj file as a new project")
+    p_import.add_argument("file", help="the .ofproj file")
+    p_import.add_argument("--name", help="a name for the new project (default: the archived project's)")
+    data_help = "the projects folder (default: the desktop app's, or $OPENFILLET_DATA)"
+    project.add_argument("--data", help=data_help)
+    for p in (p_list, p_export, p_import):  # also after the action; SUPPRESS keeps the value given before it
+        p.add_argument("--data", default=argparse.SUPPRESS, help=data_help)
+    project.set_defaults(func=cmd_project)
+
     for name, func, help_text in (
         ("profiles", cmd_profiles, "list provider profiles"),
         ("tools", cmd_tools, "list the CAD tools"),
@@ -1208,7 +1303,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
 
 _COMMANDS = ("app", "chat", "serve", "bench", "mcp", "profiles", "tools", "config-path", "models", "consent",
-             "install-freecad", "explode")
+             "install-freecad", "explode", "project")
 
 
 def _default_to_app(argv: List[str]) -> List[str]:

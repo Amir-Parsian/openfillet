@@ -764,6 +764,9 @@ is the same page the web app serves, so there is one UI to maintain.
   `files/`, which is also the copilot's `file_root`: `import_file` and `export_file` resolve paths
   there and refuse anything outside it. `manage_document` is not offered, so the copilot cannot
   switch away from the project's document.
+- **A project in one file.** `web/archive.py` writes a project folder as an `.ofproj` zip and imports one
+  as a new project (new id, whitelisted names only, size limits), without FreeCAD; the service exports
+  under the project's lock while no turn runs ([docs/projects.md](docs/projects.md)).
 - **One FreeCAD thread.** `serve()` binds the `FreeCADWorker` to the main thread and runs HTTP in a
   background thread. Every FreeCAD job (agent tool calls, the `<freecad_context>` builder, imports,
   exports, saves) is queued to it. Before a project's job runs, its document becomes

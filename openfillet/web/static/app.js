@@ -68,6 +68,7 @@
     stop: $("#stop"),
     undo: $("#undo"),
     fileInput: $("#file-input"),
+    importInput: $("#import-input"),
     fileList: $("#file-list"),
     dropzone: $("#dropzone"),
     dialog: $("#project-dialog"),
@@ -1168,6 +1169,68 @@
     }
   }
 
+  // ------------------------------------------------------------------
+  // a whole project in one file (.ofproj): export and import
+  // ------------------------------------------------------------------
+  async function exportProject(history = true) {
+    const p = state.project;
+    if (!p) return;
+    toast(`Exporting ${p.name}…`, "info", 3000);
+    try {
+      const res = await fetch(`${projectUrl(p.id, "/archive")}?history=${history ? 1 : 0}`);
+      if (!res.ok) {
+        let msg = `${res.status} ${res.statusText}`;
+        try { msg = (await res.json()).error || msg; } catch (_) { /* keep status */ }
+        throw new Error(msg);
+      }
+      const blob = await res.blob();
+      const name = filenameFrom(res.headers.get("Content-Disposition")) || "project.ofproj";
+      const url = URL.createObjectURL(blob);
+      const a = h("a", { href: url, download: name });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+      toast(`Exported ${p.name} (${fmtSize(blob.size)}).`, "ok", 6000);
+    } catch (err) {
+      toast(`Could not export the project: ${err.message}`, "error", 8000);
+    }
+  }
+
+  function importProject(file) {
+    if (!file) return;
+    if (!/\.ofproj$/i.test(file.name)) {
+      toast(`${file.name} is not an OpenFillet project. Projects are exported as .ofproj files (⋯ → Export project).`,
+        "error", 8000);
+      return;
+    }
+    const max = state.info && state.info.max_upload_bytes;
+    if (max && file.size > max) {
+      toast(`${file.name} is larger than the ${Math.round(max / 1048576)} MB upload limit. Import it with `
+        + "'openfillet project import FILE', or export it again without its version history.", "error", 10000);
+      return;
+    }
+    toast(`Importing ${file.name}…`, "info", 3000);
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/projects/import");
+    xhr.setRequestHeader("X-OpenFillet", "1");
+    xhr.setRequestHeader("Content-Type", "application/zip");
+    xhr.onload = async () => {
+      let data = null;
+      try { data = JSON.parse(xhr.responseText); } catch (_) { /* not JSON */ }
+      if (xhr.status < 200 || xhr.status >= 300) {
+        toast(`Could not import ${file.name}: ${(data && data.error) || `error ${xhr.status}`}`, "error", 10000);
+        return;
+      }
+      toast(`Imported ${data.project.name}.`, "ok");
+      for (const note of data.notes || []) toast(note, "info", 10000);
+      await loadProjects();
+      openProject(data.project.id);
+    };
+    xhr.onerror = () => toast(`Could not import ${file.name}: the connection to the server failed`, "error", 8000);
+    xhr.send(file);
+  }
+
   async function projectAction(action) {
     closeMenus();
     const p = state.project;
@@ -1188,6 +1251,8 @@
       }
     } else if (action === "usage") {
       if (window.CopilotCost) window.CopilotCost.showDetails();
+    } else if (action === "export") {
+      exportProject(true);
     } else if (action === "reset") {
       if (!confirm("Start a new conversation? This one is kept: reopen it from ⋯ → Conversations. " +
         "The model and its files stay as they are.")) return;
@@ -2157,6 +2222,15 @@
       disabled: needProject || (state.busy ? "The copilot is working" : "") });
     projectCmd("edit", "Rename or describe the project…", () => projectAction("edit"), {
       keywords: ["rename", "edit", "name", "description", "title"] });
+    projectCmd("export", "Export the project…", () => exportProject(true), {
+      detail: "The whole project in one .ofproj file: model, files, conversations and versions",
+      keywords: ["export", "backup", "archive", "save", "share", "move", "ofproj", "zip"] });
+    projectCmd("export-small", "Export the project without its version history", () => exportProject(false), {
+      detail: "A smaller .ofproj file: the current model, files and conversations",
+      keywords: ["export", "backup", "archive", "share", "ofproj", "small", "history"], searchOnly: true });
+    cmd("import-project", "Import a project…", () => els.importInput.click(), {
+      detail: "Open a project exported from OpenFillet (.ofproj) as a new project",
+      keywords: ["import", "open", "restore", "backup", "archive", "load", "ofproj"] });
     projectCmd("delete", "Delete the project…", () => projectAction("delete"), {
       detail: "With its model, files and conversation", keywords: ["remove", "trash", "erase"] });
 
@@ -2397,6 +2471,12 @@
         getProfile: () => state.profiles.profiles.find((p) => p.id === (els.profile.value || state.profiles.default)) });
     }
     $("#new-project").addEventListener("click", () => openDialog("create"));
+    $("#import-project").addEventListener("click", () => els.importInput.click());
+    els.importInput.addEventListener("change", () => {
+      const file = els.importInput.files[0];
+      els.importInput.value = "";
+      importProject(file);
+    });
     if (window.CopilotWelcome) {
       window.CopilotWelcome.init({
         api, h, toast, loadProjects, openProject, writeToCopilot, openSettings,
@@ -2478,7 +2558,11 @@
       e.preventDefault();
       depth = 0;
       document.body.classList.remove("dragging");
-      if (state.project) uploadFiles([...e.dataTransfer.files]);
+      const dropped = [...e.dataTransfer.files];
+      const archives = dropped.filter((f) => /\.ofproj$/i.test(f.name));
+      archives.forEach(importProject);  // a project file opens as a new project
+      if (archives.length === dropped.length) return;
+      if (state.project) uploadFiles(dropped.filter((f) => !archives.includes(f)));
       else toast("Create or open a project first, then drop your files.", "error");
     });
 

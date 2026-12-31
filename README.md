@@ -784,6 +784,11 @@ How it behaves:
 
 - Every turn is saved: the model (`model.FCStd`), the uploaded files and the conversation stay in the
   project folder, and the app continues where you left off the next time you start it.
+- **A project in one file.** **⋯ → Export project…** writes the model, its files, the conversations and
+  the version history into one `.ofproj` file, as a backup or to move it to another computer;
+  **Import project…** in the sidebar (or dropping the file on the app) adds it as a new project. From the
+  command line: `openfillet project list`, `openfillet project export NAME`, `openfillet project import
+  FILE`. See [docs/projects.md](docs/projects.md).
 - If FreeCAD crashes, the app starts it again and tells you; the project is as it was after the last
   finished turn. If it crashes a fourth time within two minutes, the app stops and shows the engine's
   last output.
