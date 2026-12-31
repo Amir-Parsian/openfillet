@@ -5,12 +5,12 @@ Setup, test commands and what a change needs are in [CONTRIBUTING.md](CONTRIBUTI
 ## The model decides, engines compute
 
 OpenFillet is AI-powered, but its analyses come from conventional computational engines that run offline on
-the user's machine: FreeCAD for geometry, Gmsh and CalculiX for stress and heat analysis (FEM), the `dynamics` package
-for rigid-body motion, an installed slicer, plain Python for hand calculations. The model chooses an
-analysis, sets it up through a tool and explains the result. Only the conversation with the model needs a
-network.
+the user's machine: FreeCAD for geometry, Gmsh and CalculiX for stress and heat analysis (FEM), OpenFOAM
+for flow analysis (CFD), the `dynamics` package for rigid-body motion, an installed slicer, plain Python for
+hand calculations. The model chooses an analysis, sets it up through a tool and explains the result. Only the
+conversation with the model needs a network.
 
-Keep it that way, also for analyses the product does not have yet (CFD, electromagnetics, ...):
+Keep it that way, also for analyses the product does not have yet (electromagnetics, ...):
 
 - **A solver computes the result, never the model.** Plain Python where that is enough, otherwise an
   established program the user installs, as CalculiX is.

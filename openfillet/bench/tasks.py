@@ -192,9 +192,12 @@ def validate_task(data: Any, where: str = "task", fixtures_dir: Optional[str] = 
         checks = []
     for i, check in enumerate(checks):
         errors += validate_check(check, "%s: checks[%d]" % (where, i))
-        if isinstance(check, dict) and check.get("type") == "python" and python_checks is not None:
-            if check.get("function") not in python_checks:
-                errors.append("%s: checks[%d]: no function %r in checks.py" % (where, i, check.get("function")))
+        if python_checks is None or not isinstance(check, dict):
+            continue
+        nested = check.get("checks") if check.get("type") == "expression_drives" else None
+        for sub in [check] + [c for c in (nested if isinstance(nested, list) else []) if isinstance(c, dict)]:
+            if sub.get("type") == "python" and sub.get("function") not in python_checks:
+                errors.append("%s: checks[%d]: no function %r in checks.py" % (where, i, sub.get("function")))
     if errors:
         raise TaskError("\n".join(errors))
     return Task(

@@ -141,7 +141,8 @@ def _increment(number, time, disp, verdict=" Convergence"):
 
 def test_load_curve_adds_up_the_converged_increments():
     curve = fem_plastic.load_curve(CCX_OUTPUT % _increment(3, 0.25, 0.9, " Divergence; the increment size is decreased"))
-    assert curve.points == approx([(0.05, 0.08), (0.15, 0.24)])  # the increment that diverged does not count
+    # the increment that diverged does not count
+    assert [x for point in curve.points for x in point] == approx([0.05, 0.08, 0.15, 0.24])
     assert curve.collapsed_at is None
     out = fem_plastic.assess(curve, [(1, 1, True, 0.05, 0.05), (1, 2, True, 0.15, 0.15), (1, 3, False, 0.15, 0.15)],
                              finished=False)

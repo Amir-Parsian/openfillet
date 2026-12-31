@@ -1,0 +1,27 @@
+{
+  "id": "plate-widen",
+  "category": "multi-turn",
+  "description": "The plate test of docs/plate-test.md: a parametric plate with four holes is widened in a second turn, and the holes must stay 10 mm from the edges.",
+  "start": null,
+  "turns": [
+    "Make a flat plate 80 mm wide (along X), 50 mm high (along Y) and 6 mm thick, as a Part Design body. Add four 5 mm through holes, each centred 10 mm from its two nearest edges. Take the width from a spreadsheet parameter named width, and constrain the holes so that they stay 10 mm from the edges when the width changes.",
+    "Change the width parameter to 100 mm. Keep the height, the thickness, the hole diameter and the 10 mm edge distances. What is the distance between the hole centres along X now?"
+  ],
+  "checks": [
+    {"type": "solids", "equals": 1},
+    {"type": "valid"},
+    {"type": "bbox", "label": "100 x 50 x 6 mm", "size": [100, 50, 6]},
+    {"type": "volume", "value": 29528.7611},
+    {"type": "cyl_faces", "label": "four 5 mm through holes", "radius": 2.5, "count": 4, "through": true, "axis": "z"},
+    {"type": "python", "label": "holes 10 mm from the edges", "function": "hole_positions", "args": {"radius": 2.5, "positions": [[10, 10], [90, 10], [10, 40], [90, 40]]}},
+    {"type": "uses_partdesign", "label": "a Part Design body"},
+    {"type": "parameter", "name": "width", "value": 100},
+    {"type": "expression_drives", "label": "width = 120: the plate grows and the holes follow", "parameter": "width", "value": 120, "checks": [
+      {"type": "valid"},
+      {"type": "bbox", "size": [120, 50, 6]},
+      {"type": "cyl_faces", "radius": 2.5, "count": 4, "through": true},
+      {"type": "python", "function": "hole_positions", "args": {"radius": 2.5, "positions": [[10, 10], [110, 10], [10, 40], [110, 40]]}}
+    ]},
+    {"type": "answer_number", "label": "the holes are 80 mm apart along X", "value": 80}
+  ]
+}
