@@ -15,30 +15,57 @@ view](docs/demo/preview.webp)](docs/demo/openfillet-demo.mp4)
 <sub>Recorded in the real app with a real FreeCAD; the model's replies are a scripted replay
 ([tools/demo](tools/demo/make_demo.py)). [Watch the whole film (1 min 48 s)](docs/demo/openfillet-demo.mp4).</sub>
 
-**Install** on Linux or macOS, then run `openfillet`:
+## Contents
 
-```bash
-curl -LsSf https://raw.githubusercontent.com/Amir-Parsian/openfillet/main/install.sh | sh
-```
+- **Get going:** [Quick start](#quick-start) · [Install and start](#install-and-start) ·
+  [Set up a model](#set-up-a-model) · [Use it](#use-it) · [First run](docs/first-run.md)
+- **What it does:** [Overview](#overview) · [Features](#features) · [The CAD tools](#the-cad-tools) ·
+  [What works and what doesn't yet](#what-works-and-what-doesnt-yet) · [Materials and mass](#materials-and-mass)
+- **The app:** [Projects, uploads, 3D view and downloads](#the-app-projects-uploads-3d-view-and-downloads) ·
+  [Long conversations](#long-conversations) · [Cost and limits](#cost-and-limits) ·
+  [What is sent to the model provider](#what-is-sent-to-the-model-provider) ·
+  [Run it as a web server](#run-it-as-a-web-server-instead)
+- **Other ways to use it:** [From an MCP client](#use-from-an-mcp-client) (Claude Desktop, Claude Code,
+  Cursor) · [Headless / CLI](#headless--cli) · [Inside FreeCAD, as an add-on](docs/addon-panel.md)
+- **Guides:** [modelling](docs/modeling.md) · [holes](docs/holes.md) · [drawings](docs/drawings.md) ·
+  [assemblies](docs/assemblies.md) · [sheet metal](docs/sheet-metal.md) · [simulation](docs/simulation.md) ·
+  [stress](docs/fem.md) · [heat](docs/heat.md) · [flow](docs/cfd.md) · [dynamics](docs/dynamics.md) ·
+  [3D printing](docs/printing.md) · [CNC](docs/cam.md) · [cost](docs/part-cost.md) · [all guides](docs/)
+- **Project:** [Benchmark](#benchmark) · [Architecture](#architecture) · [Development](#development) ·
+  [Changelog](CHANGELOG.md) · [License](#license)
 
-On Windows, in PowerShell:
+## Quick start
 
-```powershell
-powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/Amir-Parsian/openfillet/main/install.ps1 | iex"
-```
+1. **Install** OpenFillet. On Linux or macOS:
 
-Or `pipx install openfillet`. The installer offers to download FreeCAD if you don't have it. More: [Install and
-start](#install-and-start), [Set up a model](#set-up-a-model), [Use from an MCP client](#use-from-an-mcp-client),
-[What works and what doesn't yet](#what-works-and-what-doesnt-yet).
+   ```bash
+   curl -LsSf https://raw.githubusercontent.com/Amir-Parsian/openfillet/main/install.sh | sh
+   ```
 
-**Two ways to try it**, both with FreeCAD doing the CAD work on your computer:
+   On Windows, in PowerShell:
 
-- **Without a model: Open sample project** on the first screen. Its replies are scripted, the tool calls
-  are real, and FreeCAD builds an enclosure you can orbit, change and download. No API key is needed.
-  [First run](docs/first-run.md).
-- **With your own model: [the plate test](docs/plate-test.md).** Two requests make a plate with four holes
-  and widen it by 20 mm. The page says what to measure in FreeCAD, so you can check whether the holes
-  kept their distance from the edges and whether the model is still editable. About 20 minutes.
+   ```powershell
+   powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/Amir-Parsian/openfillet/main/install.ps1 | iex"
+   ```
+
+   Or `pipx install openfillet`. The installer offers to download FreeCAD if you don't have it.
+2. **Start it** with `openfillet`. A window opens with your projects, the chat and a 3D view; FreeCAD
+   runs unseen in the background. If it doesn't start, `openfillet --check` shows which FreeCAD it finds.
+3. **Try it without a model:** click **Open sample project** on the first screen. Its replies are
+   scripted, the tool calls are real, and FreeCAD builds an enclosure you can orbit, change and download.
+   No API key is needed. See [First run](docs/first-run.md).
+4. **Connect a model:** open **Settings**, pick a provider (Anthropic, OpenAI, Gemini, a local Ollama and
+   more), enter its API key, then **Fetch**, **Test connection** and **Save**. See
+   [Set up a model](#set-up-a-model).
+5. **Ask for a part.** Create a project, type a request and press **Enter**, for example *"Make a
+   60 × 40 × 20 mm enclosure with 2 mm walls, open at the top, and 3 mm fillets on the outside vertical
+   edges."* More examples: [Use it](#use-it).
+
+Next: [the plate test](docs/plate-test.md) checks your model on two requests (a plate with four holes,
+then 20 mm wider) and says what to measure in FreeCAD; it takes about 20 minutes. Already using Claude
+Desktop, Claude Code or Cursor? [Use OpenFillet from an MCP client](#use-from-an-mcp-client) instead.
+
+## Overview
 
 An AI CAD copilot for [FreeCAD](https://www.freecad.org): text-to-CAD with the LLM of your choice, in its
 own interface, with FreeCAD as the engine in the background. Describe a part in plain language, and the
@@ -107,159 +134,7 @@ installing anything else.
 - **Streaming chat.** Replies stream in. Each tool call shows as a line you can click to expand, and
   Stop cancels mid-reply. The copilot's screenshots show under their step (click to enlarge), every
   message and code block has a copy button, and **Retry** and **Edit** run a request again.
-- **About 120 CAD tools**:
-  - inspect: document overview, object details, topology with geometric filters (for example "top
-    edges"), selection, measure, geometry check, mass properties (mass, centre of mass, inertia)
-  - feature recognition: the holes of a STEP import with their screw sizes ("M6 clearance", "M8 tap
-    drill") and patterns, its fillets, chamfers, pockets, slots and bosses, the part's kind and stock (a
-    turned profile with grooves, sheet metal bends), draft and undercuts, and holes that line up with a
-    mating part; recorded holes work with `fasten` and drawing callouts ([guide](docs/feature-recognition.md))
-  - materials: a library of about 100 engineering materials (metals, plastics, rubbers, composites,
-    ceramics, woods) with the properties the analyses read and their sources, plus FreeCAD's own
-    material library on FreeCAD 1.0+, saved in the document
-  - create: primitives, sketches with constraints, extrude/pad (tapered, two-sided, up to a face),
-    pocket, revolve/groove, loft, sweep, PartDesign bodies, helical compression springs with their rate
-    and stresses
-  - modify: booleans, fillet, chamfer (also unequal or by angle, all edges of a face),
-    shell, draft, split with a plane, offset a solid, linear/polar/mirror patterns and grids,
-    move/rotate, copy, delete ([more modelling](docs/modeling.md))
-  - edit in place: set any property from text with units or an expression, suppress features, reorder
-    a Body's features and set its tip, re-attach sketches, trim and offset sketch geometry
-    (see [docs/editing.md](docs/editing.md))
-  - holes: clearance, tapped, counterbored and countersunk holes for metric screws (M1.6 to M24, coarse
-    and fine), with sizes from ISO tables, inch screws (#0 to 2", UNC/UNF/UNEF/8-UN) from ASME tables, and
-    pipe ports (BSP G/Rp/Rc, NPT; taper ports get a 1:16 tapered bore); radial holes into shafts;
-    threads on shafts, pipe ends and bores; modeled (helical) threads with a clearance for 3D printing;
-    trapezoidal (Tr8x8(P2)) and ACME lead screws and nuts, start chamfers and DIN 76 undercuts; spotfaces,
-    bolt circle and grid patterns, ISO 286 toleranced holes (H7); `bolt_joint` for the VDI 2230 preload,
-    tightening torque and thread engagement. See [docs/holes.md](docs/holes.md).
-  - standard parts: ISO screws, nuts, washers and dowel pins, ball bearings, involute spur, helical and
-    internal gears, racks, timing belt pulleys, roller chain sprockets, shaft collars, retaining rings,
-    spline shafts, T-slot profiles, labelled with their designation; `fasten` puts matching screws (and washers
-    and nuts) into drilled holes, seated and with the right length; inch socket head and flat head
-    screws, nuts and SAE/USS washers (#4 to 1/2 in); set screws, threaded rod, nylon lock nuts, thin and
-    flange nuts, spring washers, fine metric threads, inch hex cap and button head screws, and NdFeB
-    magnets with a mass. See [docs/standard-parts.md](docs/standard-parts.md).
-  - 3D printing hardware: pockets for brass heat-set inserts, nut traps (with a slot to slide the nut in)
-    and magnets, with print clearance; `fasten` fills them. See [docs/print-hardware.md](docs/print-hardware.md).
-  - text and logos: engrave or emboss part numbers and labels on flat faces or around cylinders, in
-    any installed font or a built-in single-stroke font for CNC, and logos from SVG or DXF files; the
-    text stays editable. See [docs/text.md](docs/text.md).
-  - sheet metal: bent parts from a base with flanges, hems and jogs, bend reliefs, boxes whose corners
-    close, holes on any face, and the flat pattern from the K-factor (or your bend table) as a DXF with
-    bend lines and bend notes; changing the thickness or a flange rebuilds both
-    ([guide](docs/sheet-metal.md)); bent parts from STEP files unfold into flat patterns too; thickness
-    by gauge, springback and the angle to bend to, press brake force and V die, a bend order, grain
-    direction, the blank's mass and count per stock sheet, and a CSV press brake setup sheet; embosses,
-    ribs, louvres, extruded holes for tapping and self-clinching nuts, studs and standoffs
-  - parametric: parameter spreadsheets and expressions; design variants run a table of sizes or a
-    sweep of one parameter (or a grid of two), check, measure and export each against limits, pick the
-    best and write a report, and keep the table in the document; goal seek finds the value for a target
-    mass or size
-    ([docs/variants.md](docs/variants.md))
-  - assemblies: add parts as links, mate them with joints (FreeCAD's Assembly workbench) with limits,
-    screw, gear, belt and rack-and-pinion couplings, edit joints in place, check for collisions and
-    clearances, motion studies that find the first colliding step (with an animated GIF), exploded
-    views and drawings, the parts separated on a board, bill of materials, mass, centre of gravity and
-    inertia, removing, replacing and patterning parts, holes in mating parts that don't line up
-  - dynamic simulation: an assembly over time as rigid bodies under gravity, motors, springs, dampers
-    and forces, with joint limits and friction, a floor and contact between parts, also in holes,
-    hollows and inside corners (a pin drops into its hole, a ball stays in a bowl); gears, belts, racks
-    and screws couple their joints, and distance, parallel, perpendicular and angle joints hold; joint
-    and tooth forces, motor torque, power and work, events with their times, a CSV of every sample and
-    an animated GIF; and the forces on one part at its worst moment, ready for a stress analysis
-    ([docs/dynamics.md](docs/dynamics.md))
-  - files: STEP, IGES, BREP, STL, OBJ and 3MF import/export
-  - meshes: measure imported STL/OBJ/3MF/PLY meshes (volume, watertightness), repair them, convert
-    them to editable solids, scale and combine them ([guide](docs/meshes.md))
-  - 2D: DXF and SVG drawings import as sketches; faces, sections and projections export as DXF or SVG
-    for laser, waterjet, plasma and CNC-router cutting (see [2D drawings](docs/dxf-svg.md))
-  - drawings: dimensioned engineering drawings (TechDraw) on ISO sheets with grid zones and a filled-in
-    title block (general tolerance, surface finish), views in first- or third-angle projection, overall
-    dimensions, hole callouts and positions, centre lines, section (also offset and aligned), detail and
-    broken views (zigzag or S-breaks), tolerances and ISO 286 fits, GD&T (datums, datum targets, feature
-    control frames with composite rows, projected and common zones) and surface
-    texture symbols, notes, and a parts list with balloons for assemblies; exported as PDF, SVG and
-    layered DXF, also without the GUI ([guide](docs/drawings.md))
-  - manufacturing checks: 3D printing (FDM/SLA overhangs, bridges, thin walls, small holes, build volume,
-    print orientation) and CNC milling, sheet metal and injection moulding (corner radii, undercuts, drill
-    sizes, draft); the web app highlights each issue's faces. See [docs/dfm.md](docs/dfm.md).
-  - CNC toolpaths: facing, pockets (offset or adaptive), drilling and thread milling of the holes the
-    hole tool made, 45 degree chamfers with a V-bit, and cut-outs and the outline with holding tabs,
-    milled from the top with FreeCAD's CAM workbench, and from the bottom in a second setup after
-    turning the stock over (with how to zero it again); feeds and speeds from the stock material and the
-    end mill; G-code for Grbl, LinuxCNC, Mach3/4 or Marlin in mm or inches, with coolant, Z probing on a
-    touch plate or an air cut; the machining time with acceleration; a material-removal simulation that
-    finds gouges and rapids through the stock; an SVG preview and a setup sheet. See
-    [docs/cam.md](docs/cam.md).
-  - slicing for 3D printing: G-code (or Prusa binary G-code, or a Bambu .gcode.3mf) from the slicer you
-    have installed (PrusaSlicer, OrcaSlicer, Bambu Studio, ElegooSlicer; CuraEngine experimental) with its
-    profile for your printer, with print time, filament and cost, and a bed-size check for common printers;
-    a rough estimate when no slicer is installed. 3MF exports keep names, colours, materials and
-    assemblies as multi-part objects. See [docs/printing.md](docs/printing.md).
-  - efficient 3D printing: a print plan for a part (the orientation, the slicer settings for a fast,
-    strong or fine print, supports and brim, and the design changes that save support, filament and time,
-    with what each saves), and the design rules of printing for your material and nozzle (walls, holes,
-    fits, overhangs, warping, strength). See [docs/print-design.md](docs/print-design.md).
-  - manufacturing cost estimates: a rough price per part and per batch (1, 10, 100) for 3D printing in
-    plastic or metal, CNC milling (with drilling and tapping), CNC turning from bar (round parts found
-    from their faces), laser-cut sheet metal or plate, and injection moulding with the mould's cost
-    (size, complexity, side actions for undercuts) and the cycle from the wall; surface finishes by area;
-    material, machine time and setup costs, every rate adjustable, and your shop's rates, prices and
-    markup saved in the project; the last slicer and toolpath times reused; a comparison of the
-    processes that suit the part, with moulding's break-even quantity; and the cost of a whole assembly:
-    made parts, bought standard parts with price breaks, sheet metal nested on stock sheets and fitting
-    labour, with the largest costs; quote sheets (.md, .csv) to share, and costs in the bill of
-    materials; an estimate, not a quote. See [docs/part-cost.md](docs/part-cost.md).
-  - simulation: which analysis answers which question, and how they work together, is in
-    [docs/simulation.md](docs/simulation.md)
-  - stress analysis (FEA): will the part hold? Fixed, sliding, symmetry (at any angle), moved and
-    elastic (spring) faces; forces, pressures, torques, moments, remote and bearing loads, its own
-    weight, spinning, heating and faces held hot or cold; mesh refinement at faces, edges and points;
-    peak von Mises stress and deflection with where they are, the safety factor against yield and a
-    colour stress plot (also on the part in the web app's 3D view), solved with Gmsh and CalculiX like
-    FreeCAD's FEM workbench; natural frequencies and mode shapes with a resonance check against a motor's
-    speed; linear buckling factors; a fatigue check for loads that repeat (safety factor and estimated
-    life), a fracture check for brittle materials such as cast iron, a mesh-convergence check with a
-    warning when the peak sits in a sharp inside corner, large deflections for thin parts that bend
-    a lot, yielding (plasticity: how far the part gives, and what stays bent when the load is taken
-    off), and moving parts that only their own inertia holds (inertia relief), with the loads a dynamic
-    simulation found. See [docs/fem.md](docs/fem.md).
-  - stress analysis of several parts together, each with its material, bonded or in contact with
-    friction: each part's stress and safety factor and the force every connection carries. See
-    [docs/fem-assembly.md](docs/fem-assembly.md).
-  - vibration, shock and drop: how much a part moves and whether it holds when it is shaken over a
-    range of frequencies, hit by a shock pulse or dropped on a floor, with damping. See
-    [docs/vibration.md](docs/vibration.md).
-  - heat transfer (FEA): how hot does the part get? Heat sources (power or flux on faces, or generated
-    inside the part), cooling by air or liquid (convection), radiation and faces held at a temperature;
-    the steady state, or warming up and cooling down over time; the hottest and coldest points, the heat
-    through every condition with its balance, the thermal resistance of a heat sink, a check against a
-    temperature limit, the time to reach a temperature, and a colour temperature plot (also on the part
-    in the web app's 3D view); the thermal stress of the result with the stress analysis. See
-    [docs/heat.md](docs/heat.md).
-  - topology optimisation: where material can be removed from a part while it stays stiff under its
-    loads; the result is a mesh to remodel from, with a stress check of it. See
-    [docs/topology.md](docs/topology.md).
-  - flow analysis (CFD): the flow of air, water or another fluid around a part (drag, lift, the wind's
-    force and moment, with a fixed or moving ground) or through one (pressure drop, loss coefficient, how
-    the flow divides between outlets), laminar or turbulent, with a colour picture of speed or pressure
-    on a cut through the flow or of the pressure on the walls (also on the part in the web app's 3D
-    view), solved with OpenFOAM, which you install separately. See [docs/cfd.md](docs/cfd.md).
-  - simulation in the app: a dynamics run plays in the 3D view on a timeline, with charts of joint
-    positions, speeds, forces, torque, power and energy; every analysis is kept as a study that can
-    be run again after the model changed, old and new numbers side by side. See
-    [docs/simulation-app.md](docs/simulation-app.md).
-  - hand calculations: ISO 286 fits and press fits (holding torque, shrink temperature), tolerance
-    stack-ups (worst case and RSS), bearing life (ISO 281), shaft strength, fatigue under repeated loads
-    (endurance limit, notch factors, safety factor and life in cycles, also from a stress analysis), DIN 6885
-    keys with the keyway cut into the shaft or hub, beams and timing belt drives. See
-    [docs/engineering.md](docs/engineering.md).
-  - view: screenshots for vision models (rendered on the server when FreeCAD runs without its GUI)
-  - looks for show: appearances from a library (woods, metals, plastics, glass, paints, stone), the
-    environment (backdrop, lights, floor, shadows, reflections; ten ready-made or described) and
-    rendered pictures ([guide](docs/appearance.md))
-  - escape hatch: `run_python` (asks for your approval) and `inspect_api` for FreeCAD API lookup
+- **About 120 CAD tools**, from sketches and fillets to drawings, analyses and toolpaths: see [The CAD tools](#the-cad-tools).
 - **Works with both FreeCAD workflows.** Tools detect Part (CSG) versus PartDesign (Body and feature
   chain) and create the right feature type.
 - **Safe by construction.** Each change runs in its own undo transaction ("Copilot: fillet"). If a
@@ -304,6 +179,168 @@ installing anything else.
   (none published yet). It also checks a FreeCAD file you made against a task
   ([the plate test](docs/plate-test.md)) and runs [CADGenBench](docs/cadgenbench.md).
 - **MCP server.** Use the CAD tools from Claude Desktop, Claude Code, Cursor or another MCP client.
+
+### The CAD tools
+
+About 120 tools, grouped by what they do, most with a link to their guide.
+
+<details>
+<summary><b>Show all the tools</b></summary>
+
+- inspect: document overview, object details, topology with geometric filters (for example "top
+  edges"), selection, measure, geometry check, mass properties (mass, centre of mass, inertia)
+- feature recognition: the holes of a STEP import with their screw sizes ("M6 clearance", "M8 tap
+  drill") and patterns, its fillets, chamfers, pockets, slots and bosses, the part's kind and stock (a
+  turned profile with grooves, sheet metal bends), draft and undercuts, and holes that line up with a
+  mating part; recorded holes work with `fasten` and drawing callouts ([guide](docs/feature-recognition.md))
+- materials: a library of about 100 engineering materials (metals, plastics, rubbers, composites,
+  ceramics, woods) with the properties the analyses read and their sources, plus FreeCAD's own
+  material library on FreeCAD 1.0+, saved in the document
+- create: primitives, sketches with constraints, extrude/pad (tapered, two-sided, up to a face),
+  pocket, revolve/groove, loft, sweep, PartDesign bodies, helical compression springs with their rate
+  and stresses
+- modify: booleans, fillet, chamfer (also unequal or by angle, all edges of a face),
+  shell, draft, split with a plane, offset a solid, linear/polar/mirror patterns and grids,
+  move/rotate, copy, delete ([more modelling](docs/modeling.md))
+- edit in place: set any property from text with units or an expression, suppress features, reorder
+  a Body's features and set its tip, re-attach sketches, trim and offset sketch geometry
+  (see [docs/editing.md](docs/editing.md))
+- holes: clearance, tapped, counterbored and countersunk holes for metric screws (M1.6 to M24, coarse
+  and fine), with sizes from ISO tables, inch screws (#0 to 2", UNC/UNF/UNEF/8-UN) from ASME tables, and
+  pipe ports (BSP G/Rp/Rc, NPT; taper ports get a 1:16 tapered bore); radial holes into shafts;
+  threads on shafts, pipe ends and bores; modeled (helical) threads with a clearance for 3D printing;
+  trapezoidal (Tr8x8(P2)) and ACME lead screws and nuts, start chamfers and DIN 76 undercuts; spotfaces,
+  bolt circle and grid patterns, ISO 286 toleranced holes (H7); `bolt_joint` for the VDI 2230 preload,
+  tightening torque and thread engagement. See [docs/holes.md](docs/holes.md).
+- standard parts: ISO screws, nuts, washers and dowel pins, ball bearings, involute spur, helical and
+  internal gears, racks, timing belt pulleys, roller chain sprockets, shaft collars, retaining rings,
+  spline shafts, T-slot profiles, labelled with their designation; `fasten` puts matching screws (and washers
+  and nuts) into drilled holes, seated and with the right length; inch socket head and flat head
+  screws, nuts and SAE/USS washers (#4 to 1/2 in); set screws, threaded rod, nylon lock nuts, thin and
+  flange nuts, spring washers, fine metric threads, inch hex cap and button head screws, and NdFeB
+  magnets with a mass. See [docs/standard-parts.md](docs/standard-parts.md).
+- 3D printing hardware: pockets for brass heat-set inserts, nut traps (with a slot to slide the nut in)
+  and magnets, with print clearance; `fasten` fills them. See [docs/print-hardware.md](docs/print-hardware.md).
+- text and logos: engrave or emboss part numbers and labels on flat faces or around cylinders, in
+  any installed font or a built-in single-stroke font for CNC, and logos from SVG or DXF files; the
+  text stays editable. See [docs/text.md](docs/text.md).
+- sheet metal: bent parts from a base with flanges, hems and jogs, bend reliefs, boxes whose corners
+  close, holes on any face, and the flat pattern from the K-factor (or your bend table) as a DXF with
+  bend lines and bend notes; changing the thickness or a flange rebuilds both
+  ([guide](docs/sheet-metal.md)); bent parts from STEP files unfold into flat patterns too; thickness
+  by gauge, springback and the angle to bend to, press brake force and V die, a bend order, grain
+  direction, the blank's mass and count per stock sheet, and a CSV press brake setup sheet; embosses,
+  ribs, louvres, extruded holes for tapping and self-clinching nuts, studs and standoffs
+- parametric: parameter spreadsheets and expressions; design variants run a table of sizes or a
+  sweep of one parameter (or a grid of two), check, measure and export each against limits, pick the
+  best and write a report, and keep the table in the document; goal seek finds the value for a target
+  mass or size
+  ([docs/variants.md](docs/variants.md))
+- assemblies: add parts as links, mate them with joints (FreeCAD's Assembly workbench) with limits,
+  screw, gear, belt and rack-and-pinion couplings, edit joints in place, check for collisions and
+  clearances, motion studies that find the first colliding step (with an animated GIF), exploded
+  views and drawings, the parts separated on a board, bill of materials, mass, centre of gravity and
+  inertia, removing, replacing and patterning parts, holes in mating parts that don't line up
+- dynamic simulation: an assembly over time as rigid bodies under gravity, motors, springs, dampers
+  and forces, with joint limits and friction, a floor and contact between parts, also in holes,
+  hollows and inside corners (a pin drops into its hole, a ball stays in a bowl); gears, belts, racks
+  and screws couple their joints, and distance, parallel, perpendicular and angle joints hold; joint
+  and tooth forces, motor torque, power and work, events with their times, a CSV of every sample and
+  an animated GIF; and the forces on one part at its worst moment, ready for a stress analysis
+  ([docs/dynamics.md](docs/dynamics.md))
+- files: STEP, IGES, BREP, STL, OBJ and 3MF import/export
+- meshes: measure imported STL/OBJ/3MF/PLY meshes (volume, watertightness), repair them, convert
+  them to editable solids, scale and combine them ([guide](docs/meshes.md))
+- 2D: DXF and SVG drawings import as sketches; faces, sections and projections export as DXF or SVG
+  for laser, waterjet, plasma and CNC-router cutting (see [2D drawings](docs/dxf-svg.md))
+- drawings: dimensioned engineering drawings (TechDraw) on ISO sheets with grid zones and a filled-in
+  title block (general tolerance, surface finish), views in first- or third-angle projection, overall
+  dimensions, hole callouts and positions, centre lines, section (also offset and aligned), detail and
+  broken views (zigzag or S-breaks), tolerances and ISO 286 fits, GD&T (datums, datum targets, feature
+  control frames with composite rows, projected and common zones) and surface
+  texture symbols, notes, and a parts list with balloons for assemblies; exported as PDF, SVG and
+  layered DXF, also without the GUI ([guide](docs/drawings.md))
+- manufacturing checks: 3D printing (FDM/SLA overhangs, bridges, thin walls, small holes, build volume,
+  print orientation) and CNC milling, sheet metal and injection moulding (corner radii, undercuts, drill
+  sizes, draft); the web app highlights each issue's faces. See [docs/dfm.md](docs/dfm.md).
+- CNC toolpaths: facing, pockets (offset or adaptive), drilling and thread milling of the holes the
+  hole tool made, 45 degree chamfers with a V-bit, and cut-outs and the outline with holding tabs,
+  milled from the top with FreeCAD's CAM workbench, and from the bottom in a second setup after
+  turning the stock over (with how to zero it again); feeds and speeds from the stock material and the
+  end mill; G-code for Grbl, LinuxCNC, Mach3/4 or Marlin in mm or inches, with coolant, Z probing on a
+  touch plate or an air cut; the machining time with acceleration; a material-removal simulation that
+  finds gouges and rapids through the stock; an SVG preview and a setup sheet. See
+  [docs/cam.md](docs/cam.md).
+- slicing for 3D printing: G-code (or Prusa binary G-code, or a Bambu .gcode.3mf) from the slicer you
+  have installed (PrusaSlicer, OrcaSlicer, Bambu Studio, ElegooSlicer; CuraEngine experimental) with its
+  profile for your printer, with print time, filament and cost, and a bed-size check for common printers;
+  a rough estimate when no slicer is installed. 3MF exports keep names, colours, materials and
+  assemblies as multi-part objects. See [docs/printing.md](docs/printing.md).
+- efficient 3D printing: a print plan for a part (the orientation, the slicer settings for a fast,
+  strong or fine print, supports and brim, and the design changes that save support, filament and time,
+  with what each saves), and the design rules of printing for your material and nozzle (walls, holes,
+  fits, overhangs, warping, strength). See [docs/print-design.md](docs/print-design.md).
+- manufacturing cost estimates: a rough price per part and per batch (1, 10, 100) for 3D printing in
+  plastic or metal, CNC milling (with drilling and tapping), CNC turning from bar (round parts found
+  from their faces), laser-cut sheet metal or plate, and injection moulding with the mould's cost
+  (size, complexity, side actions for undercuts) and the cycle from the wall; surface finishes by area;
+  material, machine time and setup costs, every rate adjustable, and your shop's rates, prices and
+  markup saved in the project; the last slicer and toolpath times reused; a comparison of the
+  processes that suit the part, with moulding's break-even quantity; and the cost of a whole assembly:
+  made parts, bought standard parts with price breaks, sheet metal nested on stock sheets and fitting
+  labour, with the largest costs; quote sheets (.md, .csv) to share, and costs in the bill of
+  materials; an estimate, not a quote. See [docs/part-cost.md](docs/part-cost.md).
+- simulation: which analysis answers which question, and how they work together, is in
+  [docs/simulation.md](docs/simulation.md)
+- stress analysis (FEA): will the part hold? Fixed, sliding, symmetry (at any angle), moved and
+  elastic (spring) faces; forces, pressures, torques, moments, remote and bearing loads, its own
+  weight, spinning, heating and faces held hot or cold; mesh refinement at faces, edges and points;
+  peak von Mises stress and deflection with where they are, the safety factor against yield and a
+  colour stress plot (also on the part in the web app's 3D view), solved with Gmsh and CalculiX like
+  FreeCAD's FEM workbench; natural frequencies and mode shapes with a resonance check against a motor's
+  speed; linear buckling factors; a fatigue check for loads that repeat (safety factor and estimated
+  life), a fracture check for brittle materials such as cast iron, a mesh-convergence check with a
+  warning when the peak sits in a sharp inside corner, large deflections for thin parts that bend
+  a lot, yielding (plasticity: how far the part gives, and what stays bent when the load is taken
+  off), and moving parts that only their own inertia holds (inertia relief), with the loads a dynamic
+  simulation found. See [docs/fem.md](docs/fem.md).
+- stress analysis of several parts together, each with its material, bonded or in contact with
+  friction: each part's stress and safety factor and the force every connection carries. See
+  [docs/fem-assembly.md](docs/fem-assembly.md).
+- vibration, shock and drop: how much a part moves and whether it holds when it is shaken over a
+  range of frequencies, hit by a shock pulse or dropped on a floor, with damping. See
+  [docs/vibration.md](docs/vibration.md).
+- heat transfer (FEA): how hot does the part get? Heat sources (power or flux on faces, or generated
+  inside the part), cooling by air or liquid (convection), radiation and faces held at a temperature;
+  the steady state, or warming up and cooling down over time; the hottest and coldest points, the heat
+  through every condition with its balance, the thermal resistance of a heat sink, a check against a
+  temperature limit, the time to reach a temperature, and a colour temperature plot (also on the part
+  in the web app's 3D view); the thermal stress of the result with the stress analysis. See
+  [docs/heat.md](docs/heat.md).
+- topology optimisation: where material can be removed from a part while it stays stiff under its
+  loads; the result is a mesh to remodel from, with a stress check of it. See
+  [docs/topology.md](docs/topology.md).
+- flow analysis (CFD): the flow of air, water or another fluid around a part (drag, lift, the wind's
+  force and moment, with a fixed or moving ground) or through one (pressure drop, loss coefficient, how
+  the flow divides between outlets), laminar or turbulent, with a colour picture of speed or pressure
+  on a cut through the flow or of the pressure on the walls (also on the part in the web app's 3D
+  view), solved with OpenFOAM, which you install separately. See [docs/cfd.md](docs/cfd.md).
+- simulation in the app: a dynamics run plays in the 3D view on a timeline, with charts of joint
+  positions, speeds, forces, torque, power and energy; every analysis is kept as a study that can
+  be run again after the model changed, old and new numbers side by side. See
+  [docs/simulation-app.md](docs/simulation-app.md).
+- hand calculations: ISO 286 fits and press fits (holding torque, shrink temperature), tolerance
+  stack-ups (worst case and RSS), bearing life (ISO 281), shaft strength, fatigue under repeated loads
+  (endurance limit, notch factors, safety factor and life in cycles, also from a stress analysis), DIN 6885
+  keys with the keyway cut into the shaft or hub, beams and timing belt drives. See
+  [docs/engineering.md](docs/engineering.md).
+- view: screenshots for vision models (rendered on the server when FreeCAD runs without its GUI)
+- looks for show: appearances from a library (woods, metals, plastics, glass, paints, stone), the
+  environment (backdrop, lights, floor, shadows, reflections; ten ready-made or described) and
+  rendered pictures ([guide](docs/appearance.md))
+- escape hatch: `run_python` (asks for your approval) and `inspect_api` for FreeCAD API lookup
+
+</details>
 
 ## What works and what doesn't yet
 
