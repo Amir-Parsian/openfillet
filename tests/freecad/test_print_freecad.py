@@ -98,3 +98,24 @@ def test_slicing_with_prusaslicer(run, doc, root, Part, monkeypatch):
     cost = run("estimate_cost", object="Cube", process="fdm", material="PLA")
     assert cost["details"]["print_time_h"] == pytest.approx(est["print_time_s"] / 3600.0 / 2, abs=0.01)
     assert cost["details"]["basis"].startswith("slicer")
+
+
+@needs_prusa
+def test_pause_and_filament_change_with_prusaslicer(run, doc, root, Part, monkeypatch):
+    from openfillet.slicing import gcode
+
+    monkeypatch.setenv(finder.ENV_VAR, PRUSA[0].command[0])
+    part(doc, "Box", Part.makeBox(20, 20, 10))
+    res = run("slice_for_print", objects=["Box"], printer="Prusa MK4", material="PLA", layer_height=0.2,
+              pause_at=[4.0], color_change_at=[8.0])
+    # text G-code instead of the MK4's binary, so the stops can go in
+    assert res["files"] == ["Box.gcode", "Box.3mf"]
+    stops = res["stops"]
+    assert [(s["kind"], s["command"].split("\\n")[0], s["after_layer_z"]) for s in stops] == [
+        ("pause", "M601", 4.0), ("color_change", "M600", 8.0)]
+    with open(str(root / "Box.gcode"), encoding="utf-8") as fh:
+        info = gcode.analyze(fh)
+    assert [(p["command"], p["z"]) for p in info["pauses"]] == [("M601", 4.0), ("M600", 8.0)]
+    out = run("inspect_gcode", path="Box.gcode", printer="Prusa MK4")
+    assert out["slicer"].startswith("PrusaSlicer") and out["layers"] == 50 and out["bed"]["fits"]
+    assert out["size_mm"][2] == 10.0 and out["print_time_s"] > 60

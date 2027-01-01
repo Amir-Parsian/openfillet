@@ -24,7 +24,7 @@ import zipfile
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from . import printers, profiles, results
+from . import gcode, printers, profiles, results
 from .finder import Slicer, clean_env, user_profiles_dirs
 
 SUPPORTS = ("auto", "none", "build_plate")
@@ -51,6 +51,7 @@ class Job:
     nozzle: Optional[float] = None
     filament_price: Optional[float] = None  # per kg
     copies: int = 1
+    text_gcode: bool = False  # plain text G-code even where the profile writes binary (to insert pauses)
 
 
 @dataclass
@@ -69,6 +70,7 @@ class Plan:
     env: Dict[str, str] = field(default_factory=dict)
     gcode_3mf: bool = False  # also a .gcode.3mf (Bambu printers print those)
     notes: List[str] = field(default_factory=list)
+    commands: Dict[str, str] = field(default_factory=dict)  # pause and color_change G-code of the printer
 
 
 # ----------------------------------------------------------------------
@@ -214,7 +216,9 @@ def _plan_prusa(slicer: Slicer, job: Job) -> Plan:
     cfg["filament_density"] = "%g" % density
     if price is not None:
         cfg["filament_cost"] = "%g" % price
-    binary = str(cfg.get("binary_gcode", "0")).strip() == "1"
+    binary = str(cfg.get("binary_gcode", "0")).strip() == "1" and not job.text_gcode
+    if job.text_gcode:
+        cfg["binary_gcode"] = "0"
     ext = ".bgcode" if binary else ".gcode"
     ini = os.path.join(job.work, "config.ini")
     profiles.write_ini(profiles.sanitize(cfg), ini)
@@ -225,6 +229,9 @@ def _plan_prusa(slicer: Slicer, job: Job) -> Plan:
     p = Plan(slicer, argv, job.work, ext, presets, _settings_prusa(cfg),
              [bed[0], bed[1], height] if bed and height else None, density, price,
              profiles._num(cfg.get("filament_diameter")) or printers.FILAMENT_DIAMETER, fil_type)
+    # PrusaSlicer's own defaults where the profile leaves them out: M601 and M600
+    p.commands = gcode.commands_for(str(cfg.get("gcode_flavor", "")), str(cfg.get("pause_print_gcode", "M601")),
+                                    str(cfg.get("color_change_gcode", "M600")))
     return p
 
 
@@ -342,9 +349,12 @@ def _plan_orca(slicer: Slicer, job: Job) -> Plan:
                 "walls": _int(pcfg.get("wall_loops")),
                 "brim": 0.0 if brim_type == "no_brim" else
                 "auto" if brim_type == "auto_brim" else profiles._num(pcfg.get("brim_width")) or 0.0}
+    flavor = "bambu" if bambu else str(profiles._first(mcfg.get("gcode_flavor") or ""))
     return Plan(slicer, argv, job.work, ".gcode", {"printer": printer_name, "print": print_name, "filament": fil_name},
                 settings, [bed[0], bed[1], height] if bed and height else None, density, price,
-                profiles._num(fcfg.get("filament_diameter")) or printers.FILAMENT_DIAMETER, fil_type, gcode_3mf=bambu)
+                profiles._num(fcfg.get("filament_diameter")) or printers.FILAMENT_DIAMETER, fil_type, gcode_3mf=bambu,
+                commands=gcode.commands_for(flavor, str(profiles._first(mcfg.get("machine_pause_gcode") or "")),
+                                            str(profiles._first(mcfg.get("color_change_gcode") or ""))))
 
 
 def _cura_definitions(folder: str) -> Dict[str, str]:
