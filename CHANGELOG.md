@@ -46,6 +46,18 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 - The README's **Headless / CLI** section lists `openfillet project list | export | import`, which need no
   FreeCAD.
 
+### Fixed
+
+- `sheet_metal` press brake numbers: a bend that would have to be bent past 180° (a large radius in thin
+  sheet) has no `bend_to_deg` and a note to bottom or roll it, instead of an angle such as 202°.
+- `sheet_metal` `blank` with `grain: y`: the blank is turned so its grain lies along the stock sheet's length
+  (its rolling direction); it was laid across it.
+- `sheet_metal`: a call with both `thickness` and `gauge` is refused; the thickness was dropped silently.
+- `sheet_metal` `bend_table`: a bend outside the rows of its own thickness is interpolated by R/t over all
+  rows before falling back to the chart.
+- `export_flat_pattern` setup sheet (`.csv`): text cells that start like a spreadsheet formula (`=`, `+`,
+  `-`, `@`) are written with a leading `'`, so Excel or LibreOffice does not run them.
+
 ## [0.6.0] - 2027-01-01
 
 ### Added
