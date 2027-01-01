@@ -1006,6 +1006,10 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
             restraint = fem_relief.restraint(mesh, r.body)
             fixed_nodes = sorted({n for n, _dof in restraint})
         r.applied, r.scale = applied, max(given, fem.load_scale(forces, applied))
+        r.forces = forces
+        # the node sets of each support and spring, for their own reactions (see fem.reaction_sets)
+        r.holder_layout = fem.reaction_sets(mesh, supports, spring_nodes=(
+            r.spring_deck.per_spring if r.spring_deck is not None else ()))
         deck = fem.ccx_input(mesh, material, fixed_nodes, forces, supports=general, temperature=temperature,
                              buckling=modes if buckling else 0, springs=r.spring_deck,
                              face_temperatures=face_temps, nonlinear=nonlinear, restraint=restraint,
@@ -1193,7 +1197,7 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
             plasticity["hardening"] = hardening.hardening
         summary = fem.summarize(sol, material, clamp_faces, applied, size, diagonal, min_dim, scale=scale,
                                 report_faces=report_faces, nonlinear=nonlinear,
-                                plastic=bool(plasticity and plasticity["yielded"]))
+                                plastic=bool(plasticity and plasticity["yielded"]), moved=moved or run.inclined)
         if plasticity is not None:
             if unload:
                 left = run.plastic.unloaded
@@ -1240,8 +1244,10 @@ def analyze(ctx: FreeCADContext, a: Dict[str, Any]) -> ToolOutput:
         holders = [sup.describe() for sup in supports] + [sp.describe() for sp in springs]
         if len(holders) > 1 or moved or springs:
             # a large-deflection step prints them for every load increment: the last ones count
-            per = reactions[-(len(holders) + 1):-1] if len(reactions) > len(holders) else []
-            if len(per) == len(holders):
+            blocks = sum(len(entries) for entries in run.holder_layout)
+            per = reactions[-(blocks + 1):-1] if len(reactions) > blocks else []
+            if len(per) == blocks and len(run.holder_layout) == len(holders):
+                per = fem.holder_reactions(per, run.holder_layout, run.forces)
                 rows = [{"support": name, "force_n": [fem.sig(c) for c in r]} for name, r in zip(holders, per)]
                 rows = [row for row, sup in zip(rows, list(supports) + [None] * len(springs))
                         if sup is None or sup.normal is None]  # inclined planes' reactions are not in RF

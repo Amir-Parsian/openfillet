@@ -565,6 +565,17 @@ FEATURES: Tuple[Feature, ...] = (
        "title block notes general tolerance iso 2768 surface finish parts list bom balloons centre lines "
        "centerlines zones", "update_drawing",
        "Add the note 'Break all sharp edges' and set the general tolerance to ISO 2768-f."),
+    _f("drawing-tables", "Revisions, hole table, status stamp", "Drawings",
+       "Add a revision table, a hole table with tagged holes, the ISO 2768 tolerance table, view labels, a status "
+       "stamp and notes for the fillets and chamfers; check the drawing is ready to release.",
+       "revision table revisions rev history hole table hole chart tags coordinates status stamp preliminary "
+       "approved view labels captions tolerance table iso 2768 fillet note chamfer note check review release "
+       "checklist missing callouts", "update_drawing",
+       "Add revision B 'holes moved', a hole table and a PRELIMINARY stamp to the drawing."),
+    _f("drawing-set", "Drawing set in one PDF, ANSI sheets, tables to CSV", "Drawings",
+       "Export every drawing page into one numbered PDF, draw on ANSI A to E sheets, write the tables as CSV.",
+       "multi page pdf drawing set all pages sheets numbered ansi letter tabloid inch sheet csv tables",
+       "export_drawing", "Export all the drawings into one PDF."),
     # -- assemblies --------------------------------------------------------------------------------
     _f("assembly", "Assembly", "Assemblies",
        "Put parts together in an assembly; repeated parts share their geometry.",

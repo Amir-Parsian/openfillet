@@ -10,6 +10,10 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- **Capability films** in `docs/demo/capabilities/`: six short films of the real app, one per area (FEA and
+  a redesign, motion and motor sizing, wind load with OpenFOAM, sheet metal to a quote, 3D printing,
+  assemblies and renders), each from one demanding request. Made again with
+  `tools/demo/make_capabilities.py`; see [docs/launch.md](docs/launch.md#the-capability-films).
 - **Double-click installers** for people who don't use a terminal, attached to each GitHub release: a
   setup program for Windows (per user, no administrator rights, in the Start menu and **Settings → Apps**),
   a disk image with OpenFillet.app for macOS (Apple silicon and Intel) and an AppImage for Linux (x86-64
@@ -35,6 +39,14 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   FreeCAD, instead of quitting with a message nobody sees.
 - `install.sh` adds OpenFillet to the Linux applications menu; `install.ps1` lists it under **Settings →
   Apps** on Windows, whose **Uninstall** runs `openfillet uninstall`.
+- Drawings: `update_drawing` adds a revision table (`revisions`, which also sets the title block's revision), a status
+  stamp (`status`, e.g. PRELIMINARY), view labels (`view_labels`), a hole table with each hole tagged A1, A2 ...
+  (`hole_table`, positions from the view's lower left corner), the ISO 2768 general tolerance table for the sizes on
+  the sheet (`tolerance_table`), and notes for the part's common fillet radius and chamfer found by feature
+  recognition (`edge_notes`). `get_drawing_info` with `check` reviews a drawing before release (empty title block
+  fields, holes and threads without callouts, broken dimensions, overlaps, the status). ANSI A to E sheets;
+  `export_drawing` writes every page into one PDF (`all_pages`, numbering the sheets) and the sheet's tables to
+  `.csv`.
 - 3D printing: `prepare_print` makes the changes a printed part usually needs, each as one feature: vertical holes
   made larger by what they print small, teardrop (or flat-capped) tops on horizontal holes, a 45° chamfer on the
   edges on the bed against elephant's foot, mouse ears at sharp footprint corners, and a resin part hollowed with two
@@ -53,6 +65,15 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   a model, a first request), and its list of CAD tools is folded under its own heading.
 - The README's **Headless / CLI** section lists `openfillet project list | export | import`, which need no
   FreeCAD.
+
+### Fixed
+
+- `analyze_stress` with `displacements` and other loads no longer warns that the support reaction does not
+  balance the loads (the reaction also holds the force that moves the faces).
+- `analyze_stress` `support_reactions_n`: on an edge two supports share, each direction of a node's reaction counts for the one support that holds
+  it in that direction,
+  and the loads on a support's own nodes are taken off its force as they are off the total, so the
+  supports' forces add up to the total instead of counting shared edges twice.
 
 ## [0.6.0] - 2027-01-01
 

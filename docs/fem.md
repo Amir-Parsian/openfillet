@@ -117,6 +117,9 @@ in every direction, or the analysis stops with the "free to move" error.
 **Moved faces.** `displacements` push faces by a given amount instead of a force: a snap-fit hook deflected
 by its mating part, a clip pressed shut. The stresses are those of that deflection and
 `support_reactions_n` lists the force each support takes, so the moved face's entry is the force needed.
+On an edge two supports share, each direction of a node's reaction counts for the support that holds the
+node in that direction (a fixed face before the others), so the supports' forces add up to the total. The total reaction then also holds the force that moves the faces, so
+it is not checked against the other loads (no `equilibrium_error_percent`).
 A face moved along one direction only is free to turn; hold another direction (e.g. `"x": 0`) to keep it
 parallel.
 
