@@ -327,10 +327,18 @@ FEATURES: Tuple[Feature, ...] = (
     _f("cam", "CNC toolpaths (G-code)", "Inspect",
        "Facing, pockets, drilling and profiles with tabs for a CNC mill or router: G-code and machining time.",
        "cam cnc gcode g-code toolpath toolpaths mill milling router routing machining machine time grbl linuxcnc "
-       "mach3 mach4 marlin end mill feeds speeds pocket profile tabs facing drilling spoilboard flip "
+       "mach3 mach4 marlin fanuc haas post-processor postprocessor end mill feeds speeds pocket profile tabs facing drilling spoilboard flip "
        "two-sided second setup bottom inch coolant probe touch plate air cut dry run acceleration preview svg "
        "setup sheet thread milling chamfer v-bit simulation gouge leftover", "generate_toolpaths",
        "Make CNC toolpaths for the part in aluminium with a 6 mm 2-flute end mill, as grbl G-code."),
+    _f("cnc-machine", "Your CNC machine (post-processor)", "Inspect",
+       "Save your mill or router: controller, travel, spindle and feed limits, tool numbers, offsets, start and end "
+       "lines. Toolpaths are then posted as G-code for that machine.",
+       "cnc machine post-processor postprocessor post controller dialect fanuc haas grbl linuxcnc mach3 marlin vmc "
+       "router mill travel envelope tool table magazine atc tool changer g43 g54 g28 g53 work offset tool length "
+       "program number header footer start end gcode g-code", "cnc_machine",
+       "Save my CNC machine so that toolpaths are posted for it; ask me for its controller, travel, spindle "
+       "range and tool numbers."),
     _f("part-cost", "Manufacturing cost estimate", "Inspect",
        "A rough price per part and per batch (1, 10, 100) for 3D printing in plastic or metal, CNC milling or "
        "turning, laser-cut sheet metal or plate, or injection moulding, with finishes, "

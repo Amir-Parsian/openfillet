@@ -13,6 +13,12 @@ Dialects (``DIALECTS``):
 - ``mach3`` / ``mach4``: as LinuxCNC; ends with M30.
 - ``marlin`` (Marlin-firmware routers such as MPCNC and LowRider): ``;`` comments, no canned cycles,
   G0 with an explicit feed, ``G4 S`` in seconds, M0 for tool changes.
+- ``fanuc`` and ``haas`` (machining centres): ``%`` and a program number, capitals, a decimal point on
+  every coordinate (without one these controls may read X10 as 0.010 mm), G54, ``G43 H..`` tool length
+  offsets, Z sent home (``G91 G28 Z0.``; ``G53 G0 Z0.`` on Haas) before tool changes and at the end.
+
+A machine differs from its controller's dialect in details: ``Program.overrides`` replaces entries of the
+dialect (see :mod:`openfillet.cam.machine`, which makes them from a saved machine).
 
 Options on a :class:`Program`: ``units`` mm (G21) or inch (G20, every length and feed converted);
 ``coolant`` mist (M7) or flood (M8), off (M9) at tool changes and the end; ``probe`` the thickness of a
@@ -22,6 +28,7 @@ run the whole program that much higher, above the stock, as a dry run.
 
 import math
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -37,7 +44,20 @@ DIALECTS: Dict[str, Dict[str, Any]] = {
               "header": ["G21 G90 G17 G94 G40 G49 G80"], "end": ["M5", "M30"], "dwell": None, "rapid_feed": False},
     "marlin": {"name": "Marlin", "ext": ".gcode", "comment": ";", "canned": False, "m6": False,
                "header": ["G21", "G90"], "end": ["M5"], "dwell": "G4 S%s", "rapid_feed": True},
+    # G4 X (Fanuc) and G4 P with a decimal point (Haas) are seconds on every setting of these controls;
+    # G82's dwell has no such form, so it is written out as moves
+    "fanuc": {"name": "Fanuc", "ext": ".nc", "comment": "()", "canned": True, "m6": True,
+              "header": ["G21", "G90 G17 G94 G40 G49 G80"], "end": ["M5", "M30"], "dwell": "G4 X%s",
+              "rapid_feed": False, "capitals": True, "points": True, "percent": True, "number": "O%04d",
+              "program_number": 1001, "work_offset": "G54", "length_offset": True, "retract": "G28",
+              "probe": None, "expand": ("G82",), "arc_words": "IJ"},
+    "haas": {"name": "Haas", "ext": ".nc", "comment": "()", "canned": True, "m6": True,
+             "header": ["G21", "G90 G17 G94 G40 G49 G80"], "end": ["M5", "M30"], "dwell": "G4 P%s",
+             "rapid_feed": False, "capitals": True, "points": True, "percent": True, "number": "O%05d",
+             "program_number": 1001, "work_offset": "G54", "length_offset": True, "retract": "G53",
+             "probe": None, "expand": ("G82",), "arc_words": "IJ"},
 }
+DIALECTS["mach3"]["probe"] = DIALECTS["mach4"]["probe"] = "G31"  # the others: G38.2
 POSTS = tuple(DIALECTS)
 UNITS = ("mm", "inch")
 COOLANTS = ("none", "mist", "flood")
@@ -47,6 +67,7 @@ PROBE_TRAVEL = 25.0  # mm the probe moves down at most
 PROBE_FEED = 100.0  # mm/min
 LENGTHS = "XYZRIJKQ"
 SPINDLE_WAIT = 2  # seconds to let the spindle get up to speed
+RETRACTS = ("G28", "G53")  # how Z goes to the machine's top; any other value: to the safe height only
 MOTION = ("G0", "G1", "G2", "G3")
 CYCLES = ("G81", "G82", "G83")
 PASSED = MOTION + CYCLES + ("G4", "G80", "G90", "G91", "G98", "G99", "G17")
@@ -92,6 +113,8 @@ class Program:
     coolant: str = "none"  # mist (M7) or flood (M8)
     probe: Optional[float] = None  # touch plate thickness, mm: probe Z after loading each tool
     air_cut: float = 0.0  # mm: run everything this much higher, a dry run above the stock
+    machine: str = ""  # the machine's name, for the header
+    overrides: Dict[str, Any] = field(default_factory=dict)  # entries of DIALECTS[dialect] to replace
 
 
 def _num(v: float, places: int = 3) -> str:
@@ -104,12 +127,28 @@ def extension(dialect: str) -> str:
     return DIALECTS[dialect]["ext"]
 
 
+def dialect_for(name: str, overrides: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """A controller's dialect with a machine's overrides."""
+    if name not in DIALECTS:
+        raise ValueError("unknown post-processor %r; use one of %s" % (name, ", ".join(POSTS)))
+    return dict(DIALECTS[name], **(overrides or {}))
+
+
+def comment_text(text: str, capitals: bool = False) -> str:
+    """What a comment can hold: no brackets, semicolons or line breaks; on controls that read capitals
+    only, no small letters, accents or unusual signs either."""
+    text = re.sub(r"[()\n\r;]", " ", text).strip()
+    if capitals:
+        text = unicodedata.normalize("NFKD", text.replace("_", "-"))
+        text = "".join(c for c in text if not unicodedata.combining(c)).upper()  # a letter without its accent
+        text = " ".join(re.sub(r"[^A-Z0-9 .,+\-*/=#:]", " ", text).split())
+    return text
+
+
 class _Writer:
     def __init__(self, program: Program):
-        if program.dialect not in DIALECTS:
-            raise ValueError("unknown post-processor %r; use one of %s" % (program.dialect, ", ".join(POSTS)))
         self.p = program
-        self.d = DIALECTS[program.dialect]
+        self.d = dialect_for(program.dialect, program.overrides)
         self.lines: List[str] = []
         self.dropped: Dict[str, int] = {}
         self.feed: Optional[float] = None  # the modal F word
@@ -121,11 +160,17 @@ class _Writer:
             raise ValueError("units are mm or inch")
         if program.coolant not in COOLANTS:
             raise ValueError("coolant is none, mist or flood")
+        if program.probe is not None and self.d.get("probe", "G38.2") is None:
+            raise ValueError("the %s post does not probe Z on a touch plate: measure the tool lengths and set the work "
+                             "offset at the machine" % self.d["name"])
+        if program.probe is not None and self.d.get("length_offset"):
+            raise ValueError("a touch plate zeroes Z for each tool, which tool length offsets (G43) do too: use one or "
+                             "the other")
         self.scale = 1.0 / INCH if program.units == "inch" else 1.0
         self.places = 4 if program.units == "inch" else 3
 
     def comment(self, text: str) -> None:
-        text = re.sub(r"[()\n\r;]", " ", text).strip()
+        text = comment_text(text, self.d.get("capitals", False))
         if not text:
             return
         self.lines.append("(%s)" % text if self.d["comment"] == "()" else "; %s" % text)
@@ -154,8 +199,17 @@ class _Writer:
     def length(self, mm: float) -> float:
         return mm * self.scale
 
+    def num(self, v: float, places: int = 3) -> str:
+        """A number with a decimal point, for controls that need one."""
+        s = _num(v, places)
+        return s + "." if self.d.get("points") and "." not in s else s
+
     def words(self, params: Dict[str, float], keys: str) -> str:
-        return " ".join("%s%s" % (k, _num(params[k], self.places)) for k in keys if k in params)
+        return " ".join("%s%s" % (k, self.num(params[k], self.places)) for k in keys if k in params)
+
+    def dwell(self, seconds: float) -> None:
+        if self.d["dwell"] and seconds > 0:
+            self.emit(self.d["dwell"] % self.num(seconds))
 
     def move(self, g: str, params: Dict[str, float]) -> None:
         parts = [g]
@@ -163,18 +217,18 @@ class _Writer:
         if coords:
             parts.append(coords)
         if g in ("G2", "G3"):
-            parts.append(self.words(params, "IJK"))
+            parts.append(self.words(params, self.d.get("arc_words", "IJK")))
         if g == "G0":
             rapid = self.length(self.p.rapid_feed)
             if self.d["rapid_feed"] and self.feed != rapid:
-                parts.append("F%s" % _num(rapid, 1 if self.scale != 1 else 0))
+                parts.append("F%s" % self.num(rapid, 1 if self.scale != 1 else 0))
                 self.feed = rapid
         else:
             f = params.get("F") or self.cut_feed
             if not f:
                 raise ValueError("a cutting move without a feed rate")
             if f != self.feed:
-                parts.append("F%s" % _num(f, 1 if self.scale != 1 else 0))
+                parts.append("F%s" % self.num(f, 1 if self.scale != 1 else 0))
                 self.feed = f
             self.cut_feed = f
         if not coords or all(self.pos[i] is not None and abs(self.pos[i] - params[k]) < 1e-9
@@ -186,15 +240,15 @@ class _Writer:
                 self.pos[i] = params[k]
 
     def cycle(self, g: str, params: Dict[str, float]) -> None:
-        if self.d["canned"]:
+        if self.d["canned"] and g not in self.d.get("expand", ()):
             line = [g, self.words(params, "XYZ"), self.words(params, "R")]
             if g == "G83" and "Q" in params:
-                line.append("Q%s" % _num(params["Q"], self.places))
+                line.append("Q%s" % self.num(params["Q"], self.places))
             if g == "G82" and "P" in params:
                 line.append("P%s" % _num(params["P"]))
             f = params.get("F")
             if f:
-                line.append("F%s" % _num(f, 1 if self.scale != 1 else 0))
+                line.append("F%s" % self.num(f, 1 if self.scale != 1 else 0))
                 self.feed = self.cut_feed = f
             self.emit(" ".join(x for x in line if x))
             self.in_cycle = True
@@ -204,6 +258,9 @@ class _Writer:
             self.pos[2] = None  # R or the starting height: write the next Z move whatever it is
             return
         # expand for controllers without canned cycles
+        if self.in_cycle:
+            self.emit("G80")
+            self.in_cycle = False
         start_z = self.pos[2]
         r = params.get("R", start_z)
         z = params["Z"]
@@ -228,8 +285,8 @@ class _Writer:
             self.move("G1", {"Z": z, "F": f})
         else:
             self.move("G1", {"Z": z, "F": f})
-        if g == "G82" and params.get("P") and self.d["dwell"]:
-            self.emit(self.d["dwell"] % _num(params["P"]))
+        if g == "G82":
+            self.dwell(params.get("P") or 0.0)
         self.move("G0", {"Z": clear})
 
     def command(self, name: str, params: Dict[str, float]) -> None:
@@ -255,8 +312,7 @@ class _Writer:
             if self.d["canned"]:
                 self.emit(g)
         elif g == "G4":
-            if self.d["dwell"] and p.get("P"):
-                self.emit(self.d["dwell"] % _num(p["P"]))
+            self.dwell(p.get("P") or 0.0)
         elif g == "G91":
             raise ValueError("incremental moves (G91) in a toolpath are not supported")
         elif g == "G80":
@@ -273,7 +329,7 @@ class _Writer:
         self.comment("Probe Z for T%d: put the %s mm touch plate on the stock's top under the tool, "
                      "connect the probe, then resume" % (t.number, _num(plate)))
         self.emit("M0")
-        g = "G31" if self.p.dialect in ("mach3", "mach4") else "G38.2"
+        g = self.d.get("probe", "G38.2")
         self.emit("%s Z-%s F%s" % (g, _num(self.length(PROBE_TRAVEL), self.places),
                                    _num(self.length(PROBE_FEED), 1 if self.scale != 1 else 0)))
         self.feed = None
@@ -288,12 +344,47 @@ class _Writer:
         if code:
             self.emit(code if on else "M9")
 
+    def retract(self) -> None:
+        """Send Z to the machine's own top, where no clamp or stock is."""
+        how = self.d.get("retract")
+        if how not in RETRACTS:
+            return
+        if how == "G28":
+            self.emit("G91 G28 Z%s" % self.num(0))  # G91: straight up, not by way of Z0 on the stock
+            self.emit("G90")
+        else:
+            self.emit("G53 G0 Z%s" % self.num(0))
+        self.pos = [None, None, None]
+
+    def own_lines(self, key: str) -> None:
+        """The machine's own lines at the start or end, checked by openfillet.cam.machine."""
+        for line in self.d.get(key) or ():
+            self.emit(line)
+            if re.search(r"G91(?!\d)", line):
+                self.emit("G90")
+            self.pos = [None, None, None]
+
+    def approach(self, op: Operation) -> None:
+        """From the tool change down to the safe height, over the operation's first point: with the tool's
+        length offset, when the machine has them."""
+        first = {k: next((p[k] for _, p in op.commands if k in p), None) for k in "XY"}
+        xy = self.xyz({k: v for k, v in first.items() if v is not None})
+        if xy:
+            self.move("G0", xy)
+        safe = self.safe()
+        if self.d.get("length_offset"):
+            self.emit("G0 G43 H%d %s" % (op.tool.number, self.words(safe, "Z")))
+            self.pos[2] = safe["Z"]
+        else:
+            self.move("G0", safe)
+
     def tool_change(self, op: Operation, first: bool) -> None:
         t = op.tool
         if not first:
             self.coolant(False)
             self.emit("M5")
             self.move("G0", self.safe())
+            self.retract()
         if self.d["m6"]:
             self.emit("T%d M6" % t.number)
         elif not first:
@@ -302,13 +393,21 @@ class _Writer:
         if self.p.probe is not None:
             self.probe_z(t)
         self.emit("S%d M3" % op.rpm)
-        if self.d["dwell"]:
-            self.emit(self.d["dwell"] % SPINDLE_WAIT)
+        self.dwell(self.d.get("spindle_wait", SPINDLE_WAIT))
+        if self.d.get("length_offset") or self.d.get("retract") in RETRACTS:
+            self.approach(op)
         self.coolant(True)
 
     def write(self) -> str:
         p = self.p
+        if self.d.get("percent"):
+            self.emit("%")
+        if self.d.get("number") and self.d.get("program_number"):
+            self.emit("%s (%s)" % (self.d["number"] % self.d["program_number"],
+                                   comment_text(p.name, True) or "OPENFILLET"))
         self.comment("%s, made by OpenFillet" % p.name)
+        if p.machine:
+            self.comment("Machine: %s" % p.machine)
         self.comment("Post: %s. Units %s. Origin X0 Y0 Z0: %s" % (self.d["name"], "inch" if self.scale != 1 else "mm",
                                                                "; ".join(p.notes[:1]) or "model origin"))
         if p.air_cut:
@@ -326,6 +425,10 @@ class _Writer:
             self.comment("Load T%d before starting" % tools[0].number)
         for line in self.d["header"]:
             self.emit(line.replace("G21", "G20") if self.scale != 1 else line)
+        if self.d.get("work_offset"):
+            self.emit(self.d["work_offset"])
+        self.retract()
+        self.own_lines("start_lines")
         current = None
         rpm = None
         for i, op in enumerate(p.operations):
@@ -344,9 +447,36 @@ class _Writer:
         self.comment("End")
         self.move("G0", self.safe())
         self.coolant(False)
-        for line in self.d["end"]:
+        self.emit("M5")
+        self.retract()
+        self.own_lines("end_lines")
+        for line in self.d["end"][1:]:  # after its M5
             self.emit(line)
+        if self.d.get("percent"):
+            self.emit("%")
+        if self.d.get("line_numbers"):
+            self.number_lines()
         return "\n".join(self.lines) + "\n"
+
+    def number_lines(self) -> None:
+        """N10, N20 ... on every line of code; they start again after N9990, the most older controls take."""
+        n = 0
+        for i, line in enumerate(self.lines):
+            if line[0] not in "(;%O":
+                n = n + 10 if n < 9990 else 10
+                self.lines[i] = "N%d %s" % (n, line)
+
+
+def at_the_machine(dialect: Dict[str, Any], numbers: Sequence[int]) -> str:
+    """What the operator sets at the control before the program runs: work offset, tool lengths."""
+    out = []
+    if dialect.get("work_offset"):
+        out.append("set the work zero in %s" % dialect["work_offset"])
+    if dialect.get("length_offset"):
+        out.append("measure the tool lengths into %s" % ", ".join("H%d" % n for n in sorted(set(numbers))))
+    if dialect.get("retract") in RETRACTS:
+        out.append("home the machine first (Z goes to its top with %s)" % dialect["retract"])
+    return "; ".join(out)
 
 
 def post(program: Program) -> Tuple[str, Dict[str, int]]:
@@ -399,7 +529,8 @@ class Segment:
 def parse(text: str, rapid_rate: float = 3000.0) -> List[Segment]:
     """The tool's moves, in order, with their times, in mm. Understands absolute G0/G1/G2/G3 (XY plane),
     G4, the drilling cycles G81/G82/G83 with G98/G99, G20/G21, a probing move (G38.2, G31: skipped, the
-    tool is where the next G92 says) and comments ``OP n: label`` that name operations."""
+    tool is where the next G92 says), moves in machine coordinates (G28, G30, G53: skipped, where they end
+    in the program's coordinates is not known) and macro calls (G65: skipped), and comments ``OP n: label`` that name operations."""
     pos = [0.0, 0.0, 0.0]
     scale = 1.0
     known = [False, False, False]
@@ -410,6 +541,7 @@ def parse(text: str, rapid_rate: float = 3000.0) -> List[Segment]:
     cycle_g = ""
     op = ""
     tool = 0
+    incremental = False  # after G91 on a G28 line, until G90
     out: List[Segment] = []
 
     def add(kind: str, end: List[float], length: float, f: float, points=None, arc=None) -> None:
@@ -433,9 +565,15 @@ def parse(text: str, rapid_rate: float = 3000.0) -> List[Segment]:
             scale = INCH
         elif 21 in gs:
             scale = 1.0
+        raw_vals = {a: v for a, v in words if a != "G"}
         vals = {a: (v * scale if a in LENGTHS or a == "F" else v) for a, v in words if a != "G"}
         if any(abs(g - 38.2) < 1e-6 or abs(g - 31) < 1e-6 for g in gs):
             continue  # a probing move ends wherever the probe touches
+        if 90 in gs:
+            incremental = False
+        if any(g in gs for g in (28, 30, 53, 65)):
+            incremental = incremental or 91 in gs
+            continue
         if 92 in gs:
             for i, k in enumerate("XYZ"):
                 if k in vals:
@@ -461,8 +599,8 @@ def parse(text: str, rapid_rate: float = 3000.0) -> List[Segment]:
             elif name == "G91":
                 raise ValueError("incremental moves (G91) are not supported")
             elif name == "G4":
-                secs = vals.get("P", vals.get("S", 0.0))
-                if "S" in vals or "P" in vals:
+                secs = next((raw_vals[k] for k in "PSX" if k in raw_vals), None)
+                if secs is not None:
                     out.append(Segment("dwell", tuple(pos), tuple(pos), 0.0, 0.0, op, secs))
                 new_motion = "dwell"
         if new_motion == "dwell":
@@ -470,6 +608,8 @@ def parse(text: str, rapid_rate: float = 3000.0) -> List[Segment]:
         if new_motion:
             motion = new_motion
         has_xyz = any(k in vals for k in "XYZ")
+        if has_xyz and incremental:
+            raise ValueError("incremental moves (G91) are not supported")
         if motion in CYCLES:
             if cycle is None:
                 continue

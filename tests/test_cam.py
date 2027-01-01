@@ -175,11 +175,11 @@ def test_programs_need_feeds_and_absolute_moves():
     with pytest.raises(ValueError, match="G91"):
         gcode.post(program("grbl", [gcode.Operation("X", MILL, 1000, [("G91", {})])]))
     with pytest.raises(ValueError, match="unknown post"):
-        gcode.post(program("fanuc"))
+        gcode.post(program("heidenhain"))
 
 
 def test_extensions():
-    assert [gcode.extension(d) for d in gcode.POSTS] == [".nc", ".ngc", ".tap", ".tap", ".gcode"]
+    assert [gcode.extension(d) for d in gcode.POSTS] == [".nc", ".ngc", ".tap", ".tap", ".gcode", ".nc", ".nc"]
 
 
 # ----------------------------------------------------------------------

@@ -145,6 +145,11 @@ values: its chips burn.
 | `linuxcnc` | LinuxCNC | `.ngc` | G81/G83 drilling cycles, `T.. M6` tool changes. |
 | `mach3`, `mach4` | Mach3 / Mach4 | `.tap` | As LinuxCNC, ends with M30. |
 | `marlin` | Marlin-firmware routers (MPCNC, LowRider) | `.gcode` | `;` comments, rapids with an explicit feed, M0 for tool changes. |
+| `fanuc` | Fanuc and compatible machining centres | `.nc` | `%` and `O1001`, capitals only, a decimal point on every coordinate, G54, tool lengths with `G43 H..`, Z home with `G91 G28 Z0.` before tool changes and at the end, `G4 X` dwells, M30. |
+| `haas` | Haas mills | `.nc` | As Fanuc, with `O01001`, `G53 G0 Z0.` to send Z home and `G4 P2.` dwells. |
+
+A post is for a controller in general. To write programs for the machine you have, save it: see
+[Your machine](#your-machine).
 
 - Units are millimetres (or inches with `units: inch`), absolute coordinates.
 - X0 Y0 is the stock's front left corner and Z0 its top. Set your work zero there.
@@ -157,6 +162,53 @@ values: its chips burn.
   the arcs' centripetal limit are not modelled, so the real time can still be longer.
 - After writing the program, the tool reads it back. It warns if the tool would leave the stock or
   go deeper than the stock's bottom plus `breakthrough`.
+
+### Your machine
+
+Two machines with the same controller still need different programs: one has a tool changer and the other
+stops for you, tool 7 is the drill on one and a face mill on the other, one runs out of travel. Describe
+yours once and every program is posted for it:
+
+- *"Save my machine: a Haas with 762 x 406 x 508 mm travel, 8100 rpm, flood coolant. T1 is a 12 mm end
+  mill, T2 a 6 mm one, T7 a 5 mm drill."*
+- *"My router is Grbl, 24000 rpm, 3000 mm/min at most, 1000 in Z. Keep that for this project."*
+- *"Show me a sample program for it."*
+
+`cnc_machine` keeps the machines in `cnc-machines.json` in the project folder, to share or put under
+version control. The first one saved is the default, which `generate_toolpaths` uses without being asked;
+name another with `machine`, or `none` for none. Arguments of a call win over the machine's settings. A
+call with another controller's `post` leaves the default machine out, and says so.
+
+| Setting | What it does |
+| --- | --- |
+| `controller` | One of the posts above. Everything else is optional and starts from its conventions. |
+| `travel` | [X, Y, Z] in mm. A warning when a program moves further than that. Where the work sits on the table, and how long the tools are, is not known, so a program can still run into a limit. |
+| `max_rpm`, `min_rpm` | The spindle's range, for the speeds worked out. |
+| `max_feed`, `max_plunge` | The fastest cutting feed in X Y and in Z, mm/min. When `max_feed` applies, the spindle slows down with the feed so the chip load stays the same, but not below `min_rpm`; a warning says when the chip gets thinner. Drills, and the helix of a thread mill, keep to `max_plunge`. |
+| `rapid_rate`, `acceleration` | For the time estimate. |
+| `tools` | What is in the magazine: number, kind (`end mill`, `drill`, `thread mill`, `v-bit`) and diameter. Programs use those T and H numbers. A tool that is not in the list gets a free number, and a warning to load it. |
+| `tool_change` | `auto` (`T.. M6`) or `pause` (M0 and a comment). `auto` suits Grbl only with a sender or firmware that handles M6. |
+| `length_offset` | `G43 H..` after each tool change, from the control's tool length table. Not together with `probe_plate`, which zeroes Z for each tool instead. |
+| `work_offset` | `G54` to `G59`, or `none`. |
+| `retract` | Where Z goes before a tool change and at the end: `safe_height` (5 mm above the stock), `G28` (`G91 G28 Z0`) or `G53` (`G53 G0 Z0`): the machine's top, so **home it first**. On LinuxCNC and Grbl, G28 goes to the position you stored with G28.1. After either, the tool comes down over the operation's first point. |
+| `spindle_wait` | Seconds for the spindle to reach its speed (default 2). |
+| `canned_cycles` | `false` writes drilling out as moves. |
+| `program_number` | Fanuc and Haas: 1 to 7999 (default 1001). With `flip`, the bottom's program gets the next number. |
+| `line_numbers` | N10, N20 ..., starting again after N9990. |
+| `units`, `coolant`, `extension` | As the options of `generate_toolpaths`; `.nc`, `.ngc`, `.tap`, `.gcode` or `.cnc`. |
+| `start_lines`, `end_lines` | Your machine's own lines, such as `M10` for a clamp or `G91 G28 Y0` to bring the table forward: before the first tool, and after the spindle has stopped and Z is up. |
+
+Your own lines can hold M codes, G0 in X and Y, `G53 G0`, `G91 G28` or `G30`, G4 and G65. Lines that would
+change what the rest of the program means are refused (units, incremental mode, offsets, tool changes, the
+program's end), as are Z moves in the work's coordinates, and coordinates without a decimal point on Fanuc
+and Haas, which can read `X100` as 0.1 mm. So are settings the controller has no code for: tool length offsets on Grbl
+or Marlin, or G28 on Marlin, where it can drive the tool into the work.
+
+The result's `at_the_machine`, also on the setup sheet, lists what to set at the control: the work offset,
+the tool lengths and homing.
+
+**Check it once.** Ask for a sample (`sample: true`): a slot and two holes in your machine's format. Hold its
+first lines, tool change and end against a program that is known to run on your machine, then run an air cut.
 
 ### Simulation
 
@@ -209,6 +261,8 @@ Both replace existing files only with `overwrite`, like the program.
 
 OpenFillet writes the G-code itself from FreeCAD's toolpaths instead of using FreeCAD's
 post-processors, which changed between 1.0 and later releases. The program is the same on every FreeCAD.
+For a controller that is not in the table (Siemens, Heidenhain, Mazatrol), use FreeCAD's CAM workbench and its
+post-processors.
 
 **Simulate every program before you run it** (`simulate`, then CAMotics, your controller's preview, or
 an air cut above the stock), and check the feeds for your machine.
@@ -233,11 +287,12 @@ project folder and replaces an existing file only with `overwrite`, like other e
   countersink tool, so the tool warns. Threads are milled only with `thread_mill_diameter`, in one pass
   at full depth: a large or fine thread in a hard material may need several radial passes, which the
   tool does not make.
+- Three axes: no rotary axes, no subprograms, no cutter compensation (G41/G42) and no tapping cycles.
 - One end mill per program, plus the drills, the thread mill and the V-bit.
 - The simulation is from above, on a grid: undercuts, side walls cut by a tool's flank and features
   smaller than about two columns are not judged, and it does not simulate the machine (no axis limits,
   no holder or clamp collisions).
 - FreeCAD 1.0's Profile operation crashed (taking FreeCAD with it) on a test part chamfered both on its
   outline and on a through hole's rim; either chamfer alone, and FreeCAD 1.1 and later, work.
-- Tested with FreeCAD 1.0 and 26.3 on Linux. The programs were checked by reading them back, not on
-  a machine.
+- Tested with FreeCAD 1.0 and 26.3 on Linux. The programs, those for Fanuc and Haas included, were checked
+  by reading them back, not on a machine.

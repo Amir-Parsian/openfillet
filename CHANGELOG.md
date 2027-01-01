@@ -10,6 +10,13 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- **G-code for your own CNC machine**: `cnc_machine` saves a machine in the project (`cnc-machines.json`): its
+  controller, travel, spindle and feed limits, tool numbers, tool length and work offsets, tool change, where
+  Z goes, program number, and its own start and end lines. `generate_toolpaths` then posts for it, warns when a
+  program is larger than its travel or needs a tool that is not in its magazine, and says what to set at the
+  control. A sample program shows the format before anything is cut. See
+  [docs/cam.md](docs/cam.md#your-machine).
+- `generate_toolpaths` also posts for **Fanuc** and **Haas** controllers.
 - **Capability films** in `docs/demo/capabilities/`: six short films of the real app, one per area (FEA and
   a redesign, motion and motor sizing, wind load with OpenFOAM, sheet metal to a quote, 3D printing,
   assemblies and renders), each from one demanding request. Made again with

@@ -90,7 +90,7 @@ class Runner:
     def __init__(self, reg, ctx):
         self.reg, self.ctx, self.n = reg, ctx, 0
 
-    def __call__(self, name, **args):
+    def __call__(self, name, /, **args):
         """Run a tool; return parsed JSON, failing the test on tool errors."""
         res = self.raw(name, **args)
         assert not res.is_error, res.text
@@ -99,7 +99,7 @@ class Runner:
         except ValueError:
             return res.text
 
-    def raw(self, name, **args):
+    def raw(self, name, /, **args):
         from openfillet.llm.types import ToolCall
 
         self.n += 1
