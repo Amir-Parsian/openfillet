@@ -718,6 +718,12 @@ def test_cut_through_the_mesh(tmp_path):
 INSTALL = openfoam.Install("direct", "/opt/openfoam/bin")
 
 
+def program_of(argv):
+    """The OpenFOAM program a command line runs, without the .exe that Windows adds (openfoam.command)."""
+    name = os.path.basename(argv[0])
+    return name[:-4] if name.lower().endswith(".exe") else name
+
+
 class FakeFoam:
     """Does what the programs would on a case folder: blockMesh prints its banner, snappyHexMesh
     writes the channel mesh, simpleFoam writes the fields of the iteration the controlDict ends at."""
@@ -729,7 +735,7 @@ class FakeFoam:
         self.calls, self.empty_patch, self.clock, self.env = [], None, 0.0, None
 
     def __call__(self, argv, folder, what, timeout, cancelled=None, env=None):
-        program = os.path.basename(argv[0])
+        program = program_of(argv)
         self.calls.append((program, list(argv[1:])))
         self.env = env
         assert argv[-2:] == ["-case", folder]
@@ -870,7 +876,7 @@ class DuctFoam:
         self.version, self.site, self.solution, self.calls = version, site, solution, []
 
     def __call__(self, argv, folder, what, timeout, cancelled=None, env=None):
-        self.calls.append((os.path.basename(argv[0]), env))
+        self.calls.append((program_of(argv), env))
         assert argv[-2:] == ["-case", folder] and timeout == selfcheck.TIMEOUT
         if what == "blockMesh":
             assert "hex (0 1 2 3 4 5 6 7) (24 8 8)" in open(os.path.join(folder, "system", "blockMeshDict")).read()
