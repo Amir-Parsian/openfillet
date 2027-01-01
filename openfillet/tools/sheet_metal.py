@@ -1270,8 +1270,15 @@ def analytic_volume(p: Plan, flat_areas: Dict[str, float]) -> float:
 # editing
 # ----------------------------------------------------------------------------------------------
 
+def check_thickness_or_gauge(a: Dict[str, Any]) -> None:
+    """A call gives the thickness or a gauge, not both (neither would be used silently)."""
+    if a.get("thickness") is not None and a.get("gauge") is not None:
+        raise ToolError("give thickness or gauge, not both: gauge %s is a thickness of its own" % a["gauge"])
+
+
 def apply_edit(desc: Dict[str, Any], a: Dict[str, Any]) -> Tuple[Dict[str, Any], List[str]]:
     """A new description from ``desc`` and the sheet_metal tool's arguments for a change, and what changed."""
+    check_thickness_or_gauge(a)
     new = dict(desc)
     changed: List[str] = []
     for key in ("thickness", "gauge", "gauge_system", "bend_radius", "k_factor", "material", "corner_gap", "corners",
