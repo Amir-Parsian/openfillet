@@ -302,6 +302,12 @@ INCH_TYPES = ["socket_head_cap_screw", "countersunk_screw", "hex_head_screw", "h
 FINE_TYPES = ["socket_head_cap_screw", "hex_head_screw", "hex_head_bolt", "hex_nut", "lock_nut", "thin_nut",
               "flange_nut", "threaded_rod", "washer", "chamfered_washer", "spring_washer"]
 FINE_MIN_DIAMETER = 8.0  # ISO 8676, 8765, 8673 and DIN 976 fine threads start at M8x1
+# the fine sizes the standards list (preferred and non-preferred), M8 to M24; ISO 261 has more pitches,
+# but a screw or nut in one of those is not a catalogue part. Washers take any fine size (the washer of
+# its diameter).
+FINE_SCREW_SIZES = ["M8x1", "M10x1", "M10x1.25", "M12x1.25", "M12x1.5", "M14x1.5", "M16x1.5", "M18x1.5", "M20x1.5",
+                    "M20x2", "M22x1.5", "M24x2"]  # ISO 8676, ISO 8765, DIN 912, DIN 976-1
+FINE_NUT_SIZES = FINE_SCREW_SIZES + ["M18x2", "M22x2"]  # ISO 8673, ISO 8675, ISO 10512, DIN 6923
 STANDARD_FINE = {"socket_head_cap_screw": "DIN 912", "hex_head_screw": "ISO 8676", "hex_head_bolt": "ISO 8765",
                  "hex_nut": "ISO 8673", "lock_nut": "ISO 10512", "thin_nut": "ISO 8675", "flange_nut": "DIN 6923"}
 
@@ -490,6 +496,14 @@ def check_size(part_type: str, size: Any) -> str:
         if "washer" not in part_type and standards.nominal_diameter(s) < FINE_MIN_DIAMETER - 1e-9:
             raise ValueError("fine-thread %ss start at M%s (%s); use the coarse %s" % (
                 DESCRIPTION[part_type], _fmt(FINE_MIN_DIAMETER), standard_name(part_type, s), base_size(s)))
+        if "washer" not in part_type:
+            listed = FINE_NUT_SIZES if part_type in NUTS else FINE_SCREW_SIZES
+            if s not in listed:
+                same = [x for x in listed if base_size(x) == base_size(s)]
+                raise ValueError("%s has no %s %s (ISO 261 has the pitch, the standard does not); %s" % (
+                    standard_name(part_type, s), s, DESCRIPTION[part_type],
+                    "fine sizes of %s: %s" % (base_size(s), ", ".join(same)) if same else
+                    "%s comes in coarse thread only" % base_size(s)))
         return s
     if s not in have:
         raise ValueError("%s has no %s %s; sizes: %s" % (STANDARD[part_type], s, DESCRIPTION[part_type], ", ".join(have)))
@@ -645,13 +659,16 @@ def screw_spec(part_type: str, size: Any, length: Any) -> Dict[str, Any]:
     L = check_screw_length(part_type, s, float(length))
     if is_inch(s):
         d, p = thread_dp(s)
-        kind = {"countersunk_screw": "flat head", "button_head_screw": "button head", "hex_head_screw": "hex cap screw",
-                "hex_head_bolt": "hex cap screw"}.get(part_type, "SHCS")
+        # a hex cap screw is threaded 2D + 1/4 in (hex_head_bolt); hex_head_screw is threaded to the head, which has
+        # to be ordered as such
+        kind = {"countersunk_screw": "flat head", "button_head_screw": "button head",
+                "hex_head_screw": "hex cap screw", "hex_head_bolt": "hex cap screw"}.get(part_type, "SHCS")
+        full = ", fully threaded" if part_type == "hex_head_screw" else ""
         std = standard_name(part_type, s)
         return {"type": part_type, "standard": std, "size": s, "length": L, "length_in": frac(L / MM_PER_INCH),
                 "diameter": d, "pitch": p, "thread": "%s-2A" % s, "thread_length": thread_length(part_type, s, L),
                 "head": screw_head(part_type, s), "description": DESCRIPTION[part_type],
-                "designation": "%s %s %s x %s" % (std, kind, s, frac(L / MM_PER_INCH))}
+                "designation": "%s %s %s x %s%s" % (std, kind, s, frac(L / MM_PER_INCH), full)}
     d, p = thread_dp(s)
     std = standard_name(part_type, s)
     return {"type": part_type, "standard": std, "size": s, "length": L, "diameter": d, "pitch": p,
