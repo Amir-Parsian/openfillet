@@ -375,3 +375,13 @@ def test_part_spec_errors_name_what_to_give():
 def test_default_materials():
     assert pt.default_material("socket_head_cap_screw") == "steel"
     assert pt.default_material("tslot_profile") == "aluminium"
+
+
+def test_material_starts_under_a_spotface():
+    from openfillet.tools.standard_parts import _material_start
+
+    spot = {"head": {"type": "spotface", "diameter": 17.0, "depth": 2.0}}
+    assert _material_start(spot, 5.0) == 2.0  # inside the spotface: under its floor
+    assert _material_start(spot, 9.0) == 0.0  # outside it: on the face
+    cbore = {"head": {"type": "counterbore", "diameter": 11.0, "depth": 6.4}}
+    assert _material_start(cbore, 3.0) == 6.4

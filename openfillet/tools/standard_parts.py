@@ -648,9 +648,9 @@ def probe_hole(App, shape, center, w, record: Dict[str, Any], seat: float) -> Op
 
 def _material_start(record: Dict[str, Any], radius: float) -> float:
     """Depth where material starts at ``radius`` from a recorded hole's axis: under the counterbore or
-    on the countersink's cone (0 on a plain face)."""
+    spotface, or on the countersink's cone (0 on a plain face)."""
     head = record.get("head") or {}
-    if head.get("type") == "counterbore" and radius < float(head.get("diameter", 0)) / 2.0:
+    if head.get("type") in ("counterbore", "spotface") and radius < float(head.get("diameter", 0)) / 2.0:
         return float(head.get("depth") or 0.0)
     if head.get("type") == "countersink":
         R = float(head.get("diameter", 0)) / 2.0

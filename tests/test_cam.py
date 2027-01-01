@@ -445,6 +445,13 @@ def test_thread_milling_paths():
     taper = dict(hole, thread_spec=dict(spec, length=10.0, taper=True))
     assert "taper" in plan_thread_milling([taper], 3)[1][0]
     assert thread_spec({"size": "M6", "thread": None}) is None
+    # lead screw nuts: reported, not milled with a 60 degree thread mill
+    tr = thread_spec({"size": "Tr16x4", "thread": {"designation": "Tr16x4-7H", "pitch": 4.0}})
+    assert tr["lead_screw"] and not spec["lead_screw"]
+    nut = dict(hole, diameter=12.0, thread_spec=dict(tr, length=10.0))
+    ok, w = plan_thread_milling([nut], 8.0)
+    assert not ok and "lead screw" in w[0] and "Tr16x4-7H" in w[0]
+    assert thread_spec({"size": "1/2-10 ACME", "thread": {"pitch": 2.54}})["lead_screw"]
 
 
 def test_chamfer_paths():
