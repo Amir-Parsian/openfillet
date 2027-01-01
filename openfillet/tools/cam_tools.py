@@ -320,6 +320,7 @@ def thread_spec(rec: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         from . import standards
 
         major = float(standards.thread_profile(str(rec["size"]))["major"])
+        lead_screw = standards.is_lead_screw(str(rec["size"]))
     except Exception:
         return None
     pitch = float(t.get("pitch") or 0)
@@ -327,7 +328,7 @@ def thread_spec(rec: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         return None
     return {"designation": t.get("designation") or rec["size"], "major": major, "pitch": pitch,
             "lead": float(t.get("lead") or pitch), "starts": int(t.get("starts") or 1),
-            "left_hand": bool(t.get("left_hand")), "taper": bool(t.get("taper"))}
+            "left_hand": bool(t.get("left_hand")), "taper": bool(t.get("taper")), "lead_screw": lead_screw}
 
 
 def thread_mill_commands(holes: Sequence[Dict[str, Any]], tool_d: float, clear: float, feed: float,
@@ -365,6 +366,10 @@ def plan_thread_milling(holes: Sequence[Dict[str, Any]], tool_d: float) -> Tuple
             continue
         if t["taper"]:
             warnings.append("hole %s: %s is a taper thread: not thread milled (tap it)" % (h["ref"], t["designation"]))
+        elif t.get("lead_screw"):
+            warnings.append("hole %s: %s is a lead screw nut thread (30 or 29 degree flanks): not thread milled; a "
+                            "60 degree thread mill cannot cut it. Cut it with a tap or a single-point tool"
+                            % (h["ref"], t["designation"]))
         elif tool_d >= 0.95 * h["diameter"]:
             warnings.append("hole %s: the %s mm thread mill does not fit its %s mm drilled hole: not thread milled; "
                             "use a smaller one (about %s mm) or tap it"

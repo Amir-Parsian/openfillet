@@ -84,6 +84,11 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 - `generate_toolpaths` with FreeCAD 1.0: pockets get a pass along their walls, where a zigzag left ridges.
 - `generate_toolpaths` with `simulate` took minutes on deep parts. Level cuts are simulated much faster, very
   long programs on a coarser grid, and Stop works during the simulation.
+- `hole` with a Tr or ACME lead screw size in a PartDesign Body: the nut is bored to D1 with the thread recorded;
+  it failed with "is not a pipe thread".
+- `fasten` in a spotface deeper than 0.5 mm: the hole was refused as changed since it was drilled.
+- `mill_toolpaths` `thread_mill_diameter`: Tr and ACME nut threads are reported, not thread milled; they were
+  milled as 60 degree threads at the screw's major diameter.
 - `add_standard_part` and `fasten` fine threads: only the fine sizes the screw and nut standards list (M8x1,
   M10x1.25, M12x1.5 ...) are accepted; ISO 261 pitches such as M8x0.75 or M12x1 were labelled ISO 8676 or
   ISO 8673 parts that do not exist.

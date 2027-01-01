@@ -52,8 +52,9 @@ drilled hole's centre to the thread's bottom (its `thread_depth`, or the hole's 
 the part's bottom), moves out to the thread's major diameter and climbs one lead per turn on a helix
 (G3 for right-hand threads, G2 for left-hand: climb milling) until it is above the top. Multi-start
 threads get one pass per start. The feed is half the end mill's side-milling feed, slowed further for
-the tool's centre on the inside arc. Taper threads (NPT, BSPT) and holes the thread mill does not fit
-are reported, not milled. Without it, tapped holes are drilled to the tap drill size and the tool says
+the tool's centre on the inside arc. Taper threads (NPT, BSPT), lead screw nuts (Tr and ACME: their 30 and
+29 degree flanks need a tap or a single-point tool) and holes the thread mill does not fit are reported,
+not milled. Without it, tapped holes are drilled to the tap drill size and the tool says
 to tap them.
 
 **Chamfers.** With `chamfer_tool_diameter` (a 90 degree V-bit), the part's 45 degree chamfers that
