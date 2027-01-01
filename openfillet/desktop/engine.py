@@ -23,6 +23,7 @@ import subprocess
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler
 from typing import Any, Callable, Dict, List, Optional, Sequence
@@ -219,7 +220,9 @@ class EngineControl:
     The page (served by the engine) reaches it with ``POST <url>/restart`` or ``POST <url>/quit``
     and the key as the body: plain cross-origin requests, so they need no preflight. ``restart``
     ends a stuck engine (the supervisor then starts a fresh one); ``quit`` stops the engine and
-    answers once it is gone. The handlers are set by the launcher."""
+    answers once it is gone. The handlers are set by the launcher. Those in ``query_handlers`` get the
+    address's query (``/uninstall?data=1``) as a dict: Settings > This computer, which works on the
+    installed program, not on FreeCAD."""
 
     ENV_URL = "OPENFILLET_CONTROL"
     ENV_KEY = "OPENFILLET_CONTROL_KEY"
@@ -227,6 +230,7 @@ class EngineControl:
     def __init__(self, key: str) -> None:
         self.key = key
         self.handlers: Dict[str, Callable[[], Any]] = {}
+        self.query_handlers: Dict[str, Callable[[Dict[str, str]], Any]] = {}
         control = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -251,11 +255,15 @@ class EngineControl:
                 given = self.rfile.read(length).strip()
                 if not hmac.compare_digest(given, control.key.encode()):
                     return self.reply(403, {"error": "not allowed"})
-                action = control.handlers.get(self.path.strip("/"))
-                if action is None:
+                parts = urllib.parse.urlsplit(self.path)
+                name = parts.path.strip("/")
+                query = dict(urllib.parse.parse_qsl(parts.query))
+                plain = control.handlers.get(name)
+                with_query = control.query_handlers.get(name)
+                if plain is None and with_query is None:
                     return self.reply(404, {"error": "not found"})
                 try:
-                    result = action()
+                    result = plain() if plain is not None else with_query(query)  # type: ignore[misc]
                 except Exception as exc:  # pragma: no cover - reported to the page
                     return self.reply(500, {"error": "%s: %s" % (type(exc).__name__, exc)})
                 self.reply(200, {"ok": True, "result": result})

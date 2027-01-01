@@ -813,6 +813,30 @@ def cmd_install_freecad(args) -> int:
     return install_main(args)
 
 
+def cmd_uninstall(args) -> int:
+    from .installation import main as uninstall_main
+
+    return uninstall_main(args)
+
+
+def cmd_mcp_setup(args) -> int:
+    from .mcp.clients import main as setup_main
+
+    return setup_main(args)
+
+
+def cmd_record_install(args) -> int:
+    from .installation import record_install, windows_uninstall_command
+
+    launchers = args.launcher or []
+    cli = ([args.cli] if args.cli else []) + launchers
+    record_install(args.method, args.installer, args.app_home or "", args.bin_dir or "", launchers,
+                   args.shortcut or [], args.user_path or "", menu=args.menu, windows_apps=args.windows_apps,
+                   freecad_how=args.freecad or "", app_command=[args.app_command] if args.app_command else None,
+                   uninstall_command=windows_uninstall_command(cli) if args.windows_apps else "")
+    return 0
+
+
 def cmd_serve(args) -> int:
     elsewhere = without_freecad(args)
     if elsewhere is not None:
@@ -1213,6 +1237,41 @@ def build_parser() -> argparse.ArgumentParser:
     add_allow_flag(models)
     models.set_defaults(func=cmd_models, model=None)
     add_consent_parser(sub)
+
+    from .installation import add_arguments as add_uninstall_arguments
+
+    uninstall = sub.add_parser("uninstall", help="remove OpenFillet from this computer (asks before deleting projects)",
+                               description="Remove OpenFillet, however it was installed: the program, its launchers, "
+                                           "menu entries and PATH entry, and its entries in AI apps. Your projects, "
+                                           "settings and API keys, and a FreeCAD that OpenFillet installed, are kept "
+                                           "unless you say otherwise.")
+    add_uninstall_arguments(uninstall)
+    uninstall.set_defaults(func=cmd_uninstall)
+
+    from .mcp.clients import add_arguments as add_setup_arguments
+
+    setup = sub.add_parser("mcp-setup", help="add OpenFillet's tools to AI apps: Claude Desktop, Claude Code, "
+                                             "Cursor, VS Code, ...",
+                           description="Add OpenFillet's MCP server to the AI apps on this computer, or take it out "
+                                       "again. Without options it lists the apps it knows and whether they have it.")
+    add_setup_arguments(setup)
+    setup.set_defaults(func=cmd_mcp_setup)
+
+    record = sub.add_parser("record-install", help="(used by the installers) note what they set up, for 'openfillet "
+                                                   "uninstall'")
+    record.add_argument("--method", required=True, choices=["pipx", "uv", "venv", "files"])
+    record.add_argument("--installer", required=True)
+    record.add_argument("--app-home")
+    record.add_argument("--bin-dir")
+    record.add_argument("--launcher", action="append", help="a launcher the installer wrote (repeatable)")
+    record.add_argument("--shortcut", action="append", help="a shortcut the installer made (repeatable)")
+    record.add_argument("--user-path", help="Windows: the folder the installer added to the user's PATH")
+    record.add_argument("--menu", action="store_true", help="Linux: add OpenFillet to the application menu")
+    record.add_argument("--windows-apps", action="store_true", help="Windows: list OpenFillet under Settings > Apps")
+    record.add_argument("--app-command", help="the program that starts the desktop app")
+    record.add_argument("--cli", help="Windows: the openfillet command that Settings > Apps runs to uninstall")
+    record.add_argument("--freecad", choices=["brew", "winget"], help="FreeCAD was installed this way")
+    record.set_defaults(func=cmd_record_install)
     # Global options also work after the command ("openfillet bench --config x.json"). SUPPRESS keeps a
     # command that doesn't repeat them from overwriting the value given before it.
     for p in sub.choices.values():
@@ -1303,7 +1362,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
 
 _COMMANDS = ("app", "chat", "serve", "bench", "mcp", "profiles", "tools", "config-path", "models", "consent",
-             "install-freecad", "explode", "project")
+             "install-freecad", "explode", "project", "uninstall", "mcp-setup", "record-install")
 
 
 def _default_to_app(argv: List[str]) -> List[str]:

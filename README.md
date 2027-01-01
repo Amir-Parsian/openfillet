@@ -36,7 +36,10 @@ view](docs/demo/preview.webp)](docs/demo/openfillet-demo.mp4)
 
 ## Quick start
 
-1. **Install** OpenFillet. On Linux or macOS:
+1. **Install** OpenFillet: download the installer for your computer from the
+   [latest release](https://github.com/Amir-Parsian/openfillet/releases/latest) (Windows `-setup.exe`,
+   macOS `.dmg`, Linux `.AppImage`) and open it. Nothing else is needed. From a terminal instead, on Linux
+   or macOS:
 
    ```bash
    curl -LsSf https://raw.githubusercontent.com/Amir-Parsian/openfillet/main/install.sh | sh
@@ -48,9 +51,11 @@ view](docs/demo/preview.webp)](docs/demo/openfillet-demo.mp4)
    powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/Amir-Parsian/openfillet/main/install.ps1 | iex"
    ```
 
-   Or `pipx install openfillet`. The installer offers to download FreeCAD if you don't have it.
-2. **Start it** with `openfillet`. A window opens with your projects, the chat and a 3D view; FreeCAD
-   runs unseen in the background. If it doesn't start, `openfillet --check` shows which FreeCAD it finds.
+   Or `pipx install openfillet`. See [Installing](docs/install.md).
+2. **Start it** from the Start menu, Applications or your applications menu, or with `openfillet`. A
+   window opens with your projects, the chat and a 3D view; FreeCAD runs unseen in the background. Without
+   FreeCAD, OpenFillet offers to install it. If it doesn't start, `openfillet --check` shows which FreeCAD
+   it finds.
 3. **Try it without a model:** click **Open sample project** on the first screen. Its replies are
    scripted, the tool calls are real, and FreeCAD builds an enclosure you can orbit, change and download.
    No API key is needed. See [First run](docs/first-run.md).
@@ -429,8 +434,19 @@ coarse mesh with a turbulence model, good for comparing shapes; it needs OpenFOA
 
 ## Install and start
 
-One line installs OpenFillet for you, without administrator rights, and offers to install FreeCAD if
-you don't have it yet.
+**The easy way:** download the installer for your computer from the
+[latest release](https://github.com/Amir-Parsian/openfillet/releases/latest) and open it: the setup
+program on Windows, the disk image on macOS (drag OpenFillet to Applications), the AppImage on Linux.
+It brings its own Python and needs no administrator rights; on its first start OpenFillet offers to install
+FreeCAD. Step by step, with what to do when Windows or macOS warns about a downloaded program:
+[Download the installer](docs/install.md#download-the-installer).
+
+**To uninstall**, choose **Settings → This computer → Uninstall OpenFillet** in the app, use
+**Settings → Apps** on Windows, or run `openfillet uninstall` (`--dry-run`, `--yes`, `--json` for scripts
+and AI agents). Your projects and settings are kept unless you ask. See [Uninstall](docs/install.md#uninstall).
+
+**From a terminal**, one line installs OpenFillet for you, without administrator rights, and offers to
+install FreeCAD if you don't have it yet.
 
 Linux and macOS:
 
@@ -455,7 +471,7 @@ The installer uses pipx or uv if you have one, otherwise a private environment o
 FreeCAD's own Python. If no FreeCAD is found, it offers to install the official release: the AppImage
 on Linux, FreeCAD.app in `~/Applications` on macOS (or Homebrew), a per-user install on Windows (or
 winget). What goes where and the installer's options: [docs/install.md](docs/install.md). To update, run
-the installer again; to remove OpenFillet, see [Uninstall](docs/install.md#uninstall).
+the installer again; to remove OpenFillet, run `openfillet uninstall`.
 
 With pipx or uv, install it yourself:
 
@@ -920,7 +936,22 @@ models can still check their work. Keep the result with `--save` or by asking th
 
 ### Set it up
 
-The client starts `openfillet mcp`, which finds FreeCAD like the app does and runs inside it, with the
+**The quick way:** in the app, **Settings → This computer → Use OpenFillet in other AI apps**, then
+**Add** next to the AI app. From a terminal:
+
+```bash
+openfillet mcp-setup                  # which AI apps are here, and whether OpenFillet is in them
+openfillet mcp-setup --add claude-desktop --add cursor   # or: --add all
+openfillet mcp-setup --print          # the entry, to paste into another app
+```
+
+It knows Claude Desktop, Claude Code, Cursor, Windsurf, VS Code (Copilot), Gemini CLI, LM Studio and
+Codex, and works from every kind of install, the downloaded installers included: the entry, called
+`openfillet`, starts this copy of OpenFillet. `--root DIR` sets the folder for the files the app imports
+and exports (default: `OpenFillet` in your Documents), `--allow-python` offers `run_python`, `--remove`
+takes the entry out again, and `--json` suits scripts. `openfillet uninstall` removes the entries it added.
+
+**By hand:** the client starts `openfillet mcp`, which finds FreeCAD like the app does and runs inside it, with the
 client's standard input and output passed straight through. Give the full path to `openfillet` (see
 `which openfillet`; pipx puts it in `~/.local/bin`), because clients often start servers with a minimal
 `PATH`. If FreeCAD is somewhere the app doesn't look, add `--freecad PATH`.
@@ -928,7 +959,7 @@ client's standard input and output passed straight through. Give the full path t
 **Claude Code:**
 
 ```bash
-claude mcp add freecad -- openfillet mcp --root $HOME/cad
+claude mcp add --scope user openfillet -- openfillet mcp --root $HOME/cad
 ```
 
 **Claude Desktop** (`claude_desktop_config.json`) and **other clients** that start stdio servers use
@@ -937,7 +968,7 @@ the same command and arguments:
 ```json
 {
   "mcpServers": {
-    "freecad": {
+    "openfillet": {
       "command": "/home/me/.local/bin/openfillet",
       "args": ["mcp", "--root", "/home/me/cad"]
     }
@@ -950,7 +981,7 @@ the same command and arguments:
 ```json
 {
   "mcpServers": {
-    "freecad": {
+    "openfillet": {
       "command": "C:\\Users\\me\\.local\\bin\\openfillet.exe",
       "args": ["mcp", "--root", "C:\\Users\\me\\My CAD"]
     }
@@ -965,7 +996,7 @@ start FreeCAD's own interpreter. `freecadcmd` takes no arguments for the script 
 ```json
 {
   "mcpServers": {
-    "freecad": {
+    "openfillet": {
       "command": "/usr/bin/freecadcmd",
       "args": ["-c", "import openfillet.cli as c; c.main()"],
       "env": {"OPENFILLET_ARGS": "mcp --root /home/me/cad"}
@@ -981,7 +1012,7 @@ quoted path with a backslash (`"C:\cad\"`), because `\"` is a literal quote ther
 ```json
 {
   "mcpServers": {
-    "freecad": {
+    "openfillet": {
       "command": "C:\\Program Files\\FreeCAD 1.0\\bin\\freecadcmd.exe",
       "args": ["-c", "import openfillet.cli as c; c.main()"],
       "env": {"OPENFILLET_ARGS": "mcp --root \"C:\\Users\\me\\My CAD\""}

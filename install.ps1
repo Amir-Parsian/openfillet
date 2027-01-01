@@ -4,8 +4,8 @@
 #
 # It installs OpenFillet with pipx or uv if you have one, otherwise into a private virtual environment
 # (or, without venv/pip, as plain files run by your Python), puts `openfillet` on your PATH, adds
-# "OpenFillet" to the Start menu, then looks for FreeCAD and offers to install it if it is missing.
-# Running it again upgrades in place.
+# "OpenFillet" to the Start menu and to Settings > Apps (where Uninstall removes it again), then looks for
+# FreeCAD and offers to install it if it is missing. Running it again upgrades in place.
 #
 # Settings, all optional (environment variables):
 #   OPENFILLET_SPEC             what to install: a PyPI requirement (default: openfillet), a wheel file,
@@ -195,6 +195,7 @@ os.rename(new, lib)
         if ($parts -contains $Dir) { return }
         if ($env:OPENFILLET_NO_MODIFY_PATH -eq '1') { Say "Add $Dir to your PATH to start OpenFillet by name."; return }
         [Environment]::SetEnvironmentVariable('Path', (@($Dir) + $parts) -join ';', 'User')
+        $script:PathAdded = $Dir
         Say "Added $Dir to your PATH (new terminals will have it)."
     }
 
@@ -203,7 +204,8 @@ os.rename(new, lib)
         try {
             $programs = [Environment]::GetFolderPath('Programs')
             $shell = New-Object -ComObject WScript.Shell
-            $link = $shell.CreateShortcut((Join-Path $programs 'OpenFillet.lnk'))
+            $script:Shortcut = Join-Path $programs 'OpenFillet.lnk'
+            $link = $shell.CreateShortcut($script:Shortcut)
             $link.TargetPath = $Target
             $link.Arguments = $Arguments
             $link.Description = 'OpenFillet: an AI CAD copilot with FreeCAD as its engine'
@@ -239,11 +241,36 @@ os.rename(new, lib)
         }
         if (Have 'winget') {
             & winget install --id FreeCAD.FreeCAD --exact --accept-package-agreements --accept-source-agreements
-            if ($LASTEXITCODE -eq 0) { return }
+            if ($LASTEXITCODE -eq 0) {
+                & $App record-install --method $Method --installer install.ps1 --freecad winget *> $null
+                return
+            }
             Warn 'winget did not install FreeCAD; downloading the official release instead.'
         }
         & $App install-freecad
         if ($LASTEXITCODE -ne 0) { Warn 'FreeCAD was not installed; run: openfillet install-freecad' }
+    }
+
+    # ---- the install record: what `openfillet uninstall` and Settings > Apps take away again ----
+
+    function Save-Record($Launch) {
+        $a = @('record-install', '--method', $Method, '--installer', 'install.ps1', '--windows-apps',
+               '--cli', $Launch.App)
+        if ($Launch.Gui) { $a += @('--app-command', $Launch.Gui) }
+        if ($Method -in 'venv', 'files') {
+            $a += @('--app-home', $AppHome, '--bin-dir', $BinDir)
+            foreach ($name in 'openfillet.cmd', 'openfillet-app.cmd') {
+                $shim = Join-Path $BinDir $name
+                if ((Test-Path $shim) -and (Select-String -Path $shim -Pattern $Marker -SimpleMatch -Quiet)) {
+                    $a += @('--launcher', $shim)
+                }
+            }
+        }
+        if ($script:Shortcut) { $a += @('--shortcut', $script:Shortcut) }
+        if ($script:PathAdded) { $a += @('--user-path', $script:PathAdded) }
+        & $Launch.App @a
+        if ($LASTEXITCODE -ne 0) { Warn "The install could not be recorded; 'openfillet uninstall' may leave things behind." }
+        else { Say 'Added OpenFillet to Settings > Apps (Uninstall there removes it again).' }
     }
 
     # ---- main ----------------------------------------------------------------------------------
@@ -258,6 +285,9 @@ os.rename(new, lib)
     $BinDir = if ($env:OPENFILLET_BIN_DIR) { $env:OPENFILLET_BIN_DIR } else { Join-Path $env:USERPROFILE '.local\bin' }
 
     $Python = Find-Python
+    $script:PathAdded = ''
+    $script:Shortcut = ''
+    $Method = ''
     $methods = @()
     if ($env:OPENFILLET_METHOD) { $methods = @($env:OPENFILLET_METHOD -split '[ ,]+' | Where-Object { $_ }) }
     else {
@@ -284,6 +314,7 @@ os.rename(new, lib)
             $status = @($status)[-1]
         }
         if ($status -eq 0) {
+            $Method = $method
             switch ($method) {
                 'pipx' {
                     $bin = if ($env:PIPX_BIN_DIR) { $env:PIPX_BIN_DIR } else { Join-Path $env:USERPROFILE '.local\bin' }
@@ -303,6 +334,7 @@ os.rename(new, lib)
     if (-not $launch -or -not (Test-Path $launch.App)) { throw "OpenFillet could not be installed (tried: $($methods -join ', '))" }
     & $launch.App --version
     Add-StartMenu $launch.Gui $launch.GuiArgs
+    Save-Record $launch
 
     Step 'Looking for FreeCAD'
     Install-FreeCAD $launch.App
@@ -310,6 +342,7 @@ os.rename(new, lib)
     Step 'Done'
     Say 'Start OpenFillet from the Start menu, or in a new terminal with:  openfillet'
     Say 'On first start, add a model and its API key under Settings.'
+    Say 'To remove OpenFillet again: Settings > Apps > OpenFillet > Uninstall, or in a terminal:  openfillet uninstall'
 }
 
 Install-OpenFillet

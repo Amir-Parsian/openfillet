@@ -2314,6 +2314,13 @@
     if (state.info.desktop) {
       cmd("quit", "Quit OpenFillet", quitApp, { detail: "Stop the app and its CAD engine", keywords: ["exit", "close"] });
     }
+    if (state.info.control) {  // Settings > This computer (computer.js)
+      cmd("settings-mcp", "Use OpenFillet in other AI apps", () => openSettings("computer"), {
+        detail: "Settings: add the CAD tools to Claude Desktop, Claude Code, Cursor, VS Code, …",
+        keywords: ["mcp", "claude desktop", "claude code", "cursor", "vs code", "windsurf", "codex", "gemini", "connect"] });
+      cmd("uninstall", "Uninstall OpenFillet", () => openSettings("computer"), {
+        detail: "Settings: remove OpenFillet from this computer", keywords: ["remove", "delete", "uninstall"] });
+    }
 
     // -- what the copilot can do: picking one writes a starter request ------------------------
     for (const f of state.features) {
@@ -2419,6 +2426,16 @@
     showOverlay("OpenFillet has quit", "You can close this window.");
   }
 
+  /** Settings > This computer > Uninstall: the app quits, then removes OpenFillet and opens a page that
+   *  says what was removed and kept. This window closes with the app. */
+  function uninstalling() {
+    state.engine.quitting = true;
+    const dialog = $("#settings-dialog");
+    if (dialog.open) dialog.close();
+    closeStream();
+    showOverlay("Uninstalling OpenFillet…", "OpenFillet closes, then removes itself. A page opens to say what was removed and what was kept.");
+  }
+
   /** Each open page holds an event stream: the engine stops when the last one closes, and the stream
    *  ending tells the page that the engine is gone (FreeCAD crashed; the app starts it again). */
   function watchEngine() {
@@ -2462,6 +2479,9 @@
         els.input.value = "continue";
         send();
       } });
+    }
+    if (window.CopilotComputer) {  // Settings > This computer (computer.js)
+      window.CopilotComputer.init({ h, toast, control: () => state.info.control || null, onUninstall: uninstalling });
     }
     if (window.CopilotSettings) {
       window.CopilotSettings.init({ api, toast, h, onSaved: () => { loadProfiles(); loadFeatures(); } });
