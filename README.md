@@ -263,8 +263,9 @@ About 120 tools, grouped by what they do, most with a link to their guide.
   dimensions, hole callouts and positions, centre lines, section (also offset and aligned), detail and
   broken views (zigzag or S-breaks), tolerances and ISO 286 fits, GD&T (datums, datum targets, feature
   control frames with composite rows, projected and common zones) and surface
-  texture symbols, notes, and a parts list with balloons for assemblies; exported as PDF, SVG and
-  layered DXF, also without the GUI ([guide](docs/drawings.md))
+  texture symbols, notes, and a parts list with balloons for assemblies; revision and hole tables,
+  status stamps, view labels, ISO 2768 tolerance tables and a release check; ISO and ANSI sheets; exported
+  as PDF (also every page in one file), SVG and layered DXF, also without the GUI ([guide](docs/drawings.md))
 - manufacturing checks: 3D printing (FDM/SLA overhangs, bridges, thin walls, small holes, build volume,
   print orientation) and CNC milling, sheet metal and injection moulding (corner radii, undercuts, drill
   sizes, draft); the web app highlights each issue's faces. See [docs/dfm.md](docs/dfm.md).
