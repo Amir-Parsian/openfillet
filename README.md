@@ -15,6 +15,14 @@ view](docs/demo/preview.webp)](docs/demo/openfillet-demo.mp4)
 <sub>Recorded in the real app with a real FreeCAD; the model's replies are a scripted replay
 ([tools/demo](tools/demo/make_demo.py)). [Watch the whole film (1 min 48 s)](docs/demo/openfillet-demo.mp4).</sub>
 
+**Short films, one per capability**, each from a single demanding request:
+[FEA and a redesign](docs/demo/capabilities/strength.mp4) ·
+[motion and motor sizing](docs/demo/capabilities/motion.mp4) ·
+[wind load with OpenFOAM](docs/demo/capabilities/wind.mp4) ·
+[sheet metal to a quote](docs/demo/capabilities/sheet-metal.mp4) ·
+[ready to 3D print](docs/demo/capabilities/printing.mp4) ·
+[assembly and render](docs/demo/capabilities/assembly-render.mp4).
+
 ## Contents
 
 - **Get going:** [Quick start](#quick-start) · [Install and start](#install-and-start) ·
@@ -263,8 +271,9 @@ About 120 tools, grouped by what they do, most with a link to their guide.
   dimensions, hole callouts and positions, centre lines, section (also offset and aligned), detail and
   broken views (zigzag or S-breaks), tolerances and ISO 286 fits, GD&T (datums, datum targets, feature
   control frames with composite rows, projected and common zones) and surface
-  texture symbols, notes, and a parts list with balloons for assemblies; exported as PDF, SVG and
-  layered DXF, also without the GUI ([guide](docs/drawings.md))
+  texture symbols, notes, and a parts list with balloons for assemblies; revision and hole tables,
+  status stamps, view labels, ISO 2768 tolerance tables and a release check; ISO and ANSI sheets; exported
+  as PDF (also every page in one file), SVG and layered DXF, also without the GUI ([guide](docs/drawings.md))
 - manufacturing checks: 3D printing (FDM/SLA overhangs, bridges, thin walls, small holes, build volume,
   print orientation) and CNC milling, sheet metal and injection moulding (corner radii, undercuts, drill
   sizes, draft); the web app highlights each issue's faces. See [docs/dfm.md](docs/dfm.md).

@@ -23,7 +23,8 @@ Ask for what you need, for example:
 
 ## What you get
 
-- **A standard sheet**: ISO A4 to A0, landscape or portrait, with a frame and grid reference zones
+- **A standard sheet**: ISO A4 to A0 or ANSI A to E (ASME Y14.1: 8.5 × 11 in to 34 × 44 in), landscape
+  or portrait, with a frame and grid reference zones
   (ISO 5457: numbers 1, 2, 3 … along the top and bottom, letters A, B, C … down the sides, so a
   view or detail can be found as "C4"; `zones: false` turns them off) and a title block (ISO 7200
   layout): title, drawing number, material, drawn by, approved by, date, revision, scale, sheet
@@ -128,6 +129,41 @@ Ask for what you need, for example:
 `update_drawing` changes any of this afterwards: title block fields, notes, centre lines, zones,
 parts list and balloons, and lays the views out again.
 
+## Revisions, hole tables and other sheet tables
+
+`update_drawing` also puts these on the sheet. Like the parts list and notes, they keep the views clear
+of them, and FreeCAD's own page shows them as symbols:
+
+- **Revision table** (`revisions`): `[{"description": "Holes moved", "by": "JD"}]` adds a row at the
+  top right of the frame, with the next revision letter (A, B, ... skipping I, O, Q, S, X and Z, as
+  ASME Y14.35 asks) and today's date unless you give `rev` and `date`. A known letter replaces its row.
+  The title block's revision becomes the last one.
+- **Status stamp** (`status`): a framed word such as `PRELIMINARY`, `FOR APPROVAL` or `APPROVED` left of the
+  title block (above it on an A4 portrait sheet); `""` removes it.
+- **View labels** (`view_labels`): `FRONT VIEW`, `TOP VIEW`, `ISOMETRIC VIEW` ... under each view, with
+  the view's scale when it differs from the sheet's. Section and detail views keep their own captions.
+- **Hole table** (`hole_table`): every hole in the view that looks along the most holes (or
+  `hole_table_view`) gets a tag, A1, A2 ... for the first group of equal holes, B1 ... for the next,
+  numbered from the bottom left. The table lists each tag's X and Y from the lower left corner of the
+  view's outline and its size as the callout writes it (`Ø6.6 THRU ⌴ Ø11 ↧4`). Holes along other axes are
+  listed in the result (`hole_table_left_out`). It is an alternative to dimensioning each position, for
+  parts with many holes (up to 40 in the table).
+- **General tolerance table** (`tolerance_table`): the ISO 2768-1 ranges and deviations of the title
+  block's class (`ISO 2768-m` ...) up to the largest size of the part, so the shop needn't look them up.
+- **Edge notes** (`edge_notes`): feature recognition finds the part's fillets and chamfers, and the notes
+  get `Fillets R2 unless otherwise specified.` for the most common radius, the same for chamfers, or
+  `Break sharp edges 0.2 to 0.5 mm.` when the part has none. Asking again replaces these notes and keeps
+  the others.
+
+## Checking a drawing
+
+`get_drawing_info` with `check: true` reviews the drawing as a checker would before release:
+title block fields left empty (drawing number, material, drawn by, approved by, general tolerance),
+no dimensions, dimensions whose edge is gone, views that overlap each other, the title block or a table,
+holes and threads without a callout (unless a hole table lists them), an assembly without a parts list,
+a title block revision that is not the last in the revision table, and a status that is not approved or
+released. `check.ok` is true when nothing is left.
+
 ### Where hole callouts come from
 
 1. `PartDesign::Hole` features: the thread (`M5`, or `M8×1` for fine threads) and the thread depth.
@@ -230,6 +266,10 @@ also a TechDraw symbol on the page, so FreeCAD's page shows it.
 | PDF | built-in | One A-size page, vector, standard Helvetica font (no font files needed) |
 | SVG | built-in | Sheet millimetres, opens in any browser or Inkscape |
 | DXF | built-in | R12 (AC1009), millimetres, opens in AutoCAD, LibreCAD, QCAD, FreeCAD, ezdxf |
+| CSV | built-in | The sheet's tables: parts list, hole table, revisions, general tolerances |
+
+With `all_pages: true`, every drawing page of the document goes into one PDF, a page each, and the
+title blocks' sheet fields are numbered `1 / 3`, `2 / 3` ...
 
 The built-in writer draws the whole sheet in all three formats from the same picture: frame, zones,
 title block, the views' projected edges (visible thick, hidden dashed), centre lines, sections,
@@ -252,6 +292,7 @@ with different pens:
 | `GDT` | datum feature symbols, feature control frames and their leaders | CONTINUOUS |
 | `SURFACE` | surface texture symbols and their leaders | CONTINUOUS |
 | `PARTS_LIST`, `NOTES` | parts list, notes | CONTINUOUS |
+| `SHEET_TABLES` | revision, hole and tolerance tables, status stamp | CONTINUOUS |
 
 Circles and arcs are true `CIRCLE` and `ARC` entities; text heights are capital heights, so the text
 is as large as in the PDF. Ø, ± and ° are written as `%%c`, `%%p` and `%%d`.
@@ -290,6 +331,11 @@ button; PDF and DXF files download.
   an S-break needs a stretch that is round about one axis (a bar or tube), and FreeCAD's own page shows the gap
   with straight piece ends. Dimensions you give explicitly across a break show the true length
   too, unless you set their text yourself.
+- The hole table, the tolerance table and the edge notes are made when you ask for them: after the model
+  changes, ask again. Hole tags and view labels are drawn by the exports only, not on FreeCAD's page.
+  Units are millimetres on ANSI sheets too.
+- The release check looks at what the drawing has, not whether every feature is dimensioned: a pocket or
+  slot with no dimension is not reported.
 - Hole callouts need a view along the hole axis. If no view looks that way, the result of
   `add_dimensions` says which holes were left out, so the copilot can add a view.
 - Balloons go in a column left or right of their view; with many parts in a small view, leaders may

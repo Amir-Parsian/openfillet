@@ -19,6 +19,7 @@ from . import drawing_features as feat
 from . import drawing_gdt as gdt
 from . import drawing_sections as sect
 from . import drawing_sheet as sheet
+from . import drawing_tables as tables
 from . import drawing_threads as dt
 from .drawing_budget import DrawingBudget
 from .drawing_geometry import (
@@ -166,9 +167,14 @@ def load_meta(page: Any) -> Dict[str, Any]:
 
 
 def blocks(meta: Dict[str, Any]) -> Dict[str, sheet.Rect]:
-    """The areas above the title block that the parts list and the notes take."""
+    """The areas the parts list, notes, hole and tolerance tables, revision table and status stamp take."""
     rows = (meta.get("parts_list") or {}).get("rows") or []
-    return annot.reserved_blocks(meta["width"], meta["height"], rows, meta.get("notes") or [])
+    out = annot.reserved_blocks(meta["width"], meta["height"], rows, meta.get("notes") or [])
+    top = max([r.y1 for r in out.values()] + [sheet.title_block_rect(meta["width"], meta["height"]).y1])
+    more = tables.extra_blocks(meta["width"], meta["height"], top, meta)
+    more.pop("_top", None)
+    out.update(more)
+    return out
 
 
 def scale_at(meta: Dict[str, Any], name: str, s: float) -> float:
@@ -308,6 +314,11 @@ def relayout(ctx: FreeCADContext, page: Any, meta: Dict[str, Any], sizes: Option
         extras.append((name, size[0], size[1]))
         if name in meta["margins"]:
             margins[name] = meta["margins"][name]
+    for v in views:  # room for the view labels
+        role = roles.get(v.Name, "view")
+        m = label_margin(meta, v.Name, role)
+        if m is not None:
+            margins[role if (v.Name in group_names and role in ORTHO) else v.Name] = m
     fixed = meta.get("scale_mode") != "auto"
     current = view_scale(views[0]) if views else 1.0
     scale = meta.get("scale") if fixed else None
@@ -896,6 +907,50 @@ def _refresh_view(ctx: FreeCADContext, view: Any, items: Sequence[Tuple[Any, str
 MAX_POSITIONS = 12  # hole positions dimensioned one by one per group and direction; more would bury the view
 
 
+def plan_hole_table(ctx: FreeCADContext, page: Any, meta: Dict[str, Any], view_ref: Optional[str] = None
+                    ) -> Dict[str, Any]:
+    """A hole table for the view that looks along the most holes (or ``view_ref``): each hole tagged, with
+    its position from the lower left corner of the view's outline. Returns {view, rows, left_out}."""
+    roles = meta["views"]
+    views = part_views(page)
+    ortho = sorted([v for v in views if roles.get(v.Name) in ORTHO and
+                    v.TypeId not in ("TechDraw::DrawViewSection", "TechDraw::DrawViewDetail")],
+                   key=lambda v: ROLE_PRIORITY.index(roles[v.Name]))
+    if view_ref:
+        ortho = [find_view(page, view_ref, meta)]
+        if roles.get(ortho[0].Name) not in ORTHO:
+            raise ToolError("hole table: %s is not an orthographic view (front, top, right ...)" % ortho[0].Label)
+    if not ortho:
+        raise ToolError("the drawing has no orthographic view for a hole table")
+    objs = list(ortho[0].Source)
+    shape = source_shape(ctx, objs)
+    groups = model_hole_groups(ctx, objs, shape)
+    if not groups:
+        raise ToolError("the part has no holes for a hole table")
+    best = None
+    for v in ortho:
+        geom = ViewGeom(v)
+        pr = Projector(ctx, v, geom, shape)
+        along = [g for g in groups if pr.along(g["axis"])]
+        count = sum(len(g["members"]) for g in along)
+        if best is None or count > best[0]:
+            best = (count, v, geom, pr, along)
+    count, v, geom, pr, along = best
+    if not count:
+        raise ToolError("no view looks along the holes' axes; add one, or name it with hole_table_view")
+    x0, _x1, y0, _y1 = geom.bounds
+    table = []
+    for g in along:
+        members = []
+        for h in g["members"]:
+            c2 = pr(h["point"])
+            members.append(((c2[0] - x0, c2[1] - y0), c2))
+        table.append({"callout": g["callout"], "radius": g["members"][0]["diameter"] / 2.0, "members": members})
+    rows = tables.hole_table_rows(table)
+    left = [g["callout"] for g in groups if g not in along]
+    return {"view": v.Name, "rows": rows, "left_out": left}
+
+
 def plan_auto(ctx: FreeCADContext, page: Any, meta: Dict[str, Any], views: List[Any], overall: bool,
               holes: bool, budget: Optional[DrawingBudget] = None
               ) -> Tuple[List[Dict[str, Any]], List[str], List[Dict[str, Any]]]:
@@ -1069,7 +1124,7 @@ def _draw_edge(canvas: sheet.Canvas, e: Any, ox: float, oy: float, s: float, wid
         canvas.polyline(pts, width, dash)
 
 
-MANAGED_SYMBOLS = ("parts_list", "notes")
+MANAGED_SYMBOLS = ("parts_list", "notes", "revisions", "hole_table", "tolerance_table", "status", "status_stack")
 
 
 def render_page(ctx: FreeCADContext, page: Any) -> sheet.Canvas:
@@ -1167,7 +1222,65 @@ def render_page(ctx: FreeCADContext, page: Any) -> sheet.Canvas:
     if "notes" in rects:
         with canvas.on("NOTES"):
             annot.draw_notes(canvas, rects["notes"], meta.get("notes") or [])
+    with canvas.on("SHEET_TABLES"):
+        for role in ("revisions", "hole_table", "tolerance_table", "status", "status_stack"):
+            if role in rects:
+                _draw_block(canvas, role, rects[role], meta)
+    with canvas.on("ANNOTATION"):
+        _draw_hole_tags(canvas, page, meta)
+        _draw_view_labels(canvas, views, meta)
     return canvas
+
+
+def _draw_block(canvas: sheet.Canvas, role: str, rect: sheet.Rect, meta: Dict[str, Any]) -> None:
+    """One of drawing_tables' blocks in ``rect``."""
+    if role == "revisions":
+        tables.draw_table(canvas, rect, tables.REV_COLUMNS, meta.get("revisions") or [], title="REVISIONS")
+    elif role == "hole_table":
+        tables.draw_table(canvas, rect, tables.HOLE_COLUMNS, meta["hole_table"]["rows"], title="HOLE TABLE")
+    elif role == "tolerance_table":
+        t = meta["tolerance_table"]
+        tables.draw_tolerance_table(canvas, rect, t.get("title", ""), t["rows"])
+    elif role.startswith("status"):
+        tables.draw_stamp(canvas, rect, str(meta.get("status") or ""))
+
+
+def _draw_hole_tags(canvas: sheet.Canvas, page: Any, meta: Dict[str, Any]) -> None:
+    ht = meta.get("hole_table") or {}
+    view = page.Document.getObject(ht.get("view") or "") if ht.get("rows") else None
+    if view is None or not getattr(view, "Visibility", True):
+        return
+    ox, oy = view_origin(view)
+    s = view_scale(view)
+    tables.draw_hole_tags(canvas, [(r["tag"], ox + s * r["at"][0], oy + s * r["at"][1], s * r.get("r", 0.0))
+                                   for r in ht["rows"]])
+
+
+def label_margin(meta: Dict[str, Any], name: str, role: str) -> Optional[Tuple[float, ...]]:
+    """A labelled view's margins with room for its label below (None when it gets no label)."""
+    if not meta.get("view_labels") or role not in tables.LABELLED:
+        return None
+    m = list(meta["margins"].get(name) or (sheet.DEFAULT_MARGIN,) * 4)
+    m[2] += tables.LABEL_SPACE
+    return tuple(m)
+
+
+def _draw_view_labels(canvas: sheet.Canvas, views: Sequence[Any], meta: Dict[str, Any]) -> None:
+    if not meta.get("view_labels"):
+        return
+    sheet_scale = meta.get("scale") or (view_scale(views[0]) if views else 1.0)
+    for v in views:
+        role = meta["views"].get(v.Name, "")
+        m = label_margin(meta, v.Name, role)
+        if m is None or not getattr(v, "Visibility", True):
+            continue
+        g = ViewGeom(v)
+        ox, oy = view_origin(v)
+        s = view_scale(v)
+        x0, x1, y0, _y1 = g.bounds
+        base = oy + s * y0 - m[2] + 1.5
+        canvas.text(ox + s * (x0 + x1) / 2.0, base, tables.view_label(role, s, sheet_scale), tables.LABEL_TEXT,
+                    "middle")
 
 
 def _thread_projectors(ctx: FreeCADContext, page: Any, meta: Dict[str, Any], views: Sequence[Any],
@@ -1307,7 +1420,9 @@ def sync_sheet_objects(ctx: FreeCADContext, page: Any, meta: Dict[str, Any]) -> 
     shows them where the built-in writer draws them."""
     rects = blocks(meta)
     doc = page.Document
-    for role, label in (("parts_list", "Parts list"), ("notes", "Notes")):
+    for role, label in (("parts_list", "Parts list"), ("notes", "Notes"), ("revisions", "Revisions"),
+                        ("hole_table", "Hole table"), ("tolerance_table", "General tolerances"),
+                        ("status", "Status"), ("status_stack", "Status")):
         obj = next((v for v in page.Views if getattr(v, ROLE_PROP, "") == role), None)
         rect = rects.get(role)
         if rect is None:
@@ -1318,8 +1433,10 @@ def sync_sheet_objects(ctx: FreeCADContext, page: Any, meta: Dict[str, Any]) -> 
         local = sheet.Rect(0.0, 0.0, rect.w, rect.h)
         if role == "parts_list":
             annot.draw_parts_list(canvas, local, meta["parts_list"]["rows"])
-        else:
+        elif role == "notes":
             annot.draw_notes(canvas, local, meta.get("notes") or [])
+        else:
+            _draw_block(canvas, role, local, meta)
         svg = sheet.to_svg(canvas, background=False)
         if obj is None:
             obj = doc.addObject("TechDraw::DrawViewSymbol", label.replace(" ", ""))
@@ -1541,6 +1658,13 @@ def page_summary(ctx: FreeCADContext, page: Any, meta: Dict[str, Any]) -> Dict[s
         out["parts_list"] = meta["parts_list"]["rows"]
     if meta.get("notes"):
         out["notes"] = list(meta["notes"])
+    for key in ("revisions", "status", "view_labels"):
+        if meta.get(key):
+            out[key] = meta[key]
+    if (meta.get("hole_table") or {}).get("rows"):
+        out["hole_table"] = [{k: r[k] for k in ("tag", "x", "y", "size")} for r in meta["hole_table"]["rows"]]
+    if (meta.get("tolerance_table") or {}).get("rows"):
+        out["tolerance_table"] = meta["tolerance_table"]["rows"]
     balloons = [{"item": str(b.Text), "view": b.SourceView.Name if b.SourceView is not None else None}
                 for b in page.Views if b.TypeId == "TechDraw::DrawViewBalloon"]
     if balloons:
