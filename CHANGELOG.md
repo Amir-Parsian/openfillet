@@ -8,7 +8,7 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ## [Unreleased]
 
-## [0.6.0] - 2026-12-31
+## [0.6.0] - 2027-01-01
 
 ### Added
 
