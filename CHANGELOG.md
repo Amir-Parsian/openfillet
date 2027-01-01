@@ -17,6 +17,8 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   control. A sample program shows the format before anything is cut. See
   [docs/cam.md](docs/cam.md#your-machine).
 - `generate_toolpaths` also posts for **Fanuc** and **Haas** controllers.
+- `generate_toolpaths` and `cnc_machine` take a `clearance`: the height above the stock for moves across it, so
+  they can pass over clamps and vise jaws.
 - **Capability films** in `docs/demo/capabilities/`: six short films of the real app, one per area (FEA and
   a redesign, motion and motor sizing, wind load with OpenFOAM, sheet metal to a quote, 3D printing,
   assemblies and renders), each from one demanding request. Made again with
@@ -75,6 +77,13 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Fixed
 
+- `generate_toolpaths` facing left the stock's corners standing when the stock had no margin. The tool now goes to
+  the stock's edge, and the simulation warns about material left on a faced top.
+- `generate_toolpaths` mills steps and other floors that are open at the side from outside the part, also when
+  they are narrower than the tool. They got no toolpath, or kept material at their open side.
+- `generate_toolpaths` with FreeCAD 1.0: pockets get a pass along their walls, where a zigzag left ridges.
+- `generate_toolpaths` with `simulate` took minutes on deep parts. Level cuts are simulated much faster, very
+  long programs on a coarser grid, and Stop works during the simulation.
 - `add_standard_part` and `fasten` fine threads: only the fine sizes the screw and nut standards list (M8x1,
   M10x1.25, M12x1.5 ...) are accepted; ISO 261 pitches such as M8x0.75 or M12x1 were labelled ISO 8676 or
   ISO 8673 parts that do not exist.

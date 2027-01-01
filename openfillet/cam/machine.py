@@ -35,7 +35,7 @@ SAME_DIAMETER = 0.011  # mm: 3.175 and 3.18 are the same tool
 # number entries: lowest and highest value
 NUMBERS: Dict[str, Tuple[float, float]] = {
     "max_rpm": (100, 200000), "min_rpm": (0, 200000), "max_feed": (1, 200000), "max_plunge": (1, 200000),
-    "rapid_rate": (100, 200000), "acceleration": (0, 50000), "spindle_wait": (0, 120)}
+    "rapid_rate": (100, 200000), "acceleration": (0, 50000), "spindle_wait": (0, 120), "clearance": (1, 500)}
 INTEGERS: Dict[str, Tuple[int, int]] = {"program_number": (1, 7999)}  # from 8000 on they can be protected
 FLAGS = ("length_offset", "canned_cycles", "line_numbers")
 CHOICES: Dict[str, Sequence[str]] = {
@@ -44,7 +44,7 @@ CHOICES: Dict[str, Sequence[str]] = {
 FIELDS = tuple(CHOICES) + tuple(NUMBERS) + tuple(INTEGERS) + FLAGS + (
     "travel", "tools", "start_lines", "end_lines", "note")
 # what generate_toolpaths takes from the machine when the call does not say
-CALL_DEFAULTS = ("units", "coolant", "max_rpm", "min_rpm", "rapid_rate", "acceleration")
+CALL_DEFAULTS = ("units", "coolant", "clearance", "max_rpm", "min_rpm", "rapid_rate", "acceleration")
 
 # settings a controller has no (safe) code for: {controller: {(entry, value or None for any): why}}
 _NO_NUMBER = "it has no program numbers"
