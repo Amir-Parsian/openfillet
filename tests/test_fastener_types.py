@@ -106,6 +106,9 @@ def test_inch_hex_cap_and_button_head():
     assert cap["thread_length"] == pytest.approx(2 * 0.375 * INCH + 0.25 * INCH)
     tap = part_spec({"type": "hex_head_screw", "size": "1/4-20", "length": 1})
     assert tap["thread_length"] == pytest.approx(INCH) and tap["head"]["height"] == pytest.approx(5 / 32.0 * INCH)
+    # threaded to the head, which a plain hex cap screw is not past 2D + 1/4 in: the designation says so
+    assert tap["designation"] == "ASME B18.2.1 hex cap screw 1/4-20 UNC x 1, fully threaded"
+    assert "fully threaded" not in cap["designation"]
     with pytest.raises(ToolError, match="inch sizes: 1/4"):
         part_spec({"type": "hex_head_screw", "size": "#10-24", "length": 1})
     button = part_spec({"type": "button_head_screw", "size": "#10-32", "length": 0.5})
@@ -130,3 +133,24 @@ def test_ndfeb_magnets_get_a_material_and_prices():
     assert price({"type": "set_screw", "diameter": 5, "length": 8}) == pytest.approx(0.088, abs=0.01)
     assert price({"type": "threaded_rod", "diameter": 8, "length": 1000}) == pytest.approx(1.58, abs=0.01)
     assert price({"type": "lock_nut", "diameter": 8}, "stainless A2") == pytest.approx(0.19 * 2.5, abs=0.02)
+
+
+def test_fine_threads_only_in_the_sizes_the_standards_list():
+    # ISO 261 has M8x0.75 or M12x1, but ISO 8676 and its siblings do not: no catalogue part by that name
+    for kind in ("hex_head_screw", "hex_head_bolt", "socket_head_cap_screw"):
+        for size in ("M8x0.75", "M10x0.75", "M12x1", "M20x1", "M24x1.5"):
+            with pytest.raises(ToolError, match="the standard does not"):
+                part_spec({"type": kind, "size": size, "length": 60})
+    with pytest.raises(ToolError, match="fine sizes of M12: M12x1.25, M12x1.5"):
+        part_spec({"type": "hex_head_screw", "size": "M12x1", "length": 40})
+    for kind in ("hex_nut", "lock_nut", "thin_nut"):
+        with pytest.raises(ToolError, match="the standard does not"):
+            part_spec({"type": kind, "size": "M16x1"})
+        assert part_spec({"type": kind, "size": "M12x1.25"})["size"] == "M12x1.25"
+    assert part_spec({"type": "hex_nut", "size": "M22x2"})["designation"] == "ISO 8673 M22x2"
+    with pytest.raises(ToolError, match="the standard does not"):
+        part_spec({"type": "threaded_rod", "size": "M10x0.75", "length": 100})
+    assert part_spec({"type": "threaded_rod", "size": "M10x1.25", "length": 100})["pitch"] == 1.25
+    assert part_spec({"type": "hex_head_screw", "size": "M20x2", "length": 60})["designation"] == "ISO 8676 M20x2x60"
+    # a washer for any fine size is the washer of its diameter
+    assert part_spec({"type": "washer", "size": "M12x1"})["size"] == "M12"
