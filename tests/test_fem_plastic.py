@@ -206,7 +206,7 @@ def test_deck_with_general_supports_carries_plasticity_too():
     lines = deck.splitlines()
     assert lines[lines.index("*PLASTIC") + 1:lines.index("*PLASTIC") + 3] == ["235,0", "256,1"]
     assert deck.count("*STEP, INC=400") == 2
-    for name in ("NR1", "NR2", "Nfixed"):  # every support's reaction, in both steps
+    for name in ("NR1_1", "NR2_1", "NR2_2", "NR2_3", "Nfixed"):  # every support's reaction, in both steps
         assert deck.count("*NODE PRINT, NSET=%s, TOTALS=ONLY, FREQUENCY=100000" % name) == 2
     second = lines[[i for i, ln in enumerate(lines) if ln.startswith("*STEP")][1]:]
     assert second[3:6] == ["*CLOAD, OP=NEW", "*TEMPERATURE", "Nall,20"]  # back to where it started
