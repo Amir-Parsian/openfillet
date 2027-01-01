@@ -75,6 +75,10 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Fixed
 
+- `extrude` `up_to_face` with `symmetric`, `reversed` or `direction` is refused: the solid stopped short of the
+  face or went away from it, with a note saying it reached it.
+- `extrude` outside a Body with `taper` and `symmetric`: both halves are tapered; the half behind the sketch was
+  straight.
 - `hole` with a Tr or ACME lead screw size in a PartDesign Body: the nut is bored to D1 with the thread recorded;
   it failed with "is not a pipe thread".
 - `fasten` in a spotface deeper than 0.5 mm: the hole was refused as changed since it was drilled.
