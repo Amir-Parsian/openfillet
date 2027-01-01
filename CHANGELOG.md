@@ -35,6 +35,14 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   FreeCAD, instead of quitting with a message nobody sees.
 - `install.sh` adds OpenFillet to the Linux applications menu; `install.ps1` lists it under **Settings →
   Apps** on Windows, whose **Uninstall** runs `openfillet uninstall`.
+- Drawings: `update_drawing` adds a revision table (`revisions`, which also sets the title block's revision), a status
+  stamp (`status`, e.g. PRELIMINARY), view labels (`view_labels`), a hole table with each hole tagged A1, A2 ...
+  (`hole_table`, positions from the view's lower left corner), the ISO 2768 general tolerance table for the sizes on
+  the sheet (`tolerance_table`), and notes for the part's common fillet radius and chamfer found by feature
+  recognition (`edge_notes`). `get_drawing_info` with `check` reviews a drawing before release (empty title block
+  fields, holes and threads without callouts, broken dimensions, overlaps, the status). ANSI A to E sheets;
+  `export_drawing` writes every page into one PDF (`all_pages`, numbering the sheets) and the sheet's tables to
+  `.csv`.
 
 ### Changed
 
