@@ -43,6 +43,7 @@ _MODULES = (
     "topology_tools",
     "cfd_tools",
     "cam_tools",
+    "cnc_machine_tools",
     "cost_tools",
     "bolt_calc",
     "modeling_extra",

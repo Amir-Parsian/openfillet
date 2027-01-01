@@ -281,8 +281,9 @@ About 120 tools, grouped by what they do, most with a link to their guide.
   hole tool made, 45 degree chamfers with a V-bit, and cut-outs and the outline with holding tabs,
   milled from the top with FreeCAD's CAM workbench, and from the bottom in a second setup after
   turning the stock over (with how to zero it again); feeds and speeds from the stock material and the
-  end mill; G-code for Grbl, LinuxCNC, Mach3/4 or Marlin in mm or inches, with coolant, Z probing on a
-  touch plate or an air cut; the machining time with acceleration; a material-removal simulation that
+  end mill; G-code for Grbl, LinuxCNC, Mach3/4, Marlin, Fanuc or Haas, or for your own machine once it
+  is saved (tool numbers, offsets, limits, travel, start and end lines), in mm or inches, with coolant, Z
+  probing on a touch plate or an air cut; the machining time with acceleration; a material-removal simulation that
   finds gouges and rapids through the stock; an SVG preview and a setup sheet. See
   [docs/cam.md](docs/cam.md).
 - slicing for 3D printing: G-code (or Prusa binary G-code, or a Bambu .gcode.3mf) from the slicer you

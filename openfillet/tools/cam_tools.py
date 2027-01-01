@@ -20,8 +20,8 @@ The bottom setup machines the part rotated 180 degrees about the X or Y axis thr
 same operations, on the features only the bottom reaches (floors facing down, holes drilled upwards).
 
 Depths are set on every operation: FreeCAD's defaults differ between releases (1.0 stops a pocket a
-step above its floor). The G-code is written by :mod:`openfillet.cam.gcode` for the chosen controller,
-with X0 Y0 at the stock's front left corner and Z0 on its top. Nothing is run outside this process.
+step above its floor). The G-code is written by :mod:`openfillet.cam.gcode` for the chosen controller, or
+for one machine the project saved (:mod:`openfillet.cam.machine`, the ``cnc_machine`` tool), with X0 Y0 at the stock's front left corner and Z0 on its top. Nothing is run outside this process.
 """
 
 from __future__ import annotations
@@ -30,7 +30,8 @@ import math
 import os
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from ..cam import feeds, gcode
+from ..cam import feeds, gcode, machine
+from .cnc_machine_tools import pick_machine
 from .fc import FreeCADContext, document_shape
 from .io_tools import resolve_path
 from .registry import ToolError, ToolRegistry, array, boolean, enum, integer, num, string
@@ -869,7 +870,8 @@ def _program(name: str, ops: List[gcode.Operation], post_name: str, origin: Tupl
              notes: List[str], rapid: float, floor: float, size: Tuple[float, float],
              shift: Tuple[float, float], options: Optional[Dict[str, Any]] = None) -> Tuple[str, Dict[str, Any], List[str]]:
     """Post one setup's operations and read them back: (text, analysis, warnings). ``options``: the
-    program's units, coolant, probe and air_cut (see gcode.Program)."""
+    program's units, coolant, probe, air_cut, machine and overrides (see gcode.Program), and the
+    acceleration to time it with."""
     warnings: List[str] = []
     program = gcode.Program(name, post_name, ops, origin=origin, safe_z=origin[2] + CLEARANCE,
                             rapid_feed=rapid, notes=notes,
@@ -881,6 +883,9 @@ def _program(name: str, ops: List[gcode.Operation], post_name: str, origin: Tupl
     if dropped:
         warnings.append("left out of the G-code: %s" % ", ".join("%s (x%d)" % kv for kv in sorted(dropped.items())))
     report = gcode.analyze(text, rapid, top=0.0, acceleration=(options or {}).get("acceleration_mm_s2"))
+    capitals = {gcode.comment_text(op.label, True): gcode.comment_text(op.label) for op in ops}
+    for o in report["operations"]:  # some controls take capitals only: report the names as they were
+        o["operation"] = capitals.get(o["operation"], o["operation"])
     # the tool must stay over the stock (plus its radius around the outline) and above the bed
     box = report.get("cut_box")
     if box:
@@ -904,8 +909,13 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
     if shape is None or not shape.Solids:
         raise ToolError("%s is not a solid; CNC toolpaths need a solid part" % obj.Name)
     bb = shape.BoundBox
+    machine_name, own, warnings = pick_machine(ctx, a)
+    if own:  # the call's own arguments win over the machine's
+        a = dict(machine.defaults(own), **{k: v for k, v in a.items() if v is not None})
     post_name = a.get("post") or "grbl"
-    ext = gcode.extension(post_name)
+    overrides = machine.post_overrides(own) if own else {}
+    dialect = gcode.dialect_for(post_name, overrides)
+    ext = dialect["ext"]
     flip = a.get("flip") or "none"
     if flip not in FLIPS:
         raise ToolError("flip is none, x or y")
@@ -940,7 +950,18 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
         sp.plunge = float(a["plunge_feed"])
     if a.get("depth_per_pass"):
         sp.depth_per_pass = float(a["depth_per_pass"])
-    tool = gcode.Tool(1, d, "end mill", flutes, tool_mat)
+    numbers = machine.ToolNumbers(own.get("tools") or ())
+    tool = gcode.Tool(numbers.take("end mill", d), d, "end mill", flutes, tool_mat)
+
+    def within(speeds: feeds.Speeds, max_feed: Optional[float], keep_rpm: bool = False) -> None:
+        """Slow cutting data down to what the machine's axes can do, with a note."""
+        note = machine.limit_feeds(speeds, max_feed, own.get("max_plunge"), min_rpm, keep_rpm)
+        if note:
+            speeds.notes.append(note)
+
+    if a.get("rpm") and own.get("max_rpm") and sp.rpm > own["max_rpm"]:
+        warnings.append("%d rpm is above %s's maximum of %d rpm" % (sp.rpm, machine_name, own["max_rpm"]))
+    within(sp, own.get("max_feed"), bool(a.get("rpm")))
 
     operations = a.get("operations") or OPERATIONS
     unknown = [o for o in operations if o not in OPERATIONS]
@@ -962,7 +983,6 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
     center = (bb.Center.x, bb.Center.y, bb.Center.z)
 
     # the two sides: the part as it is, and turned over (always looked at, to say what the top misses)
-    warnings: List[str] = []
     recs = hole_records(ctx, obj) if "drill" in operations else []
     under = flip_shape(ctx.App, shape, flip if flip != "none" else "y")
     under_axis = flip if flip != "none" else "y"
@@ -988,9 +1008,10 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
 
     drills: Dict[float, Tuple[gcode.Tool, feeds.Speeds]] = {}
     used = top_holes + (bottom_holes if flip != "none" else [])
-    for number, dia in enumerate(sorted({h["diameter"] for h in used}), start=2):  # T2, T3 ... smallest first
+    for dia in sorted({h["diameter"] for h in used}):  # T2, T3 ... smallest first, or the magazine's numbers
         ds = feeds.drill(material.key, dia, "hss", max_rpm, min_rpm)
-        drills[dia] = (gcode.Tool(number, dia, "drill", 2, "hss"), ds)
+        within(ds, own.get("max_plunge"))
+        drills[dia] = (gcode.Tool(numbers.take("drill", dia), dia, "drill", 2, "hss"), ds)
     thread_mill = None
     if a.get("thread_mill_diameter"):
         td = float(a["thread_mill_diameter"])
@@ -1005,7 +1026,8 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
             major = min(h["thread_spec"]["major"] for h in threaded)
             tsp.feed = tsp.feed * max(0.1, (major - td) / major) * 0.5
             tsp.plunge = tsp.feed
-            thread_mill = (gcode.Tool(len(drills) + 2, td, "thread mill", int(a.get("thread_mill_flutes") or 3),
+            within(tsp, min(own.get("max_feed") or math.inf, own.get("max_plunge") or math.inf))  # a helix
+            thread_mill = (gcode.Tool(numbers.take("thread mill", td), td, "thread mill", int(a.get("thread_mill_flutes") or 3),
                                       "carbide"), tsp)
         else:
             warnings.append("thread_mill_diameter: there are no tapped holes from the hole tool to thread mill")
@@ -1019,8 +1041,8 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
             vsp = feeds.end_mill(material.key, vd, 2, "carbide", max_rpm, min_rpm)
         except ValueError as e:
             raise ToolError(str(e))
-        number = len(drills) + 2 + (1 if thread_mill else 0)
-        chamfer_tool = (gcode.Tool(number, vd, "v-bit", 2, "carbide"), vsp)
+        within(vsp, own.get("max_feed"))
+        chamfer_tool = (gcode.Tool(numbers.take("v-bit", vd), vd, "v-bit", 2, "carbide"), vsp)
     through_xy = [(h["x"], h["y"]) for h in top_holes if h["through"]]
     through_xy += [flip_point((h["x"], h["y"], 0), center, under_axis)[:2] for h in bottom_holes
                    if h["through"] and flip != "none"]
@@ -1052,7 +1074,7 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
     rapid = float(a.get("rapid_rate") or 3000)
     options = {"units": a.get("units") or "mm", "coolant": a.get("coolant") or "none",
                "probe": float(a["probe_plate"]) if a.get("probe_plate") is not None else None,
-               "air_cut": float(a.get("air_cut") or 0.0)}
+               "air_cut": float(a.get("air_cut") or 0.0), "machine": machine_name}
     accel = float(a["acceleration"]) if a.get("acceleration") is not None else ACCELERATION
     options["acceleration_mm_s2"] = accel
     if options["probe"] is not None and post_name == "marlin":
@@ -1067,13 +1089,14 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
     else:
         shift = (0.0, 0.0)
         where = "top of the stock, at its front left corner"
-    tool_kinds = {1: ("end mill", d)}
+    tool_kinds = {tool.number: ("end mill", d)}
     for dt, _ in drills.values():
         tool_kinds[dt.number] = ("drill", dt.diameter)
     for extra in (thread_mill, chamfer_tool):
         if extra:
             tool_kinds[extra[0].number] = (extra[0].kind, extra[0].diameter)
     results = []
+    loaded: List[int] = []  # the tools the programs use
     for i, setup in enumerate(setups):
         sbb = setup["shape"].BoundBox
         ops, cam_warnings = build_operations(ctx, setup["shape"], setup)
@@ -1094,8 +1117,15 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
         holes = setup["holes"]
         floor = -(thickness + setup["stock_top"]) - breakthrough - max([DRILL_POINT * h["diameter"] for h in holes] or [0])
         name = obj.Label if flip == "none" else "%s, %s setup" % (obj.Label, setup["name"])
-        text, report, more = _program(name, ops, post_name, origin, notes, rapid, floor, (sx, sy), shift, options)
+        loaded = sorted(set(loaded) | {op.tool.number for op in ops})
+        if dialect.get("number"):  # the second setup is a program of its own in the control's memory
+            overrides = dict(overrides, program_number=dialect["program_number"] + i)
+        text, report, more = _program(name, ops, post_name, origin, notes, rapid, floor, (sx, sy), shift,
+                                      dict(options, overrides=overrides))
         warnings += more
+        over = machine.check_travel(gcode.parse(text, rapid), own["travel"]) if own.get("travel") else None
+        if over:  # first: the list of warnings is cut short when it is long
+            warnings.insert(0, over if flip == "none" else "%s setup: %s" % (setup["name"], over))
         if a.get("simulate"):
             report["simulation"] = _simulate(ctx, setup["shape"], text, rapid, origin, (sx, sy), shift,
                                              thickness + setup["stock_top"], tool_kinds, flip == "none",
@@ -1107,8 +1137,16 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
         raise ToolError("no toolpaths: %s" % "; ".join(warnings))
     setups_used = ["+Z"] + (["-Z"] if flip != "none" else [])
     warnings += ["check_manufacturability: " + w for w in _dfm_warnings(ctx, obj, d, setups_used)]
+    absent = ["T%d %s" % (n, numbers.missing[n]) for n in loaded if n in numbers.missing]
+    if absent:
+        warnings.insert(0, "not in %s's tool list: %s. Load %s under %s, or give cnc_machine the number it has"
+                        % (machine_name, ", ".join(absent), "it" if len(absent) == 1 else "them",
+                           "that number" if len(absent) == 1 else "those numbers"))
     if sp.notes:
         warnings += sp.notes
+    for extra in (thread_mill, chamfer_tool):
+        if extra and extra[0].number in loaded and own:
+            warnings += [n for n in extra[1].notes if n not in warnings]
     for _, (_, ds) in sorted(drills.items()):
         warnings += [n for n in ds.notes if n not in warnings]
 
@@ -1135,7 +1173,7 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
             title = obj.Label if flip == "none" else "%s, %s setup" % (obj.Label, setup["name"])
             write(svg_path, preview.svg(gcode.parse(text, rapid), box, thickness + setup["stock_top"], title))
             previews.append(rel(svg_path))
-    tools = [{"number": 1, "tool": tool.describe(), **sp.as_dict()}]
+    tools = [{"number": tool.number, "tool": tool.describe(), **sp.as_dict()}]
     for dia, (dt, ds) in sorted(drills.items()):
         tools.append({"number": dt.number, "tool": dt.describe(), "rpm": ds.rpm, "feed_mm_min": round(ds.feed),
                       "peck_mm": round(ds.depth_per_pass, 2) or None})
@@ -1145,6 +1183,11 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
             tools.append({"number": tt.number, "tool": tt.describe(), "rpm": ts.rpm, "feed_mm_min": round(ts.feed)})
     origin_text = "X0 Y0 at the stock's %s, Z0 on its top" % ("centre" if zero == "center" else "front left corner")
     out: Dict[str, Any] = {"post": post_name, "material": material.name}
+    if machine_name:
+        out["machine"] = machine_name
+    to_do = gcode.at_the_machine(dialect, loaded)
+    if to_do:
+        out["at_the_machine"] = to_do
     if options["units"] != "mm":
         out["units"] = "inch (the results here are in mm)"
     total = sum(r["time_s"] for _, _, _, r in results)
@@ -1195,11 +1238,15 @@ def setup_sheet(label: str, out: Dict[str, Any], warnings: Sequence[str]) -> str
     """A Markdown setup sheet for the machine operator: stock, zero, tools, operations and times, warnings."""
     size = out["stock"]["size_mm"]
     lines = ["# Setup sheet: %s" % label, "",
-             "- Controller: %s%s" % (out["post"], ", inch" if out.get("units") else ""),
+             "- %sController: %s%s" % ("Machine: %s. " % out["machine"] if out.get("machine") else "", out["post"],
+                                       ", inch" if out.get("units") else ""),
              "- Material: %s" % out["material"],
              "- Stock: %s x %s x %s mm" % tuple(_n(v) for v in size),
              "- Zero: %s" % out["stock"]["origin"],
-             "- Total time: %s (estimate)" % out["time"], ""]
+             "- Total time: %s (estimate)" % out["time"]]
+    if out.get("at_the_machine"):
+        lines.append("- At the machine: %s" % out["at_the_machine"])
+    lines.append("")
     setups = out.get("setups") or [{"setup": "top", "file": out["file"], "time": out["time"],
                                     "zero": out["stock"]["origin"]}]
     for i, s in enumerate(setups):
@@ -1228,7 +1275,8 @@ def register(reg: ToolRegistry) -> None:
         "generate_toolpaths",
         """
         CNC toolpaths for 2.5D milling or routing of a solid part from the top, with FreeCAD's CAM
-        workbench; writes G-code for grbl, linuxcnc, mach3/mach4 or marlin into the project folder. With
+        workbench; writes G-code for grbl, linuxcnc, mach3/mach4, marlin, fanuc or haas into the project
+        folder, or for one machine saved with cnc_machine (its tool numbers, offsets, limits, start and end). With
         flip, a second setup and program mills the bottom after the stock is turned over.
         Operations: face (stock above the part), pocket (every flat floor below the top), drill (holes
         made by the hole tool), profile (cut-outs, then the outline with holding tabs). Feeds and speeds
@@ -1249,7 +1297,9 @@ def register(reg: ToolRegistry) -> None:
                                 "Which operations (default all); they run as face, drill, pocket, profile."),
             "strategy": enum("Pocket clearing: offset (default) or adaptive (constant tool load, slower to "
                              "compute).", STRATEGIES),
-            "post": enum("Controller dialect (default grbl).", list(gcode.POSTS)),
+            "post": enum("Controller dialect (default: the machine's, else grbl).", list(gcode.POSTS)),
+            "machine": string("A machine saved with cnc_machine (default: the project's default one; none: only the "
+                              "post). Its limits, units and coolant apply where this call gives none."),
             "stock_top": num("Extra stock above the part's top in mm, removed by facing (default 0).", minimum=0),
             "margin": num("Stock around the part on each side in mm (default tool diameter + 2, at least 5).",
                           minimum=0),
@@ -1281,7 +1331,7 @@ def register(reg: ToolRegistry) -> None:
             "chamfer_tool_diameter": num("Cut the part's 45 degree chamfers that face the cutter with a 90 degree "
                                          "V-bit of this diameter in mm, its tip on each chamfer's lower edge "
                                          "(chamfers up to 0.45 x the diameter).", minimum=1, maximum=50),
-            "units": enum("Program units: mm (default, G21) or inch (G20).", list(gcode.UNITS)),
+            "units": enum("Program units: mm (G21, the default unless the machine has another) or inch (G20).", list(gcode.UNITS)),
             "coolant": enum("Coolant: none (default), mist (M7) or flood (M8); off (M9) at tool changes and "
                             "the end.", list(gcode.COOLANTS)),
             "probe_plate": num("Touch plate thickness in mm: zero Z with a probing move (G38.2; G31 on Mach) after "

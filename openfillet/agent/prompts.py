@@ -115,7 +115,7 @@ orientation and slicer settings and lists design changes with what each saves. A
 keep the part's function, run it again, and slice with the settings it returns. Before modelling a new \
 part for printing, read print_guidelines once (wall, hole, fit and overhang rules for their nozzle).
 - For CNC milling or routing, generate_toolpaths (load_tools group cam) writes G-code for the user's \
-controller (ask which) from the stock material and end mill they name; run check_manufacturability with \
+machine (saved with cnc_machine) or controller (ask which) from the stock material and end mill they name; run check_manufacturability with \
 the same tool_diameter first. Report the machining time and warnings; tell them to simulate it first.
 - For "what will it cost" use estimate_cost (load_tools group costing; process compare ranks processes; \
 estimate_assembly_cost for assemblies): an estimate, never a quote. It reuses this session's slice_for_print and \

@@ -450,3 +450,43 @@ def test_simulation(run, doc, root, Part, App):
     shallow = run("generate_toolpaths", object="Plate", material="aluminium", tool_diameter=6, operations=["pocket"],
                   simulate=True, path="shallow.nc", depth_per_pass=1)
     assert shallow["simulation"]["left_on_part"]["area_mm2"] > 0
+
+
+def test_a_saved_machine(run, doc, root, Part, App):
+    """The program follows the project's machine: its controller, tool numbers, limits and travel."""
+    obj = plate(doc, Part, App)
+    run("hole", object="Plate", face=top_face(obj), positions=[[60, 15, 10], [70, 25, 10]], size="M5",
+        kind="clearance", through_all=True)
+    part = doc.Objects[-1]
+    part.Label = "Drilled"
+    drill = next(iter(run("generate_toolpaths", object=part.Name, material="aluminium", operations=["drill"],
+                          path="plain.nc")["tools"][1:]))
+    dia = float(drill["tool"].split(" mm")[0])
+    run("cnc_machine", name="VMC", controller="haas", travel=[762, 406, 508], max_rpm=8000, max_feed=500,
+        coolant="flood", program_number=20, tools=[{"number": 7, "kind": "drill", "diameter": dia},
+                                                   {"number": 1, "kind": "end mill", "diameter": 12}])
+    res = run("generate_toolpaths", object=part.Name, material="aluminium", simulate=True, setup_sheet=True)
+    text = read(root, res)
+    assert res["machine"] == "VMC" and res["post"] == "haas" and res["file"] == "Drilled.nc"
+    assert text.startswith("%\nO00020 (DRILLED)\n") and "(MACHINE: VMC)" in text and "M8" in text
+    assert "T7 M6" in text and "G43 H7" in text and "T2 M6" in text and "T1 M6" not in text
+    assert "not in VMC's tool list: T2 6 mm end mill. Load it" in res["warnings"][0]
+    assert res["tools"][0]["number"] == 2 and res["tools"][0]["feed_mm_min"] == 500 and res["tools"][0]["rpm"] < 8000
+    assert "H2, H7" in res["at_the_machine"] and "G54" in res["at_the_machine"]
+    assert "Machine: VMC" in (root / "Drilled-setup.md").read_text(encoding="utf-8")
+    # the names of the operations as on every other controller, and the same cuts
+    plain = run("generate_toolpaths", object=part.Name, material="aluminium", machine="none", path="grbl.nc",
+                simulate=True)
+    assert plain["post"] == "grbl" and "machine" not in plain and "at_the_machine" not in plain
+    assert [(o["operation"], o["min_z"]) for o in res["operations"]] == [
+        (o["operation"], o["min_z"]) for o in plain["operations"]]
+    assert res["cut_box_mm"] == plain["cut_box_mm"] and res["simulation"]["gouges"] == plain["simulation"]["gouges"]
+    assert not any("simulation" in w for w in res["warnings"])
+    # a second setup is the next program; the call's own arguments win; too small a machine is said first
+    run("cnc_machine", name="VMC", travel=[50, 406, 508])
+    two = run("generate_toolpaths", object=part.Name, material="aluminium", flip="y", coolant="none", path="two.nc")
+    top, bottom = [(root / f).read_text(encoding="utf-8") for f in two["files"]]
+    assert "O00020 (" in top and "O00021 (" in bottom and "M8" not in top
+    assert any("does not fit the machine's travel" in w for w in two["warnings"][:3])
+    refused = run.raw("generate_toolpaths", object=part.Name, material="aluminium", probe_plate=10, path="p.nc")
+    assert refused.is_error and "touch plate" in refused.text
