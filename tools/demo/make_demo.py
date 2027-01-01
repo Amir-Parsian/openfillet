@@ -285,8 +285,9 @@ def mouse_at(track, times, t):
     return a["x"] + (b["x"] - a["x"]) * u, a["y"] + (b["y"] - a["y"]) * u
 
 
-def frames(raw, timeline):
-    """Yield (film time, image) for every frame of the film, title and end cards included."""
+def frames(raw, timeline, intro_lines=None, outro_lines=None):
+    """Yield (film time, image) for every frame of the film, title and end cards included. intro_lines and
+    outro_lines replace the cards' text: [(weight, size, colour, text, gap after)], as card() takes."""
     Image = _pil()[0]
     clock = Clock(timeline)
     plain, canvas, mask = backdrop()
@@ -302,10 +303,10 @@ def frames(raw, timeline):
     captions = [(clock.film(c["t"]), caption_strip(c["step"], c["text"])) for c in timeline["captions"]]
     caption_times = [c[0] for c in captions]
 
-    intro = card([("bold", 104, INK, TITLE, 26), ("medium", 40, MUTED, TAGLINE, 70),
-                  ("regular", 26, MUTED, DISCLOSURE, 0)], plain)
-    outro = card([("bold", 92, INK, TITLE, 24), ("medium", 38, MUTED, TAGLINE, 54),
-                  ("regular", 30, MUTED, OUTRO[0], 18), ("mono", 30, ACCENT, OUTRO[1], 0)], plain)
+    intro = card(intro_lines or [("bold", 104, INK, TITLE, 26), ("medium", 40, MUTED, TAGLINE, 70),
+                                 ("regular", 26, MUTED, DISCLOSURE, 0)], plain)
+    outro = card(outro_lines or [("bold", 92, INK, TITLE, 24), ("medium", 38, MUTED, TAGLINE, 54),
+                                 ("regular", 30, MUTED, OUTRO[0], 18), ("mono", 30, ACCENT, OUTRO[1], 0)], plain)
 
     def app_frame(film):
         t = clock.recording(film)

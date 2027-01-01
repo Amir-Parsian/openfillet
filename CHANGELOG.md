@@ -8,6 +8,13 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ## [Unreleased]
 
+### Added
+
+- **Capability films** in `docs/demo/capabilities/`: six short films of the real app, one per area (FEA and
+  a redesign, motion and motor sizing, wind load with OpenFOAM, sheet metal to a quote, 3D printing,
+  assemblies and renders), each from one demanding request. Made again with
+  `tools/demo/make_capabilities.py`; see [docs/launch.md](docs/launch.md#the-capability-films).
+
 ## [0.6.0] - 2027-01-01
 
 ### Added

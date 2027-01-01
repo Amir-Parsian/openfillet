@@ -15,6 +15,14 @@ view](docs/demo/preview.webp)](docs/demo/openfillet-demo.mp4)
 <sub>Recorded in the real app with a real FreeCAD; the model's replies are a scripted replay
 ([tools/demo](tools/demo/make_demo.py)). [Watch the whole film (1 min 48 s)](docs/demo/openfillet-demo.mp4).</sub>
 
+**Short films, one per capability**, each from a single demanding request:
+[FEA and a redesign](docs/demo/capabilities/strength.mp4) ·
+[motion and motor sizing](docs/demo/capabilities/motion.mp4) ·
+[wind load with OpenFOAM](docs/demo/capabilities/wind.mp4) ·
+[sheet metal to a quote](docs/demo/capabilities/sheet-metal.mp4) ·
+[ready to 3D print](docs/demo/capabilities/printing.mp4) ·
+[assembly and render](docs/demo/capabilities/assembly-render.mp4).
+
 **Install** on Linux or macOS, then run `openfillet`:
 
 ```bash
