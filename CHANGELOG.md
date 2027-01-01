@@ -60,6 +60,11 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Fixed
 
+- `add_standard_part` and `fasten` fine threads: only the fine sizes the screw and nut standards list (M8x1,
+  M10x1.25, M12x1.5 ...) are accepted; ISO 261 pitches such as M8x0.75 or M12x1 were labelled ISO 8676 or
+  ISO 8673 parts that do not exist.
+- Inch `hex_head_screw` (threaded to the head): its designation says "fully threaded", since a plain ASME
+  B18.2.1 hex cap screw of that name is threaded 2D + 1/4 in.
 - `analyze_stress` with `displacements` and other loads no longer warns that the support reaction does not
   balance the loads (the reaction also holds the force that moves the faces).
 - `analyze_stress` `support_reactions_n`: on an edge two supports share, each direction of a node's reaction counts for the one support that holds
