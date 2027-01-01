@@ -44,6 +44,7 @@ LAYERS: Dict[str, Tuple[int, str]] = {
     "SURFACE": (3, "CONTINUOUS"),
     "PARTS_LIST": (7, "CONTINUOUS"),
     "NOTES": (7, "CONTINUOUS"),
+    "SHEET_TABLES": (7, "CONTINUOUS"),
 }
 # name: (description, pattern: dash > 0, gap < 0, in mm)
 LINETYPES: Dict[str, Tuple[str, List[float]]] = {

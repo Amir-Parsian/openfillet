@@ -46,8 +46,9 @@ from .drawing_pages import (
     describe_view, find_view, foreign_objects, get_page, gui_export, layout_problems, load_meta, lost_dimensions,
     make_break, managed_balloons, model_size, page_dimensions, page_summary, pages_in, part_views, plan_auto,
     refresh_break, refresh_dimensions, refresh_sections, relayout, render_page, save_meta, sync_sheet_objects,
-    template_file, title_defaults,
+    plan_hole_table, template_file, title_defaults,
 )
+from . import drawing_tables as tables
 from .fc import FreeCADContext
 from .io_tools import exportable_objects, resolve_path
 from .registry import (
@@ -169,6 +170,142 @@ def _apply_title_block(ctx: FreeCADContext, page: Any, meta: Dict[str, Any], val
         texts = fresh
     texts.update({k: str(v) for k, v in values.items() if k in texts and v is not None})
     tpl.EditableTexts = texts
+
+
+def _refreshed(ctx: FreeCADContext, page: Any) -> None:
+    """Bring a page up to date with the model before it is written (as export_drawing does)."""
+    views = part_views(page)
+    meta = load_meta(page)
+    if refresh_sections(ctx, page, meta) | refresh_break(ctx, page, meta):
+        save_meta(page, meta)
+        ctx.active_doc().recompute()
+        settle(ctx, views)
+        sync_sheet_objects(ctx, page, meta)
+    ctx.active_doc().recompute()
+    settle(ctx, views)
+    if refresh_dimensions(ctx, page, meta):
+        save_meta(page, meta)
+
+
+def _export_all_pages(ctx: FreeCADContext, path: str, ext: str) -> Dict[str, Any]:
+    if ext != ".pdf":
+        raise ToolError("all_pages writes one PDF; export .svg and .dxf page by page")
+    pages = [p for p in pages_in(ctx) if part_views(p)]
+    if not pages:
+        raise ToolError("the document has no drawing pages with views")
+    canvases = []
+    for n, page in enumerate(pages, start=1):
+        _refreshed(ctx, page)
+        if page.Template is not None:
+            texts = dict(page.Template.EditableTexts)
+            if "sheet" in texts and texts["sheet"] != "%d / %d" % (n, len(pages)):
+                texts["sheet"] = "%d / %d" % (n, len(pages))
+                page.Template.EditableTexts = texts
+        canvases.append(render_page(ctx, page))
+    folder = os.path.dirname(path)
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+    first = pages[0]
+    title = str(dict(first.Template.EditableTexts).get("title", first.Label)) if first.Template else first.Label
+    with open(path, "wb") as fh:
+        fh.write(sheet.to_pdf_pages(canvases, title=title))
+    return {"exported": path, "format": "PDF", "renderer": "built-in", "pages": [p.Name for p in pages],
+            "bytes": os.path.getsize(path)}
+
+
+def _check(ctx: FreeCADContext, page: Any, meta: Dict[str, Any], info: Dict[str, Any]) -> Dict[str, Any]:
+    """drawing_tables.check_drawing with the holes and threads that have no callout on the sheet."""
+    from .drawing_pages import model_hole_groups
+    from . import drawing_threads as dtr
+
+    missing: List[str] = []
+    views = part_views(page)
+    if views:
+        objs = list(views[0].Source)
+        roles = {str(getattr(d, ROLE_PROP, "")) for d in page_dimensions(page)}
+        tabled = bool((meta.get("hole_table") or {}).get("rows"))
+        try:
+            groups = model_hole_groups(ctx, objs, source_shape(ctx, objs))
+        except Exception:
+            groups = []
+        if not tabled:
+            missing += [g["callout"] for g in groups if "holes:%s" % g["key"] not in roles]
+        try:
+            for rec in dtr.external_threads(objs):
+                key = "thread:%s" % ",".join(sheet.fmt_num(x, 3) for x in rec["start"])
+                if "threads:%s" % key not in roles:
+                    missing.append(dtr.drawing_text(rec))
+        except Exception:
+            pass
+    return tables.check_drawing({
+        "title_block": info.get("title_block") or {}, "dimensions": info.get("dimensions") or [],
+        "layout_problems": info.get("layout_problems") or [], "missing_callouts": missing,
+        "status": meta.get("status"), "revisions": meta.get("revisions") or [],
+        "assembly": bool(meta.get("parts_list")) or any(o.TypeId == "Assembly::AssemblyObject"
+                                                        for v in views for o in v.Source),
+        "parts_list": bool(meta.get("parts_list"))})
+
+
+def _sheet_extras(ctx: FreeCADContext, page: Any, meta: Dict[str, Any], a: Dict[str, Any]) -> Dict[str, Any]:
+    """update_drawing's revisions, status, view labels, hole table, tolerance table and edge notes, in
+    ``meta``; returns what to report, with 'changed'."""
+    import datetime
+
+    out: Dict[str, Any] = {"changed": []}
+    changed = out["changed"]
+    if a.get("revisions"):
+        rows = tables.normalize_revisions(a["revisions"], meta.get("revisions") or [],
+                                          datetime.date.today().isoformat())
+        meta["revisions"] = rows
+        _apply_title_block(ctx, page, meta, {"revision": rows[-1]["rev"]})
+        changed.append("revisions")
+    if a.get("status") is not None:
+        status = tables.status_text(a["status"])
+        if status:
+            meta["status"] = status
+        else:
+            meta.pop("status", None)
+        changed.append("status")
+    if a.get("view_labels") is not None:
+        meta["view_labels"] = bool(a["view_labels"])
+        changed.append("view labels")
+    if a.get("hole_table") is not None:
+        if a["hole_table"]:
+            ht = plan_hole_table(ctx, page, meta, a.get("hole_table_view"))
+            meta["hole_table"] = {"view": ht["view"], "rows": ht["rows"]}
+            if ht["left_out"]:
+                out["hole_table_left_out"] = "not along %s: %s" % (ht["view"], "; ".join(ht["left_out"]))
+        else:
+            meta.pop("hole_table", None)
+        changed.append("hole table")
+    if a.get("tolerance_table") is not None:
+        if a["tolerance_table"]:
+            texts = dict(page.Template.EditableTexts) if page.Template is not None else {}
+            general = texts.get("general_tolerance") or ""
+            views = part_views(page)
+            if not views:
+                raise ToolError("%s has no views" % page.Label)
+            bb = source_shape(ctx, list(views[0].Source)).BoundBox
+            title, rows = tables.tolerance_rows(general, max(bb.XLength, bb.YLength, bb.ZLength))
+            if not rows:
+                raise ToolError("the general tolerance (%r) is not an ISO 2768 class; set it in the title block, "
+                                "e.g. ISO 2768-m" % general)
+            meta["tolerance_table"] = {"title": title, "rows": rows}
+        else:
+            meta.pop("tolerance_table", None)
+        changed.append("tolerance table")
+    if a.get("edge_notes"):
+        from .recognition_tools import recognize
+
+        views = part_views(page)
+        if not views:
+            raise ToolError("%s has no views" % page.Label)
+        found = recognize(ctx.App, source_shape(ctx, list(views[0].Source)), kinds={"fillets", "chamfers"})
+        added = tables.edge_notes(found.get("fillets") or [], found.get("chamfers") or [])
+        meta["notes"] = tables.merge_notes(meta.get("notes") or [], added)
+        out["edge_notes"] = added
+        changed.append("notes")
+    return out
 
 
 def _add_balloons(ctx: FreeCADContext, page: Any, meta: Dict[str, Any], view_ref: Optional[str] = None) -> Dict[str, Any]:
@@ -318,7 +455,7 @@ def register(reg: ToolRegistry) -> None:
         """,
         {
             "objects": array({"type": "string"}, "Objects to draw (default: all visible solids)."),
-            "sheet": enum("Sheet size (ISO 216).", list(sheet.SHEETS), default="A3"),
+            "sheet": enum("Sheet size (ISO 216 or ANSI).", list(sheet.SHEETS), default="A3"),
             "orientation": enum("Sheet orientation.", list(sheet.ORIENTATIONS), default="landscape"),
             "views": array(enum("View.", VIEW_ROLES), "Views to show (default: front, top, right, iso).",
                            minItems=1),
@@ -920,6 +1057,16 @@ def register(reg: ToolRegistry) -> None:
             "parts_list": boolean("Show (or refresh) the parts list, or remove it."),
             "balloons": boolean("Put item balloons on a view, or remove them."),
             "balloon_view": string("View for the balloons (default: the isometric view, else the front view)."),
+            "revisions": array(object_schema({k: {"type": "string"} for k in ("rev", "description", "date", "by")},
+                                             ["description"]),
+                               "Add to the revision table (rev defaults to the next letter); sets the title "
+                               "block's revision."),
+            "status": string("Status stamp, e.g. PRELIMINARY, FOR APPROVAL, APPROVED; '' removes it."),
+            "view_labels": boolean("Captions under the views (FRONT VIEW ...)."),
+            "hole_table": boolean("Tag the holes (A1, A2 ...) with a table of positions and sizes, or remove it."),
+            "hole_table_view": string("View for the hole table (default: the one along most holes)."),
+            "tolerance_table": boolean("The ISO 2768 general tolerance table for the sizes on the sheet."),
+            "edge_notes": boolean("Notes for the part's common fillet radius and chamfer (recognised)."),
         },
         mutates=True,
         category="drawing",
@@ -962,8 +1109,11 @@ def register(reg: ToolRegistry) -> None:
                 for b in managed_balloons(page):
                     page.Document.removeObject(b.Name)
             changed.append("balloons")
+        more = _sheet_extras(ctx, page, meta, a)
+        changed.extend(more.pop("changed"))
         if not changed:
-            raise ToolError("nothing to change: pass title_block, notes, centerlines, zones, parts_list or balloons")
+            raise ToolError("nothing to change: pass title_block, notes, centerlines, zones, parts_list, balloons, "
+                            "revisions, status, view_labels, hole_table, tolerance_table or edge_notes")
         ctx.active_doc().recompute()
         arrange(ctx, page, meta)
         save_meta(page, meta)
@@ -973,6 +1123,7 @@ def register(reg: ToolRegistry) -> None:
         out["changed"] = changed
         out["title_block"] = {k: v for k, v in dict(page.Template.EditableTexts).items() if v} \
             if page.Template is not None else {}
+        out.update(more)
         if balloons and balloons.get("not_visible"):
             out["balloons_missing"] = "items %s are hidden in %s and have no balloon" % (
                 ", ".join(str(i) for i in balloons["not_visible"]), balloons["view"])
@@ -995,18 +1146,29 @@ def register(reg: ToolRegistry) -> None:
                              "made by hand in TechDraw and the GUI runs), 'freecad' (TechDraw's own export: PDF/SVG "
                              "need the GUI, its DXF has no frame or title block) or 'builtin'.",
                              ["auto", "freecad", "builtin"], default="auto"),
+            "all_pages": boolean("Every drawing page in one PDF, numbered 'n / N' in the title blocks."),
         },
         required=["path"],
         category="drawing",
     )
     def export_drawing(ctx: FreeCADContext, a: Dict[str, Any]):
-        page = get_page(ctx, a.get("page"))
         path = resolve_path(ctx, a["path"])
         ext = os.path.splitext(path)[1].lower()
-        if ext not in SHEET_EXPORT_FORMATS:
-            raise ToolError("unsupported extension %r; use .pdf, .svg or .dxf" % ext)
+        if ext not in SHEET_EXPORT_FORMATS and ext != ".csv":
+            raise ToolError("unsupported extension %r; use .pdf, .svg, .dxf (or .csv for the tables)" % ext)
         if os.path.exists(path) and not a["overwrite"]:
             raise ToolError("%s already exists; set overwrite=true to replace it" % path)
+        if a.get("all_pages"):
+            return _export_all_pages(ctx, path, ext)
+        page = get_page(ctx, a.get("page"))
+        if ext == ".csv":
+            text, written = tables.tables_csv(load_meta(page))
+            folder = os.path.dirname(path)
+            if folder:
+                os.makedirs(folder, exist_ok=True)
+            with open(path, "w", encoding="utf-8", newline="") as fh:
+                fh.write(text)
+            return {"exported": path, "format": "CSV", "page": page.Name, "tables": written}
         views = part_views(page)
         if not views:
             raise ToolError("%s has no views; create the drawing with create_drawing" % page.Label)
@@ -1086,6 +1248,8 @@ def register(reg: ToolRegistry) -> None:
             "page": string("Drawing page (default: the only page)."),
             "view": string("A view to list edges and vertices for (name, label or role)."),
             "max_elements": integer("Maximum edges / vertices to list (default 150).", default=150, minimum=1),
+            "check": boolean("Review it for release: empty title block fields, holes without callouts, "
+                             "broken dimensions, overlaps, status."),
         },
         category="drawing",
     )
@@ -1104,6 +1268,8 @@ def register(reg: ToolRegistry) -> None:
             if page.Template is not None else {}
         geoms = {v.Name: ViewGeom(v) for v in views}
         out["dimensions"] = [describe_dimension(d, geoms) for d in page_dimensions(page)]
+        if a.get("check"):
+            out["check"] = _check(ctx, page, meta, out)
         if a.get("view"):
             v = find_view(page, a["view"], meta)
             g = geoms[v.Name]
