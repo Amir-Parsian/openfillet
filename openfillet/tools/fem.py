@@ -740,9 +740,14 @@ def support_sets(mesh: Mesh, supports: Sequence[Support],
     """The supports as CalculiX boundary sets: (name, direction, value, nodes). A node two supports share
     keeps the condition of the first in SUPPORT_ORDER (fixed, symmetry, sliding, displacement), so the
     conditions never contradict each other. ``taken`` (node -> held directions) is filled in."""
-    if taken is None:
-        taken = {}
-    out: List[Tuple[str, int, float, List[int]]] = []
+    return [("NS%d_%d" % (i + 1, dof), dof, value, free)
+            for i, dof, value, free in _held_sets(mesh, supports, {} if taken is None else taken)]
+
+
+def _held_sets(mesh: Mesh, supports: Sequence[Support],
+               taken: Dict[int, set]) -> List[Tuple[int, int, float, List[int]]]:
+    """(support index, direction, value, nodes) for :func:`support_sets`."""
+    out: List[Tuple[int, int, float, List[int]]] = []
     ordered = sorted(enumerate(supports), key=lambda kv: (SUPPORT_ORDER.index(kv[1].kind), kv[0]))
     for i, sup in ordered:
         nodes = mesh.face_nodes(sup.faces)
@@ -751,12 +756,56 @@ def support_sets(mesh: Mesh, supports: Sequence[Support],
             for n in free:
                 taken.setdefault(n, set()).add(dof)
             if free:
-                out.append(("NS%d_%d" % (i + 1, dof), dof, float(value), free))
+                out.append((i, dof, float(value), free))
     return out
 
 
 def support_nodes(mesh: Mesh, supports: Sequence[Support]) -> List[int]:
     return mesh.face_nodes([f for s in supports for f in s.faces])
+
+
+ReactionLayout = List[List[Tuple[int, List[int]]]]
+
+
+def reaction_sets(mesh: Mesh, supports: Sequence[Support], fixed_nodes: Optional[Sequence[int]] = None,
+                  spring_nodes: Sequence[Sequence[int]] = ()) -> ReactionLayout:
+    """The node sets whose reactions make up each holder's force (each support, then each spring), as
+    (direction, nodes): only that component of the set's reaction counts, or all of it for direction 0.
+    A node on an edge two supports share is held in each direction by one of them (see
+    :func:`support_sets`), and its reaction in that direction counts for that support alone, so the
+    supports' forces add up to the total. An inclined symmetry plane (held by equations, whose force is
+    not in the reactions) and the caller's ``fixed_nodes`` take their faces' or those nodes' whole reaction."""
+    if fixed_nodes is not None:
+        out: ReactionLayout = [[(0, list(fixed_nodes))] for _ in supports]
+    else:
+        plain = [i for i, sup in enumerate(supports) if sup.normal is None]
+        out = [[] if sup.normal is None else [(0, mesh.face_nodes(sup.faces))] for sup in supports]
+        for k, dof, _value, nodes in _held_sets(mesh, [supports[i] for i in plain], {}):
+            out[plain[k]].append((dof, list(nodes)))
+        for entries in out:
+            entries.sort(key=lambda e: e[0])
+    return out + [[(0, list(ns))] for ns in spring_nodes]
+
+
+def reaction_set_names(layout: ReactionLayout) -> List[str]:
+    """The deck's node set name of each entry of a :func:`reaction_sets` layout, in order."""
+    return ["NR%d_%d" % (h + 1, j + 1) for h, entries in enumerate(layout) for j in range(len(entries))]
+
+
+def holder_reactions(blocks: Sequence[Sequence[float]], layout: ReactionLayout,
+                     forces: Dict[int, List[float]]) -> List[List[float]]:
+    """Each holder's force from the reactions printed for its sets (``blocks``, in layout order). Like
+    :func:`support_reaction` for the total, the loads applied to a set's nodes go straight into it."""
+    it = iter(blocks)
+    out = []
+    for entries in layout:
+        total = [0.0, 0.0, 0.0]
+        for dof, nodes in entries:
+            rf = list(next(it))
+            for k in (range(3) if dof == 0 else (dof - 1,)):
+                total[k] += rf[k] - sum((forces.get(n) or (0.0, 0.0, 0.0))[k] for n in nodes)
+        out.append(total)
+    return out
 
 
 # ----------------------------------------------------------------------
@@ -942,11 +991,10 @@ def _ccx_general(mesh: Mesh, material: ElasticMaterial, forces: Dict[int, List[f
         _nset(out, name, ns)
     held = sorted({n for _nm, _d, _v, ns in sets for n in ns} | set(ground))
     _nset(out, "Nfixed", held)
-    for i, sup in enumerate(supports):  # each support's own reaction
-        _nset(out, "NR%d" % (i + 1), mesh.face_nodes(sup.faces) if fixed_nodes is None else list(fixed_nodes))
-    if springs is not None:
-        for i, ns in enumerate(springs.per_spring):
-            _nset(out, "NR%d" % (len(supports) + i + 1), ns)
+    layout = reaction_sets(mesh, supports, fixed_nodes, springs.per_spring if springs is not None else ())
+    reaction_names = reaction_set_names(layout)
+    for name, (_dof, ns) in zip(reaction_names, [e for entries in layout for e in entries]):
+        _nset(out, name, ns)  # each support's and spring's own reaction
     equations = []
     for sup in supports:
         if sup.normal is not None:
@@ -1010,8 +1058,7 @@ def _ccx_general(mesh: Mesh, material: ElasticMaterial, forces: Dict[int, List[f
     if buckling:
         out += ["*NODE FILE", "U", "*END STEP"]
         return "\n".join(out) + "\n"
-    holders = len(supports) + (len(springs.per_spring) if springs is not None else 0)
-    requests = step_output("U" + (",NT" if heated else ""), ["NR%d" % (i + 1) for i in range(holders)] + ["Nfixed"],
+    requests = step_output("U" + (",NT" if heated else ""), reaction_names + ["Nfixed"],
                            bool(plastic))
     out += requests + ["*END STEP"]
     if plastic and unload:
@@ -1412,8 +1459,11 @@ def near_supports(mesh: Mesh, fixed_faces: Sequence[int], size: float, diagonal:
 
 def summarize(sol: Solution, material: ElasticMaterial, fixed_faces: Sequence[int], applied: Sequence[float],
               size: float, diagonal: float, min_dimension: float, scale: Optional[float] = None,
-              report_faces: Sequence[int] = (), nonlinear: bool = False, plastic: bool = False) -> Dict[str, Any]:
+              report_faces: Sequence[int] = (), nonlinear: bool = False, plastic: bool = False,
+              moved: bool = False) -> Dict[str, Any]:
     """What the model needs: peaks with locations, safety factor, equilibrium and warnings.
+    ``moved`` says supports move faces (or hold them on inclined planes): the reaction then also holds the
+    forces those supports need, so it is not checked against the applied loads.
     ``nonlinear`` says the result comes from a large-deflection analysis (no warning about one);
     ``plastic`` that the material has yielded in it: the stress then stays at the yield strength, so there
     is no safety factor against yield (see :mod:`fem_plastic` for what is reported instead)."""
@@ -1507,7 +1557,7 @@ def summarize(sol: Solution, material: ElasticMaterial, fixed_faces: Sequence[in
         residual = [sol.reaction[k] + applied[k] for k in range(3)]
         out["reaction_force_n"] = [sig(c) for c in sol.reaction]
         out["applied_force_n"] = [sig(c) for c in applied]
-        if total_applied > 0:
+        if total_applied > 0 and not moved:
             err = norm(residual) / total_applied * 100.0
             out["equilibrium_error_percent"] = sig(err, 2)
             if err > 1.0:

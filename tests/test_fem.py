@@ -1016,7 +1016,7 @@ def test_general_deck_with_supports_temperature_and_reactions():
     assert "NS1_3,3,3,0." in lines and "NS2_1,1,1,0.25" in lines
     assert lines.index("*BOUNDARY") > lines.index("*STEP")
     prints = [ln for ln in lines if ln.startswith("*NODE PRINT")]
-    assert prints == ["*NODE PRINT, NSET=NR1, TOTALS=ONLY", "*NODE PRINT, NSET=NR2, TOTALS=ONLY",
+    assert prints == ["*NODE PRINT, NSET=NR1_1, TOTALS=ONLY", "*NODE PRINT, NSET=NR2_1, TOTALS=ONLY",
                       "*NODE PRINT, NSET=Nfixed, TOTALS=ONLY"]
     with pytest.raises(ToolError, match="thermal expansion"):
         fem.ccx_input(mesh, fem.ElasticMaterial("x", 1000.0, 0.3), [], {}, supports=sups, temperature=(20, 30))
@@ -1106,3 +1106,71 @@ def test_supports_rotation_and_new_loads_are_parsed():
                      ([{"faces": ["Face2"], "force": 1, "bearing": True}], "bearing load needs")):
         with pytest.raises(ToolError, match=msg):
             fem_tools.parse_loads(bad, 6, [1])
+
+
+def _nsets(lines):
+    """The node sets of a deck: name -> nodes."""
+    out, name = {}, None
+    for ln in lines:
+        if ln.startswith("*NSET, NSET="):
+            name = ln.split("=", 1)[1]
+            out[name] = []
+        elif ln.startswith("*"):
+            name = None
+        elif name is not None:
+            out[name] += [int(v) for v in ln.split(",") if v.strip()]
+    return out
+
+
+def test_each_support_s_reaction_counts_a_shared_node_once():
+    # Face1 fixed and Face4 moved along x share the edge 1-3: its nodes are held by the fixed support (it comes
+    # first), so only that support's reaction counts them, and the supports' reactions add up to the total
+    mesh = fem.read_msh(tet_msh())
+    steel = fem.ElasticMaterial("S235", 210000.0, 0.3, 7850.0, 235.0)
+    fixed, moved = fem.Support([1], {1: 0.0, 2: 0.0, 3: 0.0}), fem.Support([4], {1: 0.25}, "displacement")
+    shared = set(mesh.face_nodes([1])) & set(mesh.face_nodes([4]))
+    assert shared
+    for sups in ([fixed, moved], [moved, fixed]):  # whichever order they are given in
+        layout = fem.reaction_sets(mesh, sups)
+        mine, theirs = layout[sups.index(fixed)], layout[sups.index(moved)]
+        assert [d for d, _ns in mine] == [1, 2, 3] and all(shared <= set(ns) for _d, ns in mine)
+        assert [d for d, _ns in theirs] == [1] and not shared & set(theirs[0][1])
+        assert sorted(mine[0][1] + theirs[0][1]) == sorted(set(mesh.face_nodes([1, 4])))
+        sets = _nsets(fem.ccx_input(mesh, steel, [], {}, supports=sups).splitlines())
+        names = fem.reaction_set_names(layout)
+        assert [sets[n] for n in names] == [ns for entries in layout for _d, ns in entries]
+
+
+def test_a_shared_edge_s_reaction_goes_to_the_support_holding_each_direction():
+    # a rod held along x at both ends by sliding supports, and along y on a side: the side's support comes
+    # before the far end's (same kind, given first) and owns the shared edge's nodes in y, but their reaction
+    # along x is the far end's, which holds them along x
+    mesh = fem.read_msh(tet_msh())
+    near, side, far = (fem.Support([1], {3: 0.0}, "sliding"), fem.Support([2], {2: 0.0}, "sliding"),
+                       fem.Support([4], {1: 0.0}, "sliding"))
+    layout = fem.reaction_sets(mesh, [near, side, far])
+    assert [[d for d, _ns in entries] for entries in layout] == [[3], [2], [1]]
+    assert layout[2][0][1] == mesh.face_nodes([4])  # every node of Face4, shared edges included
+    # each takes its own direction of its sets' reactions, less the loads on those nodes
+    n = layout[2][0][1][0]
+    per = fem.holder_reactions([[5.0, 7.0, 11.0], [13.0, 17.0, 19.0], [23.0, 29.0, 31.0]], layout, {n: [3.0, 1.0, 1.0]})
+    assert per == [[0.0, 0.0, 11.0 - (1.0 if n in layout[0][0][1] else 0.0)],
+                   [0.0, 17.0 - (1.0 if n in layout[1][0][1] else 0.0), 0.0], [20.0, 0.0, 0.0]]
+    # an inclined plane, the caller's own nodes and springs take their sets' whole reaction
+    tilted = fem.Support([2], {}, "symmetry", normal=(0.6, 0.8, 0.0))
+    assert fem.reaction_sets(mesh, [near, tilted])[1] == [(0, mesh.face_nodes([2]))]
+    assert fem.reaction_sets(mesh, [near], fixed_nodes=[1, 2], spring_nodes=[[3]]) == [[(0, [1, 2])], [(0, [3])]]
+    assert fem.holder_reactions([[1.0, 2.0, 3.0]], [[(0, [3])]], {}) == [[1.0, 2.0, 3.0]]
+
+
+def test_summary_does_not_check_equilibrium_when_faces_are_moved():
+    # the reaction holds the force that moves the faces as well as the loads: no false warning
+    sol = bar_solution(fixed_peak=False)
+    steel = fem.ElasticMaterial("S235", 210000.0, 0.3, 7850.0, 235.0)
+    out = fem.summarize(sol, steel, [1], [0.0, 0.0, -50.0], 1.0, 17.3, 10.0, moved=True)
+    assert out["reaction_force_n"] == [0.0, 0.0, 100.0] and out["applied_force_n"] == [0.0, 0.0, -50.0]
+    assert "equilibrium_error_percent" not in out
+    assert not any("support reaction" in w for w in out.get("warnings", []))
+    # without moved faces the same imbalance is flagged
+    out = fem.summarize(sol, steel, [1], [0.0, 0.0, -50.0], 1.0, 17.3, 10.0)
+    assert any("support reaction" in w for w in out["warnings"])
