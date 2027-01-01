@@ -15,6 +15,8 @@
 #   --all              both of the above
 # A source folder you cloned with git is never deleted: it is named at the end.
 
+# shellcheck disable=SC2317,SC2329  # the helper functions below are called through run "$@"
+
 set -u
 
 MARKER="# added by the OpenFillet installer"
@@ -233,7 +235,7 @@ FC_FOUND=0
 
 SOURCE=""
 for d in "$OLDPWD" "$HOME/Documents/GitHub/openfillet" "$HOME/openfillet" "$HOME/src/openfillet" "$HOME/code/openfillet"; do
-    [ -n "$d" ] && [ -f "$d/pyproject.toml" ] && [ -f "$d/openfillet/cli.py" ] || continue
+    if [ -z "$d" ] || [ ! -f "$d/pyproject.toml" ] || [ ! -f "$d/openfillet/cli.py" ]; then continue; fi
     case "$SOURCE" in *"$d"*) continue ;; esac
     SOURCE="$SOURCE
 $d"
@@ -304,6 +306,30 @@ fi
 # ---------------------------------------------------------------------------------------------------
 # removing
 # ---------------------------------------------------------------------------------------------------
+
+# the steps that take more than one command
+drop_codex_entry() {  # the [mcp_servers.openfillet] table of Codex's config.toml
+    awk '/^\[/ { skip = ($0 ~ /^\[mcp_servers\.openfillet(\.|\])/) } !skip' "$1" >"$1.tmp" && mv "$1.tmp" "$1"
+}
+pip_uninstall() {  # $1: the Python
+    "$1" -m pip uninstall -y openfillet || "$1" -m pip uninstall -y --break-system-packages openfillet
+}
+drop_path_line() {  # $1: the shell file; written in place, so a linked file stays a link
+    grep -vF "$MARKER" "$1" >"$1.tmp"
+    cat "$1.tmp" >"$1" && rm -f "$1.tmp"
+}
+drop_keys() {
+    if [ "$OS" = Darwin ]; then
+        for s in openfillet cad-copilot; do
+            n=0
+            while security delete-generic-password -s "$s" >/dev/null 2>&1 && [ "$n" -lt 100 ]; do n=$((n + 1)); done
+        done
+    else
+        secret-tool clear service openfillet
+        secret-tool clear service cad-copilot
+    fi
+    return 0
+}
 
 FAILED=0
 TAG=""   # in a dry run: which option a step needs
@@ -398,16 +424,14 @@ if changed:
     IFS=$OLDIFS
 fi
 if [ -n "$CODEX" ]; then
-    run "OpenFillet's entry in $CODEX" sh -c '
-awk "/^\[/{skip = (\$0 ~ /^\[mcp_servers\.openfillet(\.|\])/)} !skip" "$1" >"$1.tmp" && mv "$1.tmp" "$1"' sh "$CODEX"
+    run "OpenFillet's entry in $CODEX" drop_codex_entry "$CODEX"
 fi
 
 # 3. the program
 [ "$UV_HAS" = 1 ] && run "OpenFillet (uv tool uninstall openfillet)" uv tool uninstall openfillet
 [ "$PIPX_HAS" = 1 ] && run "OpenFillet (pipx uninstall openfillet)" pipx uninstall openfillet
 for p in $PIP_PYTHONS; do
-    run "OpenFillet (pip uninstall, for $p)" sh -c \
-        '"$1" -m pip uninstall -y openfillet || "$1" -m pip uninstall -y --break-system-packages openfillet' sh "$p"
+    run "OpenFillet (pip uninstall, for $p)" pip_uninstall "$p"
 done
 [ -d "$APP_HOME" ] && remove "$APP_HOME"
 IFS='
@@ -441,7 +465,7 @@ for rc in $RCS; do
         say "  kept: the PATH line in $rc ($busy holds other programs)"
         continue
     fi
-    run "the PATH line in $rc" sh -c 'grep -vF "$2" "$1" >"$1.tmp"; cat "$1.tmp" >"$1" && rm -f "$1.tmp"' sh "$rc" "$MARKER"
+    run "the PATH line in $rc" drop_path_line "$rc"
 done
 
 # 6. the data
@@ -454,16 +478,7 @@ if [ "$DATA" != no ]; then
     done
     IFS=$OLDIFS
     if [ "$KEYS" = 1 ]; then
-        if [ "$OS" = Darwin ]; then
-            run "OpenFillet's API keys (Keychain)" sh -c '
-for s in openfillet cad-copilot; do
-    n=0
-    while security delete-generic-password -s "$s" >/dev/null 2>&1 && [ $n -lt 100 ]; do n=$((n + 1)); done
-done'
-        else
-            run "OpenFillet's API keys (secure storage)" sh -c \
-                'secret-tool clear service openfillet; secret-tool clear service cad-copilot; true'
-        fi
+        run "OpenFillet's API keys (in your system's secure storage)" drop_keys
     fi
 fi
 

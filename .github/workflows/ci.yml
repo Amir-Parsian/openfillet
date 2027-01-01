@@ -211,16 +211,19 @@ jobs:
         run: |
           set -euo pipefail
           wheel=$(ls "$PWD"/dist/*.whl)
+          installer="$PWD/install.sh"
+          # outside the checkout: `python -m openfillet` (the files launcher) would import the checkout's package
+          cd "$RUNNER_TEMP"
           for method in pipx venv files; do
             home="$RUNNER_TEMP/home-$method"
             mkdir -p "$home"
-            HOME="$home" OPENFILLET_SPEC="$wheel" OPENFILLET_METHOD="$method" OPENFILLET_INSTALL_FREECAD=no sh install.sh </dev/null
+            HOME="$home" OPENFILLET_SPEC="$wheel" OPENFILLET_METHOD="$method" OPENFILLET_INSTALL_FREECAD=no sh "$installer" </dev/null
             launcher="$home/.local/bin/openfillet"
             [ "$method" = pipx ] && launcher="${PIPX_BIN_DIR:-$home/.local/bin}/openfillet"  # runners set PIPX_BIN_DIR
             HOME="$home" "$launcher" --version
             test "$(HOME="$home" "$launcher" tools | wc -l)" -gt 10
             # again: an upgrade in place, and PATH is not added twice
-            HOME="$home" OPENFILLET_SPEC="$wheel" OPENFILLET_METHOD="$method" OPENFILLET_INSTALL_FREECAD=no sh install.sh </dev/null >/dev/null
+            HOME="$home" OPENFILLET_SPEC="$wheel" OPENFILLET_METHOD="$method" OPENFILLET_INSTALL_FREECAD=no sh "$installer" </dev/null >/dev/null
             [ "$method" = pipx ] || test "$(grep -c 'OpenFillet installer' "$home/.profile")" = 1
             test -f "$home/.local/share/openfillet/install.json"
             # and away again: the program, its launchers, the menu entry, the PATH line, the record
@@ -228,11 +231,13 @@ jobs:
             HOME="$home" "$launcher" uninstall --yes
             test ! -e "$home/.local/share/openfillet/install.json"
             test ! -e "$home/.local/share/applications/openfillet.desktop"
+            # one check per line: set -e stops neither on a negated command nor on the left of &&
             if [ "$method" != pipx ]; then
-              test ! -e "$home/.local/share/openfillet/app" && test ! -e "$home/.local/bin/openfillet"
-              ! grep -q 'OpenFillet installer' "$home/.profile"
-            else
-              ! pipx list --short | grep -q '^openfillet '
+              test ! -e "$home/.local/share/openfillet/app"
+              test ! -e "$home/.local/bin/openfillet"
+              if grep -q 'OpenFillet installer' "$home/.profile"; then echo "PATH line left in .profile"; exit 1; fi
+            elif pipx list --short | grep -q '^openfillet '; then
+              echo "pipx still lists openfillet"; exit 1
             fi
           done
       - name: install.ps1 with each way of installing (no FreeCAD on the runner)
@@ -241,26 +246,29 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $wheel = (Get-Item dist\*.whl).FullName
+          $installer = (Get-Item install.ps1).FullName
+          # outside the checkout: `python -m openfillet` (the files launcher) would import the checkout's package
+          Set-Location $env:RUNNER_TEMP
           foreach ($method in 'pipx', 'venv', 'files') {
             $env:OPENFILLET_SPEC = $wheel
             $env:OPENFILLET_METHOD = $method
             $env:OPENFILLET_INSTALL_FREECAD = 'no'
             $env:OPENFILLET_HOME = "$env:RUNNER_TEMP\app-$method"
             $env:OPENFILLET_BIN_DIR = "$env:RUNNER_TEMP\bin-$method"
-            Get-Content -Raw install.ps1 | Invoke-Expression
+            Get-Content -Raw $installer | Invoke-Expression
             $pipxBin = if ($env:PIPX_BIN_DIR) { $env:PIPX_BIN_DIR } else { "$env:USERPROFILE\.local\bin" }
             $launcher = if ($method -eq 'pipx') { "$pipxBin\openfillet.exe" } else { "$env:OPENFILLET_BIN_DIR\openfillet.cmd" }
             $version = & $launcher --version
             if ($LASTEXITCODE -ne 0 -or $version -notmatch 'openfillet \d') { throw "$method gave: $version" }
             Write-Host "$method -> $launcher -> $version"
             $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OpenFillet'
-            if (-not (Test-Path $key)) { throw "$method: not listed under Settings > Apps" }
+            if (-not (Test-Path $key)) { throw "${method}: not listed under Settings > Apps" }
             # and away again; the files in use go once the command has ended
             & $launcher uninstall --yes
-            if ($LASTEXITCODE -ne 0) { throw "$method: uninstall failed" }
-            if (Test-Path $key) { throw "$method: still listed under Settings > Apps" }
+            if ($LASTEXITCODE -ne 0) { throw "${method}: uninstall failed" }
+            if (Test-Path $key) { throw "${method}: still listed under Settings > Apps" }
             if ($method -ne 'pipx') {
               foreach ($i in 1..60) { if (-not (Test-Path $env:OPENFILLET_HOME)) { break }; Start-Sleep 1 }
-              if (Test-Path $env:OPENFILLET_HOME) { throw "$method: $env:OPENFILLET_HOME is still there" }
+              if (Test-Path $env:OPENFILLET_HOME) { throw "${method}: $env:OPENFILLET_HOME is still there" }
             }
           }
