@@ -147,19 +147,20 @@ def _warnings(Part, shape, face, face_name: str, points, w, spec: Dict[str, Any]
     return out
 
 
-def _cut(ctx: FreeCADContext, obj, solid, kind: str, label: Optional[str]):
-    """Cut a tool solid (document coordinates) from a Body (PartDesign::Boolean) or a Part solid (Part::Cut)."""
+def _cut(ctx: FreeCADContext, obj, solid, kind: str, label: Optional[str], op: str = "Cut"):
+    """Cut a tool solid (document coordinates) from a Body (PartDesign::Boolean) or a Part solid (Part::Cut);
+    with op 'Fuse', add it (Part::Fuse)."""
     doc = ctx.active_doc()
     body, _base = pd_base_feature(ctx, obj)
     tool = doc.addObject("Part::Feature", "PocketTool")
     tool.Shape = solid
     if body is not None and (obj.TypeId == "PartDesign::Body" or is_partdesign_feature(obj)):
-        feat = body.newObject("PartDesign::Boolean", FEATURE_NAMES[kind])
+        feat = body.newObject("PartDesign::Boolean", FEATURE_NAMES.get(kind, kind))
         feat.addObjects([tool])
         # FreeCAD 1.0 moves the tool into the Body (Body coordinates); later versions keep it outside.
         if geo_parent(tool) is not None:
             tool.Placement = frame_placement(body).inverse().multiply(tool.Placement)
-        feat.Type = "Cut"
+        feat.Type = op
         ctx.hide(tool)
         _label(feat, label)
         doc.recompute()
@@ -170,7 +171,7 @@ def _cut(ctx: FreeCADContext, obj, solid, kind: str, label: Optional[str]):
     frame = feature_frame(obj)
     tool.Placement = frame_placement(frame).inverse().multiply(tool.Placement)
     add_to_frame(tool, frame)
-    feat = doc.addObject("Part::Cut", FEATURE_NAMES[kind])
+    feat = doc.addObject("Part::" + op, FEATURE_NAMES.get(kind, kind))
     feat.Base, feat.Tool = _input_in(ctx, obj, frame), tool
     add_to_frame(feat, frame)
     _set_if(feat, "Refine", True)

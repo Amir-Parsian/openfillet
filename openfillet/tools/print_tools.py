@@ -21,7 +21,7 @@ import shutil
 import tempfile
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from ..slicing import driver, finder, printers, results, threemf
+from ..slicing import driver, finder, gcode, printers, results, threemf
 from .fc import FreeCADContext, document_shape
 from .io_tools import GROUP_TYPES, exportable_objects, resolve_path, without_replaced
 from . import print_guide, print_plan
@@ -355,6 +355,13 @@ def _knows_printer(s: finder.Slicer, printer: str) -> bool:
         return False
 
 
+def _stops(a: Dict[str, Any], commands: Dict[str, str]) -> List[Tuple[float, str, str]]:
+    """The pauses and filament changes asked for, lowest first, with the printer's commands."""
+    out = [(float(h), "pause", a.get("pause_command") or commands["pause"]) for h in a.get("pause_at") or []]
+    out += [(float(h), "color_change", commands["color_change"]) for h in a.get("color_change_at") or []]
+    return sorted(out)
+
+
 def slice_for_print(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]:
     if a.get("objects"):
         objs, _ = without_replaced([ctx.get(n) for n in a["objects"]])
@@ -396,7 +403,8 @@ def slice_for_print(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]:
             job = driver.Job(model=model_path, work=work, printer=a.get("printer"), config=config,
                              layer_height=a.get("layer_height"), infill=a.get("infill"), supports=supports,
                              material=material, nozzle=a.get("nozzle"), filament_price=a.get("filament_price"),
-                             copies=copies * len(meshes), walls=a.get("walls"), brim=a.get("brim"))
+                             copies=copies * len(meshes), walls=a.get("walls"), brim=a.get("brim"),
+                             text_gcode=bool(a.get("pause_at") or a.get("color_change_at")))
             try:
                 plan = driver.plan(slicer, job)
             except driver.SliceError as e:
@@ -455,6 +463,12 @@ def slice_for_print(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]:
             if packed and plan.gcode_3mf:
                 shutil.copyfile(packed[0], base + ".gcode.3mf")
                 files.append(base + ".gcode.3mf")
+            stops = _stops(a, plan.commands or gcode.commands_for(""))
+            if stops:
+                placed = gcode.insert_in_file(base + ext, stops)
+                if base + ".gcode.3mf" in files:
+                    gcode.insert_in_3mf(base + ".gcode.3mf", stops)
+                out["stops"] = placed
             out["slicer"] = dict(slicer.describe(), version=raw.get("slicer_version", ""))
             out["presets"] = plan.presets
             out["settings"] = plan.settings
@@ -493,6 +507,8 @@ def slice_for_print(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]:
             out["note"] = ROUGH_NOTE
             if (a.get("slicer") or "auto") != "none":
                 out["install"] = finder.not_found_message(None if (a.get("slicer") or "auto") == "auto" else a["slicer"])
+        if plan is None and (a.get("pause_at") or a.get("color_change_at")):
+            out["stops"] = "not inserted: there is no G-code without a slicer"
         out["files"] = [_rel(ctx, f) for f in files]
         out["objects"] = [o.Name for o in objs]
         out["copies"] = copies
@@ -673,6 +689,12 @@ def register(reg: ToolRegistry) -> None:
                            "folder)."),
             "overwrite": boolean("Replace existing output files.", default=False),
             "timeout": num("Seconds to let the slicer run (default 600).", minimum=5, maximum=3600, default=600),
+            "pause_at": array({"type": "number", "minimum": 0}, "Pause the print at these heights above the bed "
+                              "(mm), e.g. to drop in nuts or magnets: it stops after the last layer below each."),
+            "color_change_at": array({"type": "number", "minimum": 0}, "Change the filament at these heights (mm), "
+                                     "for a second colour."),
+            "pause_command": string("G-code for the pause (default: the printer profile's, else M0, PAUSE on "
+                                    "Klipper)."),
         },
         category="io",
     )

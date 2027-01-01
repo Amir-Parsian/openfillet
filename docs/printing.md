@@ -46,6 +46,9 @@ where you download them like any other export.
 | `filament_price` | per kg, for the cost. Without it: the profile's price, else a typical price for the material. |
 | `path`, `overwrite` | the output name, in the project folder; existing files are only replaced with `overwrite`. |
 | `timeout` | seconds the slicer may run (default 600). **Stop** in the web app stops the slicer too. |
+| `pause_at` | heights in mm above the bed to pause at, e.g. to drop in nuts or magnets (see below). |
+| `color_change_at` | heights in mm to change the filament at, for a second colour. |
+| `pause_command` | the pause G-code, when the printer profile's is not the one you want. |
 
 ### What you get
 
@@ -67,6 +70,32 @@ inside, plus support under overhangs (from `check_printability`'s overhang area)
 flow rates for walls, infill and support, which grow with the layer height and the nozzle, so thicker
 layers print faster. For a 20 mm cube this lands within about 15 % of PrusaSlicer, but it doesn't know your printer's
 speeds, so the result is marked `"rough": true`. It also says where to get a slicer.
+
+### Pauses and filament changes
+
+With `pause_at` or `color_change_at`, the G-code stops after the last layer below each height, before the
+first layer that prints above it: everything up to the height is printed, then the printer waits. A nut
+trap or magnet pocket whose top is at 6 mm gets `pause_at: [6]`; `hardware_pocket` says how deep a buried
+nut sits (`pause_print_at_depth`).
+
+The commands are the printer profile's own (PrusaSlicer's `pause_print_gcode` and `color_change_gcode`,
+OrcaSlicer's `machine_pause_gcode`), else the usual ones for the firmware: `M601` and `M600` on Prusa
+printers, `M0` and `M600` on Marlin, `PAUSE` and `M600` on Klipper (which needs those macros in its
+configuration), `M400 U1` on Bambu printers. A comment line before each says what it is for. The result
+lists each stop with the layer it comes after (`stops`), or why it was skipped (below the first layer, above
+the last).
+
+Prusa printers whose profiles write binary G-code get plain `.gcode` instead when there are stops, because
+the stops are put into the text. In a Bambu `.gcode.3mf` the plate's G-code and its checksum are updated.
+
+### Reading a G-code file
+
+`inspect_gcode` reads a `.gcode` (or the G-code in a `.gcode.3mf`) from any slicer: the slicer and its
+print time, the filament, the layers and layer height, the size and position of what is printed on the
+bed (from the first layer on, so the start G-code's purge line is left out), the nozzle and bed
+temperatures, the tools used, the fan, and the pauses and filament changes with their heights. With
+`printer` or `build_volume` it says whether the print fits the bed (either with the origin at the corner
+or in the middle). Of a binary `.bgcode` it reads only the slicer's summary.
 
 ## Supported slicers
 
@@ -165,3 +194,9 @@ only read the model and write G-code. MCP clients see the tool as reaching outsi
   carries each part's material, and you assign filaments in the slicer.
 - The rough estimate assumes typical speeds for the layer height and nozzle (at most 12 mm³/s through the
   hot end). It doesn't model travel, cooling pauses, or acceleration.
+- Pauses and filament changes are tested with PrusaSlicer 2.7 (MK4). For the other slicers they go in at the
+  layer comments those slicers write, checked against samples. The pause leaves the nozzle where the layer
+  ended unless the printer's pause command parks it (Prusa's `M601` and most Klipper `PAUSE` macros do; a
+  plain Marlin `M0` doesn't). The print time the slicer reported doesn't include the wait.
+- `inspect_gcode` reads the moves' end points: arcs (`G2`/`G3`) count by where they start and end, so the size
+  can be a little small for a round part. It does not compute a print time of its own.

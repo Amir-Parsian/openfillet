@@ -10,6 +10,13 @@ to succeed the first time.
   larger to model a hole, the gap between mating parts, the steepest overhang, and so on, as numbers for
   your process, material and nozzle.
 
+Four more tools make the changes, and check the printer:
+
+- `prepare_print` changes the model the way printed parts are usually changed ([below](#preparing-a-part)).
+- `split_for_print` cuts a part that is too big for the printer into pieces that fit.
+- `print_test_part` makes a calibration piece, to find your printer's numbers.
+- `inspect_gcode` reads a G-code file ([docs/printing.md](printing.md#reading-a-g-code-file)).
+
 They sit between the other printing tools. `check_printability` says what is wrong with a part as it
 stands ([docs/dfm.md](dfm.md)); `plan_print` says how to print it well; `slice_for_print` then makes the
 G-code with the settings of the plan ([docs/printing.md](printing.md)).
@@ -186,6 +193,50 @@ or more, flat faces tilted 30 to 45° so each layer peels gently, a support unde
 thick parts hollowed to 2 mm walls with two drain holes. Resin parts are about equally strong in every
 direction, so the orientation is chosen for supports and surface finish.
 
+## Preparing a part
+
+`prepare_print` makes one feature per operation on a Body (a PartDesign Boolean) or a solid (a Part Cut or
+Fuse), in this order, whatever order you list them in:
+
+| Operation | What it does | Set with |
+| --- | --- | --- |
+| `holes` | Every whole cylindrical hole along the build direction gets larger in diameter by the oversize from `print_guidelines` (0.2 mm for a 0.4 mm nozzle, more for wider ones), and by 0.1 mm more under ⌀5 mm. A counterbore grows with its hole. | `oversize`, `faces` (only these holes), `nozzle_diameter` |
+| `teardrops` | Every hole lying across the build direction gets a 45° roof that prints without support: two flats tangent to the hole meeting r√2 above its centre, or cut flat at the radius with `teardrop_cap`. | `min_diameter`, `teardrop_cap` |
+| `hollow` | Resin: the part is offset inwards to a 2 mm wall, and two ⌀3.5 mm drain holes go through the bottom into the cavity, far apart. | `wall`, `drain_diameter` |
+| `elephant_foot` | A 45° chamfer on the edges of the faces that lie on the bed (two standard layers, at least 0.4 mm), so the squashed first layers don't stick out. | `chamfer` |
+| `mouse_ears` | A thin disc (⌀10 mm, 0.4 mm) under each footprint corner sharper than 100°, against corners lifting. Cut them off after printing. | `ear_diameter`, `ear_thickness`, `ear_angle` |
+
+`build_direction` is the part's direction that points up on the printer (`+Z` unless you plan it otherwise).
+The result gives each operation's feature and what it did: the holes with their old and new diameters, the
+teardrops, the number of chamfered edges, the ear positions and corner angles, the cavity's volume and the
+drain holes. Each call is one undo step.
+
+## Splitting a part that is too big
+
+`split_for_print` finds the fewest pieces that fit the printer (`printer`, or `build_volume`): it cuts
+across the part's longest axis (or `axis`) into equal lengths, and a piece may be turned about the axes to
+fit (not diagonally). The pieces are new objects named after the part, which is hidden.
+
+Across each cut go two holes for alignment pins, as far apart as the cut face allows, with 1.5 mm of
+material around them: `pin_diameter` 1.75 (default) for pieces of filament, 3 for steel dowels, 0 for no
+holes. The holes are `pin_clearance` (0.2 mm) larger and `pin_depth` deep on each side (2.5 times the pin,
+at least 5 mm). The result gives the cut positions, each piece's size and whether it fits, and the pin
+length to cut.
+
+## Calibration prints
+
+`print_test_part` makes a piece that measures what your printer and filament do, so the numbers in
+`print_guidelines` and `prepare_print` can be set to yours:
+
+| Kind | The piece | How to read it |
+| --- | --- | --- |
+| `clearance` | a bar with holes that leave a gap of 0.1 to 0.4 mm per side around a ⌀10 mm pin, printed next to it | the tightest hole the pin slides into is the gap for a free fit |
+| `holes` | a plate with ⌀2 to ⌀10 mm holes | measure them: the difference is the `oversize` |
+| `overhang` | fins that overhang 30° to 70° from vertical | the steepest smooth underside is the overhang limit |
+| `bridge` | bridges of 10 to 50 mm between posts | the longest bridge that does not sag is the bridge limit |
+
+`values` changes the gaps, diameters, angles or spans. The notched corner marks the first value.
+
 ## Sources
 
 The rules are common practice from the design guides of printer makers and universities. The numbers are
@@ -231,3 +282,12 @@ the conservative end of what they give:
 - A mesh (STL) has no faces to name, so its plan gives the orientation, the settings and one entry for all
   the support. Convert it to a solid (`mesh_to_solid`) to change its shape.
 - Resin plans cover orientation, layer height and hollowing. They give no print time.
+- `prepare_print`'s holes and teardrops find whole cylindrical holes only: a slot, a hole that is cut open at
+  the side, or a hole in a mesh is left as it is. Hole compensation also enlarges holes that are meant to be
+  tight (a press fit); exclude those with `faces`. A teardrop near the top face can break through it.
+- Hollowing offsets the whole part inwards. Thin ribs, small features and parts with fillets can make the
+  offset fail; the tool then says so and changes nothing.
+- Mouse ears go at sharp corners of the faces on the bed only; a rounded footprint gets none.
+- `split_for_print` cuts straight across one axis into equal pieces. It doesn't look for a place where a cut
+  would be hidden or weakest, or cut along two axes; a part that needs that is split with the `split` tool
+  by hand. The pieces are plain solids, without their history.

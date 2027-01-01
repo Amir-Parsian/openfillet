@@ -299,7 +299,7 @@ def test_gauge_press_brake_bend_order_and_blank(run, doc):
     blank = res["blank"]
     assert blank["size_mm"] == pytest.approx([flat.BoundBox.XLength, flat.BoundBox.YLength], abs=0.01)
     assert blank["mass_kg"] == pytest.approx(flat.Area * t * 8000e-9, rel=1e-3)
-    assert blank["per_sheet"] > 0 and blank["turned_on_sheet"] is False  # grain given: not turned
+    assert blank["per_sheet"] > 0 and blank["turned_on_sheet"] is True  # grain y: along the sheet's length
     # the grain check flags the bends along the rolling direction
     rep = run("check_manufacturability", object=res["created"]["name"], process="sheet_metal")
     grain = [i for i in rep["issues"] if i["check"] == "grain_direction"]

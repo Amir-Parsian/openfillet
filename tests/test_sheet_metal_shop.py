@@ -47,6 +47,12 @@ def test_gauge_in_the_description_follows_the_material():
     assert "gauge" not in new and sm.normalize(new)["thickness"] == 2.0 and "thickness" in changed
     new, _ = sm.apply_edit(desc, {"gauge": 14})
     assert sm.normalize(new)["thickness"] == pytest.approx(1.984, abs=1e-3)
+    # both in one call: neither is dropped silently
+    with pytest.raises(ToolError, match="thickness or gauge, not both"):
+        sm.apply_edit(desc, {"thickness": 2.0, "gauge": 14})
+    with pytest.raises(ToolError, match="thickness or gauge, not both"):
+        sm.check_thickness_or_gauge({"thickness": 2.0, "gauge": 16})
+    sm.check_thickness_or_gauge({"gauge": 16})
 
 
 # ----------------------------------------------------------------------------------------------
@@ -67,6 +73,11 @@ def test_bend_table_is_interpolated_between_rows():
                                                                               "radius": 4.5}])
     assert p3.bends[0].k == pytest.approx(0.40) and "R/t between 1 and 2" in p3.bends[0].k_source
     assert shop.interpolate_k([{"thickness": 2, "radius": 2, "k_factor": 0.4}], 2, 3, lambda r: r["k_factor"]) is None
+    # outside the rows of its own thickness, but between others by R/t
+    rows = [{"thickness": a, "radius": b, "k_factor": c} for a, b, c in
+            ([2, 1, 0.38], [2, 2, 0.40], [1, 3, 0.45], [3, 12, 0.47])]
+    k, source = shop.interpolate_k(rows, 2, 7, lambda r: r["k_factor"])
+    assert k == pytest.approx(0.46) and "R/t between 3 and 4" in source
 
 
 # ----------------------------------------------------------------------------------------------
@@ -83,6 +94,19 @@ def test_springback_follows_the_formula():
     steel = shop.springback(90.0, 2.0, 2.0, 205.0, 240.0)
     assert 0 < steel["springback"] < 0.5  # tight radius in steel: little
     assert shop.springback(45.0, 10.0, 1.0, 70.3, 193.0)["springback"] == pytest.approx(sb["springback"] / 2)
+    assert sb["air_bendable"] is True
+
+
+def test_springback_past_180_degrees_is_not_air_bent():
+    # 0.5 mm aluminium at large radii: the bend springs back so far that no air bend reaches it
+    for radius in (80.0, 200.0, 1000.0):
+        sb = shop.springback(90.0, radius, 0.5, 70.3, 193.0)
+        assert sb["air_bendable"] is False and sb["bend_to"] > 180
+        x = sb["radius_under_load"] * 193.0 / (70300.0 * 0.5)
+        assert x < 0.5 and sb["radius_under_load"] / (4 * x ** 3 - 3 * x + 1) == pytest.approx(radius, rel=1e-6)
+    p = make(thickness=0.5, material="aluminium", flanges=[{"edge": "front", "height": 150, "radius": 80}])
+    rows, _ = shop.press_brake(p.bends, p.t, shop.bending_properties("soft"))
+    assert rows[0]["bend_to_deg"] is None and "too far to air bend" in rows[0]["press_note"]
 
 
 def test_die_and_force():
@@ -152,13 +176,17 @@ def test_nesting_on_a_stock_sheet():
     n = shop.nest((100.0, 50.0), (2500.0, 1250.0))
     assert n == {"per_sheet": 506, "grid": [23, 22], "turned": False}
     assert shop.nest((50.0, 100.0), (2500.0, 1250.0))["turned"] is True
-    assert shop.nest((50.0, 100.0), (2500.0, 1250.0), rotate=False)["per_sheet"] == 495
+    assert shop.nest((50.0, 100.0), (2500.0, 1250.0), turned=False)["per_sheet"] == 495
     assert shop.nest((3000.0, 50.0), (2500.0, 1250.0))["per_sheet"] == 0
     b = shop.blank_summary((100.0, 50.0), 4500.0, 2.0, 7850.0)
     assert b["mass_kg"] == pytest.approx(4500 * 2 * 7850e-9, abs=1e-4) and b["per_sheet"] == 506
     assert b["material_used_percent"] == pytest.approx(100 * 506 * 4500 / (2500 * 1250.0), abs=0.1)
     assert "warning" in shop.blank_summary((3000.0, 50.0), 1.0, 2.0, 7850.0, [2500, 1250])
     assert "grain" in shop.blank_summary((100.0, 50.0), 4500.0, 2.0, 7850.0, grain="x")["note"]
+    # the sheet's rolling direction is its length: the blank's grain goes along it, whichever fits more
+    for grain, turned in (("x", False), ("y", True)):
+        for size in ((100.0, 50.0), (50.0, 100.0)):
+            assert shop.blank_summary(size, 4500.0, 2.0, 7850.0, grain=grain)["turned_on_sheet"] is turned
     with pytest.raises(ToolError, match="stock_sheet"):
         make(stock_sheet=[2500])
 
@@ -172,6 +200,12 @@ def test_shop_data_and_setup_sheet_rows():
     bends = [dict(b.describe(), **data["bend_extra"][b.id]) for b in p.bends]
     rows = shop.setup_rows(bends, data["bend_order"])
     assert [r[1] for r in rows] == ["F2", "F1"] and rows[0][0] == "1"
+    # text a spreadsheet would run as a formula is written as text; numbers stay numbers
+    risky = shop.setup_rows([{"id": "=HYPERLINK(\"x\")", "note": "@SUM(A1)", "springback_deg": -1.5}],
+                            [{"bend": "=HYPERLINK(\"x\")"}])[0]
+    col = shop.SETUP_COLUMNS.index
+    assert risky[col("bend")] == "'=HYPERLINK(\"x\")" and risky[col("note")] == "'@SUM(A1)"
+    assert risky[col("springback_deg")] == "-1.5"
     col = shop.SETUP_COLUMNS.index
     assert rows[1][col("direction")] == "UP" and float(rows[1][col("bend_to_deg")]) > 90
     assert rows[1][col("to_grain")] == "across the grain" and float(rows[1][col("length_mm")]) == 50

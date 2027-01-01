@@ -66,9 +66,11 @@ A few notes on the newer parts:
 
 ### Fine threads
 
-Hexagon head screws and bolts, socket head cap screws, the nuts and threaded rod also come with the ISO 261
-fine pitches from M8 up: `M8x1`, `M10x1.25`, `M12x1.5` and so on (the `hole` tool writes them the same
-way). The heads and nuts are those of the coarse thread; the standards are ISO 8676 (hex head screws),
+Hexagon head screws and bolts, socket head cap screws, the nuts and threaded rod also come in the fine
+sizes their standards list, from M8 up (the `hole` tool writes them the same way): `M8x1`, `M10x1`,
+`M10x1.25`, `M12x1.25`, `M12x1.5`, `M14x1.5`, `M16x1.5`, `M18x1.5`, `M20x1.5`, `M20x2`, `M22x1.5` and
+`M24x2`; nuts also `M18x2` and `M22x2`. ISO 261 has more pitches (`M8x0.75`, `M12x1`), but no screw or
+nut standard lists them, so they are refused. The heads and nuts are those of the coarse thread; the standards are ISO 8676 (hex head screws),
 ISO 8765 (hex head bolts), ISO 8673 (nuts), ISO 10512 (lock nuts), ISO 8675 (thin nuts) and DIN 976-1
 (threaded rod). ISO 4762 has no fine threads, so a fine socket head cap screw is DIN 912's. Washers take
 a fine size too and give the washer for its diameter (`M8x1`: ISO 7089 M8).
@@ -86,7 +88,7 @@ given).
 | `countersunk_screw` (flat head, 82°) | ASME B18.3 | `ASME B18.3 flat head #10-32 UNF x 1/2` |
 | `button_head_screw` | ASME B18.3, up to 1 in long (#10: 1-1/2, 1/4 and up: 2 in) | `ASME B18.3 button head #10-32 UNF x 1/2` |
 | `hex_head_bolt` (hex cap screw, thread 2D + 1/4 in) | ASME B18.2.1, 1/4 to 1/2 | `ASME B18.2.1 hex cap screw 3/8-16 UNC x 1-1/2` |
-| `hex_head_screw` (hex cap screw, threaded to the head) | ASME B18.2.1, 1/4 to 1/2 | `ASME B18.2.1 hex cap screw 1/4-20 UNC x 1` |
+| `hex_head_screw` (hex cap screw, threaded to the head) | ASME B18.2.1, 1/4 to 1/2 | `ASME B18.2.1 hex cap screw 1/4-20 UNC x 1, fully threaded` |
 | `hex_nut` | ASME B18.2.2 (1/4 in and up), ASME B18.6.3 machine screw nuts (#4 to #10) | `ASME B18.2.2 hex nut 1/4-20 UNC` |
 | `washer` | ASME B18.22.1 type A, narrow ("SAE"), #4 and #6 to 1/2 | `ASME B18.22.1 SAE 1/4` |
 | `uss_washer` | ASME B18.22.1 type A, wide ("USS"), 1/4 to 1/2 | `ASME B18.22.1 USS 1/4` |

@@ -35,6 +35,7 @@ _MODULES = (
     "dynamics_tools",
     "python_tools",
     "print_tools",
+    "print_prep",
     "fem_tools",
     "vibration_tools",
     "heat_tools",

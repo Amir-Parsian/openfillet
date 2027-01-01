@@ -54,6 +54,14 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   fields, holes and threads without callouts, broken dimensions, overlaps, the status). ANSI A to E sheets;
   `export_drawing` writes every page into one PDF (`all_pages`, numbering the sheets) and the sheet's tables to
   `.csv`.
+- 3D printing: `prepare_print` makes the changes a printed part usually needs, each as one feature: vertical holes
+  made larger by what they print small, teardrop (or flat-capped) tops on horizontal holes, a 45° chamfer on the
+  edges on the bed against elephant's foot, mouse ears at sharp footprint corners, and a resin part hollowed with two
+  drain holes. `split_for_print` cuts a part too big for the printer into pieces that fit, with holes for alignment
+  pins. `print_test_part` makes a clearance gauge, a hole gauge, an overhang fan or a bridge test. `slice_for_print`
+  pauses (`pause_at`) or changes filament (`color_change_at`) at heights, with the printer profile's commands.
+  `inspect_gcode` reads a G-code file: slicer, time, filament, layers, size on the bed, temperatures, pauses, and
+  whether it fits a printer.
 
 ### Changed
 
@@ -67,12 +75,26 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Fixed
 
+- `add_standard_part` and `fasten` fine threads: only the fine sizes the screw and nut standards list (M8x1,
+  M10x1.25, M12x1.5 ...) are accepted; ISO 261 pitches such as M8x0.75 or M12x1 were labelled ISO 8676 or
+  ISO 8673 parts that do not exist.
+- Inch `hex_head_screw` (threaded to the head): its designation says "fully threaded", since a plain ASME
+  B18.2.1 hex cap screw of that name is threaded 2D + 1/4 in.
 - `analyze_stress` with `displacements` and other loads no longer warns that the support reaction does not
   balance the loads (the reaction also holds the force that moves the faces).
-- `analyze_stress` `support_reactions_n`: on an edge two supports share, each direction of a node's reaction counts for the one support that holds
-  it in that direction,
-  and the loads on a support's own nodes are taken off its force as they are off the total, so the
-  supports' forces add up to the total instead of counting shared edges twice.
+- `analyze_stress` `support_reactions_n`: on an edge two supports share, each direction of a node's reaction
+  counts for the one support that holds it in that direction, and the loads on a support's own nodes are
+  taken off its force as they are off the total, so the supports' forces add up to the total instead of
+  counting shared edges twice.
+- `sheet_metal` press brake numbers: a bend that would have to be bent past 180° (a large radius in thin
+  sheet) has no `bend_to_deg` and a note to bottom or roll it, instead of an angle such as 202°.
+- `sheet_metal` `blank` with `grain: y`: the blank is turned so its grain lies along the stock sheet's length
+  (its rolling direction); it was laid across it.
+- `sheet_metal`: a call with both `thickness` and `gauge` is refused; the thickness was dropped silently.
+- `sheet_metal` `bend_table`: a bend outside the rows of its own thickness is interpolated by R/t over all
+  rows before falling back to the chart.
+- `export_flat_pattern` setup sheet (`.csv`): text cells that start like a spreadsheet formula (`=`, `+`,
+  `-`, `@`) are written with a leading `'`, so Excel or LibreOffice does not run them.
 
 ## [0.6.0] - 2027-01-01
 

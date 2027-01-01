@@ -54,7 +54,7 @@ uses the Manufacturers' Standard Gauge, galvanized and stainless steel their own
 copper and brass the Brown & Sharpe (AWG) gauge. The material picks the table (`gauge_system` overrides
 it), so 16 gauge is 1.519 mm in mild steel, 1.587 mm in stainless and 1.291 mm in aluminium. The gauge is
 kept in the description: change the material and the thickness follows; give a `thickness` and it
-replaces the gauge.
+replaces the gauge (a call with both is refused).
 
 **Cutouts** are holes and openings in the base or in a flange: `circle` (by `diameter`), `rect` (`width`,
 `height`, optional corner `radius` and `angle`), `slot` (overall `length`, `width`, `angle`) or `polygon`
@@ -95,7 +95,7 @@ bending, by the material's hardness and R/t:
 These are the usual values from press brake tables. If no material is given, the medium column is used.
 Your fabricator's numbers are better: put them in `bend_table` or `k_factor`. A bend between two rows of
 the bend table gets a K-factor interpolated between them: by radius between rows of the same thickness,
-otherwise by R/t over all rows. Only a bend outside the table's range falls back to the chart, and the
+otherwise (or outside those rows) by R/t over all rows. Only a bend outside the table's range falls back to the chart, and the
 result says so. The result lists each bend
 with its angle, radius, K-factor and where it came from, the allowance and the deduction.
 
@@ -195,7 +195,9 @@ material is in it; what it lacks, and everything for materials not in it, from a
 K-factor class (aluminium 5052-H32, cold-rolled mild steel or stainless 304). Give `tensile_strength_mpa`
 for your sheet's.
 
-A hem has no angle to bend to: it is pre-bent to 30 to 45° and then flattened.
+A hem has no angle to bend to: it is pre-bent to 30 to 45° and then flattened. Neither has a bend whose
+radius is so large for the sheet that it would have to be bent past 180° (thin sheet at large radii springs
+back most of the way): its note says to bottom or roll it, or to use a smaller radius.
 
 `bend_order` suggests an order for the bends. Bends on a flange (a channel's lips, a hem on a flange) come
 before the bend that carries that flange, so each is made while its flange is still flat. Among the
@@ -217,8 +219,9 @@ material. Nesting software, which fits blanks of other shapes into each other, d
 
 `grain` is the rolling direction of the sheet, `x` or `y` in the flat pattern (the base's axes). Rolled
 sheet bends best across the grain; along it, the outside of the bend can crack, most of all in hard
-material and at small radii. With a grain each bend says how it lies to it, the blank is not turned on
-the stock sheet, and the manufacturability check flags bends along the grain.
+material and at small radii. With a grain each bend says how it lies to it, the blank is laid on the stock
+sheet with its grain along the sheet's length (the rolling direction of stock sheet), and the
+manufacturability check flags bends along the grain.
 
 ## Unfolding parts made elsewhere
 
