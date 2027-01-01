@@ -298,7 +298,7 @@ The subtitle and the spoken text of a line can differ (numbers and names are spe
 
 ## The capability films
 
-`docs/demo/capabilities/` holds six short films (1920 × 1080, silent, 37 to 52 s, about 2.7 MB each), one
+`docs/demo/capabilities/` holds six short films (1920 × 1080, silent, 41 to 52 s, about 2.7 MB each), one
 per area of the product. In each one, a single request asks for a lot: the copilot designs the part,
 runs the analysis, reads the result and acts on it. Each film has a poster (`<film>.png`) next to it.
 
