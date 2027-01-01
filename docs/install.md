@@ -5,8 +5,8 @@ window is a separate install: see [The FreeCAD add-on](addon-panel.md).
 
 - [Install](#install): [download the installer](#download-the-installer) or [from a terminal](#from-a-terminal)
 - [Update](#update)
-- [Uninstall](#uninstall): [the easy way](#the-easy-way), [`openfillet uninstall`](#openfillet-uninstall) or
-  [by hand](#by-hand)
+- [Uninstall](#uninstall): [the easy way](#the-easy-way), [`openfillet uninstall`](#openfillet-uninstall),
+  [the uninstall script](#the-uninstall-script) or [by hand](#by-hand)
 - [Use OpenFillet in other AI apps (MCP)](#use-openfillet-in-other-ai-apps-mcp)
 - [What the installer does](#what-the-installer-does), and its [options](#options)
 - [FreeCAD: `openfillet install-freecad`](#freecad-openfillet-install-freecad)
@@ -162,9 +162,24 @@ Projects or settings in a folder you chose yourself (`--data`, `--config`, `OPEN
 added is noted in `install.json` (in `~/.local/share/openfillet`, or `%LOCALAPPDATA%\openfillet` on
 Windows), so only that is taken away; a PATH line stays while the folder holds other programs.
 
+### The uninstall script
+
+If the `openfillet` command is gone or too old to have `uninstall` (before 0.7), this script does the same
+on Linux and macOS, for every kind of install. It shows what it found and asks before it changes anything:
+
+```bash
+curl -LsSf https://raw.githubusercontent.com/Amir-Parsian/openfillet/main/uninstall.sh | sh
+```
+
+Or download [`uninstall.sh`](../uninstall.sh) and run `sh uninstall.sh`. `--dry-run` only shows what it
+would remove; `--yes` doesn't ask; `--remove-data`, `--remove-freecad` or `--all` also delete your
+projects, settings and API keys, and FreeCAD with its settings. It never deletes a source folder you cloned
+with git; it names it at the end. A FreeCAD from your Linux distribution's package manager is named with
+the command that removes it, not removed.
+
 ### By hand
 
-If `openfillet` itself no longer starts. Step 1 removes the program; steps 2 to 4 remove what is left
+If `openfillet` itself no longer starts and you would rather not run a script. Step 1 removes the program; steps 2 to 4 remove what is left
 around it, and each is optional.
 
 #### 1. Remove OpenFillet

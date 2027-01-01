@@ -205,7 +205,7 @@ jobs:
         run: python -m pytest -q tests/test_packaging.py
       - name: shellcheck install.sh
         if: runner.os == 'Linux'
-        run: shellcheck -s sh install.sh
+        run: shellcheck -s sh install.sh uninstall.sh
       - name: install.sh with each way of installing (no FreeCAD on the runner)
         if: runner.os != 'Windows'
         run: |

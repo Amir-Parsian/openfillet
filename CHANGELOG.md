@@ -27,6 +27,10 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   Windsurf, VS Code, Gemini CLI, LM Studio, Codex) and adds OpenFillet's MCP server to them (`--add`,
   `--remove`, `--print`, `--json`), with the command that starts this copy of OpenFillet however it was
   installed.
+- **`uninstall.sh`**, a standalone uninstaller for Linux and macOS, for when the `openfillet` command is gone
+  or older than `openfillet uninstall`: it finds OpenFillet however it was installed (uv, pipx, pip,
+  `install.sh`, the app, the AppImage, the FreeCAD add-on), shows what it found, asks, and removes it with
+  its PATH line and AI app entries; `--remove-data`, `--remove-freecad`, `--all`, `--dry-run`, `--yes`.
 - Started without a terminal and without FreeCAD, the desktop app opens a page that offers to install
   FreeCAD, instead of quitting with a message nobody sees.
 - `install.sh` adds OpenFillet to the Linux applications menu; `install.ps1` lists it under **Settings →
