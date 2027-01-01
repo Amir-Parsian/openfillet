@@ -23,12 +23,17 @@ Point = Tuple[float, float]
 # sheets, frames and scales
 # ----------------------------------------------------------------------
 
-SHEETS: Dict[str, Tuple[float, float]] = {  # ISO 216: (short side, long side) in mm
+SHEETS: Dict[str, Tuple[float, float]] = {  # ISO 216 and ASME Y14.1 (ANSI): (short side, long side) in mm
     "A4": (210.0, 297.0),
     "A3": (297.0, 420.0),
     "A2": (420.0, 594.0),
     "A1": (594.0, 841.0),
     "A0": (841.0, 1189.0),
+    "ANSI A": (215.9, 279.4),
+    "ANSI B": (279.4, 431.8),
+    "ANSI C": (431.8, 558.8),
+    "ANSI D": (558.8, 863.6),
+    "ANSI E": (863.6, 1117.6),
 }
 ORIENTATIONS = ("landscape", "portrait")
 PROJECTIONS = ("first_angle", "third_angle")
@@ -109,8 +114,8 @@ class Rect:
 
 
 def sheet_size(sheet: str, orientation: str = "landscape") -> Tuple[float, float]:
-    """(width, height) of an ISO sheet in mm."""
-    short, long_ = SHEETS[sheet.upper()]
+    """(width, height) of an ISO or ANSI sheet in mm."""
+    short, long_ = SHEETS[" ".join(sheet.upper().split())]
     return (long_, short) if orientation == "landscape" else (short, long_)
 
 
@@ -1104,6 +1109,10 @@ def _pdf_info_string(text: str) -> bytes:
 
 def to_pdf(canvas: Canvas, title: str = "", producer: str = "OpenFillet") -> bytes:
     """A one-page PDF of the canvas: vector lines, curves and Helvetica text."""
+    return to_pdf_pages([canvas], title, producer)
+
+
+def _pdf_content(canvas: Canvas) -> bytes:
     k = 72.0 / 25.4
     ops: List[str] = ["q %.6f 0 0 %.6f 0 0 cm 1 J 1 j 0 G 0 g" % (k, k)]
     for item in canvas_items(canvas):
@@ -1130,17 +1139,27 @@ def to_pdf(canvas: Canvas, title: str = "", producer: str = "OpenFillet") -> byt
                 _n(item["size"]), _n(ca), _n(sa), _n(-sa), _n(ca), _n(item["x"]), _n(item["y"]),
                 _pdf_string(item["text"]).decode("latin-1")))
     ops.append("Q")
-    content = zlib.compress("\n".join(ops).encode("latin-1"))
-    wpt, hpt = canvas.width * k, canvas.height * k
+    return zlib.compress("\n".join(ops).encode("latin-1"))
+
+
+def to_pdf_pages(canvases: Sequence[Canvas], title: str = "", producer: str = "OpenFillet") -> bytes:
+    """A PDF with one page per canvas (each page its own size)."""
+    k = 72.0 / 25.4
+    n = len(canvases)
+    # 1 catalog, 2 pages, 3 font, 4 info, then a page and its content per canvas
+    kids = " ".join("%d 0 R" % (5 + 2 * i) for i in range(n))
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
-        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        ("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %s %s] /Resources << /Font << /F1 5 0 R >> >> "
-         "/Contents 4 0 R >>" % (_n(wpt), _n(hpt))).encode("ascii"),
-        b"<< /Length %d /Filter /FlateDecode >>\nstream\n" % len(content) + content + b"\nendstream",
+        ("<< /Type /Pages /Kids [%s] /Count %d >>" % (kids, n)).encode("ascii"),
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
         b"<< /Producer " + _pdf_info_string(producer) + b" /Title " + _pdf_info_string(title or "Drawing") + b" >>",
     ]
+    for i, canvas in enumerate(canvases):
+        content = _pdf_content(canvas)
+        wpt, hpt = canvas.width * k, canvas.height * k
+        objects.append(("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %s %s] /Resources << /Font << /F1 3 0 R >> >> "
+                        "/Contents %d 0 R >>" % (_n(wpt), _n(hpt), 6 + 2 * i)).encode("ascii"))
+        objects.append(b"<< /Length %d /Filter /FlateDecode >>\nstream\n" % len(content) + content + b"\nendstream")
     out = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
     offsets = []
     for i, body in enumerate(objects, start=1):
@@ -1150,8 +1169,8 @@ def to_pdf(canvas: Canvas, title: str = "", producer: str = "OpenFillet") -> byt
     out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
     for off in offsets:
         out += b"%010d 00000 n \n" % off
-    out += b"trailer\n<< /Size %d /Root 1 0 R /Info %d 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (
-        len(objects) + 1, len(objects), xref)
+    out += b"trailer\n<< /Size %d /Root 1 0 R /Info 4 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (
+        len(objects) + 1, xref)
     return bytes(out)
 
 
