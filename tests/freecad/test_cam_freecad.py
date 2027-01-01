@@ -572,3 +572,41 @@ def test_clearance_height(run, doc, root, Part, App):
     run("cnc_machine", name="Router", controller="grbl", clearance=20)
     assert made("machine.nc")[1] == pytest.approx(20)
     assert made("call.nc", clearance=8)[1] == pytest.approx(8)
+
+
+@pytest.mark.parametrize("strategy", ["offset", "adaptive"])
+def test_floors_under_an_overhang_are_left(run, doc, root, Part, App, strategy):
+    """The tool never cuts through the overhang: only what is open from above is milled."""
+    block, at = Part.makeBox(60, 40, 20), App.Vector
+
+    def made(name, shape, **args):
+        # one face per floor, also where only a part of it is covered
+        res = milled(run, doc, shape.removeSplitter(), name, strategy=strategy, **args)
+        assert res["simulation"]["gouges"]["area_mm2"] == 0, name
+        return res, [o for o in ops(res) if "Pocket" in o], " ".join(res["warnings"])
+
+    res, pockets, said = made("Window", block.cut(Part.makeBox(60, 16, 6, at(0, 12, 8))))
+    assert not pockets and "at Z8: under an overhang, so not milled" in said and "flip" not in said
+    slope = Part.Face(Part.makePolygon([at(0, 0, 10), at(0, 14, 10), at(0, 0, 16), at(0, 0, 10)]))
+    _, pockets, said = made("Slope", block.cut(slope.extrude(at(60, 0, 0))))
+    assert not pockets and "under an overhang" in said
+
+    half = block.cut(Part.makeBox(60, 24, 6, at(0, 0, 8))).cut(Part.makeBox(60, 12, 12, at(0, 0, 8)))
+    res, pockets, said = made("Half", half)
+    assert len(pockets) == 1 and "about 720 of its 1440 mm2" in said
+    assert res["simulation"]["left_on_part"]["area_mm2"] == 0
+    tee = block.cut(Part.makeBox(60, 24, 6, at(0, 8, 6)))
+    res, pockets, said = made("Tee", tee.cut(Part.makeBox(60, 14, 14, at(0, 13, 6))))
+    assert len(pockets) == 1 and "about 840 of its 1440 mm2" in said
+    assert res["simulation"]["left_on_part"]["area_mm2"] == 0
+    _, pockets, said = made("Narrow", tee.cut(Part.makeBox(60, 6, 14, at(0, 17, 6))))
+    assert not pockets and "too narrow for the 10 mm tool" in said
+
+
+def test_a_pocket_from_below_under_an_overhang(run, doc, root, Part, App):
+    """Turned over, the bottom's floors are looked at in the same way."""
+    shape = Part.makeBox(60, 40, 20).cut(Part.makeBox(60, 24, 6, App.Vector(0, 0, 6))).cut(
+        Part.makeBox(60, 12, 6, App.Vector(0, 0, 0))).removeSplitter()
+    res = milled(run, doc, shape, "Below", flip="x")
+    said = " ".join(res["warnings"])
+    assert "of its 1440 mm2" in said and "cuts up to" not in said

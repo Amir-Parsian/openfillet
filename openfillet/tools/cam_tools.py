@@ -9,7 +9,7 @@ objects:
 - facing: the stock above the part's top (MillFace), out to the stock's corners;
 - pockets: every upward flat face below the top, one operation per depth (PocketShape, or Adaptive
   clearing); a floor that is open at the side, such as a step, from outside the part
-  (:func:`open_floors`), which FreeCAD would take for a wall;
+  (:func:`open_floors`), which FreeCAD would take for a wall. What lies under an overhang is left;
 - drilling: the holes the ``hole`` tool recorded (``CopilotHoles``), drilled from the top with a drill
   of the recorded diameter; written here, not by FreeCAD, so it is the same on every release;
 - profile: through cut-outs, then the outline, with holding tabs (Profile + the Tags dress-up). With
@@ -110,11 +110,49 @@ def _grown(face, by: float) -> List[Any]:
     return out
 
 
+def _over(shape, z: float) -> Tuple[Any, List[Any]]:
+    """What of the part is above height ``z``, and the room under its flat overhangs down to ``z``."""
+    import FreeCAD  # type: ignore
+    import Part  # type: ignore
+
+    bb = shape.BoundBox
+    above = shape.common(Part.makeBox(bb.XLength + 2, bb.YLength + 2, bb.ZMax - z + 1.0,
+                                      FreeCAD.Vector(bb.XMin - 1, bb.YMin - 1, z)))
+    return above, [f.extrude(FreeCAD.Vector(0, 0, z - f.BoundBox.ZMin)) for f in above.Faces
+                   if f.BoundBox.ZMin > z + EPS and _horizontal(f, False)]
+
+
+def _uncovered(floor, above, under: Sequence[Any]) -> Optional[List[Any]]:
+    """The pieces of a floor that are open from above, where the part has material over it; None when it has none.
+    No pieces either when a sloped or round overhang covers it: how far that reaches is not worked out."""
+    import FreeCAD  # type: ignore
+
+    up = FreeCAD.Vector(0, 0, above.BoundBox.ZMax - floor.BoundBox.ZMax + 1.0) if above.Faces else None
+    if up is None or floor.extrude(up).common(above).Volume < 1e-3:
+        return None
+    left = floor.cut(list(under)) if under else floor
+    pieces = [f for f in left.Faces if f.Area > EPS]
+    return [] if any(f.extrude(up).common(above).Volume >= 1e-3 for f in pieces) else pieces
+
+
+def reachable(shape, floors: Dict[float, List[str]]) -> int:
+    """How many of the floors are open from above, at least in part."""
+    count = 0
+    for z, names in floors.items():
+        above, under = _over(shape, z)
+        count += sum(1 for n in names if _uncovered(shape.getElement(n), above, under) != [])
+    return count
+
+
 def open_floors(shape, names: Sequence[str], z: float, tool_d: float,
-                margin: float) -> Tuple[Any, List[str], float, List[str]]:
+                margin: float) -> Tuple[Any, List[str], List[str], float, List[str]]:
     """Floors at height ``z`` that are open at the side (steps, slots that run out of the part), widened past
-    their open sides so that the tool can come in from outside: (the widened floors as one shape or None, the
-    floors that are walled in, how far the tool's centre goes past the part, warnings).
+    their open sides so that the tool can come in from outside: (the widened floors as one shape or None, their
+    names, the floors that are walled in, how far the tool's centre goes past the part, warnings).
+
+    Where the part is above a floor, only the piece that is open from above is milled, if the tool fits it: the
+    tool would cut through the overhang. Such a piece comes with the widened floors, and a floor without one is
+    in neither list.
 
     A floor is widened all round and what has material of the part above it is taken off again, so its walls
     stay where they are. The tool's centre goes a little past the open side, which also clears the floor's
@@ -127,12 +165,13 @@ def open_floors(shape, names: Sequence[str], z: float, tool_d: float,
     bb = shape.BoundBox
     up = FreeCAD.Vector(0, 0, bb.ZMax - z + 1.0)
     # only what stands above the floor: with the floor's own face in it the cut would split along its edge
-    above = shape.common(Part.makeBox(bb.XLength + 2, bb.YLength + 2, up.z, FreeCAD.Vector(bb.XMin - 1, bb.YMin - 1, z)))
+    above, under = _over(shape, z)
+    solid = above.fuse(under) if under else above  # where the tool may not go at this height
     little = OVERSHOOT * tool_d
 
     def widen(floor, by: float) -> List[Any]:
         free = [f for outline in _moved_outline(floor.OuterWire, radius + by)
-                for f in outline.extrude(up).cut(above).Faces]
+                for f in outline.extrude(up).cut(solid).Faces]
         found = [f for f in free if abs(f.BoundBox.ZMin - z) < EPS and abs(f.BoundBox.ZMax - z) < EPS
                  and f.common(floor).Area > EPS]
         # nothing of the part may be over it: under an overhang the tool would cut into the part
@@ -148,10 +187,31 @@ def open_floors(shape, names: Sequence[str], z: float, tool_d: float,
         return left.Area
 
     wide: List[Any] = []
+    milled: List[str] = []
     walled: List[str] = []
+    hidden: Dict[str, List[str]] = {}  # floors left because of an overhang, by what to add about them
     warnings: List[str] = []
     past = 0.0
     for name in names:
+        whole = shape.getElement(name)
+        pieces = _uncovered(whole, above, under)
+        if pieces is not None:
+            fits = 0.0
+            for piece in pieces:
+                faces = widen(piece, little) or [piece]
+                if missed(faces, piece) <= 0.5 * piece.Area:
+                    fits += piece.Area
+                    wide += faces
+                    past = max(past, little if sum(f.cut(piece).Area for f in faces) > 1e-3 * piece.Area else 0.0)
+            if fits:
+                milled.append(name)
+                warnings.append("%s at Z%s is partly under an overhang: about %s of its %s mm2 is open from above and "
+                                "milled, the rest needs another setup from the side" % (
+                                    name, _n(z), _n(round(fits)), _n(round(whole.Area))))
+            else:
+                hidden.setdefault(", and what is open from above is too narrow for the %s mm tool" % _n(tool_d)
+                                  if pieces else "", []).append(name)
+            continue
         try:
             floor = Part.Face(shape.getElement(name).OuterWire)
             faces = widen(floor, little)
@@ -175,12 +235,16 @@ def open_floors(shape, names: Sequence[str], z: float, tool_d: float,
             warnings.append("the %s mm tool does not fit everywhere on %s: about %s mm2 of it is left; use a smaller tool"
                             % (_n(tool_d), name, _n(round(left))))
         wide += faces
+        milled.append(name)
         past = max(past, by)
+    for more_about, left_out in hidden.items():
+        warnings.append("%s at Z%s: under an overhang%s, so not milled; this needs another setup from the side"
+                        % (" ".join(left_out), _n(z), more_about))
     if not wide:
-        return None, walled, 0.0, warnings
+        return None, [], walled, 0.0, warnings
     down = FreeCAD.Vector(0, 0, bb.ZMin - z)
     solids = [f.extrude(down) for f in wide]
-    return (solids[0].multiFuse(solids[1:]).removeSplitter() if len(solids) > 1 else solids[0]), walled, past, warnings
+    return (solids[0].multiFuse(solids[1:]).removeSplitter() if len(solids) > 1 else solids[0]), milled, walled, past, warnings
 
 
 def _is_hole_floor(face, holes: Sequence[Dict[str, Any]]) -> bool:
@@ -705,7 +769,7 @@ def build_operations(ctx: FreeCADContext, shape, plan: Dict[str, Any]) -> Tuple[
                 if _cancelled(ctx):
                     raise ToolError("stopped")
                 faces = plan["floors"][z]
-                wide, walled, past, more = open_floors(shape, faces, z, tool.diameter, plan["margin"])
+                wide, milled, walled, past, more = open_floors(shape, faces, z, tool.diameter, plan["margin"])
                 warnings += more
                 plan["past"] = max(plan.get("past", 0.0), past)
                 bases = [(job, model, walled, walled)] if walled else []  # job, model, its faces, their names
@@ -721,7 +785,7 @@ def build_operations(ctx: FreeCADContext, shape, plan: Dict[str, Any]) -> Tuple[
                     bases.append((wide_job, wide_model,
                                   ["Face%d" % (i + 1) for i, f in enumerate(wide_model.Shape.Faces)
                                    if abs(f.BoundBox.ZMin - z) < EPS and _horizontal(f, True)],
-                                  [n for n in faces if n not in walled]))
+                                  milled))
                 for base_job, base_model, base_faces, base_names in bases:
                     label = "Pocket to Z%s on %s" % (_n(z), " ".join(base_names))
                     for strategy in (["adaptive", "offset"] if plan["strategy"] == "adaptive" else ["offset"]):
@@ -1155,7 +1219,7 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
             warnings.append("hole %s is drilled from %s: %s" % (
                 r["ref"], "the bottom" if from_below else "the side, along %s" % [round(v, 3) for v in r["axis"]],
                 "set flip to x or y to drill it in a second setup" if from_below else "it needs another setup"))
-    n_under = sum(len(v) for v in under_floors.values())
+    n_under = reachable(under, under_floors) if flip == "none" else 0
     if flip == "none" and n_under:
         warnings.append("%s down (pockets from below): set flip to x or y to mill %s in a second setup" % (
             "1 flat floor faces" if n_under == 1 else "%d flat floors face" % n_under, "it" if n_under == 1 else "them"))

@@ -295,6 +295,9 @@ project folder and replaces an existing file only with `overwrite`, like other e
   routine.
 - 2.5D only: flat floors and vertical walls. Slopes, fillets on floors and 3D surfaces need 3D
   operations (FreeCAD's Surface and Waterline), which this tool doesn't offer yet.
+- Floors under an overhang (a T-slot's sides, a window through the part's side) are not milled, since the tool would cut
+  through what is above them: a warning names them. Where a flat overhang covers a floor only partly, the open piece is
+  milled if the tool fits it.
 - Holes are drilled only when the `hole` tool made them. Other round holes that go through are milled
   by the cut-out profile when they are larger than the tool, and reported when they are smaller.
 - Countersinks and counterbores: the counterbore's floor is pocketed, but a countersink needs a

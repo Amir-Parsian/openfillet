@@ -81,6 +81,9 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   the stock's edge, and the simulation warns about material left on a faced top.
 - `generate_toolpaths` mills steps and other floors that are open at the side from outside the part, also when
   they are narrower than the tool. They got no toolpath, or kept material at their open side.
+- `generate_toolpaths` cut through an overhang to reach the floor under it, without a warning unless `simulate` was
+  on. Such floors are now left and named in a warning; only what is open from above is milled. `flip` is no longer
+  suggested for them.
 - `generate_toolpaths` with FreeCAD 1.0: pockets get a pass along their walls, where a zigzag left ridges.
 - `generate_toolpaths` with `simulate` took minutes on deep parts. Level cuts are simulated much faster, very
   long programs on a coarser grid, and Stop works during the simulation.
