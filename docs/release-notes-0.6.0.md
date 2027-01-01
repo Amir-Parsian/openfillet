@@ -66,6 +66,9 @@ answers which question and how they work together. Each needs its program instal
 - **Assemblies.** **Explode**, **Board** and **Assemble** in the ribbon of the app and of the FreeCAD add-on;
   `explode_assembly` with `layout="board"` lays every part flat side by side, and `openfillet explode` does the
   same from the command line.
+- **Export and import projects** as one `.ofproj` file: the model, its files, every conversation and, if you
+  want it, the version history. In the app, in the FreeCAD add-on's panel, and with
+  `openfillet project list | export | import` on the command line. An import is always a new project.
 - Rename a project in the project list with a double-click or F2.
 
 ## 3D printing

@@ -3,7 +3,7 @@
   <name>OpenFillet</name>
   <description>An AI CAD copilot in a chat panel, for text-to-CAD: it models, edits and inspects geometry, makes drawings, sets up engineering analyses (stress, vibration, heat, flow, motion) that run on your computer and gets parts ready to make (3D printing, CNC, sheet metal), through a large language model of your choice (Anthropic Claude, OpenAI, Google Gemini, OpenRouter, Ollama, LM Studio or any OpenAI-compatible API).</description>
   <version>0.6.0</version>
-  <date>2026-12-31</date>
+  <date>2027-01-01</date>
   <maintainer email="noreply@github.com">Amir-Parsian</maintainer>
   <license file="LICENSE">MIT</license>
   <url type="repository" branch="main">https://github.com/Amir-Parsian/openfillet</url>
