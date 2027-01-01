@@ -10,6 +10,10 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- **Capability films** in `docs/demo/capabilities/`: six short films of the real app, one per area (FEA and
+  a redesign, motion and motor sizing, wind load with OpenFOAM, sheet metal to a quote, 3D printing,
+  assemblies and renders), each from one demanding request. Made again with
+  `tools/demo/make_capabilities.py`; see [docs/launch.md](docs/launch.md#the-capability-films).
 - **Double-click installers** for people who don't use a terminal, attached to each GitHub release: a
   setup program for Windows (per user, no administrator rights, in the Start menu and **Settings → Apps**),
   a disk image with OpenFillet.app for macOS (Apple silicon and Intel) and an AppImage for Linux (x86-64

@@ -11,6 +11,8 @@ the website link. Still to do: the social preview. The plan for finding the firs
 - [Short cuts for LinkedIn and a website](#short-cuts-for-linkedin-and-a-website): a one-minute version in
   4:5, square and 16:9, the website embed and a draft post
 - [The narrated tour](#the-narrated-tour): a longer film with a voice, subtitles and chapters
+- [The capability films](#the-capability-films): six short films, one per thing OpenFillet does, each with
+  one demanding request
 - [The name](#the-name-openfillet-formerly-cad-copilot): why CAD Copilot became OpenFillet, and what is left
   to check
 
@@ -293,6 +295,42 @@ The subtitle and the spoken text of a line can differ (numbers and names are spe
   <track kind="captions" src="openfillet-tour.vtt" srclang="en" label="English">
 </video>
 ```
+
+## The capability films
+
+`docs/demo/capabilities/` holds six short films (1920 × 1080, silent, 41 to 52 s, about 2.7 MB each), one
+per area of the product. In each one, a single request asks for a lot: the copilot designs the part,
+runs the analysis, reads the result and acts on it. Each film has a poster (`<film>.png`) next to it.
+
+| Film | The request | What runs |
+|---|---|---|
+| [`strength.mp4`](demo/capabilities/strength.mp4), *Will it hold?* | Design a wall bracket for a 120 kg motor in 6061-T6, check it for a safety factor of 2 and strengthen it until it passes | FreeCAD, Gmsh and CalculiX twice: it fails at 1.08, the copilot adds a gusset and it passes |
+| [`motion.mp4`](demo/capabilities/motion.mp4), *Mechanisms in motion* | An arm carrying a steel tool block on a pivot, which a motor swings up to horizontal in 0.3 s: the torque and power the motor needs, and whether the arm holds at its worst moment | the `dynamics` solver (peak and RMS torque, power, holding torque), then CalculiX with the motion's loads |
+| [`wind.mp4`](demo/capabilities/wind.mp4), *Wind and flow* | A 1 × 0.6 m sign on a 2 m steel pole in a 30 m/s storm: the wind load, and whether the pole holds | OpenFOAM for the drag and the pressure on the sign, then a beam calculation for the pole (a cantilever tube with a point load: a hand calculation in plain Python is enough) |
+| [`sheet-metal.mp4`](demo/capabilities/sheet-metal.mp4), *Sheet metal* | A stainless enclosure with lips for the lid, clinch nuts, louvres and a USB cut-out: the flat pattern as DXF with bend notes, a setup sheet and a quote for 20 and 200 | FreeCAD's sheet metal, the flat pattern as DXF, SVG and CSV, the cost estimate |
+| [`printing.mp4`](demo/capabilities/printing.mp4), *Ready to print* | A printed mount for a 60 mm fan on a 2020 extrusion, with heat-set inserts and counterbored M5 holes: screws put in, sliced for a Prusa MK4 in PETG, with time, filament and cost | PrusaSlicer (print time, filament), fasteners checked, the cost estimate |
+| [`assembly-render.mp4`](demo/capabilities/assembly-render.mp4), *Assemblies and renders* | A 2:1 gear stage from catalogue bearings and gears on a base plate, in materials, on a walnut bench, exploded and rendered | standard parts, an assembly with joints, the renderer |
+
+As in the demo film, only the model is scripted:
+[`tools/demo/capabilities_model.py`](../tools/demo/capabilities_model.py) holds each film's conversation as
+real tool calls, and its replies quote the numbers the tools returned, so what the captions and replies
+say comes from the engines. No AI model runs while they are recorded, and `make_capabilities.py` says so on
+the title card and in the header's model picker ("Default: Replay, no AI model").
+[`tools/demo/capabilities.js`](../tools/demo/capabilities.js) drives the page
+from each film's list of actions, and [`tools/demo/make_capabilities.py`](../tools/demo/make_capabilities.py)
+checks what the page said and composes each film with `make_demo.py`'s compositor.
+
+To record them again (needs what the demo film needs, plus CalculiX and Gmsh on the PATH, OpenFOAM and
+PrusaSlicer; about 8 minutes for all six):
+
+```bash
+python3 tools/demo/make_capabilities.py --list
+python3 tools/demo/make_capabilities.py --keep /tmp/films                   # all six, into docs/demo/capabilities
+python3 tools/demo/make_capabilities.py --only wind --openfoam /opt/openfoam  # one film
+python3 tools/demo/make_capabilities.py --compose /tmp/films --only wind      # compose again from a kept take
+```
+
+Watch every film before committing it.
 
 ## The name: OpenFillet, formerly CAD Copilot
 

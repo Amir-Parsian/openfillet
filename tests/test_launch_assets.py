@@ -169,3 +169,57 @@ def test_demo_film_is_in_the_repository():
     assert png_size(poster) == (1280, 720)
     assert os.path.getsize(poster) <= MAX_IMAGE_BYTES
     assert "docs/demo/openfillet-demo.mp4" in read("README.md")
+
+
+@pytest.fixture
+def capabilities():
+    sys.path.insert(0, os.path.join(ROOT, "tools", "demo"))
+    try:
+        import capabilities_model
+    finally:
+        sys.path.pop(0)
+    return capabilities_model
+
+
+def test_capability_films_are_well_formed(capabilities):
+    """Each capability film's actions are ones capabilities.js knows, its checks name text the film keeps,
+    and its first step calls registered tools with arguments that validate."""
+    from openfillet.agent.toolsets import GROUPS, LOAD_TOOL
+    from openfillet.llm.types import ToolCall
+    from openfillet.tools import build_registry
+
+    reg = build_registry()
+    known = set(re.findall(r"^    async (\w+)\(a\)", read("tools", "demo", "capabilities.js"), re.M))
+    assert {"prompt", "scene", "caption", "orbit"} <= known
+    ids = [film["id"] for film in capabilities.FILMS]
+    assert len(ids) == len(set(ids)) >= 6
+    for film in capabilities.FILMS:
+        actions = film["actions"]
+        assert {a["do"] for a in actions} <= known, film["id"]
+        typed = [a["text"] for a in actions if a["do"] == "prompt"]
+        assert typed == film["prompts"], film["id"]
+        kept = {a["key"] for a in actions if a.get("key")}
+        assert set(film["expect"]) <= kept, film["id"]
+        text, calls = film["steps"][0]
+        assert text and calls, film["id"]
+        for i, (name, args) in enumerate(calls):
+            if name == LOAD_TOOL:
+                assert set(args["groups"]) <= set(GROUPS), args
+                continue
+            assert name in reg, name
+            reg.prepare(ToolCall("c%d" % i, name, args))  # raises on a schema mismatch
+        assert "docs/demo/capabilities/%s.mp4" % film["id"] in read("README.md")
+
+
+def test_capability_films_are_in_the_repository(capabilities):
+    folder = os.path.join(ROOT, "docs", "demo", "capabilities")
+    if not os.path.isdir(folder):
+        pytest.skip("the source distribution leaves the films out (pyproject.toml)")
+    for film in capabilities.FILMS:
+        path = os.path.join(folder, film["id"] + ".mp4")
+        with open(path, "rb") as fh:
+            assert fh.read(12)[4:8] == b"ftyp", path  # an MP4
+        assert os.path.getsize(path) < 4 * 1024 * 1024, "keep each film small enough for a git repository"
+        poster = os.path.join(folder, film["id"] + ".png")
+        assert png_size(poster)[0] >= 1280
+        assert os.path.getsize(poster) <= MAX_IMAGE_BYTES, poster
