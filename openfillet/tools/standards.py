@@ -1294,6 +1294,8 @@ def freecad_thread_candidates(size: str) -> Tuple[List[str], List[str], bool]:
     if fam == "unified":
         base, _tpi, series = _inch_parts(s)
         return [series], [base, base.replace(" ", "-")], False
+    if fam in ("Tr", "ACME"):  # not in FreeCAD's hole tables: the hole is bored to D1 and the thread recorded
+        return [], [s], False
     key = _pipe_parts(s)[1]
     sizes = [key, key.replace(" ", "-"), fam + key]
     types = {"G": ["BSP", "BSPP", "G"], "Rp": ["BSP", "BSPP", "Rp"], "Rc": ["BSPT", "Rc"], "NPT": ["NPT"]}.get(fam, [])

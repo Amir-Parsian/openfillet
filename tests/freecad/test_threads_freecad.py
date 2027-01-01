@@ -535,6 +535,28 @@ def test_countersunk_bore_mouth_and_undercut_errors(run, doc, App):
 # spotfaces, hole patterns, toleranced holes, fasten in a spotface
 # --------------------------------------------------------------------------------------------
 
+def test_lead_screw_nut_in_a_body(run, doc):
+    # PartDesign::Hole has no lead screw threads: the nut is bored to D1 and the thread is recorded
+    from openfillet.tools import standards
+
+    for size, drill in (("Tr16x4", 12.0), ("1/2-10 ACME", 10.16)):
+        obj, top = _block(run, "PartDesign", height=20)
+        out = run("hole", object=obj, face=top, positions=[[20, 20, 20]], size=size, through_all=True)
+        assert out["drill_diameter"] == approx(drill) and out["kind"] == "tapped"
+        rec = _intent(doc, out["created"]["name"])
+        assert rec["size"] == size and rec["thread"]["pitch"] == approx(standards.pitch(size))
+        assert _shape(doc, out).isValid()
+
+
+def test_fasten_in_a_deep_spotface(run, doc):
+    obj, top = _block(run, "Part", length=60, width=40, height=15)
+    out = run("hole", object=obj, face=top, size="M8", head="spotface", head_depth=2.0, through_all=True,
+              positions=[[30, 20, 15]])
+    fastened = run("fasten", object=out["created"]["name"], screw="hex_head_bolt", washer=True, nut=True)
+    assert fastened["holes"][0]["seat_depth"] == approx(2.0)
+    assert fastened["interference_check"]["ok"], fastened["interference_check"]
+
+
 @pytest.mark.parametrize("workflow", ["Part", "PartDesign"])
 def test_spotfaced_bolt_circle(run, doc, workflow):
     obj, top = _block(run, workflow, length=100, width=100, height=15)

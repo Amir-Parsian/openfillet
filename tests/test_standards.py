@@ -305,6 +305,9 @@ def test_pipe_lookups():
         st.tap_drill("R1/2")
     assert not st.can_tap("R1/2") and "R1/2" in st.PIPE_SIZES and "R1/2" not in st.PIPE_HOLE_SIZES
     assert st.freecad_thread_candidates("1/4 NPT")[0] == ["NPT"]
+    # lead screw threads are not in FreeCAD's hole tables: no thread type, so the hole falls back to a bore
+    assert st.freecad_thread_candidates("Tr16x4") == ([], ["Tr16x4"], False)
+    assert st.freecad_thread_candidates("1/2-10 ACME") == ([], ["1/2-10 ACME"], False)
 
 
 @pytest.mark.parametrize("key", list(st.BSP))
