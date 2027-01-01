@@ -824,8 +824,9 @@ How it behaves:
 - **A project in one file.** **⋯ → Export project…** writes the model, its files, the conversations and
   the version history into one `.ofproj` file, as a backup or to move it to another computer;
   **Import project…** in the sidebar (or dropping the file on the app) adds it as a new project. The
-  FreeCAD add-on has both in its **Projects** menu. From the command line: `openfillet project list`, `openfillet project export NAME`, `openfillet project import
-  FILE`. See [docs/projects.md](docs/projects.md).
+  FreeCAD add-on has both in its **Projects** menu. From the command line, without FreeCAD:
+  `openfillet project list`, `openfillet project export NAME` and `openfillet project import FILE` (see
+  [Headless / CLI](#headless--cli)). See [docs/projects.md](docs/projects.md).
 - If FreeCAD crashes, the app starts it again and tells you; the project is as it was after the last
   finished turn. If it crashes a fourth time within two minutes, the app stops and shows the engine's
   last output.
@@ -1037,6 +1038,11 @@ openfillet chat --profile Ollama
 # an assembly's parts moved apart, or lying side by side on a board (no model needed)
 openfillet explode gearbox.FCStd --image exploded.png
 openfillet explode gearbox.FCStd --board --image parts.png --save gearbox-parts.FCStd
+
+# the app's projects as .ofproj files (no FreeCAD needed)
+openfillet project list
+openfillet project export bracket bracket.ofproj     # --no-history leaves out the earlier versions
+openfillet project import bracket.ofproj --name "bracket (laptop)"
 ```
 
 Interactive commands: `/new`, `/undo`, `/compact` (summarize the conversation so far for the model), `/usage`
@@ -1044,6 +1050,8 @@ Interactive commands: `/new`, `/undo`, `/compact` (summarize the conversation so
 the next message), `/explode`, `/board` and `/assemble` (show the assembly exploded, on a board or
 assembled again), `/save file.FCStd`, `/export file.md|file.json`, `/quit`.
 `openfillet explode` is described in [docs/assemblies.md](docs/assemblies.md#exploded-views-and-parts-on-a-board).
+`openfillet project` works on the desktop app's projects folder (`--data DIR` or `$OPENFILLET_DATA` for
+another); an import is always a new project. It is described in [docs/projects.md](docs/projects.md).
 `--image drawing.pdf` (repeatable) attaches images or PDF drawings to the first request.
 `--yes` auto-approves `run_python`; `--max-steps N` and `--budget USD` limit each request. `--resume conversation.json` continues a saved chat.
 Without the GUI, `capture_view` renders the model in software, so vision models can check their work
