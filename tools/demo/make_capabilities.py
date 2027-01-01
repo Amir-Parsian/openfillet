@@ -47,9 +47,10 @@ import capabilities_model as films  # noqa: E402
 import make_demo  # noqa: E402
 
 OUT_DEFAULT = os.path.join(ROOT, "docs", "demo", "capabilities")
-PROFILE_NAME = "Scripted demo"
+PROFILE_NAME = "Replay, no AI model"  # shown in the header's model picker as "Default: ..."
 INK, MUTED, ACCENT = make_demo.INK, make_demo.MUTED, make_demo.ACCENT
-DISCLOSURE = "Recorded in the real app with FreeCAD and the real solvers. The model's replies are a scripted replay."
+DISCLOSURE = ("Recorded in the real app with FreeCAD and the real solvers.",
+              "No AI model is used: the replies are a scripted replay, and every number in them comes from the solvers.")
 
 
 def log(text):
@@ -113,7 +114,8 @@ def compose(film, raw, out):
     log("%s: %.1f s (recorded in %.1f s)" % (film["id"], make_demo.INTRO_SECONDS + clock.length
                                              + make_demo.OUTRO_SECONDS, clock.t1 - clock.t0))
     intro = [("bold", 36, ACCENT, "OpenFillet", 22), ("bold", 84, INK, film["title"], 26),
-             ("medium", 38, MUTED, film["tagline"], 70), ("regular", 26, MUTED, DISCLOSURE, 0)]
+             ("medium", 38, MUTED, film["tagline"], 70),
+             ("regular", 26, MUTED, DISCLOSURE[0], 8), ("regular", 26, MUTED, DISCLOSURE[1], 0)]
     outro = [("bold", 84, INK, "OpenFillet", 24), ("medium", 38, MUTED, film["outro"], 54),
              ("regular", 30, MUTED, make_demo.OUTRO[0], 18), ("mono", 30, ACCENT, make_demo.OUTRO[1], 0)]
     enc = subprocess.Popen(

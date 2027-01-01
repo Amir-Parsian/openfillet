@@ -314,7 +314,9 @@ runs the analysis, reads the result and acts on it. Each film has a poster (`<fi
 As in the demo film, only the model is scripted:
 [`tools/demo/capabilities_model.py`](../tools/demo/capabilities_model.py) holds each film's conversation as
 real tool calls, and its replies quote the numbers the tools returned, so what the captions and replies
-say comes from the engines. [`tools/demo/capabilities.js`](../tools/demo/capabilities.js) drives the page
+say comes from the engines. No AI model runs while they are recorded, and `make_capabilities.py` says so on
+the title card and in the header's model picker ("Default: Replay, no AI model").
+[`tools/demo/capabilities.js`](../tools/demo/capabilities.js) drives the page
 from each film's list of actions, and [`tools/demo/make_capabilities.py`](../tools/demo/make_capabilities.py)
 checks what the page said and composes each film with `make_demo.py`'s compositor.
 
