@@ -46,6 +46,14 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 - The README's **Headless / CLI** section lists `openfillet project list | export | import`, which need no
   FreeCAD.
 
+### Fixed
+
+- `analyze_stress` with `displacements` and other loads no longer warns that the support reaction does not
+  balance the loads (the reaction also holds the force that moves the faces).
+- `analyze_stress` `support_reactions_n`: a node on an edge two supports share counts for one support only,
+  and the loads on a support's own nodes are taken off its force as they are off the total, so the
+  supports' forces add up to the total instead of counting shared edges twice.
+
 ## [0.6.0] - 2027-01-01
 
 ### Added
