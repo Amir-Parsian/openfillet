@@ -288,12 +288,15 @@ About 120 tools, grouped by what they do, most with a link to their guide.
 - slicing for 3D printing: G-code (or Prusa binary G-code, or a Bambu .gcode.3mf) from the slicer you
   have installed (PrusaSlicer, OrcaSlicer, Bambu Studio, ElegooSlicer; CuraEngine experimental) with its
   profile for your printer, with print time, filament and cost, and a bed-size check for common printers;
-  a rough estimate when no slicer is installed. 3MF exports keep names, colours, materials and
-  assemblies as multi-part objects. See [docs/printing.md](docs/printing.md).
+  a rough estimate when no slicer is installed; pauses and filament changes at a height, and a reader
+  for G-code files (size on the bed, layers, temperatures, pauses). 3MF exports keep names, colours,
+  materials and assemblies as multi-part objects. See [docs/printing.md](docs/printing.md).
 - efficient 3D printing: a print plan for a part (the orientation, the slicer settings for a fast,
   strong or fine print, supports and brim, and the design changes that save support, filament and time,
   with what each saves), and the design rules of printing for your material and nozzle (walls, holes,
-  fits, overhangs, warping, strength). See [docs/print-design.md](docs/print-design.md).
+  fits, overhangs, warping, strength); the changes made for you (holes that print to size, teardrop
+  holes, a bottom chamfer, mouse ears, hollowing for resin), parts split to fit the printer with pin
+  holes, and calibration prints. See [docs/print-design.md](docs/print-design.md).
 - manufacturing cost estimates: a rough price per part and per batch (1, 10, 100) for 3D printing in
   plastic or metal, CNC milling (with drilling and tapping), CNC turning from bar (round parts found
   from their faces), laser-cut sheet metal or plate, and injection moulding with the mould's cost

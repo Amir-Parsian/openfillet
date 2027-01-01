@@ -47,6 +47,14 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   fields, holes and threads without callouts, broken dimensions, overlaps, the status). ANSI A to E sheets;
   `export_drawing` writes every page into one PDF (`all_pages`, numbering the sheets) and the sheet's tables to
   `.csv`.
+- 3D printing: `prepare_print` makes the changes a printed part usually needs, each as one feature: vertical holes
+  made larger by what they print small, teardrop (or flat-capped) tops on horizontal holes, a 45° chamfer on the
+  edges on the bed against elephant's foot, mouse ears at sharp footprint corners, and a resin part hollowed with two
+  drain holes. `split_for_print` cuts a part too big for the printer into pieces that fit, with holes for alignment
+  pins. `print_test_part` makes a clearance gauge, a hole gauge, an overhang fan or a bridge test. `slice_for_print`
+  pauses (`pause_at`) or changes filament (`color_change_at`) at heights, with the printer profile's commands.
+  `inspect_gcode` reads a G-code file: slicer, time, filament, layers, size on the bed, temperatures, pauses, and
+  whether it fits a printer.
 
 ### Changed
 

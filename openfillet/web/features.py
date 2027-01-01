@@ -324,6 +324,30 @@ FEATURES: Tuple[Feature, ...] = (
        "slice slicer slicing gcode g-code bgcode print printer 3d time filament weight cost estimate prusa "
        "prusaslicer orca orcaslicer bambu elegoo cura neptune ender voron 3mf plate", "slice_for_print",
        "Slice the part for my Prusa MK4 in PETG with 20% infill and tell me the print time and cost."),
+    _f("print-pause", "Pause or change filament at a height", "Inspect",
+       "Slice with a pause to drop in nuts or magnets, or a filament change for a second colour.",
+       "pause print at height layer insert nut magnet embed filament change colour color change m600 m601 two "
+       "colours", "slice_for_print",
+       "Slice the box for my Prusa MK4 with a pause at 6 mm to drop the magnets in."),
+    _f("prepare-print", "Prepare a part for printing", "Modify",
+       "Make vertical holes print to size, give horizontal holes teardrop tops, chamfer the bottom edges "
+       "against elephant's foot, add mouse ears against warping, or hollow a resin part with drain holes.",
+       "hole compensation oversize holes print small teardrop horizontal hole elephant foot bottom chamfer mouse "
+       "ears brim warping corners lifting hollow resin drain holes sla prepare print", "prepare_print",
+       "Make the holes print to size and give the horizontal holes teardrop tops."),
+    _f("split-print", "Split a part that is too big to print", "Modify",
+       "Cut a part into pieces that fit the printer, with holes for alignment pins across each cut.",
+       "split part too big too large build volume does not fit pieces cut join dowel pins alignment glue",
+       "split_for_print", "Split the enclosure so it fits my Prusa MINI, with pin holes."),
+    _f("print-test", "Calibration print", "Create",
+       "A clearance gauge, a hole gauge, an overhang fan or a bridge test, with how to read it.",
+       "calibration test print clearance gauge tolerance test fit test hole size overhang test bridge test "
+       "calibrate printer", "print_test_part", "Make a clearance test with gaps from 0.1 to 0.4 mm."),
+    _f("inspect-gcode", "Read a G-code file", "Inspect",
+       "Print time, filament, layers, size on the bed, temperatures and pauses of a G-code file, and whether "
+       "it fits the printer.",
+       "gcode g-code file read inspect check analyse analyze layers temperature bed size fits printer pause "
+       "filament time", "inspect_gcode", "Check bracket.gcode fits my Bambu Lab A1 mini."),
     _f("cam", "CNC toolpaths (G-code)", "Inspect",
        "Facing, pockets, drilling and profiles with tabs for a CNC mill or router: G-code and machining time.",
        "cam cnc gcode g-code toolpath toolpaths mill milling router routing machining machine time grbl linuxcnc "

@@ -434,6 +434,10 @@ def test_prusa_plan_with_a_user_config(tmp_path):
     assert p.output_ext == ".bgcode" and p.presets == {"config": "mine.ini"} and p.build_volume == [250, 210, 220]
     cfg = profiles.read_user_ini(str(work / "config.ini"))
     assert cfg["post_process"] == "" and cfg["fill_density"] == "25%"
+    assert p.commands == {"pause": "M601", "color_change": "M600"}
+    # pauses go into text G-code, so the binary profile writes text
+    p = driver.plan(s, driver.Job(model="m.3mf", work=str(work), config=str(ini), text_gcode=True))
+    assert p.output_ext == ".gcode" and profiles.read_user_ini(str(work / "config.ini"))["binary_gcode"] == "0"
 
 
 def test_orca_plan(tmp_path):
