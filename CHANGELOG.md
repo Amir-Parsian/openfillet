@@ -8,6 +8,11 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ## [Unreleased]
 
+### Changed
+
+- The README starts with a contents list and a five-step quick start (install, start, the sample project,
+  a model, a first request), and its list of CAD tools is folded under its own heading.
+
 ## [0.6.0] - 2027-01-01
 
 ### Added
