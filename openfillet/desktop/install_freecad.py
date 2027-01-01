@@ -16,6 +16,7 @@ library is used.
 
 from __future__ import annotations
 
+import glob
 import hashlib
 import json
 import os
@@ -371,8 +372,11 @@ def _text(data: Any) -> str:
 def install(tag: Optional[str] = None, folder: Optional[str] = None, extract: Optional[bool] = None,
             dry_run: bool = False, target: Optional[Target] = None, fetch: Fetch = _fetch_json,
             opener: Opener = _open_url, run: Run = subprocess.run, home: Optional[str] = None,
-            environ: Optional[Dict[str, str]] = None, release: Optional[Release] = None) -> Optional[str]:
-    """Download and install FreeCAD. Returns where it was installed (None for a dry run)."""
+            environ: Optional[Dict[str, str]] = None, release: Optional[Release] = None,
+            progress: Optional[Callable[[str], None]] = None) -> Optional[str]:
+    """Download and install FreeCAD. Returns where it was installed (None for a dry run). ``progress``
+    gets the download's progress lines (the first-run page shows them)."""
+    say = progress or _say
     target = target or this_computer()
     environ = dict(os.environ) if environ is None else environ
     home = home or os.path.expanduser("~")
@@ -392,14 +396,20 @@ def install(tag: Optional[str] = None, folder: Optional[str] = None, extract: Op
         if extract and os.path.isfile(os.path.join(unpacked, "AppRun")):
             _say("FreeCAD %s is already installed: %s" % (release.tag, unpacked))
             return unpacked
-        return _install_linux(download(asset, dest, opener), bool(extract), run)
+        image = download(asset, dest, opener, say)
+        say("Installing FreeCAD %s ..." % release.tag)
+        return _install_linux(image, bool(extract), run)
     if target.system == "darwin":
         app = os.path.join(home, "Applications", "FreeCAD %s.app" % release.tag)
         if os.path.isdir(app):
             _say("FreeCAD %s is already installed: %s" % (release.tag, app))
             return app
-        return _install_macos(download(asset, dest, opener), release.tag, home, run)
-    return _install_windows(download(asset, dest, opener), run, environ)
+        dmg = download(asset, dest, opener, say)
+        say("Installing FreeCAD %s in %s ..." % (release.tag, os.path.dirname(app)))
+        return _install_macos(dmg, release.tag, home, run)
+    installer = download(asset, dest, opener, say)
+    say("Installing FreeCAD %s (this takes a few minutes) ..." % release.tag)
+    return _install_windows(installer, run, environ)
 
 
 # ----------------------------------------------------------------------
@@ -416,6 +426,19 @@ def add_arguments(ap: Any) -> None:
     ap.add_argument("--status", action="store_true",
                     help="only say whether a FreeCAD is found (exit status 0) or not (exit status 1)")
     ap.add_argument("--dry-run", action="store_true", help="say what would be downloaded and where, then stop")
+
+
+def remember(where: str) -> None:
+    """Note the FreeCAD just installed in the install record, so ``openfillet uninstall`` can offer to
+    remove it too. On Windows FreeCAD's installer picks the folder: the newest ``FreeCAD*`` in it."""
+    from ..installation import note_freecad
+
+    how = "download"
+    if os.path.basename(where.rstrip("\\/")).lower() == "programs":
+        how = "installer"
+        folders = sorted(glob.glob(os.path.join(where, "FreeCAD*")), key=os.path.getmtime, reverse=True)
+        where = folders[0] if folders else where
+    note_freecad(where, how)
 
 
 def found_engines() -> List[freecad.Engine]:
@@ -438,6 +461,7 @@ def main(args: Any) -> int:
         return 2
     if where is None:
         return 0
+    remember(where)
     engines = [e for e in found_engines() if os.path.realpath(e.command[0]).startswith(os.path.realpath(where))]
     _say("FreeCAD is installed: %s" % where)
     if engines or sys.platform.startswith("win"):

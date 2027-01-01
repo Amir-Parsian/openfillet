@@ -557,9 +557,14 @@ dialog.settings-dialog[open] { display: flex; }
 .st-advanced summary { cursor: pointer; font-weight: 600; font-size: 13px; }
 .st-advanced[open] { display: flex; flex-direction: column; gap: 10px; }
 .st-advanced[open] summary { margin-bottom: 2px; }
-#st-result.ok { color: var(--ok); }
+#st-result.ok, #pc-result.ok { color: var(--ok); }
 #st-result.warn { color: var(--warn); }
 #st-result { overflow-wrap: anywhere; }
+.pc-clients { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.pc-clients li { display: flex; align-items: center; gap: 10px; }
+.pc-clients .pc-name { flex: 1; min-width: 0; }
+.pc-entry { margin: 0; padding: 8px 10px; overflow: auto; max-height: 14em; font-size: 12px;
+  background: var(--panel-2, rgba(127, 127, 127, 0.08)); border-radius: 6px; user-select: all; }
 .st-tools {
   list-style: none; margin: 0; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px;
   max-height: 220px; overflow: auto; background: var(--bg);

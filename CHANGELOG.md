@@ -14,6 +14,41 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   a redesign, motion and motor sizing, wind load with OpenFOAM, sheet metal to a quote, 3D printing,
   assemblies and renders), each from one demanding request. Made again with
   `tools/demo/make_capabilities.py`; see [docs/launch.md](docs/launch.md#the-capability-films).
+- **Double-click installers** for people who don't use a terminal, attached to each GitHub release: a
+  setup program for Windows (per user, no administrator rights, in the Start menu and **Settings → Apps**),
+  a disk image with OpenFillet.app for macOS (Apple silicon and Intel) and an AppImage for Linux (x86-64
+  and ARM), each with its own Python from python-build-standalone. The release workflow installs, starts
+  and uninstalls each one before it is published. Built by `packaging/build_bundle.py`.
+- **`openfillet uninstall`**: finds out how OpenFillet was installed (a downloaded installer, `install.sh`
+  or `install.ps1`, pipx, uv, pip or a source folder), shows what it removes and keeps, and removes the
+  program, its launchers and menu entries, the PATH line the installer added and its entries in AI apps.
+  Projects, settings and API keys stay unless `--remove-data`; a FreeCAD OpenFillet installed stays unless
+  `--remove-freecad`; a folder you chose yourself is never deleted. `--dry-run`, `--yes` and `--json` for
+  scripts and AI agents. The installers note what they added in `install.json` for it.
+- **Settings → This computer** in the desktop app: add OpenFillet to the AI apps found on this computer
+  with one click, and **Uninstall OpenFillet**, with or without your projects and settings.
+- **`openfillet mcp-setup`**: lists the AI apps on this computer (Claude Desktop, Claude Code, Cursor,
+  Windsurf, VS Code, Gemini CLI, LM Studio, Codex) and adds OpenFillet's MCP server to them (`--add`,
+  `--remove`, `--print`, `--json`), with the command that starts this copy of OpenFillet however it was
+  installed.
+- **`uninstall.sh`**, a standalone uninstaller for Linux and macOS, for when the `openfillet` command is gone
+  or older than `openfillet uninstall`: it finds OpenFillet however it was installed (uv, pipx, pip,
+  `install.sh`, the app, the AppImage, the FreeCAD add-on), shows what it found, asks, and removes it with
+  its PATH line and AI app entries; `--remove-data`, `--remove-freecad`, `--all`, `--dry-run`, `--yes`.
+- Started without a terminal and without FreeCAD, the desktop app opens a page that offers to install
+  FreeCAD, instead of quitting with a message nobody sees.
+- `install.sh` adds OpenFillet to the Linux applications menu; `install.ps1` lists it under **Settings →
+  Apps** on Windows, whose **Uninstall** runs `openfillet uninstall`.
+
+### Changed
+
+- The MCP entry the README's examples add is called `openfillet` (it was `freecad`). Entries you already
+  have keep working.
+
+- The README starts with a contents list and a five-step quick start (install, start, the sample project,
+  a model, a first request), and its list of CAD tools is folded under its own heading.
+- The README's **Headless / CLI** section lists `openfillet project list | export | import`, which need no
+  FreeCAD.
 
 ## [0.6.0] - 2027-01-01
 

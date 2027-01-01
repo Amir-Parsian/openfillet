@@ -39,7 +39,8 @@
     instructions: $("#st-instructions"), compact: $("#st-compact"), keep: $("#st-keep"),
     threshold: $("#st-threshold"), summary: $("#st-summary"), tools: $("#st-tools"), error: $("#st-error"),
     path: $("#st-path"), save: $("#st-save"), cancel: $("#st-cancel"),
-    tabs: [$("#st-tab-models"), $("#st-tab-behaviour")], panels: [$("#st-panel-models"), $("#st-panel-behaviour")],
+    tabs: [$("#st-tab-models"), $("#st-tab-behaviour"), $("#st-tab-computer")],
+    panels: [$("#st-panel-models"), $("#st-panel-behaviour"), $("#st-panel-computer")],
   };
 
   // Cost and limits (Behaviour tab): input id -> setting
@@ -95,6 +96,7 @@
       renderSummaryChoices();
       refreshConsent();
     }
+    if (index === 2 && window.CopilotComputer) window.CopilotComputer.load();  // computer.js
   }
 
   /** The allowed model services, fresh: a question answered while the dialog was open may have added one. */
@@ -507,9 +509,12 @@
     fillBehaviour();
     f.path.textContent = draft.writable ? `Saved in ${draft.path}` : "These settings are read-only here.";
     f.save.disabled = !draft.writable;
+    // This computer: the desktop app only (the page reaches the app through its control address)
+    f.tabs[2].hidden = !(window.CopilotComputer && window.CopilotComputer.available());
     f.tabs.forEach((t, i) => { t.setAttribute("aria-selected", String(i === 0)); t.tabIndex = i === 0 ? 0 : -1; });
     f.panels.forEach((p, i) => { p.hidden = i !== 0; });
     if (tab === "behaviour") showTab(1);
+    if (tab === "computer" && !f.tabs[2].hidden) showTab(2);
     dialog.showModal();
     const problems = (draft.key_storage && draft.key_storage.problems) || [];
     if (problems.length) toast(`API key storage: ${problems.join("; ")}`, "error", 12000);
@@ -567,7 +572,9 @@
       tab.addEventListener("click", () => showTab(i));
       tab.addEventListener("keydown", (e) => {
         if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-        const next = (i + (e.key === "ArrowRight" ? 1 : f.tabs.length - 1)) % f.tabs.length;
+        let next = i;
+        do next = (next + (e.key === "ArrowRight" ? 1 : f.tabs.length - 1)) % f.tabs.length;
+        while (f.tabs[next].hidden && next !== i);
         showTab(next);
         if (f.tabs[next].getAttribute("aria-selected") === "true") f.tabs[next].focus();
       });

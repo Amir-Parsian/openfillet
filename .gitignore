@@ -8,3 +8,4 @@ dist/
 *.FCStd1
 bench-results/
 bench-replay/
+dist-bundle/

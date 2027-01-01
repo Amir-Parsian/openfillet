@@ -35,6 +35,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from .. import __version__
 from ..config import config_path, data_dir
 from . import freecad
+from .computer import ComputerActions
 from .engine import EngineControl, EngineError, EngineProcess, describe, fetch_info, free_port
 from .freecad import Engine
 from .window import MODES, WindowError, open_window
@@ -215,10 +216,12 @@ def offer_freecad_install(ask: Callable[[str], str] = input) -> bool:
     if answer.strip().lower() not in ("", "y", "yes"):
         return False
     try:
-        install_freecad.install(target=target, release=release)
+        where = install_freecad.install(target=target, release=release)
     except install_freecad.InstallError as exc:
         say(str(exc))
         return False
+    if where:
+        install_freecad.remember(where)
     return True
 
 
@@ -271,6 +274,10 @@ def run(args: argparse.Namespace) -> int:
         problem(None, "OpenFillet cannot use its projects folder", "%s: %s" % (data, exc), False)
         return 2
     show_pages = args.window != "none" and not args.check
+    if not args.check:
+        from ..installation import ensure_bundle_setup
+
+        ensure_bundle_setup()  # the AppImage's menu entry follows the file
 
     running = None if args.check else _running_instance(folder)
     if running is not None:
@@ -284,6 +291,12 @@ def run(args: argparse.Namespace) -> int:
     engines = freecad.candidates(args.freecad, remembered, exclude=[data])
     if not engines and not args.freecad and not args.check and offer_freecad_install():
         engines = freecad.candidates(None, None, exclude=[data])
+    if not engines and not args.freecad and show_pages and not _interactive() and not os.environ.get(freecad.ENV_VAR):
+        # started with a double-click: no terminal to ask in, so a page offers to install FreeCAD
+        from . import first_run
+
+        if first_run.offer(os.path.join(folder.root, "first-run.html")):
+            engines = freecad.candidates(None, None, exclude=[data])
     if not engines:
         problem(folder, "FreeCAD was not found", freecad.not_found_message(args.freecad), show_pages)
         return 2
@@ -327,6 +340,7 @@ def run(args: argparse.Namespace) -> int:
     say("Projects: %s" % data)
 
     status = 0
+    computer: Optional[ComputerActions] = None
     try:
         try:
             window = open_window(args.window, folder.page, login_url(port, token), folder.profile,
@@ -343,6 +357,8 @@ def run(args: argparse.Namespace) -> int:
         supervisor = Supervisor(proc)
         if control is not None:  # the page's way to the app when the engine hangs (Stop, Quit)
             control.handlers.update(restart=supervisor.restart, quit=supervisor.quit)
+            computer = ComputerActions(config, data, supervisor.quit)  # Settings > This computer
+            control.query_handlers.update(computer.handlers())
         _stop_on_termination()
         try:
             window.run(supervisor.alive)
@@ -359,6 +375,8 @@ def run(args: argparse.Namespace) -> int:
         if control is not None:
             control.close()  # after answering a Quit in progress
         folder.remove(folder.instance, folder.page)
+    if computer is not None and computer.requested is not None:  # Uninstall in Settings > This computer
+        return computer.finish(show_pages, say)
     return status
 
 
