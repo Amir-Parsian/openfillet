@@ -740,6 +740,7 @@ def register(reg: ToolRegistry) -> None:
             if a.get("thickness") is None and a.get("gauge") is None:
                 raise ToolError("a new part needs thickness or gauge (and width and length, or an outline); to change "
                                 "a part give object")
+            sm.check_thickness_or_gauge(a)
             return _make(ctx, _description(a), None, a.get("label"))
         part = sheet_metal_part(ctx, a["object"])
         new, changed = sm.apply_edit(stored_description(part), a)

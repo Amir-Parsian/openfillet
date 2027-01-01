@@ -118,16 +118,16 @@ def interpolate_k(rows: Sequence[Dict[str, Any]], t: float, radius: float, k_of)
     """K-factor between two bend table rows: rows of the same thickness by radius, else all rows by
     R / t. ``k_of(row)`` gives a row's K-factor. None when the bend is outside the table's range."""
     same = [row for row in rows if abs(row["thickness"] - t) <= 1e-6]
+    tries = []
     if len(same) >= 2:
-        pts = sorted((row["radius"], k_of(row)) for row in same)
-        x, unit = radius, "radius"
-    else:
-        pts = sorted((row["radius"] / row["thickness"], k_of(row)) for row in rows)
-        x, unit = radius / t, "R/t"
-    for (x0, k0), (x1, k1) in zip(pts, pts[1:]):
-        if x0 - 1e-9 <= x <= x1 + 1e-9 and x1 > x0 + 1e-12:
-            k = k0 + (k1 - k0) * (x - x0) / (x1 - x0)
-            return k, "bend table, interpolated by %s between %s and %s" % (unit, _fmt(x0), _fmt(x1))
+        tries.append((sorted((row["radius"], k_of(row)) for row in same), radius, "radius"))
+    # outside the rows of its thickness (or with fewer than two of them): by R/t over all rows
+    tries.append((sorted((row["radius"] / row["thickness"], k_of(row)) for row in rows), radius / t, "R/t"))
+    for pts, x, unit in tries:
+        for (x0, k0), (x1, k1) in zip(pts, pts[1:]):
+            if x0 - 1e-9 <= x <= x1 + 1e-9 and x1 > x0 + 1e-12:
+                k = k0 + (k1 - k0) * (x - x0) / (x1 - x0)
+                return k, "bend table, interpolated by %s between %s and %s" % (unit, _fmt(x0), _fmt(x1))
     return None
 
 
@@ -167,7 +167,9 @@ def bending_properties(material_class: str, table_material: Any = None,
 
 def springback(angle: float, radius: float, t: float, e_gpa: float, yield_mpa: float) -> Dict[str, float]:
     """How far a bend of ``angle`` degrees and inside ``radius`` opens after the tool lifts, and the
-    angle and radius to bend to so that it ends up at ``angle`` and ``radius``."""
+    angle and radius to bend to so that it ends up at ``angle`` and ``radius``. ``air_bendable`` is False
+    when that angle is past 180 degrees: the radius is so large for the sheet that the bend springs back
+    too far to air bend it (it is bottomed, coined or rolled instead)."""
     e = e_gpa * 1000.0
     # the formula gives the radius after springback (Rf) from the radius under load (Ri): solve for Ri
     target = radius
@@ -177,8 +179,10 @@ def springback(angle: float, radius: float, t: float, e_gpa: float, yield_mpa: f
         ratio = 4 * x ** 3 - 3 * x + 1
         return ri / ratio if ratio > 1e-6 else float("inf")
 
-    lo, hi = 1e-6, target
-    for _ in range(80):  # released() grows with ri on the range that matters
+    # released() grows with ri up to the elastic limit (ri Y / (E t) = 1/2, where it is infinite): a radius
+    # under load beyond that leaves no permanent bend, so the search stays below it
+    lo, hi = 1e-6, min(target, 0.5 * e * t / yield_mpa)
+    for _ in range(80):
         mid = 0.5 * (lo + hi)
         if released(mid) < target:
             lo = mid
@@ -187,7 +191,8 @@ def springback(angle: float, radius: float, t: float, e_gpa: float, yield_mpa: f
     ri = 0.5 * (lo + hi)
     ks = (ri + t / 2.0) / (radius + t / 2.0)  # final angle / angle under load
     bend_to = angle / ks
-    return {"factor": ks, "bend_to": bend_to, "springback": bend_to - angle, "radius_under_load": ri}
+    return {"factor": ks, "bend_to": bend_to, "springback": bend_to - angle, "radius_under_load": ri,
+            "air_bendable": bend_to <= 180.0 + 1e-9}
 
 
 # ----------------------------------------------------------------------------------------------
@@ -218,6 +223,11 @@ def press_brake(bends: Sequence[Any], t: float, props: Dict[str, Any]) -> Tuple[
         if b.kind == "hem":
             row["bend_to_deg"] = None
             row["press_note"] = "hem: pre-bend to about 30-45 degrees, then flatten"
+        elif not sb["air_bendable"]:
+            row["bend_to_deg"] = None
+            row["press_note"] = ("springs back too far to air bend (it would need %s degrees): inside radius %s mm is "
+                                 "large for %s mm sheet; bottom or roll it, or use a smaller radius" % (
+                                     _fmt(round(sb["bend_to"])), _fmt(b.radius), _fmt(t)))
         else:
             row["bend_to_deg"] = _r(sb["bend_to"], 2)
         rows.append(row)
@@ -294,12 +304,12 @@ def grain_relation(angle: float) -> str:
 # ----------------------------------------------------------------------------------------------
 
 def nest(blank: Tuple[float, float], sheet: Tuple[float, float], spacing: float = DEFAULT_PART_SPACING,
-         margin: float = DEFAULT_SHEET_MARGIN, rotate: bool = True) -> Dict[str, Any]:
-    """How many rectangular blanks fit on a sheet in a grid, the blank turned the better way (only
-    as drawn when ``rotate`` is false, to keep the grain)."""
+         margin: float = DEFAULT_SHEET_MARGIN, turned: Optional[bool] = None) -> Dict[str, Any]:
+    """How many rectangular blanks fit on a sheet in a grid, the blank turned the better way, or only
+    as ``turned`` says (to keep the grain)."""
     usable = (sheet[0] - 2 * margin, sheet[1] - 2 * margin)
     best = None
-    options = [(blank, False)] + ([((blank[1], blank[0]), True)] if rotate else [])
+    options = [(o, t) for o, t in ((blank, False), ((blank[1], blank[0]), True)) if turned is None or t == turned]
     for (w, h), turned in options:
         if w <= 0 or h <= 0:
             continue
@@ -315,7 +325,8 @@ def blank_summary(size: Tuple[float, float], area: float, t: float, density: flo
                   sheet: Optional[Sequence[float]] = None, grain: Optional[str] = None) -> Dict[str, Any]:
     """The blank's size, area and mass, and how many fit on a stock sheet with how much scrap."""
     stock = (float(sheet[0]), float(sheet[1])) if sheet else DEFAULT_STOCK_SHEET
-    n = nest(size, stock, rotate=not grain)
+    # rolled sheet has its grain along its length (the stock sheet's first size): the blank's grain goes there
+    n = nest(size, stock, turned=None if not grain else grain == "y")
     out: Dict[str, Any] = {
         "size_mm": [_r(size[0], 2), _r(size[1], 2)], "area_mm2": _r(area, 1),
         "mass_kg": _r(area * t * density * 1e-9, 4), "bounding_rectangle_mass_kg": _r(size[0] * size[1] * t * density * 1e-9, 4),
@@ -329,7 +340,8 @@ def blank_summary(size: Tuple[float, float], area: float, t: float, density: flo
         out["warning"] = "the blank does not fit on the %s x %s mm sheet" % (_fmt(stock[0]), _fmt(stock[1]))
     out["note"] = ("rectangular grid nesting, %s mm between blanks and %s mm along the sheet's edges%s; nesting software "
                    "fits more" % (_fmt(DEFAULT_PART_SPACING), _fmt(DEFAULT_SHEET_MARGIN),
-                                  ", not turned so the grain stays as drawn" if grain else ""))
+                                  ", the blank's grain (%s) along the sheet's length (the rolling direction)" % grain
+                                  if grain else ""))
     return out
 
 
@@ -357,6 +369,15 @@ def setup_rows(bends: Sequence[Dict[str, Any]], order: Sequence[Dict[str, Any]])
                  "bend_deduction_mm": b.get("bend_deduction"), "length_mm": b.get("width", b.get("length")),
                  "force_kn": b.get("force_kn"), "to_grain": b.get("to_grain"),
                  "note": b.get("press_note") or b.get("note")}
-        out.append(["" if cells[c] is None else (_fmt(cells[c]) if isinstance(cells[c], float) else str(cells[c]))
-                    for c in SETUP_COLUMNS])
+        out.append(["" if cells[c] is None else (_fmt(cells[c]) if isinstance(cells[c], float) else
+                                                 _text_cell(cells[c])) for c in SETUP_COLUMNS])
     return out
+
+
+def _text_cell(value: Any) -> str:
+    """A CSV cell that a spreadsheet shows as text: one starting like a formula (=, +, -, @, tab or
+    carriage return) gets a leading apostrophe, so Excel or LibreOffice does not run it."""
+    text = str(value)
+    if isinstance(value, str) and text[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + text
+    return text
