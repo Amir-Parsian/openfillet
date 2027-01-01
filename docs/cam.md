@@ -294,5 +294,7 @@ project folder and replaces an existing file only with `overwrite`, like other e
   no holder or clamp collisions).
 - FreeCAD 1.0's Profile operation crashed (taking FreeCAD with it) on a test part chamfered both on its
   outline and on a through hole's rim; either chamfer alone, and FreeCAD 1.1 and later, work.
-- Tested with FreeCAD 1.0 and 26.3 on Linux. The programs, those for Fanuc and Haas included, were checked
-  by reading them back, not on a machine.
+- Tested with FreeCAD 1.0 and 26.3 on Linux. The programs were checked by reading them back. Those
+  for Fanuc and Haas also ran on a simulator of a Fanuc-style machining center: a plate with a pocket and four
+  drilled holes came out to size. That says little about a real Haas, and no program has been run on a real
+  machine.
