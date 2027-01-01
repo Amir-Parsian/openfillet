@@ -56,7 +56,8 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
                     ("recognize_features", "record_recognized_holes")),
     "printing": ("3D printing: design rules, an efficient print plan (orientation, settings, design changes "
                  "with their savings), slicing with the installed slicer: G-code, print time, filament, cost",
-                 ("print_guidelines", "plan_print", "slice_for_print")),
+                 ("print_guidelines", "plan_print", "slice_for_print", "prepare_print", "split_for_print",
+                  "print_test_part", "inspect_gcode")),
     "cam": ("CNC milling and routing toolpaths and G-code (grbl, LinuxCNC, Mach3/4, Marlin) with machining time",
             ("generate_toolpaths",)),
     # The other analyses are groups of their own: together their definitions would not fit a 32k context
