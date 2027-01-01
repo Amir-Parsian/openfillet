@@ -1106,3 +1106,49 @@ def test_supports_rotation_and_new_loads_are_parsed():
                      ([{"faces": ["Face2"], "force": 1, "bearing": True}], "bearing load needs")):
         with pytest.raises(ToolError, match=msg):
             fem_tools.parse_loads(bad, 6, [1])
+
+
+def _nsets(lines):
+    """The node sets of a deck: name -> nodes."""
+    out, name = {}, None
+    for ln in lines:
+        if ln.startswith("*NSET, NSET="):
+            name = ln.split("=", 1)[1]
+            out[name] = []
+        elif ln.startswith("*"):
+            name = None
+        elif name is not None:
+            out[name] += [int(v) for v in ln.split(",") if v.strip()]
+    return out
+
+
+def test_each_support_s_reaction_counts_a_shared_node_once():
+    # Face1 fixed and Face4 moved share the edge 1-3: its nodes are held by the fixed support (it comes first),
+    # so only that support's reaction counts them, and the supports' reactions add up to the total
+    mesh = fem.read_msh(tet_msh())
+    fixed, moved = fem.Support([1], {1: 0.0, 2: 0.0, 3: 0.0}), fem.Support([4], {1: 0.25}, "displacement")
+    shared = set(mesh.face_nodes([1])) & set(mesh.face_nodes([4]))
+    assert shared
+    for sups in ([fixed, moved], [moved, fixed]):  # whichever order they are given in
+        owners = fem.support_owners(mesh, sups)
+        mine = owners[sups.index(fixed)]
+        assert shared <= set(mine) and not shared & set(owners[sups.index(moved)])
+        assert sorted(owners[0] + owners[1]) == sorted(set(mesh.face_nodes([1, 4])))
+        steel = fem.ElasticMaterial("S235", 210000.0, 0.3, 7850.0, 235.0)
+        sets = _nsets(fem.ccx_input(mesh, steel, [], {}, supports=sups).splitlines())
+        assert [sets["NR1"], sets["NR2"]] == owners
+    # a support every node of which another holds keeps its own faces' nodes (never an empty set)
+    assert fem.support_owners(mesh, [fixed, fem.Support([1], {3: 0.0}, "sliding")])[1] == mesh.face_nodes([1])
+
+
+def test_summary_does_not_check_equilibrium_when_faces_are_moved():
+    # the reaction holds the force that moves the faces as well as the loads: no false warning
+    sol = bar_solution(fixed_peak=False)
+    steel = fem.ElasticMaterial("S235", 210000.0, 0.3, 7850.0, 235.0)
+    out = fem.summarize(sol, steel, [1], [0.0, 0.0, -50.0], 1.0, 17.3, 10.0, moved=True)
+    assert out["reaction_force_n"] == [0.0, 0.0, 100.0] and out["applied_force_n"] == [0.0, 0.0, -50.0]
+    assert "equilibrium_error_percent" not in out
+    assert not any("support reaction" in w for w in out.get("warnings", []))
+    # without moved faces the same imbalance is flagged
+    out = fem.summarize(sol, steel, [1], [0.0, 0.0, -50.0], 1.0, 17.3, 10.0)
+    assert any("support reaction" in w for w in out["warnings"])

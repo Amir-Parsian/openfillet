@@ -759,6 +759,20 @@ def support_nodes(mesh: Mesh, supports: Sequence[Support]) -> List[int]:
     return mesh.face_nodes([f for s in supports for f in s.faces])
 
 
+def support_owners(mesh: Mesh, supports: Sequence[Support]) -> List[List[int]]:
+    """The nodes whose reaction counts for each support: a node on an edge two supports share counts once,
+    for the first of them in SUPPORT_ORDER (the one that holds it in :func:`support_sets`), so the supports'
+    reactions add up to the total. A support left with no node of its own keeps its faces' nodes."""
+    owner: Dict[int, int] = {}
+    for i, sup in sorted(enumerate(supports), key=lambda kv: (SUPPORT_ORDER.index(kv[1].kind), kv[0])):
+        for n in mesh.face_nodes(sup.faces):
+            owner.setdefault(n, i)
+    out: List[List[int]] = [[] for _ in supports]
+    for n, i in owner.items():
+        out[i].append(n)
+    return [sorted(ns) if ns else mesh.face_nodes(sup.faces) for ns, sup in zip(out, supports)]
+
+
 # ----------------------------------------------------------------------
 # solver input
 # ----------------------------------------------------------------------
@@ -942,8 +956,9 @@ def _ccx_general(mesh: Mesh, material: ElasticMaterial, forces: Dict[int, List[f
         _nset(out, name, ns)
     held = sorted({n for _nm, _d, _v, ns in sets for n in ns} | set(ground))
     _nset(out, "Nfixed", held)
-    for i, sup in enumerate(supports):  # each support's own reaction
-        _nset(out, "NR%d" % (i + 1), mesh.face_nodes(sup.faces) if fixed_nodes is None else list(fixed_nodes))
+    owners = support_owners(mesh, supports) if fixed_nodes is None else [list(fixed_nodes)] * len(supports)
+    for i, ns in enumerate(owners):  # each support's own reaction
+        _nset(out, "NR%d" % (i + 1), ns)
     if springs is not None:
         for i, ns in enumerate(springs.per_spring):
             _nset(out, "NR%d" % (len(supports) + i + 1), ns)
@@ -1412,8 +1427,11 @@ def near_supports(mesh: Mesh, fixed_faces: Sequence[int], size: float, diagonal:
 
 def summarize(sol: Solution, material: ElasticMaterial, fixed_faces: Sequence[int], applied: Sequence[float],
               size: float, diagonal: float, min_dimension: float, scale: Optional[float] = None,
-              report_faces: Sequence[int] = (), nonlinear: bool = False, plastic: bool = False) -> Dict[str, Any]:
+              report_faces: Sequence[int] = (), nonlinear: bool = False, plastic: bool = False,
+              moved: bool = False) -> Dict[str, Any]:
     """What the model needs: peaks with locations, safety factor, equilibrium and warnings.
+    ``moved`` says supports move faces (or hold them on inclined planes): the reaction then also holds the
+    forces those supports need, so it is not checked against the applied loads.
     ``nonlinear`` says the result comes from a large-deflection analysis (no warning about one);
     ``plastic`` that the material has yielded in it: the stress then stays at the yield strength, so there
     is no safety factor against yield (see :mod:`fem_plastic` for what is reported instead)."""
@@ -1507,7 +1525,7 @@ def summarize(sol: Solution, material: ElasticMaterial, fixed_faces: Sequence[in
         residual = [sol.reaction[k] + applied[k] for k in range(3)]
         out["reaction_force_n"] = [sig(c) for c in sol.reaction]
         out["applied_force_n"] = [sig(c) for c in applied]
-        if total_applied > 0:
+        if total_applied > 0 and not moved:
             err = norm(residual) / total_applied * 100.0
             out["equilibrium_error_percent"] = sig(err, 2)
             if err > 1.0:
