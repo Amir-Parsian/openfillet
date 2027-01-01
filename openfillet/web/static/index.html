@@ -20,6 +20,7 @@
   <script src="/static/handson.js" defer></script>
   <script src="/static/consent.js" defer></script>
   <script src="/static/settings.js" defer></script>
+  <script src="/static/computer.js" defer></script>
   <script src="/static/ribbon.js" defer></script>
   <script src="/static/dfm.js" defer></script>
   <script src="/static/search.js" defer></script>
@@ -270,6 +271,8 @@
         <button type="button" role="tab" id="st-tab-models" aria-controls="st-panel-models" aria-selected="true">Models</button>
         <button type="button" role="tab" id="st-tab-behaviour" aria-controls="st-panel-behaviour" aria-selected="false"
                 tabindex="-1">Behaviour</button>
+        <button type="button" role="tab" id="st-tab-computer" aria-controls="st-panel-computer" aria-selected="false"
+                tabindex="-1" hidden>This computer</button>
       </div>
     </header>
 
@@ -390,6 +393,35 @@
 
         <h3 id="st-tools-title">Tools the copilot may use</h3>
         <ul id="st-tools" class="st-tools" aria-labelledby="st-tools-title"></ul>
+      </section>
+
+      <section id="st-panel-computer" role="tabpanel" aria-labelledby="st-tab-computer" class="st-behaviour st-computer" hidden>
+        <p id="pc-about" class="muted small"></p>
+
+        <h3>Use OpenFillet in other AI apps</h3>
+        <p class="muted small">Claude Desktop, Claude Code, Cursor and other AI apps can use OpenFillet's CAD tools
+          (MCP). Their own model does the work: the models and API keys set up here are not used. FreeCAD runs in
+          the background for them, without a window.</p>
+        <label>Folder for the files they import and export
+          <input id="pc-root" autocomplete="off" spellcheck="false"></label>
+        <label class="check"><input id="pc-python" type="checkbox"> Let them run Python code in FreeCAD
+          <span class="muted small">(only for apps you trust: the code can do anything your account can)</span></label>
+        <ul id="pc-clients" class="pc-clients" aria-label="AI apps"></ul>
+        <details class="st-advanced">
+          <summary>Another AI app</summary>
+          <p class="muted small">For an app not listed, add this to its MCP servers:</p>
+          <pre id="pc-entry" class="pc-entry"></pre>
+        </details>
+        <p id="pc-result" class="small" role="status"></p>
+
+        <h3>Uninstall</h3>
+        <p class="muted small">Removes OpenFillet from this computer: the program, its menu entries and its entries in
+          AI apps. OpenFillet closes first.</p>
+        <label class="check"><input id="pc-remove-data" type="checkbox"> Also delete my projects, settings and API keys
+          <span id="pc-projects" class="muted small"></span></label>
+        <label class="check" id="pc-freecad-row" hidden><input id="pc-remove-freecad" type="checkbox"> Also remove the
+          FreeCAD that OpenFillet installed <span class="muted small">(keep it if you use FreeCAD yourself)</span></label>
+        <div><button type="button" id="pc-uninstall" class="btn danger">Uninstall OpenFillet…</button></div>
       </section>
     </div>
 

@@ -6,6 +6,7 @@
 # It installs OpenFillet with pipx or uv if you have one, otherwise into a private virtual environment
 # (or, without venv/pip, as plain files run by your Python), puts an `openfillet` launcher on your PATH,
 # then looks for FreeCAD and offers to install it if it is missing. Running it again upgrades in place.
+# On Linux it also adds OpenFillet to the application menu. `openfillet uninstall` removes it all again.
 #
 # Settings, all optional (environment variables):
 #   OPENFILLET_SPEC             what to install: a PyPI requirement (default: openfillet), a wheel file,
@@ -259,10 +260,30 @@ install_freecad() {
         return 0
     fi
     if [ "$(uname -s)" = Darwin ] && have brew; then
-        brew install --cask freecad || "$APP" install-freecad || warn "FreeCAD was not installed; run: openfillet install-freecad"
+        if brew install --cask freecad; then
+            "$APP" record-install --method "$METHOD" --installer install.sh --freecad brew >/dev/null 2>&1 || true
+        else
+            "$APP" install-freecad || warn "FreeCAD was not installed; run: openfillet install-freecad"
+        fi
     else
         "$APP" install-freecad || warn "FreeCAD was not installed; run: openfillet install-freecad"
     fi
+}
+
+# ---------------------------------------------------------------------------------------------------
+# the install record: what `openfillet uninstall` takes away again
+# ---------------------------------------------------------------------------------------------------
+
+record_install() {
+    set -- --method "$METHOD" --installer install.sh --menu --app-command "$(dirname "$APP")/openfillet-app"
+    case "$METHOD" in
+        venv|files)
+            set -- "$@" --app-home "$APP_HOME" --bin-dir "$BIN_DIR"
+            for name in openfillet openfillet-app; do
+                if [ -e "$BIN_DIR/$name" ] && ours "$BIN_DIR/$name"; then set -- "$@" --launcher "$BIN_DIR/$name"; fi
+            done ;;
+    esac
+    "$APP" record-install "$@" || warn "the install could not be recorded; 'openfillet uninstall' may leave things behind"
 }
 
 # ---------------------------------------------------------------------------------------------------
@@ -284,6 +305,7 @@ main() {
     APP_HOME=${OPENFILLET_HOME:-"$DATA_HOME/openfillet/app"}
     BIN_DIR=${OPENFILLET_BIN_DIR:-"$HOME/.local/bin"}
     PATH_CHANGED=""
+    METHOD=""
 
     find_python || true
     methods=${OPENFILLET_METHOD:-}
@@ -315,6 +337,7 @@ main() {
             "with_$method" "$spec2" || status=$?
         fi
         if [ "$status" -eq 0 ]; then
+            METHOD=$method
             case "$method" in
                 pipx) APP="${PIPX_BIN_DIR:-$HOME/.local/bin}/openfillet"
                       [ -x "$APP" ] || APP=$(command -v openfillet || true)
@@ -328,6 +351,7 @@ main() {
     done
     [ -n "$APP" ] && [ -x "$APP" ] || die "OpenFillet could not be installed (tried:$methods)"
     "$APP" --version
+    record_install
 
     step "Looking for FreeCAD"
     install_freecad
@@ -336,6 +360,7 @@ main() {
     say "Start OpenFillet with:  openfillet"
     [ -n "$PATH_CHANGED" ] && say "(open a new terminal first, or run: export PATH=\"$(dirname "$APP"):\$PATH\")"
     say "On first start, add a model and its API key under Settings."
+    say "To remove OpenFillet again:  openfillet uninstall"
 }
 
 main "$@"

@@ -50,6 +50,13 @@ def _own_cache_folder(tmp_path_factory, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _own_install_record(tmp_path_factory, monkeypatch):
+    """``install-freecad``, ``mcp-setup`` and the installers note what they set up in the install record
+    (openfillet/installation.py): tests neither read nor write the real one."""
+    monkeypatch.setenv("OPENFILLET_INSTALL_RECORD", str(tmp_path_factory.mktemp("record") / "install.json"))
+
+
+@pytest.fixture(autouse=True)
 def _consent_and_keys():
     """Tests talk to fake or scripted model servers: every service counts as allowed, and keys stay in
     the settings file. tests/test_consent.py and tests/test_keystore.py set up their own."""

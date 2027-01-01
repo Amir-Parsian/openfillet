@@ -222,6 +222,18 @@ jobs:
             # again: an upgrade in place, and PATH is not added twice
             HOME="$home" OPENFILLET_SPEC="$wheel" OPENFILLET_METHOD="$method" OPENFILLET_INSTALL_FREECAD=no sh install.sh </dev/null >/dev/null
             [ "$method" = pipx ] || test "$(grep -c 'OpenFillet installer' "$home/.profile")" = 1
+            test -f "$home/.local/share/openfillet/install.json"
+            # and away again: the program, its launchers, the menu entry, the PATH line, the record
+            HOME="$home" "$launcher" uninstall --dry-run
+            HOME="$home" "$launcher" uninstall --yes
+            test ! -e "$home/.local/share/openfillet/install.json"
+            test ! -e "$home/.local/share/applications/openfillet.desktop"
+            if [ "$method" != pipx ]; then
+              test ! -e "$home/.local/share/openfillet/app" && test ! -e "$home/.local/bin/openfillet"
+              ! grep -q 'OpenFillet installer' "$home/.profile"
+            else
+              ! pipx list --short | grep -q '^openfillet '
+            fi
           done
       - name: install.ps1 with each way of installing (no FreeCAD on the runner)
         if: runner.os == 'Windows'
@@ -241,4 +253,14 @@ jobs:
             $version = & $launcher --version
             if ($LASTEXITCODE -ne 0 -or $version -notmatch 'openfillet \d') { throw "$method gave: $version" }
             Write-Host "$method -> $launcher -> $version"
+            $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OpenFillet'
+            if (-not (Test-Path $key)) { throw "$method: not listed under Settings > Apps" }
+            # and away again; the files in use go once the command has ended
+            & $launcher uninstall --yes
+            if ($LASTEXITCODE -ne 0) { throw "$method: uninstall failed" }
+            if (Test-Path $key) { throw "$method: still listed under Settings > Apps" }
+            if ($method -ne 'pipx') {
+              foreach ($i in 1..60) { if (-not (Test-Path $env:OPENFILLET_HOME)) { break }; Start-Sleep 1 }
+              if (Test-Path $env:OPENFILLET_HOME) { throw "$method: $env:OPENFILLET_HOME is still there" }
+            }
           }

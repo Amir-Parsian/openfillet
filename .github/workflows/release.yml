@@ -2,7 +2,8 @@ name: Release
 
 # Push a version tag (v0.2.0, matching `version` in pyproject.toml) to build the sdist and wheel, test the
 # wheel on Linux, macOS and Windows, publish it to PyPI with Trusted Publishing (no API token is stored
-# anywhere) and attach it to a GitHub release. Started by hand, it builds and tests only, or publishes to
+# anywhere) and attach it to a GitHub release, with the double-click installers (a Windows setup program,
+# macOS disk images, Linux AppImages; packaging/build_bundle.py), each installed and tried first. Started by hand, it builds and tests only, or publishes to
 # TestPyPI. One-time setup by the repository owner: docs/releasing.md.
 
 on:
@@ -110,6 +111,125 @@ jobs:
           OPENFILLET_WHEEL: dist/*.whl
         run: python -m pytest -q tests/test_packaging.py
 
+  bundle:
+    name: Installer (${{ matrix.target }})
+    needs: build
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: linux-x86_64, os: ubuntu-latest }
+          - { target: linux-aarch64, os: ubuntu-24.04-arm }
+          - { target: macos-arm64, os: macos-latest }
+          - { target: macos-x86_64, os: macos-latest }  # built on Apple silicon; tried under Rosetta if present
+          - { target: windows-x86_64, os: windows-latest }
+    env:  # Developer ID signing and notarization for macOS, when the owner has added the secrets (docs/releasing.md)
+      MACOS_SIGNING: ${{ secrets.MACOS_CERTIFICATE != '' }}
+      MACOS_NOTARIZE: ${{ secrets.APPLE_ID != '' && secrets.MACOS_CERTIFICATE != '' }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Inno Setup
+        if: runner.os == 'Windows'
+        run: command -v iscc || [ -f "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" ] || choco install innosetup -y --no-progress
+      - name: Signing certificate (macOS, optional)
+        if: runner.os == 'macOS' && env.MACOS_SIGNING == 'true'
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+        run: |
+          keychain="$RUNNER_TEMP/sign.keychain-db"
+          echo "$MACOS_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p ci "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p ci "$keychain"
+          security import "$RUNNER_TEMP/cert.p12" -P "$MACOS_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+          security set-key-partition-list -S apple-tool:,apple: -s -k ci "$keychain"
+          security list-keychains -d user -s "$keychain"
+          echo "MACOS_SIGN_IDENTITY=$MACOS_SIGN_IDENTITY" >> "$GITHUB_ENV"
+      - name: Build
+        run: python packaging/build_bundle.py --target ${{ matrix.target }}
+      - name: Notarize (macOS, optional)
+        if: runner.os == 'macOS' && env.MACOS_NOTARIZE == 'true'
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          dmg=$(ls dist-bundle/*.dmg)
+          xcrun notarytool submit "$dmg" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
+          xcrun stapler staple "$dmg"
+      - name: Try the AppImage
+        if: runner.os == 'Linux'
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+          HOME: ${{ runner.temp }}/home
+        run: |
+          set -x
+          mkdir -p "$HOME/Apps"
+          cp dist-bundle/*.AppImage "$HOME/Apps/"
+          app=$(ls "$HOME"/Apps/*.AppImage)
+          "$app" --version
+          test "$("$app" tools | wc -l)" -gt 10
+          set +e; out=$("$app" --check --window none 2>&1); status=$?; set -e
+          echo "$out"; test "$status" = 2 && echo "$out" | grep -q "install-freecad"
+          "$app" uninstall --dry-run --json | python -c "import json,sys; d=json.load(sys.stdin); assert d['installation']['method'] == 'appimage', d"
+          "$app" mcp-setup --print --no-root | grep -q "$app"
+      - name: Try the disk image
+        if: runner.os == 'macOS'
+        run: |
+          set -x
+          dmg=$(ls dist-bundle/*.dmg)
+          mount="$RUNNER_TEMP/dmg"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$dmg"
+          cp -R "$mount/OpenFillet.app" "$RUNNER_TEMP/"
+          hdiutil detach "$mount"
+          cli="$RUNNER_TEMP/OpenFillet.app/Contents/Resources/bin/openfillet"
+          if [ "${{ matrix.target }}" = macos-x86_64 ] && ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+            echo "no Rosetta on this runner: the Intel build is not tried"; exit 0
+          fi
+          "$cli" --version
+          test "$("$cli" tools | wc -l)" -gt 10
+          "$cli" uninstall --dry-run --json | python -c "import json,sys; d=json.load(sys.stdin); assert d['installation']['method'] == 'macos-app', d"
+          codesign --verify --deep "$RUNNER_TEMP/OpenFillet.app"
+      - name: Install, try and uninstall the setup program
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = (Get-Item dist-bundle\*-setup.exe).FullName
+          Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
+          $dir = "$env:LOCALAPPDATA\Programs\OpenFillet"
+          $cli = "$dir\bin\openfillet.cmd"
+          $version = & $cli --version
+          if ($LASTEXITCODE -ne 0 -or $version -notmatch 'openfillet \d') { throw "openfillet --version gave: $version" }
+          $plan = & "$dir\python\python.exe" -s -E -m openfillet uninstall --dry-run --json | ConvertFrom-Json
+          if ($plan.installation.method -ne 'windows-setup') { throw "detected as $($plan.installation.method)" }
+          $lnk = Join-Path ([Environment]::GetFolderPath('Programs')) 'OpenFillet.lnk'
+          if (-not (Test-Path $lnk)) { throw "no Start menu entry at $lnk" }
+          if (-not (Get-ChildItem HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall | Where-Object { (Get-ItemProperty $_.PSPath).DisplayName -eq 'OpenFillet' })) {
+            throw 'not listed under Settings > Apps'
+          }
+          Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait
+          foreach ($i in 1..60) { if (-not (Test-Path $dir)) { break }; Start-Sleep 1 }
+          if (Test-Path $dir) { Get-ChildItem -Recurse $dir | Select-Object -First 20; throw "$dir is still there" }
+          if (Test-Path $lnk) { throw 'the Start menu entry is still there' }
+          Write-Host "installed, ran and uninstalled: $version"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bundle-${{ matrix.target }}
+          path: dist-bundle/
+          if-no-files-found: error
+
   pypi:
     name: Publish to PyPI
     if: github.ref_type == 'tag'
@@ -149,7 +269,7 @@ jobs:
   github-release:
     name: GitHub release
     if: github.ref_type == 'tag'
-    needs: [build, pypi]
+    needs: [build, pypi, bundle]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -161,7 +281,12 @@ jobs:
         with:
           name: dist
           path: dist
-      - name: Create the release with the sdist and wheel
+      - uses: actions/download-artifact@v4  # the installers, into the same folder
+        with:
+          pattern: bundle-*
+          path: dist
+          merge-multiple: true
+      - name: Create the release with the sdist, the wheel and the installers
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
@@ -172,7 +297,7 @@ jobs:
           if [ -f "docs/release-notes-${TAG#v}.md" ]; then
             notes=(--notes-file "docs/release-notes-${TAG#v}.md")
           else
-            notes=(--generate-notes --notes "Install: \`pipx install openfillet==${TAG#v}\` or \`uv tool install openfillet==${TAG#v}\` (https://pypi.org/project/openfillet/${TAG#v}/)")
+            notes=(--generate-notes --notes "Download the installer for your computer below: Windows \`-setup.exe\`, macOS \`.dmg\` (Apple silicon: arm64), Linux \`.AppImage\`. Or: \`pipx install openfillet==${TAG#v}\` (https://pypi.org/project/openfillet/${TAG#v}/)")
           fi
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
