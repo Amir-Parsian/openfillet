@@ -19,9 +19,10 @@ same options the benchmark uses (``price_in_per_mtok``, ``price_out_per_mtok`` a
 have no prices in their profile are "price unknown": their tokens are counted, but not priced. Models
 on the user's own computer (a ``localhost`` base URL: Ollama, LM Studio) cost nothing.
 
-Sources (checked 2026-12-20): the pricing pages of Anthropic, OpenAI and Google (Gemini API). Not on those
-pages any more, so kept as they were on 2026-12-11: gpt-5, gpt-5-mini, gpt-5-nano, gemini-2.5-pro and
-gemini-2.5-flash. From 2027-01-12 Google charges 1.25x input for cache writes on Gemini 4 models.
+Sources (checked 2026-12-20; claude-opus-5-6 and claude-sonnet-5-6 on 2027-01-02): the pricing pages of
+Anthropic, OpenAI and Google (Gemini API). Not on those pages any more, so kept as they were on
+2026-12-11: gpt-5, gpt-5-mini, gpt-5-nano, gemini-2.5-pro and gemini-2.5-flash. From 2027-01-12 Google charges 1.25x
+input for cache writes on Gemini 4 models.
 """
 
 from __future__ import annotations
@@ -63,11 +64,13 @@ PRICE_TABLE: Dict[str, Tuple[float, float, Optional[float], Optional[float]]] = 
     "claude-fable-5-1": _w(10.0, 50.0, 0.25),
     "claude-mythos-5-1": _w(10.0, 50.0, 0.25),
     "claude-fable-5": _w(10.0, 50.0, 1.00),
+    "claude-opus-5-6": _w(4.0, 20.0, 0.20),
     "claude-opus-5-5": _w(4.0, 20.0, 0.20),
     "claude-opus-5": _w(5.0, 25.0, 0.50),
     "claude-opus-4-8": _w(5.0, 25.0, 0.50),
     "claude-opus-4-7": _w(5.0, 25.0, 0.50),
     "claude-opus-4-6": _w(5.0, 25.0, 0.50),
+    "claude-sonnet-5-6": _w(2.0, 10.0, 0.10),
     "claude-sonnet-5-5": _w(2.0, 10.0, 0.10),
     "claude-sonnet-5": _w(2.0, 10.0, 0.20),
     "claude-sonnet-4-6": _w(3.0, 15.0, 0.30),
