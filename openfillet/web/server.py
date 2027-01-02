@@ -73,6 +73,8 @@ JSON API (all paths under ``/api``)::
                                            for a template card (sample: start with its sample file)
     POST   /welcome/demo                      {demo} -> {project, turn}: play a recorded demo in a new
                                            project (real tools and FreeCAD, recorded replies, no API key)
+    *      /projects/<id>/review...           comments, comparing versions, review files (web/review.py)
+    *      /reviews...                        reviews received from other people (web/review.py)
 
 Requests that change something must carry the ``X-OpenFillet`` header. Browsers
 only send custom headers from pages on the same origin, so other web sites
@@ -117,6 +119,8 @@ from .. import ICON_PATH, __version__
 from ..httpd import QuickHTTPServer, let_the_client_finish
 from .conversation import IMAGE_TYPES
 from .attachments import MAX_UPLOAD as ATTACHMENT_MAX_UPLOAD
+from .review import ROUTES as REVIEW_ROUTES
+from .review import ReviewRoutes
 from .store import StoreError
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
@@ -192,6 +196,7 @@ ROUTES: List[Tuple[str, "re.Pattern[str]", str]] = [
         ("GET", r"/api/welcome", "welcome"),
         ("POST", r"/api/welcome/template", "start_template"),
         ("POST", r"/api/welcome/demo", "start_demo"),
+        *REVIEW_ROUTES,
     )
 ]
 
@@ -329,7 +334,7 @@ class WebApp:
         return bare(parts.netloc) == bare((host_header or "").strip().lower())
 
 
-class Handler(BaseHTTPRequestHandler):
+class Handler(ReviewRoutes, BaseHTTPRequestHandler):
     server_version = "OpenFillet/" + __version__
     app: WebApp  # set on the subclass made by make_server
 

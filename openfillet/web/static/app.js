@@ -2231,6 +2231,9 @@
     cmd("import-project", "Import a project…", () => els.importInput.click(), {
       detail: "Open a project exported from OpenFillet (.ofproj) as a new project",
       keywords: ["import", "open", "restore", "backup", "archive", "load", "ofproj"] });
+    for (const c of window.CopilotReview ? window.CopilotReview.commands() : []) {
+      (c.project ? projectCmd : cmd)(c.id, c.title, c.run, { detail: c.detail, keywords: c.keywords });
+    }
     projectCmd("delete", "Delete the project…", () => projectAction("delete"), {
       detail: "With its model, files and conversation", keywords: ["remove", "trash", "erase"] });
 
@@ -2581,8 +2584,10 @@
       const dropped = [...e.dataTransfer.files];
       const archives = dropped.filter((f) => /\.ofproj$/i.test(f.name));
       archives.forEach(importProject);  // a project file opens as a new project
-      if (archives.length === dropped.length) return;
-      if (state.project) uploadFiles(dropped.filter((f) => !archives.includes(f)));
+      const reviews = window.CopilotReview ? dropped.filter(window.CopilotReview.isReview) : [];
+      if (reviews.length) window.CopilotReview.openFile(reviews[0]);
+      if (archives.length + reviews.length === dropped.length) return;
+      if (state.project) uploadFiles(dropped.filter((f) => !archives.includes(f) && !reviews.includes(f)));
       else toast("Create or open a project first, then drop your files.", "error");
     });
 
@@ -2615,8 +2620,20 @@
     });
   }
 
+  /** Comments, comparing versions, approvals and review files (review.js). */
+  function wireReview() {
+    if (!window.CopilotReview) return;
+    window.CopilotReview.init({
+      api, toast, openProject, ask: askCopilot,
+      projectId: () => (state.project ? state.project.id : null),
+      viewer: () => state.viewer,
+      head: $(".head-actions"), importButton: $("#import-project"), projects: els.projectList.parentElement,
+    });
+  }
+
   async function init() {
     wireHistory();
+    wireReview();
     wire();
     wireViewer();
     wireViewTools();

@@ -10,6 +10,7 @@ manifest::
     files/                    uploaded and exported files
     history/                  the versions of the model (left out with ``include_history=False``)
     usage.json                tokens and cost
+    review/                   comments on the versions and approvals, with the names people gave
 
 What a project folder also holds is left out: the lock of the program that has it open, FreeCAD's
 backups of the model (``model.*.FCBak``), damaged models that were set aside, temporary files and
@@ -36,6 +37,7 @@ import zlib
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .. import __version__
+from .review_store import REVIEW_DIR
 from .store import (
     CONVERSATION_FILE,
     FILES_DIR,
@@ -58,7 +60,7 @@ HISTORY_DIR = "history"  # web/history.py
 # the project folder's own files and folders, as web/store.py, conversations.py, history.py,
 # attachments.py and the usage ledger write them
 TOP_FILES = (PROJECT_FILE, MODEL_FILE, CONVERSATION_FILE, "conversations.json", "usage.json")
-TOP_DIRS = (FILES_DIR, "images", "branches", "conversations", "attachments", HISTORY_DIR)
+TOP_DIRS = (FILES_DIR, "images", "branches", "conversations", "attachments", HISTORY_DIR, REVIEW_DIR)
 
 MAX_ENTRIES = 50000
 MAX_UNPACKED = 8 * 1024 * 1024 * 1024  # bytes, all entries together

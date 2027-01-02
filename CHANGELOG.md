@@ -10,6 +10,11 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- **Design review**: **Review** in a project's header pins comments to a face, edge, part or version, with replies and a
+  resolved state; compares two versions (parts, parameters, size, volume, mass, and both over each other in
+  3D); and marks a version approved, by whom and when (a note, not a signature). *Send for review* makes one
+  file to send. It opens in any browser without OpenFillet or a network, or in OpenFillet, and the comments that
+  come back are merged without losing any. See [docs/review.md](docs/review.md).
 - **G-code for your own CNC machine**: `cnc_machine` saves a machine in the project (`cnc-machines.json`): its
   controller, travel, spindle and feed limits, tool numbers, tool length and work offsets, tool change, where
   Z goes, program number, and its own start and end lines. `generate_toolpaths` then posts for it, warns when a

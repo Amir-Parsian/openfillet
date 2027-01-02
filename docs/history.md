@@ -15,7 +15,8 @@ restore or download any one. Conversations are archived, not deleted.
   when it was made and what made it: the request text, or the command and its values. *Restore*
   makes an earlier version the model again. The restore is itself a new version, so Undo takes it
   back. *Download* saves that version as a FreeCAD file. A version that was undone stays in the
-  list, marked *Undone*, until a newer change replaces it; you can still restore it.
+  list, marked *Undone*, until a newer change replaces it; you can still restore it. *Compare* shows
+  what changed between that version and the current one ([review](review.md#compare-two-versions)).
 - **The copilot is told.** When you undo, redo or restore, a short note goes into your next message.
   The copilot therefore knows the model changed and doesn't build on parts that are gone. (A
   command you undo before the copilot ever heard of it is simply dropped from the next message.)
@@ -31,8 +32,9 @@ history began"*) the first time they are opened, and their conversation becomes 
 
 The history keeps up to `history_max_versions` versions (default 100) and up to `history_max_mb`
 megabytes of model files (default 1024). When it grows past either limit, the oldest versions are
-pruned. The current version is never pruned. Both settings live in `config.json`. Identical models
-are stored once, so undoing and redoing costs no space.
+pruned. The current version and the versions somebody [approved](review.md#approve) are never pruned.
+Both settings live in `config.json`. Identical models are stored once, so undoing and redoing costs no
+space.
 
 ## How it works
 

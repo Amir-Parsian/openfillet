@@ -59,6 +59,7 @@ from . import archive as project_archive
 from . import demos as demo_files
 from .features import features_public
 from .history import HistoryError, ModelHistory, public
+from .review import ReviewService
 from .settings import apply_update, profile_from_json, public_settings
 from .store import (MODEL_FILE, MODEL_KINDS, UPLOAD_EXTENSIONS, NotFound, Project, ProjectStore, StoreError, check_fcstd,
                     clean_text, file_kind)
@@ -259,6 +260,27 @@ class FreeCADBackend:
     def save_copy(self, path: str) -> None:
         """Write the open document to ``path``; its own file stays as it is."""
         self.App.ActiveDocument.saveCopy(path)
+
+    def snapshot(self, path: str) -> Dict[str, Any]:
+        """A version's file as plain data (openfillet/scene/snapshot.py). It is read from a copy, in a
+        document of its own, and the open project stays the active one."""
+        from ..scene.snapshot import snapshot
+        from ..tools.fc import FreeCADContext
+
+        check_fcstd(path)  # ValueError if damaged
+        active = self.App.ActiveDocument
+        folder = tempfile.mkdtemp(prefix="openfillet-")
+        doc = None
+        try:
+            doc = self.App.openDocument(shutil.copyfile(path, os.path.join(folder, "version.FCStd")))
+            self.App.setActiveDocument(doc.Name)
+            return snapshot(FreeCADContext(gui=False))
+        finally:
+            if doc is not None:
+                self.App.closeDocument(doc.Name)
+            if active is not None:
+                self.App.setActiveDocument(active.Name)
+            shutil.rmtree(folder, ignore_errors=True)
 
     def tool_context(self, file_root: str):
         from ..tools.fc import FreeCADContext
@@ -715,6 +737,7 @@ class ProjectService:
         self._lock = threading.Lock()
         self._version: Optional[str] = None
         self._commands: Any = None  # the registry toolbar commands run from
+        self.review = ReviewService(self)
 
     # ------------------------------------------------------------------
     # plumbing
@@ -1591,7 +1614,8 @@ class ProjectService:
     # ------------------------------------------------------------------
     def _hist(self, rt: _Runtime) -> ModelHistory:
         if rt.history is None:
-            rt.history = ModelHistory(self.store.project_dir(rt.pid), MODEL_FILE)
+            rt.history = ModelHistory(self.store.project_dir(rt.pid), MODEL_FILE,
+                                      keep=lambda: self.review.approved(rt.pid))
         return rt.history
 
     def _history_limits(self) -> Dict[str, int]:
@@ -1708,11 +1732,17 @@ class ProjectService:
     def history(self, pid: str) -> Dict[str, Any]:
         """The model's versions for the history panel: {current, count, can_undo, can_redo, undo_label,
         redo_label, versions: [{id, time, source, label, parent, size, thumbnail, current, undone, on_line,
-        conversation?, turn?, restored_from?}]} (newest first)."""
+        conversation?, turn?, restored_from?, approved?: [who]}]} (newest first)."""
         rt = self._rt(pid)
         if self._hist(rt).empty():
             self.in_project(rt, lambda: None)  # opening the model records its first version
-        return self._hist(rt).listing()
+        hist = self._hist(rt)
+        listing = hist.listing()
+        shown = {v["id"]: v for v in listing["versions"]}
+        for (vid, digest), names in self.review.approvers(pid).items():
+            if vid in shown and hist.get(vid)["hash"] == digest:
+                shown[vid]["approved"] = names
+        return listing
 
     def _after_move(self, pid: str, rt: _Runtime, result: Dict[str, Any]) -> Dict[str, Any]:
         self.store.update(pid, lambda p: None)  # bumps 'updated'

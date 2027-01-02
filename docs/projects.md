@@ -19,6 +19,7 @@ opens the same projects.
     images/, attachments/, branches/
     files/              uploaded files and everything the copilot exported
     history/            the versions of the model (docs/history.md)
+    review/             comments and approvals (docs/review.md)
     usage.json          tokens and cost
 ```
 
@@ -26,7 +27,8 @@ opens the same projects.
 
 **⋯ → Export project…** in a project's header writes the whole project into one `.ofproj` file: the
 model, its files, every conversation, the version history and the usage record. Keep it as a backup,
-move it to another computer, or send it to someone who uses OpenFillet.
+move it to another computer, or send it to someone who uses OpenFillet. To have someone look at a
+version and comment on it, send a [review](review.md) instead: it holds much less.
 
 The version history can be most of the file. To leave it out, search (Ctrl K) for *Export the project
 without its version history*. The file then holds the current model, the files and the conversations.
@@ -79,7 +81,8 @@ of the program that has the project open, FreeCAD's backups of the model (`*.FCB
 that were set aside, temporary files and hidden files.
 
 **Check what you share.** The conversation holds your requests, the copilot's replies, screenshots and
-attached images and PDFs, and the files may hold more than the model you mean to send.
+attached images and PDFs, the review holds the names and comments of everyone who wrote in it, and the
+files may hold more than the model you mean to send.
 
 Importing reads only those names. It skips paths that try to leave the project folder, refuses a
 model that is not a sound FreeCAD file, and limits the unpacked size (8 GB) and the number of entries
