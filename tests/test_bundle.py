@@ -53,22 +53,22 @@ def test_stage(tmp_path, target):
     assert not (site / "pip").exists()  # pruned
     if windows:
         assert not (stage / "python" / "Lib" / "test").exists() and not (stage / "python" / "tcl").exists()
-        assert (stage / "bin" / "openfillet.cmd").read_text().startswith('@"%~dp0..\\python\\python.exe" -s -E -m openfillet')
+        assert (stage / "bin" / "openfillet.cmd").read_text().startswith('@"%~dp0..\\python\\python.exe" -I -m openfillet')
         assert (stage / "openfillet.ico").is_file()
     else:
         lib = stage / "python" / "lib"
         assert not (lib / "tcl8.6").exists() and not (lib / "python3.12" / "tkinter").exists()
         assert sorted(os.listdir(str(lib / "python3.12" / "lib-dynload"))) == ["_ssl.so"]
     if target == "linux-x86_64":
-        assert "-m openfillet" in (stage / "AppRun").read_text() and os.access(str(stage / "AppRun"), os.X_OK)
+        assert " -I -m openfillet " in (stage / "AppRun").read_text() and os.access(str(stage / "AppRun"), os.X_OK)
         assert "Exec=OpenFillet" in (stage / "openfillet.desktop").read_text()
         assert (stage / "openfillet.png").is_file()
     if target == "macos-arm64":
         contents = stage.parent
         info = plistlib.loads((contents / "Info.plist").read_bytes())
         assert info["CFBundleExecutable"] == "OpenFillet" and info["CFBundleShortVersionString"] == build_bundle.version()
-        assert "openfillet.desktop.launcher" in (contents / "MacOS" / "OpenFillet").read_text()
-        assert "-m openfillet " in (stage / "bin" / "openfillet").read_text()
+        assert " -I -m openfillet.desktop.launcher" in (contents / "MacOS" / "OpenFillet").read_text()
+        assert " -I -m openfillet " in (stage / "bin" / "openfillet").read_text()
 
 
 @pytest.mark.parametrize("target", ["linux-x86_64", "macos-arm64"])

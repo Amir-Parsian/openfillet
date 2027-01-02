@@ -34,7 +34,7 @@ def test_the_command_for_each_kind_of_install(tmp_path):
     assert clients.server_command({"APPIMAGE": "/a/OpenFillet.AppImage"}, "/tmp/.mount/py", str(root)) == \
         ("/a/OpenFillet.AppImage", [], {})
     (root / inst.BUNDLE_FILE).write_text(json.dumps({"kind": "macos"}))
-    assert clients.server_command({}, "/App/python3", str(root)) == ("/App/python3", ["-s", "-E", "-m", "openfillet"], {})
+    assert clients.server_command({}, "/App/python3", str(root)) == ("/App/python3", ["-I", "-m", "openfillet"], {})
 
     venv = tmp_path / "venv" / "bin"
     venv.mkdir(parents=True)
