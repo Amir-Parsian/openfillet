@@ -16,6 +16,7 @@ import os
 import random
 import socket
 import ssl
+import sys
 import threading
 import time
 import urllib.error
@@ -114,8 +115,14 @@ def _short(text: str, limit: int = 300) -> str:
 _ssl_context: Optional[ssl.SSLContext] = None
 
 
+# The certificates macOS itself trusts, as a file. A Python from python.org has none of its own until its
+# "Install Certificates" command has run, and does not look here.
+MACOS_CA_FILE = "/etc/ssl/cert.pem"
+
+
 def ssl_context() -> ssl.SSLContext:
-    """SSL context honouring OPENFILLET_CA_BUNDLE / SSL_CERT_FILE / certifi."""
+    """SSL context honouring OPENFILLET_CA_BUNDLE / SSL_CERT_FILE / certifi, and on macOS the system's own
+    certificates when Python brings none."""
     global _ssl_context
     if _ssl_context is None:
         cafile = os.environ.get("OPENFILLET_CA_BUNDLE") or os.environ.get("SSL_CERT_FILE")
@@ -130,7 +137,23 @@ def ssl_context() -> ssl.SSLContext:
             _ssl_context = ssl.create_default_context(cafile=cafile)
         except Exception:
             _ssl_context = ssl.create_default_context()
+        if sys.platform == "darwin" and not _ssl_context.cert_store_stats().get("x509_ca"):
+            try:
+                _ssl_context.load_verify_locations(cafile=MACOS_CA_FILE)
+            except (OSError, ValueError):  # ssl.SSLError is an OSError
+                pass  # the connection then fails with certificate_help's message
     return _ssl_context
+
+
+def certificate_help(exc: BaseException) -> str:
+    """What to do when a connection failed because the server's certificate could not be checked; "" for
+    any other failure."""
+    reason = getattr(exc, "reason", exc)
+    if not isinstance(reason, ssl.SSLCertVerificationError):
+        return ""
+    return ("The server's certificate could not be checked. If this Python has no certificates, run "
+            "\"%s\" -m pip install certifi. If your network uses its own certificate (a company proxy), set "
+            "OPENFILLET_CA_BUNDLE to its .pem file." % (sys.executable or "python3"))
 
 
 # Transport is injectable for tests: (method, url, headers, body, timeout) -> response
@@ -190,8 +213,10 @@ class HttpClient:
             except (urllib.error.URLError, socket.timeout, ConnectionError) as exc:
                 if cancel and cancel.cancelled:
                     raise CancelledError("cancelled")
-                if attempt >= self.max_retries:
-                    raise ConnectionError("could not reach %s: %s" % (url, getattr(exc, "reason", exc)))
+                help_text = certificate_help(exc)
+                if help_text or attempt >= self.max_retries:  # a certificate does not get better by waiting
+                    raise ConnectionError("could not reach %s: %s%s" % (
+                        url, getattr(exc, "reason", exc), ". " + help_text if help_text else ""))
                 delay = _retry_delay(attempt, None)
             attempt += 1
             if cancel:

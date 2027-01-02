@@ -83,7 +83,8 @@ OpenFillet does not have yet follows the same rules:
 FreeCAD ships its own interpreter (AppImage, Windows installer, macOS bundle), and installing packages
 into it is fragile. The HTTP client (`llm/http.py`) uses `urllib` and handles SSE streaming, retries with
 back-off (honouring `retry-after` and `x-should-retry`), proxies via the standard environment variables,
-custom CA bundles (`OPENFILLET_CA_BUNDLE`, or `certifi` if present) and cancellation. Cancelling closes
+custom CA bundles (`OPENFILLET_CA_BUNDLE`, or `certifi` if present; on macOS the system's own certificates
+when Python has none) and cancellation. Cancelling closes
 the socket from the UI thread.
 
 ### Append-only history with raw replay

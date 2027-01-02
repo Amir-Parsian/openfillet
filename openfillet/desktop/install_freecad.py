@@ -34,6 +34,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from .. import __version__
+from ..llm.http import certificate_help, ssl_context
 from . import freecad
 
 RELEASES_API = "https://api.github.com/repos/FreeCAD/FreeCAD/releases"
@@ -102,7 +103,7 @@ def _fetch_json(url: str) -> Any:
         "Accept": "application/vnd.github+json", "User-Agent": "openfillet/%s" % __version__,
         "X-GitHub-Api-Version": "2022-11-28"})
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with urllib.request.urlopen(req, timeout=30, context=ssl_context()) as resp:
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
@@ -112,8 +113,9 @@ def _fetch_json(url: str) -> Any:
                                "try again in an hour; or download FreeCAD from %s." % (exc.code, freecad.DOWNLOAD_URL))
         raise InstallError("GitHub answered HTTP %d for %s." % (exc.code, url))
     except (OSError, ValueError) as exc:
-        raise InstallError("Could not reach GitHub to find FreeCAD's latest release (%s). Check the internet "
-                           "connection, or download FreeCAD from %s." % (exc, freecad.DOWNLOAD_URL))
+        raise InstallError("Could not reach GitHub to find FreeCAD's latest release (%s). %s, or download "
+                           "FreeCAD from %s." % (exc, certificate_help(exc).rstrip(".") or "Check the internet connection",
+                                                 freecad.DOWNLOAD_URL))
 
 
 def fetch_release(tag: Optional[str] = None, fetch: Fetch = _fetch_json) -> Release:
@@ -219,7 +221,7 @@ Opener = Callable[[str], Any]  # url -> a response with read(n) and an optional 
 
 def _open_url(url: str) -> Any:
     req = urllib.request.Request(url, headers={"User-Agent": "openfillet/%s" % __version__})
-    return urllib.request.urlopen(req, timeout=60)
+    return urllib.request.urlopen(req, timeout=60, context=ssl_context())
 
 
 def download(asset: Asset, dest: str, opener: Opener = _open_url, progress: Callable[[str], None] = _say) -> str:
