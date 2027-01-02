@@ -77,6 +77,11 @@ machine must be able to do that:
   that much deeper than the thread. In a blind hole it stops one pitch above the end of the drilled cylinder,
   because the spindle overruns a little as it turns round. Where the hole is too shallow for that, the warning
   says how deep the full threads go and how much deeper to drill.
+- *Pointed taps.* Many taps, small ones above all, end in a point in front of their first thread. Measure it from the
+  tip to the first thread and give it as `tap_point` in mm, or save it with the tap on [your machine](#your-machine)
+  (`point`): the tap then goes that much deeper, and the warnings count it. Without it the full threads
+  of such a tap stop higher than asked for, by the length of its point. A warning says when nobody gave it;
+  `0` means a flat end.
 - *Through holes.* The tap comes out below the part, and the hole is drilled a pitch deeper than the tap goes. The
   warning says how far: **leave that room under the stock**, clear of parallels, the vise and the table.
 - *Speed.* For HSS taps, m/min: aluminium 15, steel 8, stainless 4, cast iron 8, titanium 3, brass 15, copper 8,
@@ -266,7 +271,7 @@ call with another controller's `post` leaves the default machine out, and says s
 | `max_rpm`, `min_rpm` | The spindle's range, for the speeds worked out. |
 | `max_feed`, `max_plunge` | The fastest cutting feed in X Y and in Z, mm/min. When `max_feed` applies, the spindle slows down with the feed so the chip load stays the same, but not below `min_rpm`; a warning says when the chip gets thinner. Drills, and the helix of a thread mill, keep to `max_plunge`. |
 | `rapid_rate`, `acceleration` | For the time estimate. |
-| `tools` | What is in the magazine: number, kind (`end mill`, `face mill`, `drill`, `spot drill`, `thread mill`, `tap`, `v-bit`) and diameter; a tap also its `pitch` in mm (25.4 / threads per inch) and, for left-hand threads, `left_hand`. Programs use those T and H numbers. A tool that is not in the list gets a free number, and a warning to load it. |
+| `tools` | What is in the magazine: number, kind (`end mill`, `face mill`, `drill`, `spot drill`, `thread mill`, `tap`, `v-bit`) and diameter; a tap also its `pitch` in mm (25.4 / threads per inch) and, for left-hand threads, `left_hand`, and its `point` in mm if it ends in one. Programs use those T and H numbers. A tool that is not in the list gets a free number, and a warning to load it. |
 | `tool_change` | `auto` (`T.. M6`) or `pause` (M0 and a comment). `auto` suits Grbl only with a sender or firmware that handles M6. |
 | `length_offset` | `G43 H..` after each tool change, from the control's tool length table. Not together with `probe_plate`, which zeroes Z for each tool instead. |
 | `work_offset` | `G54` to `G59`, or `none`. |
@@ -388,5 +393,5 @@ project folder and replaces an existing file only with `overwrite`, like other e
 - Tested with FreeCAD 1.0 and 26.3 on Linux. The programs were checked by reading them back. Those
   for Fanuc and Haas also ran on a simulator of a Fanuc-style machining center: a plate with a pocket and four
   drilled holes came out to size. That says little about a real Haas, and no program has been run on a real
-  machine. **Tapping programs have only been read back**, not simulated or run: try the first one in the air
-  (`air_cut`), then in scrap.
+  machine. Fanuc tapping programs ran on that simulator too and cut their threads in four blind M8 holes; **those for
+  Haas and LinuxCNC have only been read back**. Try your first tapping program in the air (`air_cut`), then in scrap.

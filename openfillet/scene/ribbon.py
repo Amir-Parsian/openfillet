@@ -41,6 +41,9 @@ COMMAND_TOOLS += ("slice_for_print",)  # the web ribbon's Slice command
 COMMAND_TOOLS += ("simulation_studies",)  # the web app's Simulations panel: rerun, rename, delete
 COMMAND_TOOLS += ("explode_assembly",)  # the Assembly group: exploded, on a board, assembled again
 COMMAND_TOOLS += ("set_environment",)  # the 3D view's Environment menu
+# building by hand in the page (static/build.js): shapes, join and cut, copies, moving, assemblies and mates
+COMMAND_TOOLS += ("create_primitive", "boolean", "pattern", "pattern_part", "transform_object", "create_assembly",
+                  "add_part", "edit_part", "add_joint", "edit_joint")
 # commands that change the model outside an undo step (a colour or an appearance is kept on the object, the
 # environment with the document)
 NO_UNDO_COMMANDS = ("set_appearance", "set_environment")

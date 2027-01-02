@@ -23,6 +23,7 @@ _PRIMITIVES = {
     "cylinder": ("Part::Cylinder", "Cylinder", {"radius": "Radius", "height": "Height", "angle": "Angle"}),
     "sphere": ("Part::Sphere", "Sphere", {"radius": "Radius"}),
     "cone": ("Part::Cone", "Cone", {"radius1": "Radius1", "radius2": "Radius2", "height": "Height", "angle": "Angle"}),
+    "tube": ("Part::FeaturePython", None, {"radius": "OuterRadius", "inner_radius": "InnerRadius", "height": "Height"}),
     "torus": ("Part::Torus", "Torus", {"radius1": "Radius1", "radius2": "Radius2"}),
     "prism": ("Part::Prism", "Prism", {"sides": "Polygon", "radius": "Circumradius", "height": "Height"}),
     "ellipsoid": ("Part::Ellipsoid", "Ellipsoid", {"radius1": "Radius1", "radius2": "Radius2", "radius3": "Radius3"}),
@@ -53,6 +54,44 @@ def pd_base_feature(ctx: FreeCADContext, obj):
             raise ToolError("Body %s has no features yet" % obj.Name)
         return body, tip
     return body, obj
+
+
+def _new_tube(doc, a: Dict[str, Any]):
+    """A tube: FreeCAD's own parametric one (the Part workbench's Create Tube)."""
+    from BasicShapes import Shapes  # type: ignore
+
+    outer, inner = float(a.get("radius") or 5.0), float(a.get("inner_radius") or 2.0)
+    if not 0 < inner < outer:
+        raise ToolError("a tube's inner_radius (%g) must be positive and smaller than its radius (%g)" % (inner, outer))
+    obj = Shapes.addTube(doc, "Tube")
+    obj.Label = "Tube"
+    obj.OuterRadius, obj.InnerRadius = outer, inner
+    return obj
+
+
+def _face_placement(ctx: FreeCADContext, a: Dict[str, Any], inward: bool):
+    """Where a primitive stands on the flat face ``on_face``, in document coordinates: its Z axis along the
+    face's outward normal (into the part with ``inward``), its origin at the face's centre or where
+    ``position`` meets the face, turned by ``rotation_angle`` about the normal."""
+    from .assembly_tools import split_ref
+    from .hole_tools import _face_axes
+    from .modeling_extra import face_plane
+
+    name, face = split_ref(a["on_face"])
+    if not face.startswith("Face"):
+        raise ToolError("on_face is a flat face such as 'Box:Face6', not %r" % a["on_face"])
+    if a.get("rotation_axis") is not None:
+        raise ToolError("with on_face, rotation_angle turns about the face's normal; leave rotation_axis out")
+    point, normal = face_plane(document_shape(ctx.get_shape_obj(name)), face)
+    if a.get("position") is not None:
+        at = ctx.vec(a["position"])
+        point = at.sub(normal * at.sub(point).dot(normal))
+    u, v = (ctx.vec(x) for x in _face_axes(tuple(normal)))
+    if inward:
+        v, normal = v * -1.0, normal * -1.0
+    m = ctx.App.Matrix(u.x, v.x, normal.x, point.x, u.y, v.y, normal.y, point.y, u.z, v.z, normal.z, point.z, 0, 0, 0, 1)
+    turn = ctx.App.Rotation(ctx.App.Vector(0, 0, 1), float(a.get("rotation_angle") or 0.0))
+    return ctx.App.Placement(m).multiply(ctx.App.Placement(ctx.App.Vector(), turn))
 
 
 def _set_if(obj, prop: str, value: Any) -> bool:
@@ -140,8 +179,9 @@ def register(reg: ToolRegistry) -> None:
         "kind": enum("Primitive type.", list(_PRIMITIVES)),
         "length": num("Box/plane length along X (mm)."),
         "width": num("Box/plane width along Y (mm)."),
-        "height": num("Height along Z (mm) for box, cylinder, cone, prism, helix."),
-        "radius": num("Radius (mm) for cylinder, sphere, prism circumradius, helix."),
+        "height": num("Height along Z (mm) for box, cylinder, cone, tube, prism, helix."),
+        "radius": num("Radius (mm) for cylinder, sphere, tube (outer), prism circumradius, helix."),
+        "inner_radius": num("Tube: inner radius (mm)."),
         "radius1": num("Cone bottom radius / torus major radius / ellipsoid radius (mm)."),
         "radius2": num("Cone top radius / torus minor radius / ellipsoid radius (mm)."),
         "radius3": num("Third ellipsoid radius (mm)."),
@@ -153,11 +193,17 @@ def register(reg: ToolRegistry) -> None:
         "subtractive": boolean("PartDesign mode only: subtract instead of add.", default=False),
     }
     props.update(_PLACEMENT_PROPS)
+    props.update({
+        "on_face": string("Stand it on this flat face, 'Box:Face6': Z along the face's outward normal, at the "
+                          "face's centre or where 'position' meets the face."),
+        "inward": boolean("With on_face: grow into the part (default: only when subtractive)."),
+        "centered": boolean("Box: centre its base on the position (default with on_face)."),
+    })
 
     @reg.tool(
         "create_primitive",
         """
-        Create a parametric solid primitive (box, cylinder, sphere, cone, torus, prism, ellipsoid,
+        Create a parametric solid primitive (box, cylinder, sphere, cone, tube, torus, prism, ellipsoid,
         wedge, plane, helix). Boxes grow from their position corner along +X/+Y/+Z; cylinders, cones
         and prisms stand on the XY plane centered on the position, extending along +Z. Units: mm and
         degrees. Pass 'body' to create a PartDesign additive (or subtractive) primitive inside a Body.
@@ -178,6 +224,8 @@ def register(reg: ToolRegistry) -> None:
                 raise ToolError("%s is not a PartDesign Body" % body.Name)
             type_id = "PartDesign::%s%s" % ("Subtractive" if a["subtractive"] else "Additive", pd_suffix)
             obj = body.newObject(type_id, pd_suffix)
+        elif a["kind"] == "tube":
+            obj = _new_tube(doc, a)
         else:
             obj = doc.addObject(part_type, a["kind"].capitalize())
         for arg, prop in mapping.items():
@@ -188,8 +236,20 @@ def register(reg: ToolRegistry) -> None:
                     if a[arg] <= 0 and arg not in ("angle", "radius2"):
                         raise ToolError("%s must be positive" % arg)
                     setattr(obj, prop, float(a[arg]))
-        if a.get("position") is not None or a.get("rotation_angle") is not None:
+        if a.get("on_face"):
+            inward = a["inward"] if a.get("inward") is not None else bool(a.get("body") and a["subtractive"])
+            pl = _face_placement(ctx, a, inward)
+            if a.get("body"):
+                pl = document_placement(body).inverse().multiply(pl)
+            obj.Placement = pl
+        elif a.get("inward") is not None:
+            raise ToolError("inward needs on_face")
+        elif a.get("position") is not None or a.get("rotation_angle") is not None:
             obj.Placement = ctx.placement(a.get("position"), a.get("rotation_axis"), a.get("rotation_angle"))
+        centered = a["centered"] if a.get("centered") is not None else bool(a.get("on_face"))
+        if centered and a["kind"] == "box":
+            half = ctx.App.Vector(-float(obj.Length) / 2, -float(obj.Width) / 2, 0)
+            obj.Placement = obj.Placement.multiply(ctx.App.Placement(half, ctx.App.Rotation()))
         _label(obj, a.get("label"))
         return {"created": ctx.later(obj)}
 
@@ -306,6 +366,10 @@ def register(reg: ToolRegistry) -> None:
             center = ctx.vec(a["rotation_center"]) if a.get("rotation_center") is not None else pl.Base
             pl = App.Placement(App.Vector(0, 0, 0), rot, center).multiply(pl)
         setattr(obj, prop, frame_pl.inverse().multiply(pl))
+        if prop == "Placement":
+            for g in getattr(obj, "InList", []):  # FreeCAD 1.0 keeps a grounded part's placement on its grounded joint
+                if getattr(g, "ObjectToGround", None) is obj and hasattr(g, "Placement"):
+                    g.Placement = obj.Placement
         return {"object": obj.Name, "changed": prop, "placement": ctx.describe_placement(pl), "result": ctx.later(obj, False)}
 
     # ------------------------------------------------------------------
@@ -758,6 +822,7 @@ def register(reg: ToolRegistry) -> None:
             "spacing2": num("Row spacing (mm)."),
             "direction2": enum("Row direction.", ["x", "y", "z"]),
             "mirror_face": string("Or: planar face to mirror across."),
+            "join": boolean("Mirror outside a Body: fuse the mirror image with the original.", default=False),
             "label": string("Label for the result."),
         },
         required=["object", "kind"],
@@ -835,6 +900,14 @@ def register(reg: ToolRegistry) -> None:
             feat.Normal = _to_local(ctx, frame, direction=normal)
             feat.Base = local_center
             add_to_frame(feat, frame)
+            if a["join"]:
+                whole = doc.addObject("Part::Fuse", "Fusion")
+                whole.Base, whole.Tool = source, feat
+                _set_if(whole, "Refine", True)
+                add_to_frame(whole, frame)
+                ctx.hide(obj, feat)
+                _label(whole, a.get("label"))
+                return {"created": ctx.later(whole)}
             _label(feat, a.get("label"))
             return {"created": ctx.later(feat), "note": "the original is kept; fuse them with boolean union if needed"}
 
