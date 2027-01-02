@@ -313,6 +313,7 @@ at its nominal diameter.
   with thread friction `friction` (default 0.12, oiled) and head friction `head_friction`. The head (`socket`
   or `hex`) sets the bearing face; the hole is the ISO 273 medium clearance hole. For M8 8.8 with a hex head
   that is 18.6 kN and 24.6 N·m, as in VDI 2230's table.
+- with `torque`, the preload that torque gives instead;
 - with `tapped_material` (or `tensile_strength_mpa`), the **thread engagement** a tapped hole needs so the
   bolt breaks before the internal thread strips, and with `engagement` how a given depth compares
   (`stripping_load_kn`, `strength_ratio`, `bolt_breaks_first`).
@@ -326,6 +327,10 @@ Property classes: 4.6, 5.6, 8.8, 10.9, 12.9 (ISO 898-1) and A2-70, A4-70, A4-80 
 The engagement is an estimate: the internal thread strips in shear at the bolt's major diameter over
 0.875 π d m (the basic profile), with a shear strength of 0.6 × the tensile strength (0.7 for aluminium, 0.9
 for grey cast iron) and a factor 0.75 for thread bending and the hole's dilation.
+
+What the joint does under load (the bolts' share, the clamping force left, opening, slipping) is for
+[`analyze_assembly_stress` with `bolts`](fem-assembly.md#tightened-bolts), which takes the same size, property class,
+torque and friction.
 
 ## Size tables
 

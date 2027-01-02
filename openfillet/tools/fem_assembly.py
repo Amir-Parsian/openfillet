@@ -320,6 +320,8 @@ class Connection:
     tolerance: float = 0.0  # how far a node may be off the other part's triangles
     stiffness: float = 0.0  # contact: pressure per overclosure, MPa/mm
     flat: bool = True  # contact: the faces are flat
+    reach: float = 0.0  # bonded: how far apart the faces are drawn (a thread: shank and tap drill differ)
+    role: str = ""  # "head", "thread" or "shank" of a tightened bolt (fem_bolts), "press" fit (fem_fits)
 
     def faces_of(self, part: int) -> List[int]:
         return self.faces_a if part == self.a else self.faces_b
@@ -348,7 +350,7 @@ def prepare(asm: Assembly, connections: Sequence[Connection], tolerance: float,
         conn.master = conn.b if conn.slave == conn.a else conn.a
         slave, master = asm.parts[conn.slave], asm.parts[conn.master]
         master_edge = mean_edge(master.mesh, conn.faces_of(conn.master)) or master.edge
-        conn.tolerance = tolerance + INTERFACE_SHARE * master_edge
+        conn.tolerance = tolerance + INTERFACE_SHARE * master_edge + conn.reach
         if conn.kind == CONTACT:
             contacts += 1
             conn.name = "C%d" % contacts
@@ -559,7 +561,8 @@ def _surface(out: List[str], name: str, part: PartMesh, faces: Iterable[int],
 def ccx_deck(asm: Assembly, connections: Sequence[Connection],
              boundary: Sequence[Tuple[str, int, float, List[int]]], forces: Dict[int, List[float]],
              stabilisers: Sequence[Stabiliser] = (), temperature: Optional[Tuple[float, float]] = None,
-             modes: int = 0, buckling: int = 0, mode_stress: bool = False) -> str:
+             modes: int = 0, buckling: int = 0, mode_stress: bool = False, bolts: Sequence[Any] = (),
+             fits: Sequence[Any] = ()) -> str:
     """The CalculiX input deck of the assembly: every part's elements with its own material, the bonded
     connections as ``*TIE``, the contacts as surface-to-surface ``*CONTACT PAIR``, the supports
     (``boundary``: (set name, direction, value, nodes) as :func:`fem.support_sets` gives them), the
@@ -567,7 +570,10 @@ def ccx_deck(asm: Assembly, connections: Sequence[Connection],
     iterated (the whole load in the first increment; CalculiX cuts it when that does not converge).
     ``temperature`` = (stress-free, loaded) in degrees C heats every part. ``modes`` writes a frequency
     step instead (with each mode's stresses when ``mode_stress``), ``buckling`` a buckling step; both are
-    linear, so they take no contact."""
+    linear, so they take no contact. ``bolts`` (:class:`fem_bolts.Bolt`, cut) are tightened
+    and ``fits`` (:class:`fem_fits.Fit`, with twins) pressed together in a step of their own before the loads."""
+    from . import fem_bolts, fem_fits
+
     out: List[str] = ["** written by OpenFillet (analyze_assembly_stress); units mm, N, MPa, t/mm^3", "*NODE, NSET=Nall"]
     for part in asm.parts:
         for nid in sorted(part.mesh.nodes):
@@ -580,9 +586,10 @@ def ccx_deck(asm: Assembly, connections: Sequence[Connection],
         out += ["%d,%s,%s,%s" % (nid, fem._fmt(p[0]), fem._fmt(p[1]), fem._fmt(p[2])) for nid, p in extra]
         out.append("*NODE, NSET=Nground")
         out += ["%d,%s,%s,%s" % (nid, fem._fmt(p[0]), fem._fmt(p[1]), fem._fmt(p[2])) for nid, p in ground]
+    out += fem_bolts.deck_nodes(asm, bolts) + fem_fits.deck_nodes(asm, fits)
     for part in asm.parts:
         out.append("*ELEMENT, TYPE=C3D10, ELSET=P%d" % (part.index + 1))
-        for i, t in enumerate(part.mesh.tets):
+        for i, t in enumerate(fem_bolts.deck_tets(part, bolts) if bolts else part.mesh.tets):
             out.append("%d,%s" % (part.first_element + i, ",".join(str(n) for n in t)))
     for st in stabilisers:
         for element, copy, gnode, k in st.elements:  # one set each, as in fem._ccx_general
@@ -596,6 +603,7 @@ def ccx_deck(asm: Assembly, connections: Sequence[Connection],
         for copy, n in equations:
             for dof in (1, 2, 3):
                 out += ["2", "%d,%d,1.,%d,%d,-1." % (copy, dof, n, dof)]
+    out += fem_bolts.equations(bolts) + fem_fits.equations(asm, fits)
     owners: Dict[int, List[Tuple[int, int]]] = {}
     contact = [c for c in connections if c.kind == CONTACT]
     for conn in connections:
@@ -607,7 +615,7 @@ def ccx_deck(asm: Assembly, connections: Sequence[Connection],
             if not conn.nodes:
                 continue  # every node of the interface is held by a support
             out.append("*SURFACE, NAME=S%s, TYPE=NODE" % conn.name)
-            out += ["%d," % n for n in conn.nodes]
+            out += ["%d," % n for n in fem_fits.tied_nodes(conn, fits)]
             # the nodes were chosen here, so the tolerance only has to let all of them through; ADJUST=NO
             # leaves them where the mesher put them
             out += ["*TIE, NAME=%s, POSITION TOLERANCE=%s, ADJUST=NO" % (conn.name, fem._fmt(4.0 * conn.tolerance)),
@@ -633,13 +641,15 @@ def ccx_deck(asm: Assembly, connections: Sequence[Connection],
                 raise ToolError("natural frequencies need every part's density: %s has none" % part.label)
             out += ["*DENSITY", fem._fmt(m.density_kg_m3 * fem.KG_M3_TO_T_MM3)]
         out.append("*SOLID SECTION, ELSET=P%d, MATERIAL=MAT%d" % (part.index + 1, part.index + 1))
+    twins = fem_bolts.node_sets(bolts) + fem_fits.node_sets(fits)
     if temperature is not None:
         # the soft springs' nodes too: CalculiX wants a temperature for every node
         out += ["*INITIAL CONDITIONS, TYPE=TEMPERATURE"] + [
-            "%s,%s" % (name, fem._fmt(temperature[0])) for name in ["Nall"] + (["Ncopies", "Nground"] if extra else [])]
+            "%s,%s" % (name, fem._fmt(temperature[0])) for name in ["Nall"] + (["Ncopies", "Nground"] if extra else []) + twins]
     if (modes > 0 or buckling) and contact:
         raise ToolError("natural frequencies and buckling factors are linear analyses: contacts cannot open or slide "
                         "in them")
+    begin = len(out)
     if modes > 0:
         out += ["*STEP", "*FREQUENCY", "%d" % modes]
     elif buckling:
@@ -653,6 +663,7 @@ def ccx_deck(asm: Assembly, connections: Sequence[Connection],
                 "%s,0.1,1,%d" % (fem._fmt(CONTACT_COUNT_CHANGE), CONTACT_ITERATIONS)]
     else:
         out += ["*STEP", "*STATIC"]
+    start, opened = out[begin:], len(out)
     lines = ["%s,%d,%d,%s" % (name, dof, dof, "0." if value == 0 else fem._fmt(value))
              for name, dof, value, _nodes in boundary]
     if ground:
@@ -670,12 +681,17 @@ def ccx_deck(asm: Assembly, connections: Sequence[Connection],
         out += ["*NODE FILE", "U"] + (["*EL FILE", "S"] if mode_stress else []) + ["*END STEP"]
         return "\n".join(out) + "\n"
     if temperature is not None:
-        out += ["*TEMPERATURE", "Nall,%s" % fem._fmt(temperature[1])]
+        out += ["*TEMPERATURE"] + ["%s,%s" % (name, fem._fmt(temperature[1])) for name in ["Nall"] + twins]
+    at = len(out)
     out += ["*NODE FILE", "U,RF", "*EL FILE", "S"]
     if contact:
         out += ["*CONTACT FILE", "CDIS,CSTR"]
         for conn in contact:
             out += ["*CONTACT PRINT, SLAVE=S%s, MASTER=M%s" % (conn.name, conn.name), "CF"]
+    if bolts or fits:
+        loads = out[opened + (len(lines) + 1 if lines else 0):at]
+        start = start + (fem_bolts.controls(bolts, forces, temperature is not None) if contact and bolts else [])
+        return "\n".join(out[:begin] + fem_bolts.steps(bolts, start, lines + fem_fits.pushes(fits), loads, out[at:])) + "\n"
     out.append("*END STEP")
     return "\n".join(out) + "\n"
 

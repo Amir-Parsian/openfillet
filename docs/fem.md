@@ -850,10 +850,10 @@ singularity, see below).
   larger safety factor for them.
 - **One solid, no contact.** Assemblies, bolts, press fits and parts that only touch are not analysed;
   analyse one part at a time with its supports and loads as faces. Several parts with their own
-  materials, bonded where they touch or in contact, are the job of
+  materials, bonded where they touch, in contact, bolted or pressed together, are the job of
   [`analyze_assembly_stress`](fem-assembly.md).
 - **Supports.** Faces are held (in all or some directions), moved by a set amount, on a symmetry plane
-  or on linear springs. Bolt preload, contact and springs that stiffen or only push (a part lifting off a
+  or on linear springs. Bolt preload (see [several parts](fem-assembly.md#tightened-bolts)), contact and springs that stiffen or only push (a part lifting off a
   floor) are not offered; a fixed face is stiffer than a real support. A spring's direction does not
   turn with the part (fine for small deflections). Springs cannot share faces with fixed faces or other
   springs. An inclined symmetry plane's reaction is not reported, and the equilibrium check is skipped.

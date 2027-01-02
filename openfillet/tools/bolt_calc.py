@@ -73,8 +73,9 @@ def thread_geometry(size: str) -> Dict[str, float]:
 
 
 def preload(size: str, property_class: str = "8.8", friction: float = FRICTION, head_friction: Optional[float] = None,
-            utilization: float = UTILIZATION, head: str = "socket") -> Dict[str, Any]:
-    """Assembly preload and tightening torque (VDI 2230, see the module docstring)."""
+            utilization: float = UTILIZATION, head: str = "socket", torque: Optional[float] = None) -> Dict[str, Any]:
+    """Assembly preload and tightening torque (VDI 2230, see the module docstring). With ``torque`` (N m) the
+    preload that torque gives, and the share of the yield strength it uses."""
     if property_class not in PROPERTY_CLASSES:
         raise ToolError("unknown property class %r; use one of %s" % (property_class, ", ".join(PROPERTY_CLASSES)))
     if not 0.04 <= friction <= 0.3:
@@ -104,6 +105,11 @@ def preload(size: str, property_class: str = "8.8", friction: float = FRICTION, 
     dh = standards.clearance(s, "normal")
     dkm = (dw + dh) / 2.0
     pitch_part, thread_part, head_part = 0.16 * P, 0.58 * d2 * friction, mu_k * dkm / 2.0
+    if torque is not None:
+        if torque <= 0:
+            raise ToolError("torque must be positive (N m)")
+        fm = torque * 1000.0 / (pitch_part + thread_part + head_part)
+        utilization = _r(fm / As * math.sqrt(1.0 + 3.0 * k * k) / rp, 3)
     ma = fm * (pitch_part + thread_part + head_part) / 1000.0
     tension = fm / As
     torsion = fm * (d2 / 2.0) * (P / (math.pi * d2) + 1.155 * friction) / (math.pi / 16.0 * d0 ** 3)
@@ -181,6 +187,8 @@ def register(reg: ToolRegistry) -> None:
                             "0.14 to 0.18 dry or stainless.", minimum=0),
             "head_friction": num("Head bearing friction mu_K (default: as friction).", minimum=0),
             "utilization": num("Fraction of the yield strength used when tightening (default 0.9).", minimum=0),
+            "torque": num("A tightening torque in N*m: the preload it gives, instead of the one for utilization.",
+                          minimum=0),
             "head": enum("Head whose bearing face sets the friction radius.", HEADS, default="socket"),
             "tapped_material": string("Material of the part the screw is tapped into, e.g. 'aluminium 6061', "
                                       "'S235', 'grey cast iron', 'PA12'."),
@@ -195,7 +203,8 @@ def register(reg: ToolRegistry) -> None:
     def bolt_joint(ctx: Any, a: Dict[str, Any]):
         try:
             out = preload(a["size"], a.get("property_class") or "8.8", float(a.get("friction") or FRICTION),
-                          a.get("head_friction"), float(a.get("utilization") or UTILIZATION), a.get("head") or "socket")
+                          a.get("head_friction"), float(a.get("utilization") or UTILIZATION), a.get("head") or "socket",
+                          float(a["torque"]) if a.get("torque") is not None else None)
         except ValueError as exc:
             raise ToolError(str(exc))
         name, category, rm = None, "", a.get("tensile_strength_mpa")

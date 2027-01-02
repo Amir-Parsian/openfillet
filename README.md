@@ -330,7 +330,9 @@ About 120 tools, grouped by what they do, most with a link to their guide.
   off), and moving parts that only their own inertia holds (inertia relief), with the loads a dynamic
   simulation found. See [docs/fem.md](docs/fem.md).
 - stress analysis of several parts together, each with its material, bonded or in contact with
-  friction: each part's stress and safety factor and the force every connection carries. See
+  friction: each part's stress and safety factor and the force every connection carries. Bolts are
+  tightened first, for the bolt force and clamping left under load and whether the joint opens or slips,
+  and shafts pressed into hubs by an interference. See
   [docs/fem-assembly.md](docs/fem-assembly.md).
 - vibration, shock and drop: how much a part moves and whether it holds when it is shaken over a
   range of frequencies, hit by a shock pulse or dropped on a floor, with damping. See
@@ -416,7 +418,8 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
 - Stress analysis: plasticity for one solid and one load application only (no cyclic plasticity, creep
   or fracture); fatigue is a stress-life estimate for one load that repeats; buckling is linear
   (buckling factors, no post-buckling) ([stress analysis](docs/fem.md#limits)). Several parts together
-  are elastic only, without bolt preload, press fits or sliding to a new position
+  are elastic only, without sliding to a new position; tightened bolts have plain shanks and do not
+  settle, and press fits are round and stay bonded
   ([several parts](docs/fem-assembly.md#limits)).
 - Vibration: random vibration (PSD), loads out of step with each other, a measured shock history,
   rebound after a drop ([vibration](docs/vibration.md#limits)).
