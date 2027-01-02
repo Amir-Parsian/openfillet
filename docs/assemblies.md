@@ -100,6 +100,28 @@ the copilot can check how parts meet after a joint has moved them. In the web ap
 assembly is shown part by part, so a picked face names the part (`Bearing_1: Face3`) and "mate this
 face with that one" works.
 
+## Mating parts by hand
+
+In the app you can put an assembly together without the copilot:
+
+1. Select two or more parts (Shift-click) and click **Assembly** in the ribbon. The first one is grounded. Select
+   another part later and **Add part** puts it in.
+2. Click **Mate** and pick a face or an edge on each of two parts: flat faces meet at their centres, round faces and
+   circular edges share their axis (the table [above](#how-it-works) says where each puts the joint). The second part
+   comes to the first.
+3. Choose the joint: fixed, revolute, slider, cylindrical, ball or distance. The 3D view shows where the part
+   goes. **Flip** turns it round; the offset leaves a gap. **Limit the motion** sets how far the joint turns or slides,
+   and the form says where it is now on that scale.
+4. **Mate** applies it, as one version.
+
+Joints show as round buttons in the 3D view (**Joints** hides them). Click one, or the joint in the design tree, to
+**Edit** it (pick a new face or edge on each part to move it), **Flip**, **Suppress** or **Delete** it. **Ground** fixes the
+selected part in place, or frees it. **Pattern** repeats a part of the assembly, and **Move** drags one that no joint
+holds.
+
+The other joints (parallel, perpendicular, angle, rack and pinion, screw, gears, belt) are made by asking
+the copilot; here they can be suppressed and deleted. Mating needs FreeCAD 1.0 or newer.
+
 ## Motion studies
 
 **`motion_study`** drives one revolute, slider or cylindrical joint through a range, solves the
@@ -405,5 +427,8 @@ same for the project's model.
 - On a board, parts are turned in quarter turns onto their flattest side by their bounding box, and
   placed in the order of their size. Nothing checks that a part would rest that way, and the layout
   is for looking at the parts: it is not a nesting for cutting or a print bed.
+- A few hundred parts work well, but plan for up to about 60 joints in one assembly: FreeCAD's solver gets
+  slow beyond that. Measured figures:
+  [Large and slow models](performance.md).
 - Sub-assemblies are treated as rigid parts by the joints; the interference check and the bill of
   materials look inside them.

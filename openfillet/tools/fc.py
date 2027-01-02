@@ -18,10 +18,11 @@ from __future__ import annotations
 import contextlib
 import math
 import warnings
-from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
 
 from ..untrusted import quote
 from .materials import object_material
+from .recompute import Activity, Stopped, note_from, recompute, roll_back, touched_names
 from .registry import Tool, ToolContext, ToolError
 
 TRANSACTION_PREFIX = "Copilot: "
@@ -134,6 +135,24 @@ def document_shape(obj):
     except Exception:
         pass
     return shape
+
+
+def placed_shape(obj) -> Tuple[Any, Any]:
+    """``obj``'s shape and its placement in document coordinates, without copying the geometry: shapes
+    of links to one object are partners (``isPartner``). The shape belongs to the object: don't change or
+    mesh it (meshing changes the bounding box FreeCAD reports for it); see :func:`document_shape`."""
+    if is_link(obj) or in_container(obj):
+        try:
+            shape = global_shape(obj)
+            if not shape.isNull():
+                return shape, shape.Placement
+        except Exception:
+            pass
+    shape = obj.Shape
+    try:
+        return shape, global_placement(obj)
+    except Exception:
+        return shape, shape.Placement
 
 
 def in_container(obj) -> bool:
@@ -309,6 +328,14 @@ def _ref(obj) -> str:
     return obj.Name if obj.Label == obj.Name else "%s (label %r)" % (obj.Name, obj.Label)
 
 
+class _Previewed(Exception):
+    """Ends a previewed tool call after its recompute, so that it is rolled back like a failed one."""
+
+    def __init__(self, value: Any) -> None:
+        super().__init__("previewed")
+        self.value = value
+
+
 class Later:
     """Placeholder for an object description that is computed after the recompute."""
 
@@ -339,6 +366,7 @@ class FreeCADContext(ToolContext):
         self.undo_turns: List[List[Tuple[str, str]]] = []
         self.redo_turns: List[List[Tuple[str, str]]] = []
         self.python_namespace: Optional[Dict[str, Any]] = None
+        self.activity: Optional[Activity] = None  # the web app's: what runs, and whether the user stopped it
         # When set, file tools only read and write inside this folder (the web app's project files).
         self.file_root: Optional[str] = None
         # Create and remove linked objects in two undo steps (FreeCAD < 1.1; see PREPARE_SUFFIX).
@@ -605,7 +633,22 @@ class FreeCADContext(ToolContext):
             return [self.resolve(v) for v in value]
         return value
 
-    def invoke(self, tool: Tool, args: Dict[str, Any]) -> Any:
+    def preview(self, tool: Tool, args: Dict[str, Any], look: Callable[[Any], Any]) -> Any:
+        """What ``tool`` would do, without doing it: runs it, gives its result to ``look`` while the
+        changed model is there, and rolls everything back the way a failed tool is. Returns what
+        ``look`` returned. The steps undo_turn and redo_turn know stay as they were."""
+        if not tool.mutates:
+            raise ToolError("%s changes nothing, so it has no preview" % tool.name)
+        redo = list(self.redo_turns)
+        try:
+            self.invoke(tool, args, look)
+        except _Previewed as done:
+            return done.value
+        finally:
+            self.redo_turns = redo
+        raise AssertionError("unreachable")  # pragma: no cover
+
+    def invoke(self, tool: Tool, args: Dict[str, Any], look: Optional[Callable[[Any], Any]] = None) -> Any:
         if not tool.mutates:
             return self._ran(tool, args, self.resolve(tool.func(self, args)))
 
@@ -616,11 +659,13 @@ class FreeCADContext(ToolContext):
         name = TRANSACTION_PREFIX + tool.name
         undo_before = _undo_names(doc)
         self._prepared = []
+        touched, target = touched_names(doc), doc
+        note_from(self.activity)
         doc.openTransaction(name)
         try:
             result = tool.func(self, args)
             target = self.App.ActiveDocument or doc
-            target.recompute()
+            recompute(target, self.activity)
             after_bad = self.invalid_objects(target)
             new_bad = {k: v for k, v in after_bad.items() if k not in before_bad}
             if new_bad and self._drawings_follow(target, new_bad):
@@ -633,7 +678,13 @@ class FreeCADContext(ToolContext):
                     "adjust the parameters and try again." % details
                 )
             result = self.resolve(result)
-        except BaseException:
+            if look is not None:
+                raise _Previewed(look(result))
+        except BaseException as exc:
+            # (after Stop only what was computed is computed again)
+            if self.activity is not None:
+                self.activity.stage("Taking the change back", can_stop=False)
+            partly = isinstance(exc, Stopped) and not self._prepared and target.Name == doc.Name
             try:
                 doc.abortTransaction()
                 self._undo_prepared(doc)
@@ -641,7 +692,10 @@ class FreeCADContext(ToolContext):
                     obj = doc.getObject(obj_name)
                     if obj is not None and getattr(obj, "Visibility", visible) != visible:
                         obj.Visibility = visible
-                doc.recompute()
+                if partly:
+                    roll_back(doc, touched)
+                else:
+                    doc.recompute()
             except Exception:  # pragma: no cover
                 pass
             raise

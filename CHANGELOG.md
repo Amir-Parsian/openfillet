@@ -14,6 +14,15 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   automatic constraints, dimensions you can type, dragging, trim, construction geometry and undo. FreeCAD's solver
   works out every step, and the panel says what is still free and which constraints conflict. Finish goes on to
   Extrude or Pocket. See [docs/sketch-editor.md](docs/sketch-editor.md).
+- **Build by hand in the app**, without asking the copilot: the ribbon and Ctrl+K add a box, cylinder, cone, sphere or
+  tube (at a position or on the picked face, sizes with units), join, cut and intersect the picked solids, repeat
+  and mirror a part, move and turn it with handles in the 3D view or typed values, and mate two parts of an
+  assembly at the faces or edges you pick (fixed, revolute, slider, cylindrical, ball, distance; flip, offset,
+  limits). Each shows a preview first and is one version in the history. Joints show in the 3D view; click one to
+  edit, flip, suppress or delete it. See [docs/editing.md](docs/editing.md#build-by-hand) and
+  [docs/assemblies.md](docs/assemblies.md#mating-parts-by-hand).
+- `create_primitive` makes tubes and places a shape on a face (`on_face`), `pattern` can `join` the copies with the
+  original, and `create_assembly` takes the `parts` to put in.
 - **G-code for your own CNC machine**: `cnc_machine` saves a machine in the project (`cnc-machines.json`): its
   controller, travel, spindle and feed limits, tool numbers, tool length and work offsets, tool change, where
   Z goes, program number, and its own start and end lines. `generate_toolpaths` then posts for it, warns when a
@@ -21,9 +30,17 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   control. A sample program shows the format before anything is cut. See
   [docs/cam.md](docs/cam.md#your-machine).
 - `generate_toolpaths` also posts for **Fanuc** and **Haas** controllers.
+- **Programs for a CNC lathe**: `generate_lathe_program` reads the profile of a round solid and writes the program that
+  turns it from bar or tube, for Fanuc, Haas or LinuxCNC: facing, roughing, finishing with nose radius compensation,
+  grooves, drilling and boring, outside and internal threads, parting off, and a second program for the chuck end when it
+  needs one. The program is read back and checked against the part, and `estimate_cost` uses its time. `cnc_machine`
+  saves a lathe with `type: "lathe"`. See [docs/turning.md](docs/turning.md).
+- `openfillet mcp --groups cam,recognition` offers an AI app the modelling tools and only the groups it needs: about 62 kB
+  of tool definitions instead of 285 kB.
 - **Rigid tapping**: `generate_toolpaths` taps the `hole` tool's threads with `tap` on Fanuc and Haas (`G84`, `G74`) and
   LinuxCNC (`G33.1`), and `spot_drill_diameter` spots the holes first and chamfers the threaded ones. `cnc_machine`
-  saves whether the machine can (`rigid_tapping`), its taps and Fanuc's M code for it. See
+  saves whether the machine can (`rigid_tapping`), its taps and Fanuc's M code for it. For a tap that ends in a point,
+  `tap_point` (or `point` of the saved tap) makes it go that much deeper. See
   [docs/cam.md](docs/cam.md#what-it-machines).
 - **Several mills in one program**: with `smaller_tools`, `generate_toolpaths` lets smaller end mills mill what the larger
   ones leave (inside corners, narrow pockets and slots, small cut-outs), and `face_tool_diameter` faces the
@@ -80,6 +97,11 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Changed
 
+- **Large assemblies are much faster, and slow models no longer freeze the app.** A part used several times is
+  meshed and sent to the 3D view once, and after a change only what changed is. With 200 parts, a changed
+  dimension shows after 0.7 seconds instead of 6. While FreeCAD computes, a line in the 3D view says which
+  feature it is at, and **Stop** takes the change back, now also for toolbar commands and edits in the
+  Properties panel. Measured figures and the practical limits: [docs/performance.md](docs/performance.md).
 - The MCP entry the README's examples add is called `openfillet` (it was `freecad`). Entries you already
   have keep working.
 
@@ -90,6 +112,11 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Fixed
 
+- `delete_objects` with `with_dependents`, which the ribbon's **Delete** uses, deleted the whole assembly with a joint or a
+  part. It now deletes the part and its joints, or the joint alone.
+- FreeCAD could crash at the next joint after a step that added parts to an assembly (`pattern_part`) had been rolled back.
+- On FreeCAD 26.3, `generate_toolpaths` moved from one pocket or cut-out to the next 3 mm above the stock, whatever
+  `clearance` said, which could hit clamps or vise jaws. These moves now run at the clearance height, as on FreeCAD 1.0.
 - macOS with Python from python.org: `openfillet models`, `openfillet install-freecad` and everything else that
   runs outside FreeCAD failed with `CERTIFICATE_VERIFY_FAILED`, because this Python has no certificates of its own.
   OpenFillet now uses those of macOS. When a certificate still can't be checked, the message says what to do.

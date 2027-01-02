@@ -51,6 +51,11 @@ JSON API (all paths under ``/api``)::
     POST   /projects/<id>/command             {tool, args} -> {tool, changed, result}: a toolbar command
                                            (fillet, measure, ...; service.COMMAND_TOOLS) run directly
     POST   /projects/<id>/sketch              {action, session, rev, ...}: the sketch editor (sketches.py)
+    POST   /projects/<id>/preview             {tool, args} -> {tool, result, scene, moved, hidden}: what such a
+                                           command would do; the model is not changed (scene/direct.py)
+    GET    /projects/<id>/placement?object=Box
+                                           whether the object can be dragged, or what else places it
+    GET    /projects/<id>/joints              the assemblies' parts and joints, for the 3D view
     GET    /projects/<id>/events?turn=T       Server-Sent Events of a turn (replayable)
     POST   /projects/<id>/stop | undo | redo | reset
                                            undo / redo step the model back / forward one version;
@@ -172,8 +177,12 @@ ROUTES: List[Tuple[str, "re.Pattern[str]", str]] = [
         ("POST", r"/api/projects/%s/chat" % _PID, "chat"),
         ("POST", r"/api/projects/%s/command" % _PID, "command"),
         ("POST", r"/api/projects/%s/sketch" % _PID, "sketch"),
+        ("POST", r"/api/projects/%s/preview" % _PID, "preview"),
+        ("GET", r"/api/projects/%s/placement" % _PID, "placement"),
+        ("GET", r"/api/projects/%s/joints" % _PID, "joints"),
         ("GET", r"/api/projects/%s/events" % _PID, "events"),
         ("POST", r"/api/projects/%s/stop" % _PID, "stop"),
+        ("GET", r"/api/projects/%s/progress" % _PID, "progress"),
         ("POST", r"/api/projects/%s/undo" % _PID, "undo"),
         ("POST", r"/api/projects/%s/redo" % _PID, "redo"),
         ("GET", r"/api/projects/%s/history" % _PID, "history"),
@@ -649,7 +658,7 @@ class Handler(BaseHTTPRequestHandler):
             shutil.rmtree(os.path.dirname(path), ignore_errors=True)
 
     def h_mesh(self, pid: str) -> None:
-        mesh = self.svc.mesh(pid)
+        mesh = self.svc.mesh(pid, self.query.get("base") or "")
         headers = {"Cache-Control": "no-cache", "ETag": mesh.etag, "Vary": "Accept-Encoding"}
         if mesh.etag in [t.strip() for t in (self.headers.get("If-None-Match") or "").split(",")]:
             self._headers(304, "application/json; charset=utf-8", None, headers)
@@ -745,6 +754,16 @@ class Handler(BaseHTTPRequestHandler):
     def h_sketch(self, pid: str) -> None:
         self._json(self.svc.sketches.handle(pid, self._body_json()))
 
+    def h_preview(self, pid: str) -> None:
+        data = self._body_json()
+        self._json(self.svc.preview_command(pid, data.get("tool"), data.get("args")))
+
+    def h_placement(self, pid: str) -> None:
+        self._json(self.svc.placement(pid, self.query.get("object") or ""))
+
+    def h_joints(self, pid: str) -> None:
+        self._json(self.svc.joints(pid))
+
     def h_events(self, pid: str) -> None:
         turn = self.svc.turn(pid, self.query.get("turn") or "")
         since = 0
@@ -772,6 +791,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def h_stop(self, pid: str) -> None:
         self._json({"stopping": self.svc.stop(pid)})
+
+    def h_progress(self, pid: str) -> None:
+        self._json(self.svc.progress(pid))
 
     def h_undo(self, pid: str) -> None:
         self._json(self.svc.undo(pid))

@@ -119,7 +119,15 @@
       opts.headers["Content-Type"] = "application/json";
       opts.body = JSON.stringify(body);
     }
-    const res = await fetch(url, opts);
+    // what changes the model can take a while: progress.js shows how far it is, with Stop
+    const slow = method === "POST" && /\/(command|undo|redo|restore)$/.test(url) && window.CopilotProgress;
+    const done = slow ? window.CopilotProgress.watch() : null;
+    let res;
+    try {
+      res = await fetch(url, opts);
+    } finally {
+      if (done) done();
+    }
     let data = null;
     if ((res.headers.get("Content-Type") || "").includes("json")) data = await res.json();
     // A remote model service the user has not allowed yet: ask (consent.js), then try once more.
@@ -462,6 +470,7 @@
   // turns
   // ------------------------------------------------------------------
   function setBusy(busy) {
+    if (!busy && state.toolDone) { state.toolDone(); state.toolDone = null; }
     state.busy = busy;
     els.transcript.classList.toggle("busy", busy);
     if (window.CopilotCost) window.CopilotCost.onBusy(busy);
@@ -538,8 +547,11 @@
         closeAssistant();
         addEntry({ kind: "tool", id: ev.id, name: ev.name, args: ev.args, state: "running", result: "" });
         setStatus(`Running ${ev.name}…`);
+        if (state.toolDone) state.toolDone();
+        if (window.CopilotProgress) state.toolDone = window.CopilotProgress.watch();
         break;
       case "tool_end": {
+        if (state.toolDone) { state.toolDone(); state.toolDone = null; }
         let t = state.entries.find((e) => e.kind === "tool" && e.id === ev.id);
         if (!t) t = addEntry({ kind: "tool", id: ev.id, name: ev.name, args: {} });
         Object.assign(t, { state: ev.state, result: ev.result, duration: ev.duration, images: ev.images });
@@ -1319,6 +1331,10 @@
         state.handsOn = new window.CopilotHandsOn(state.viewer, { load: loadPhysics, notify: toast });
       }
       applyViewPrefs();
+      if (window.CopilotProgress) {
+        window.CopilotProgress.init({ h, root: els.viewer, projectId: () => (state.project ? state.project.id : null),
+          stop: () => (state.busy ? stop() : api("POST", projectUrl(state.project.id, "/stop")).catch((err) => toast(err.message, "error"))) });
+      }
     } catch (err) {
       els.viewer.append(h("div", { class: "viewer-message", text: `The 3D view could not start: ${err.message}` }));
     }
@@ -1344,10 +1360,15 @@
     const pid = state.project.id;
     if (m.loading) { m.again = reason; return; }
     m.loading = true;
+    const done = window.CopilotProgress ? window.CopilotProgress.watch() : null;
     try {
       const headers = {};
-      if (m.etag && m.pid === pid) headers["If-None-Match"] = m.etag;
-      const res = await fetch(projectUrl(pid, "/mesh"), { headers, cache: "no-store" });
+      let url = projectUrl(pid, "/mesh");
+      if (m.etag && m.pid === pid) {
+        headers["If-None-Match"] = m.etag;
+        url += `?base=${encodeURIComponent(m.etag)}`; // leave out the triangles this page has
+      }
+      const res = await fetch(url, { headers, cache: "no-store" });
       if (!state.project || state.project.id !== pid) return;
       const fit = !!m.fit;  // asked for by a command that changed how much there is to see
       m.fit = false;
@@ -1358,8 +1379,9 @@
       if (!state.project || state.project.id !== pid) return;
       const same = m.pid === pid;
       m.pid = pid;
-      m.etag = res.headers.get("ETag");
+      m.etag = null; // (all of it again if this one cannot be shown)
       v.load(data, { highlightChanges: same && !fit && reason !== "open" && reason !== "reload" });
+      m.etag = res.headers.get("ETag");
       if (fit) v.fit();
       state.results.etag = null; // the model changed: ask whether the last analysis still fits it
       renderObjectsMenu();
@@ -1370,9 +1392,15 @@
       else toast(`The 3D view could not be updated: ${err.message}`, "error");
     } finally {
       m.loading = false;
+      if (done) done();
       if (m.again) { const again = m.again; m.again = null; refreshMesh(again); }
-      // the model may have changed: read the shown properties again (after load() dropped stale picks)
-      else if (state.project && state.project.id === pid) updateProperties(true);
+      // the model may have changed: read the shown properties again, once load() has dropped stale picks and
+      // the tree the objects that are gone (a deleted joint changes nothing in the view: this is done first)
+      else {
+        Promise.resolve(state.tree.asked).then(() => {
+          if (!m.loading && state.project && state.project.id === pid) updateProperties(true);
+        });
+      }
       if (state.project && state.project.id === pid) {
         refreshResults();
         if (window.CopilotSimulation && state.simReady) window.CopilotSimulation.refresh();  // the dynamics run, the studies
@@ -1509,6 +1537,7 @@
       treeNode, treePath,
       tree: () => (state.tree.data && state.tree.data.objects) || [],
       changed: afterCommand, viewChanged, ask: askCopilot,
+      toggleHandsOn, showView: () => { if (els.viewerPane.hidden) setViewerCollapsed(false); },
       filesChanged: () => { if (state.project) refreshMeta(state.project.id); },
     });
     state.ribbonReady = true;
@@ -1697,6 +1726,7 @@
     refreshTree();
     refreshMesh(reason);
     if (window.CopilotHistory) window.CopilotHistory.changed();  // Undo/Redo and the version history
+    if (window.CopilotBuild) window.CopilotBuild.modelChanged();  // the assemblies' joints
   }
 
   // ------------------------------------------------------------------
@@ -1752,12 +1782,19 @@
   }
 
   /** Fetch the design tree when it changed (the server answers 304 otherwise). */
-  async function refreshTree() {
+  /** Read the design tree again. Resolves when it is up to date. */
+  function refreshTree() {
     const t = state.tree;
-    if (!state.project) return;
-    const pid = state.project.id;
-    if (t.loading) { t.again = true; return; }
+    if (!state.project) return Promise.resolve();
+    if (t.loading) { t.again = true; return t.asked; }
     t.loading = true;
+    t.asked = readTree();
+    return t.asked;
+  }
+
+  async function readTree() {
+    const t = state.tree;
+    const pid = state.project.id;
     try {
       const headers = {};
       if (t.etag && t.pid === pid) headers["If-None-Match"] = t.etag;
@@ -1777,7 +1814,7 @@
       if (state.project && state.project.id === pid && t.pid !== pid) { t.error = err.message; renderTree(); }
     } finally {
       t.loading = false;
-      if (t.again) { t.again = false; refreshTree(); }
+      if (t.again) { t.again = false; await refreshTree(); }
     }
   }
 
@@ -2255,6 +2292,12 @@
       keywords: ["import", "open", "restore", "backup", "archive", "load", "ofproj"] });
     projectCmd("delete", "Delete the project…", () => projectAction("delete"), {
       detail: "With its model, files and conversation", keywords: ["remove", "trash", "erase"] });
+
+    if (window.CopilotBuild) {  // shapes, join and cut, moving, mates: as the ribbon offers them now
+      for (const c of window.CopilotBuild.searchCommands()) {
+        projectCmd(c.id, c.title, c.run, { detail: c.detail, keywords: c.keywords, disabled: needProject || c.why || "" });
+      }
+    }
 
     // the 3D view
     const noView = needProject || (v ? "" : "The 3D view is not available");

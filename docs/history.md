@@ -53,7 +53,7 @@ rewrites without a real change:
 - the document's label
 - the objects' "touched" flags
 - the shapes' BREP files, which gain a triangulation once a shape is shown; a geometric signature of
-  each shape replaces them (its type, the counts of solids, faces and edges, volume, area, bounding
+  each shape, in the part's own coordinates, and its placement replace them (its type, the counts of solids, faces and edges, volume, area, bounding
   box and vertices; the box is measured on a copy without the triangulation, because FreeCAD
   otherwise measures the triangles, which are smaller than a curved face)
 

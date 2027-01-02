@@ -30,7 +30,7 @@
 | `tools` | `llm.types`, `drawing2d`, `dynamics`, `cfd`, `cam`, `slicing`; `scene` (plots, pictures) and FreeCAD imported lazily | Registry, validation, FreeCAD tool modules |
 | `dynamics` | stdlib | Rigid-body simulation: bodies, joints, springs, contact, the time stepper; assemblies as plain data in, reports out (no FreeCAD). Also the model as bodies and joints for the page's hands-on mode |
 | `cfd` | stdlib | Flow analysis: fluids, the OpenFOAM case, finding and running OpenFOAM, reading its mesh and fields, forces and flows (no FreeCAD) |
-| `cam` | stdlib | Feeds and speeds, G-code posting (per controller and per machine) and timing, the SVG preview, the material-removal simulation (no FreeCAD; the toolpaths come from FreeCAD's CAM workbench in `tools/cam_tools.py`) |
+| `cam` | stdlib | Feeds and speeds, G-code posting (per controller and per machine) and timing, the SVG preview, the material-removal simulation (no FreeCAD; the toolpaths come from FreeCAD's CAM workbench in `tools/cam_tools.py`); lathe programs, planned, posted and checked |
 | `slicing` | stdlib; `desktop.freecad`'s path helpers | Finding and running an installed slicer, its profiles, 3MF writing, results and the estimate without a slicer (no FreeCAD) |
 | `agent` | `llm`, `tools` | UI-agnostic loop with event callbacks and an executor hook |
 | `scene` | `tools`, `dynamics`; FreeCAD imported lazily | The model as named triangles, colours, software renderer, PNG; the page's design tree and properties; the appearance library, environments and the picture renderer; the model read for hands-on mode |
@@ -203,6 +203,12 @@ upload, since the standard library cannot. See [attachments.md](attachments.md).
 
 The model can therefore experiment safely, and the user gets one Ctrl+Z step per AI action.
 
+A preview is the same with a different end: `FreeCADContext.preview(tool, args, look)` runs the tool and its checks,
+calls `look` on the result and then always takes the rollback path of a failed tool, prepare step included. So it shows
+exactly what the command will do. FreeCAD's assembly keeps pointers to the parts it last solved for its
+own "undo solve", which a new joint triggers; after a rollback they can point at removed parts, so
+`assembly_api.new_joint` clears them first.
+
 One exception: FreeCAD 1.0 corrupts a document when an undo or redo step removes an object whose link
 properties are set (an `App::Link`, an assembly joint), which is what undoing its creation and redoing its
 removal do. The step stops half way, the freed object stays in the document's object list, and the next
@@ -358,6 +364,7 @@ the web app, and the whole format layer is unit-tested without FreeCAD.
   through `resolve_path` and replaces a file only with `overwrite`. A saved machine's own start and end
   lines are the only G-code that comes from text: `openfillet/cam/machine.py` takes them word by word from a
   list of what is allowed, when they are saved and each time the file is read. See docs/cam.md.
+  `generate_lathe_program` does the same with its own planner and poster (`openfillet/cam/turning.py`, `lathe.py`).
 
 ### Holes and standard sizes
 - `tools/standards.py` holds the size tables as plain data, with their sources: coarse pitch, tap drills,
@@ -648,7 +655,10 @@ G-code (with acceleration-aware timing), one entry of `DIALECTS` per controller;
 the project's machines (`cnc-machines.json`, kept by `cnc_machine`) and turns one into overrides of its
 controller's entry, T numbers, feed limits and a travel check; `openfillet/cam/preview.py` draws it as SVG and
 `openfillet/cam/simulate.py` removes material on a height map to check it against the part; all four are pure
-Python and testable without FreeCAD. Milling adds drilling time from
+Python and testable without FreeCAD. Turning: `tools/lathe_tools.py` cuts the solid along its axis and reads the outline as
+lines and arcs; `openfillet/cam/turning.py` plans the cuts on that profile (what a tool feeding towards the chuck reaches,
+and the grooves below it), and `openfillet/cam/lathe.py` posts them, reads the program back and turns the stock on a
+grid with it, also without FreeCAD. Milling adds drilling time from
 `recognition_tools.recognize` and the hole and thread tools' records (`drawing_geometry.hole_metadata`); flat
 plates are found from their faces (constant thickness, cut square); `shop_rates` keeps `shop-rates.json` in the
 project folder, merged under each call's own rates; `slice_for_print` and `generate_toolpaths` leave their
@@ -810,11 +820,9 @@ is the same page the web app serves, so there is one UI to maintain.
   by face, and neighbouring faces share their edge points), then read face by face, so a triangle range
   maps to `FaceN`; edges are discretized into polylines for `EdgeN`. The tolerance is 0.1% of each
   object's bounding-box diagonal; above 2 million triangles the scene is rebuilt 4x coarser per step
-  and says so. Scenes are cached in the tool context and rebuilt only when an object's geometry key
-  changes: `Shape.hashCode()` plus vertex coordinates, element counts, bounding box and area, because
-  FreeCAD can give a recomputed shape the hash of the one it replaced. Unchanged objects keep their
-  triangles. The scene key is the response's `ETag` (`If-None-Match` gets `304`), and the JSON and its
-  gzip form are cached per project.
+  and says so. The scene is cached in the tool context, and unchanged objects keep their triangles (see
+  [Large models](#large-models)). The scene key is the response's `ETag` (`If-None-Match` gets `304`), and
+  the JSON and its gzip form are cached per project.
 - **The viewer** (`static/viewer.js`) is a small WebGL 1 renderer without libraries, so the CSP stays
   `script-src 'self'`: orthographic camera, smooth shading inside a face (faces don't share vertices,
   so edges between faces stay sharp), flat shading for meshes, edges as lines, see-through objects
@@ -824,6 +832,25 @@ is the same page the web app serves, so there is one UI to maintain.
   refetches the mesh after tool calls (debounced), turns, uploads, imports and undo; objects whose key
   changed are tinted for a moment and lose their picked faces and edges (a whole selected object stays
   selected).
+- <a id="large-models"></a>**Large models** (figures: [performance.md](performance.md)). Assemblies show few
+  geometries many times, so a geometry is handled once. `scene/shapes.py` recognises it with
+  `Shape.isPartner` against the shape it keeps, because hashes do not tell: a link's `hashCode()` differs
+  each time its shape is read, and a recomputed shape can get the hash of the one it replaced. A copy of the
+  shape is meshed, because a triangulation would change the bounding box FreeCAD gives for the document's.
+  Objects that show one geometry are `PlacedObject`s with a 3 x 4 matrix; their global coordinates are worked
+  out when something asks. In the JSON, `geometries` maps a hash of the triangles to the arrays and each
+  object names its geometry and matrix. The page asks with `?base=<the ETag it shows>`, and the service, which
+  remembers the geometries of the last few states, leaves out those the page has. In the viewer a `Geometry`
+  owns the buffers; `u_place` puts a copy where the document has it, before `u_model` moves it, and picking
+  adds the object's first id to the ids in the buffer. `o.positions` stays in the model's coordinates.
+- **Recomputing** (`tools/recompute.py`). `doc.recompute()` holds Python's interpreter lock until it is done,
+  which silenced the HTTP threads too. A document observer, called after each feature, lets them run. Where the
+  user may press Stop, the features are computed one at a time in FreeCAD's order, with a look at the cancel
+  token in between and a plain `doc.recompute()` at the end; if a feature fails, that last call judges it as
+  before. After Stop the transaction is aborted, and what had been computed is computed again, because
+  aborting does not bring back every computed shape; features that were not reached only lose their touched
+  flag. `GET /progress` reads the project's `Activity` without waiting for FreeCAD, and `static/progress.js`
+  asks it while the page waits for something.
 - **Hands-on mode.** `GET /api/projects/<id>/physics` returns the model as rigid bodies (masses, convex
   outlines, joints with their limits, the floor), and the page simulates them itself:
   `static/physics.js` is a rigid-body engine without libraries (it also loads in node, where
@@ -927,6 +954,16 @@ is the same page the web app serves, so there is one UI to maintain.
   `layout` (a copy that shows an assembly exploded or on a board) and `board_for` (a board's plate),
   and `assemblyOf` (`scene.ribbon.assembly_of` in the add-on) reads them. These commands run at once,
   without a form, and the view is fitted afterwards because what is shown changed size.
+- **Building by hand** ([user guide](editing.md#build-by-hand)). `static/build.js` adds the ribbon's Add, Combine,
+  Arrange, Mates and Joint groups, `static/movetool.js` the move handles (`static/movemath.js` is their geometry,
+  unit-tested with node), `static/preview.js` the previews. They use the copilot's own tools through `/command`. What is
+  new on the server is only looking, in `scene/direct.py`. `POST /preview {tool, args}` runs one of
+  `PREVIEW_TOOLS` through `FreeCADContext.preview`, which rolls it back (see
+  [Transactions](#transactions-and-rollback)), and answers with the objects it made or changed as triangles, the parts that only moved with their
+  poses, and what it hid. Nothing is saved, no version is made and the copilot is not told. The page sends one
+  preview at a time and drops answers that are out of date. `GET /placement` says whether an object can be
+  dragged, or what places it instead; `GET /joints` lists the assemblies' parts and joints for the markers and the
+  joint form. A new tool gets a preview by being added to `PREVIEW_TOOLS`.
 - **Views without a GUI.** `capture_view` no longer requires the GUI: without one it renders the cached
   scene with the pure-Python z-buffer renderer in `scene/raster.py` (flat shading, visible edges, about
   0.3 s for 70,000 triangles at 1024 x 768) and encodes the PNG with `zlib`. `set_view` still needs a

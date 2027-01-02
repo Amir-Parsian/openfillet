@@ -10,6 +10,36 @@ and if FreeCAD cannot build the result (a fillet radius too large for its edge, 
 face that no longer exists) the change is rolled back and FreeCAD's message is shown. **Undo turn**
 reverts your last edit, and the copilot is told what you changed with your next message.
 
+## Build by hand
+
+The ribbon over the 3D view has the basic steps as commands, and Ctrl+K finds them by name ("add a sphere", "mate"). They run
+the same tools as the copilot, so the result is the same ordinary FreeCAD model. While you fill in a form, the 3D view
+shows what you would get, in blue; the model changes only when you apply. Each command is one version: **Undo**
+takes it back. If FreeCAD cannot do it, the form says why and the model stays as it was.
+**Enter** applies, **Esc** cancels. Sizes take units: `20`, `2 cm`, `1.5 in`.
+
+- **Box, Cylinder, Cone, Sphere, Tube.** With nothing selected the shape goes at a position, the origin
+  to begin with. Pick a flat face, before or while the form is open, and the shape stands on it where you clicked;
+  **Face centre** moves it to the middle and **Into the part** turns it over. On a face of a PartDesign Body the
+  shape can also become part of the Body or a cut in it (not the tube).
+- **Join, Cut, Common.** Select two or more solids (Shift-click). For a cut, choose the one to keep. The solids stay
+  inside the result, so you can still change their sizes.
+- **Pattern** repeats the part in a row, a grid or around an axis; the count includes the original. **Mirror**
+  makes its mirror image across a main plane, or across its own flat face if you picked one, joined with the
+  original if you like.
+- **Move** puts handles on the part: drag an arrow to move it along an axis, a small square to move it in a plane, a ring to
+  turn it about its middle. Dragging goes in round steps that suit the zoom; hold **Shift** for none. Or
+  type how far to move and turn, or where the middle should be. Turns are about X, then Y, then Z. It is one version,
+  however often you drag before **Apply**.
+
+  Some parts are placed by something else, and then the panel says what and what to do: an attached object (change its
+  Attachment Offset, or detach it), a formula, a joint (edit or suppress it, or try its motion with **Hands-on**), or an
+  exploded view (click **Assemble** first). For a feature of a Body, the Body moves.
+
+Mating parts is described in [Assemblies](assemblies.md#mating-parts-by-hand). Meshes can be moved, but not combined,
+patterned or mirrored here. Chamfered boxes, wedges, threads and the like: ask the copilot, or use the
+other commands on the result.
+
 ## Properties panel
 
 Click an object in the design tree or the 3D view. Its properties show under the tree; the ones you can

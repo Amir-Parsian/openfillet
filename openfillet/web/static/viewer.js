@@ -293,19 +293,21 @@
       return mix(mix(a, b, f.x), mix(c, e, f.x), f.y);
     }`;
   // u_model puts an object where it is shown: the identity, except while a simulation run is played
-  // (setPoses), when it is the part's rigid motion since the start of the run.
+  // (setPoses), when it is the part's rigid motion since the start of the run. u_place comes first: where
+  // the document has a part whose triangles are in its own coordinates, because several objects share them.
   const VS_SURFACE = `
     attribute vec3 a_pos; attribute vec3 a_nrm;
-    uniform mat4 u_mvp; uniform mat4 u_model;
+    uniform mat4 u_mvp; uniform mat4 u_model; uniform mat4 u_place;
     varying vec3 v_nrm; varying vec3 v_world; varying vec3 v_local; varying vec3 v_lnrm;
     void main() {
-      vec4 world = u_model * vec4(a_pos, 1.0);
-      gl_Position = u_mvp * world;
-      v_nrm = mat3(u_model) * a_nrm;
-      v_world = world.xyz;
       // where the document has the part: its pattern stays in it when hands-on mode moves it
-      v_local = a_pos;
-      v_lnrm = a_nrm;
+      vec4 local = u_place * vec4(a_pos, 1.0);
+      v_local = local.xyz;
+      v_lnrm = mat3(u_place) * a_nrm;
+      vec4 world = u_model * local;
+      gl_Position = u_mvp * world;
+      v_nrm = mat3(u_model) * v_lnrm;
+      v_world = world.xyz;
     }`;
   // u_pass: 0 a solid part; 1 the mirror image for the floor (alpha: how much of it the floor shows, less
   // with the height above it); 2 a see-through part over the picture so far (u_behind).
@@ -385,10 +387,10 @@
   // the first light's view of the model: the depth of what it reaches, in the four bytes of a pixel
   const VS_DEPTH = `
     attribute vec3 a_pos;
-    uniform mat4 u_shadow_m; uniform vec4 u_shadow_p; uniform mat4 u_model;
+    uniform mat4 u_shadow_m; uniform vec4 u_shadow_p; uniform mat4 u_model; uniform mat4 u_place;
     varying vec3 v_world; varying float v_depth;
     void main() {
-      vec4 world = u_model * vec4(a_pos, 1.0);
+      vec4 world = u_model * (u_place * vec4(a_pos, 1.0));
       vec4 q = u_shadow_m * world;
       gl_Position = vec4(q.xy / u_shadow_p.y * 2.0 - 1.0, q.z * 2.0 - 1.0, 1.0);
       v_depth = q.z;
@@ -458,10 +460,10 @@
     }`;
   const VS_LINE = `
     attribute vec3 a_pos;
-    uniform mat4 u_mvp; uniform mat4 u_model; uniform vec2 u_offset;
+    uniform mat4 u_mvp; uniform mat4 u_model; uniform mat4 u_place; uniform vec2 u_offset;
     varying vec3 v_world;
     void main() {
-      vec4 world = u_model * vec4(a_pos, 1.0);
+      vec4 world = u_model * (u_place * vec4(a_pos, 1.0));
       gl_Position = u_mvp * world;
       gl_Position.xy += u_offset * gl_Position.w;
       v_world = world.xyz;
@@ -475,14 +477,17 @@
       if (clipped(v_world)) discard;
       gl_FragColor = vec4(u_color, u_opacity);
     }`;
+  // a_id counts a part's faces or edges from 0 (the part's buffers serve every copy of it); u_base is the
+  // first one's id in the pick table
   const VS_ID = `
     attribute vec3 a_pos; attribute vec4 a_id;
-    uniform mat4 u_mvp; uniform mat4 u_model;
+    uniform mat4 u_mvp; uniform mat4 u_model; uniform mat4 u_place; uniform float u_base;
     varying vec4 v_id; varying vec3 v_world;
     void main() {
-      vec4 world = u_model * vec4(a_pos, 1.0);
+      vec4 world = u_model * (u_place * vec4(a_pos, 1.0));
       gl_Position = u_mvp * world;
-      v_id = a_id;
+      float id = floor(dot(a_id.xyz, vec3(255.0, 65280.0, 16711680.0)) + 0.5) + u_base;
+      v_id = vec4(mod(id, 256.0), mod(floor(id / 256.0), 256.0), floor(id / 65536.0), 255.0) / 255.0;
       v_world = world.xyz;
     }`;
   const FS_ID = `
@@ -531,6 +536,72 @@
 
   const ATTR = { a_pos: 0, a_nrm: 1, a_id: 2, a_xy: 0, a_rgba: 1, a_val: 2 };
 
+  // ------------------------------------------------------------------ the parts shown
+  /** The triangles and edges of a part, decoded from a /mesh payload. Objects that show the same part (the
+   *  screws of an assembly) share one, and its buffers (``gl``, see Viewer.upload). Coordinates are the
+   *  part's own. */
+  class Geometry {
+    constructor(src) {
+      this.positions = decode(src.positions, Float32Array);
+      this.indices = decode(src.indices, Uint32Array);
+      this.faceTris = decode(src.face_tris, Uint32Array);
+      this.faceVerts = decode(src.face_verts, Uint32Array);
+      this.edgePositions = decode(src.edge_positions, Float32Array);
+      this.edgeVerts = decode(src.edge_verts, Uint32Array);
+      this.gl = null;
+    }
+  }
+
+  /** An object in the view: a geometry where the document has it. Everything it hands out is in the
+   *  model's coordinates. */
+  class Shown {
+    constructor(src, geometry) {
+      Object.assign(this, {
+        name: src.name, label: src.label, type: src.type, kind: src.kind, key: src.key,
+        color: src.color, opacity: src.opacity, faces: src.faces, edges: src.edges,
+        closed: !!src.closed, edgeInfo: [], surface: Object.assign({}, SURFACE, src.surface || {}),
+      });
+      const m = src.matrix; // the rows of a rotation, each with its shift -> column-major 4x4
+      this.place = m ? new Float32Array([m[0], m[4], m[8], 0, m[1], m[5], m[9], 0, m[2], m[6], m[10], 0, m[3], m[7], m[11], 1]) : null;
+      this.geometry = geometry;
+      this.indices = geometry.indices;
+      this.faceTris = geometry.faceTris;
+      this.faceVerts = geometry.faceVerts;
+      this.edgeVerts = geometry.edgeVerts;
+      this.triCount = geometry.indices.length / 3;
+    }
+
+    // worked out when something asks: most objects are only drawn
+    get positions() {
+      if (!this.placed) this.placed = this.place ? moved(this.geometry.positions, this.place) : this.geometry.positions;
+      return this.placed;
+    }
+
+    get edgePositions() {
+      if (!this.placedEdges) this.placedEdges = this.place ? moved(this.geometry.edgePositions, this.place) : this.geometry.edgePositions;
+      return this.placedEdges;
+    }
+  }
+
+  function moved(pts, m) {
+    const out = new Float32Array(pts.length);
+    eachMoved(pts, 0, pts.length / 3, m, (p, i, v) => { out[v * 3] = p[0]; out[v * 3 + 1] = p[1]; out[v * 3 + 2] = p[2]; });
+    return out;
+  }
+
+  /** Call fn(array, i, v) for the points v = from..to of ``pts``, moved by ``m`` (null: as they are). */
+  function eachMoved(pts, from, to, m, fn) {
+    if (!m) { for (let v = from; v < to; v++) fn(pts, v * 3, v); return; }
+    const p = [0, 0, 0];
+    for (let v = from; v < to; v++) {
+      const x = pts[v * 3]; const y = pts[v * 3 + 1]; const z = pts[v * 3 + 2];
+      p[0] = m[0] * x + m[4] * y + m[8] * z + m[12];
+      p[1] = m[1] * x + m[5] * y + m[9] * z + m[13];
+      p[2] = m[2] * x + m[6] * y + m[10] * z + m[14];
+      fn(p, 0, v);
+    }
+  }
+
   // ------------------------------------------------------------------ the viewer
   class Viewer {
     constructor(container, options = {}) {
@@ -538,6 +609,7 @@
       this.options = options;
       container.copilotViewer = this; // for tests and the browser console
       this.objects = [];
+      this.geometries = new Map(); // key -> Geometry: those of the model as it is shown
       this.hidden = new Set();
       this.showEdges = true;
       // object name -> {label, elements: Set, points: Map(face -> [x, y, z] clicked)}; no elements: the whole object
@@ -568,6 +640,10 @@
       // hands-on mode (handson.js; see setFloor, setInteraction)
       this.floor = null; // the height (mm) of the floor that is drawn, with the parts' shadows on it
       this.interaction = null; // what takes the pointer over the parts
+      // building by hand (preview.js, build.js)
+      this.preview = null; // what a command would do, drawn over the model (setPreview)
+      this.onPick = null; // (object, element, point) -> true when it has used the click itself
+      this.onOverlay = null; // (matrices or null): drawing over the view
       this.hoverSet = null; // objects highlighted together (the parts of one body)
 
       this.canvas = document.createElement("canvas");
@@ -636,13 +712,18 @@
       this.pick = null;
       // textures: the noise of the patterns, an empty one where a pass has nothing to read, and (made when
       // an environment needs them) the shadow map, the floor's shadow, the mirror image and the picture so far
+      this.textures = null; // (those of a lost context)
       this.textures = { noise: this.texture(256, 256, gl.LUMINANCE_ALPHA, gl.LINEAR, gl.REPEAT, noisePixels()),
         blank: this.texture(1, 1, gl.RGBA, gl.NEAREST, gl.CLAMP_TO_EDGE, new Uint8Array(4)) };
       this.targets = {};
       this.shadow = { on: false, key: "" };
       if (!this.listeningForLoss) {
         this.listeningForLoss = true;
-        this.canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); this.lost = true; });
+        this.canvas.addEventListener("webglcontextlost", (e) => {
+          e.preventDefault();
+          this.lost = true;
+          for (const g of this.geometries.values()) g.gl = null; // its buffers went with the context
+        });
         this.canvas.addEventListener("webglcontextrestored", () => {
           this.lost = false;
           this.initGL();
@@ -676,6 +757,7 @@
       if (uniforms.u_model) { // the identity unless an object is drawn moved (see setModel)
         gl.useProgram(p);
         gl.uniformMatrix4fv(uniforms.u_model, false, IDENTITY);
+        if (uniforms.u_place) gl.uniformMatrix4fv(uniforms.u_place, false, IDENTITY);
       }
       return { p, u: uniforms };
     }
@@ -733,79 +815,33 @@
       const gl = this.gl;
       const previous = new Map(this.objects.map((o) => [o.name, o.key]));
       const firstModel = !this.objects.length;
-      this.disposeObjects();
-      this.data = data;
+      if (this.preview) this.setPreview(null); // the model is the news now
+      // The payload leaves out the geometries this page has (see refreshMesh in app.js).
+      const geometries = new Map();
+      for (const { geometry: key } of data.objects || []) {
+        if (geometries.has(key)) continue;
+        const src = (data.geometries || {})[key];
+        const g = this.geometries.get(key) || (src && new Geometry(src));
+        if (!g) throw new Error("a part's triangles are missing");
+        geometries.set(key, g);
+      }
+      this.disposeObjects(geometries);
+      this.data = Object.assign({}, data, { geometries: {} }); // (decoded: they are in this.geometries)
       if (!gl) { this.showMessage(NO_WEBGL); return; }  // not "Loading…" for ever
       if (this.lost) return;
       if (!this.uint32 && (data.objects || []).some((o) => o.triangles * 3 > 65535)) {
         this.showMessage("This browser's WebGL cannot draw models this large.");
         return;
       }
-      let nextId = 1;
-      this.pickTable = [null];
       for (const src of data.objects || []) {
-        const o = {
-          name: src.name, label: src.label, type: src.type, kind: src.kind, key: src.key,
-          color: src.color, opacity: src.opacity, faces: src.faces, edges: src.edges,
-          closed: !!src.closed, edgeInfo: [], surface: Object.assign({}, SURFACE, src.surface || {}),
-        };
-        const pos = decode(src.positions, Float32Array);
-        const idx = decode(src.indices, Uint32Array);
-        o.faceTris = decode(src.face_tris, Uint32Array);
-        const faceVerts = decode(src.face_verts, Uint32Array);
-        o.faceVerts = faceVerts;
-        const edgePos = decode(src.edge_positions, Float32Array);
-        const edgeVerts = decode(src.edge_verts, Uint32Array);
-        o.positions = pos;
-        o.indices = idx;
-        o.edgePositions = edgePos;
-        o.edgeVerts = edgeVerts;
-        o.triCount = idx.length / 3;
-        o.indexType = this.uint32 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
-        o.indexSize = this.uint32 ? 4 : 2;
-
+        const g = this.geometries.get(src.geometry);
+        const o = this.drawable(src, g);
         // picking ids: one per face (or one for a whole mesh) and one per edge
-        const ids = new Uint8Array((pos.length / 3) * 4);
-        o.faceBase = nextId;
-        if (o.kind === "mesh" || !o.faceTris.length) {
-          fillId(ids, 0, pos.length / 3, nextId);
-          this.pickTable.push({ obj: o, kind: "object", index: -1 });
-          nextId += 1;
-        } else {
-          for (let f = 0; f < o.faces; f++) {
-            fillId(ids, faceVerts[f], faceVerts[f + 1], nextId + f);
-            this.pickTable.push({ obj: o, kind: "face", index: f });
-          }
-          nextId += o.faces;
-        }
-        // edges: polylines -> line segments
-        let segments = 0;
-        for (let e = 0; e < o.edges; e++) segments += Math.max(0, edgeVerts[e + 1] - edgeVerts[e] - 1);
-        const lineIdx = new Uint32Array(segments * 2);
-        o.edgeSegs = new Uint32Array(o.edges + 1);
-        const edgeIds = new Uint8Array((edgePos.length / 3) * 4);
-        o.edgeBase = nextId;
-        let s = 0;
-        for (let e = 0; e < o.edges; e++) {
-          o.edgeSegs[e] = s;
-          for (let i = edgeVerts[e]; i + 1 < edgeVerts[e + 1]; i++) { lineIdx[s * 2] = i; lineIdx[s * 2 + 1] = i + 1; s++; }
-          fillId(edgeIds, edgeVerts[e], edgeVerts[e + 1], nextId + e);
-          this.pickTable.push({ obj: o, kind: "edge", index: e });
-        }
-        o.edgeSegs[o.edges] = s;
-        nextId += o.edges;
-
-        const indexData = this.uint32 ? idx : Uint16Array.from(idx);
-        const lineData = this.uint32 ? lineIdx : Uint16Array.from(lineIdx);
-        o.gl = {
-          pos: this.buffer(gl.ARRAY_BUFFER, pos),
-          nrm: this.buffer(gl.ARRAY_BUFFER, vertexNormals(pos, idx)),
-          id: this.buffer(gl.ARRAY_BUFFER, ids),
-          idx: this.buffer(gl.ELEMENT_ARRAY_BUFFER, indexData),
-          epos: edgePos.length ? this.buffer(gl.ARRAY_BUFFER, edgePos) : null,
-          eid: edgePos.length ? this.buffer(gl.ARRAY_BUFFER, edgeIds) : null,
-          eidx: lineIdx.length ? this.buffer(gl.ELEMENT_ARRAY_BUFFER, lineData) : null,
-        };
+        o.faceBase = this.pickTable.length;
+        if (o.kind === "mesh" || !o.faceTris.length) this.pickTable.push({ obj: o, kind: "object", index: -1 });
+        else for (let f = 0; f < o.faces; f++) this.pickTable.push({ obj: o, kind: "face", index: f });
+        o.edgeBase = this.pickTable.length;
+        for (let e = 0; e < o.edges; e++) this.pickTable.push({ obj: o, kind: "edge", index: e });
         this.objects.push(o);
       }
       const b = data.bounds;
@@ -867,8 +903,55 @@
       this.render();
     }
 
+    /** The triangles of a /mesh payload (``geometries``), and an object of it that shows them, ready to draw. */
+    geometry(src) { return new Geometry(src); }
+
+    drawable(src, g) {
+      const gl = this.gl;
+      const o = new Shown(src, g);
+      if (!g.gl) this.upload(g, o);
+      o.gl = g.gl;
+      o.edgeSegs = g.edgeSegs;
+      o.indexType = this.uint32 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
+      o.indexSize = this.uint32 ? 4 : 2;
+      return o;
+    }
+
+    /** Put a geometry into buffers; ``o`` is an object that shows it. */
+    upload(g, o) {
+      const gl = this.gl;
+      const { positions: pos, indices: idx, edgePositions: edgePos, edgeVerts } = g;
+      const ids = new Uint8Array((pos.length / 3) * 4);
+      if (o.kind !== "mesh" && g.faceTris.length) {
+        for (let f = 0; f < o.faces; f++) fillId(ids, g.faceVerts[f], g.faceVerts[f + 1], f);
+      }
+      // edges: polylines -> line segments
+      let segments = 0;
+      for (let e = 0; e < o.edges; e++) segments += Math.max(0, edgeVerts[e + 1] - edgeVerts[e] - 1);
+      const lineIdx = new Uint32Array(segments * 2);
+      g.edgeSegs = new Uint32Array(o.edges + 1);
+      const edgeIds = new Uint8Array((edgePos.length / 3) * 4);
+      let s = 0;
+      for (let e = 0; e < o.edges; e++) {
+        g.edgeSegs[e] = s;
+        for (let i = edgeVerts[e]; i + 1 < edgeVerts[e + 1]; i++) { lineIdx[s * 2] = i; lineIdx[s * 2 + 1] = i + 1; s++; }
+        fillId(edgeIds, edgeVerts[e], edgeVerts[e + 1], e);
+      }
+      g.edgeSegs[o.edges] = s;
+      g.gl = {
+        pos: this.buffer(gl.ARRAY_BUFFER, pos),
+        nrm: this.buffer(gl.ARRAY_BUFFER, vertexNormals(pos, idx)),
+        id: this.buffer(gl.ARRAY_BUFFER, ids),
+        idx: this.buffer(gl.ELEMENT_ARRAY_BUFFER, this.uint32 ? idx : Uint16Array.from(idx)),
+        epos: edgePos.length ? this.buffer(gl.ARRAY_BUFFER, edgePos) : null,
+        eid: edgePos.length ? this.buffer(gl.ARRAY_BUFFER, edgeIds) : null,
+        eidx: lineIdx.length ? this.buffer(gl.ELEMENT_ARRAY_BUFFER, this.uint32 ? lineIdx : Uint16Array.from(lineIdx)) : null,
+      };
+    }
+
     clear() {
       if (this.interaction) this.interaction.modelGone();
+      if (this.preview) this.setPreview(null);
       this.disposeObjects();
       this.data = null;
       this.env = PLAIN;
@@ -933,17 +1016,18 @@
     }
 
     updateBounds() {
-      const b = this.modelBounds;
-      const e = this.poseBox;
-      if (!b || !e) { this.bounds = b || e || null; return; }
-      this.bounds = { min: b.min.map((x, k) => Math.min(x, e.min[k])), max: b.max.map((x, k) => Math.max(x, e.max[k])) };
+      const boxes = [this.modelBounds, this.poseBox, this.preview && this.preview.box].filter(Boolean);
+      this.bounds = boxes.length ? boxes.reduce((b, e) => ({
+        min: b.min.map((x, k) => Math.min(x, e.min[k])), max: b.max.map((x, k) => Math.max(x, e.max[k])) })) : null;
     }
 
-    disposeObjects() {
+    /** Take every object out of the view, and the geometries that are not in ``keep``. */
+    disposeObjects(keep = new Map()) {
       const gl = this.gl;
-      if (gl && !this.lost) {
-        for (const o of this.objects) for (const b of Object.values(o.gl || {})) if (b) gl.deleteBuffer(b);
+      for (const [key, g] of this.geometries) {
+        if (gl && !this.lost && !keep.has(key)) for (const b of Object.values(g.gl || {})) if (b) gl.deleteBuffer(b);
       }
+      this.geometries = keep;
       this.objects = [];
       this.pickTable = [null];
     }
@@ -984,7 +1068,9 @@
       const each = points || ((fn) => {
         for (const o of this.objects) {
           if (this.hidden.has(o.name)) continue;
-          for (const pts of [o.positions, o.edgePositions]) this.eachShown(o, pts, 0, pts.length / 3, fn);
+          const pose = this.pose(o);
+          const m = pose && o.place ? multiply(pose, o.place) : pose || o.place;
+          for (const pts of [o.geometry.positions, o.geometry.edgePositions]) eachMoved(pts, 0, pts.length / 3, m, fn);
         }
       });
       each((pts, i) => {
@@ -1023,16 +1109,7 @@
 
     /** Call fn(array, i) for the points from..to of ``pts`` (3 numbers each) of ``o``, where they are shown. */
     eachShown(o, pts, from, to, fn) {
-      const m = this.pose(o);
-      if (!m) { for (let v = from; v < to; v++) fn(pts, v * 3); return; }
-      const moved = [0, 0, 0];
-      for (let v = from; v < to; v++) {
-        const x = pts[v * 3]; const y = pts[v * 3 + 1]; const z = pts[v * 3 + 2];
-        moved[0] = m[0] * x + m[4] * y + m[8] * z + m[12];
-        moved[1] = m[1] * x + m[5] * y + m[9] * z + m[13];
-        moved[2] = m[2] * x + m[6] * y + m[10] * z + m[14];
-        fn(moved, 0);
-      }
+      eachMoved(pts, from, to, this.pose(o), fn);
     }
 
     /** Zoom to the selected objects, faces and edges that are shown (or to ``items``, a Map like
@@ -1280,8 +1357,10 @@
       const theme = dark ? COLORS.dark : COLORS.light;
       const bg = env.background ? { top: env.background[0], bottom: env.background[1] } : theme;
       const P = this.programs;
-      const ready = this.objects.length && this.camera;
-      const visible = ready ? this.objects.filter((o) => !this.hidden.has(o.name)) : [];
+      const extra = this.preview ? this.preview.objects : [];
+      const ready = (this.objects.length || extra.length) && this.camera;
+      const visible = ready ? this.objects.filter((o) => !this.hidden.has(o.name)
+        && !(this.preview && this.preview.hidden.has(o.name))).concat(extra) : [];
       const opaque = visible.filter((o) => o.opacity >= SEE_THROUGH);
       const transparent = visible.filter((o) => o.opacity < SEE_THROUGH);
       const clip = ready ? this.clipPlane() : null;
@@ -1572,8 +1651,8 @@
         for (const x of [b.min[0], b.max[0]]) for (const y of [b.min[1], b.max[1]]) for (const z of [b.min[2], b.max[2]]) take(x, y, z);
       } else {
         for (const o of casters) {
-          const p = o.positions;
-          for (let i = 0; i < p.length; i += 3) take(p[i], p[i + 1], p[i + 2]);
+          const p = o.geometry.positions;
+          eachMoved(p, 0, p.length / 3, o.place, (q, i) => take(q[i], q[i + 1], q[i + 2]));
         }
       }
       const n = SHADOW_MAP;
@@ -1920,10 +1999,12 @@
     }
 
     /** Where an object is drawn: where a played run or hands-on mode has moved it to (setPoses), else
-     *  where it is in the document. ``o`` null: nothing is moved (what is drawn is not an object). Every
-     *  draw with a program that has u_model sets it first. */
-    setModel(program, o) {
-      this.gl.uniformMatrix4fv(program.u.u_model, false, (o && this.pose(o)) || IDENTITY);
+     *  where it is in the document (``motion``: another matrix for that). ``o`` null: nothing is moved
+     *  (what is drawn is not an object). Every draw with a program that has u_model sets it first. */
+    setModel(program, o, motion) {
+      this.gl.uniformMatrix4fv(program.u.u_model, false, motion || (o && this.pose(o)) || IDENTITY);
+      // (an analysis result has no u_place: its coordinates are the model's)
+      if (program.u.u_place) this.gl.uniformMatrix4fv(program.u.u_place, false, (o && o.place) || IDENTITY);
     }
 
     /** Hands-on mode: every part's shadow on the floor, from a light a little off the vertical (SHADOW).
@@ -1948,7 +2029,7 @@
       gl.enableVertexAttribArray(0);
       for (const o of list) {
         const pose = this.pose(o);
-        gl.uniformMatrix4fv(P.u.u_model, false, pose ? multiply(flat, pose) : flat);
+        this.setModel(P, o, pose ? multiply(flat, pose) : flat);
         gl.bindBuffer(gl.ARRAY_BUFFER, o.gl.pos);
         gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
         gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, o.gl.idx);
@@ -2037,6 +2118,7 @@
       gl.polygonOffset(1, 1);
       for (const o of visible) {
         this.setModel(P, o);
+        gl.uniform1f(P.u.u_base, o.faceBase);
         gl.bindBuffer(gl.ARRAY_BUFFER, o.gl.pos);
         gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
         gl.bindBuffer(gl.ARRAY_BUFFER, o.gl.id);
@@ -2052,6 +2134,7 @@
       for (const o of visible) {
         if (!o.gl.eidx) continue;
         this.setModel(P, o);
+        gl.uniform1f(P.u.u_base, o.edgeBase);
         gl.bindBuffer(gl.ARRAY_BUFFER, o.gl.epos);
         gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
         gl.bindBuffer(gl.ARRAY_BUFFER, o.gl.eid);
@@ -2192,9 +2275,12 @@
     /** Hand the pointer over the model to ``handler`` (hands-on mode), or take it back with null:
      *  {pointerDown(x, y, event) -> true when it takes this drag, pointerMove(x, y), pointerUp(),
      *  wheel(delta) -> true when it used it, hover(x, y) (no arguments: the pointer left), escape(),
-     *  overlay(matrices, svg) (its drawing over the view), modelChanged(), modelGone()}. While it is set,
+     *  overlay(matrices, svg) (its drawing over the view), modelChanged(), modelGone(), and if it has them
+     *  click(x, y) (a click that was no drag) and replaced() (another handler takes over)}. While it is set,
      *  clicks do not select, and the section plane and measuring are off (they show the model as designed). */
     setInteraction(handler) {
+      const before = this.interaction;
+      if (handler && before && before !== handler && before.replaced) before.replaced();
       if (handler) {
         if (this.measure.on) this.setMeasure(false);
         if (this.section.on) this.setSection(false);
@@ -2523,12 +2609,13 @@
     selectId(id, additive, at) {
       const hit = this.pickTable[id];
       if (!hit) {
-        if (!additive) this.clearSelection();
+        if (!additive && !this.onPick) this.clearSelection();
         return;
       }
       const o = hit.obj;
       const element = hit.kind === "face" ? `Face${hit.index + 1}` : hit.kind === "edge" ? `Edge${hit.index + 1}` : null;
       const point = hit.kind === "face" && at ? this.pointOnFace(o, hit.index, at[0], at[1], true) : null;
+      if (this.onPick && this.onPick(o, element, point)) return;
       const entry = () => {
         const points = new Map();
         if (point) points.set(element, point);
@@ -2606,7 +2693,7 @@
       c.addEventListener("pointermove", (e) => {
         const p = local(e);
         if (drag && drag.held) {
-          if (e.pointerId === drag.id && this.interaction) this.interaction.pointerMove(p[0], p[1]);
+          if (e.pointerId === drag.id && this.interaction) this.interaction.pointerMove(p[0], p[1], e);
           return;
         }
         if (!drag || !pointers.has(e.pointerId)) {
@@ -2654,7 +2741,10 @@
           const click = drag.moved <= 3 && drag.button === 0 && e.type === "pointerup";
           const additive = e.shiftKey || e.metaKey;
           drag = null;
-          if (this.interaction) return; // hands-on mode: the parts are for handling, not for selecting
+          if (this.interaction) { // hands-on mode: the parts are for handling, not for selecting
+            if (click && this.interaction.click) this.interaction.click(...local(e));
+            return;
+          }
           if (click && this.measure.on) this.measureClick(...local(e));
           else if (click) this.selectId(this.pickAt(...local(e)), additive, local(e));
         }
@@ -2736,7 +2826,7 @@
     tools() {
       return { grid: this.gridOn, projection: this.projection, section: this.section.on, measure: this.measure.on,
         environment: this.env.id || "plain", environmentName: this.env.name || "Plain",
-        handsOn: !!this.interaction };
+        handsOn: !!this.interaction && !this.interaction.moveTool };
     }
 
     toolsChanged() {
@@ -2753,6 +2843,7 @@
     // -------------------------------------------------------------- overlays: cube, triad, grid label
     drawOverlays(m) {
       const shown = !!m;
+      if (this.onOverlay) this.onOverlay(m);
       this.cube.hidden = !shown;
       this.triad.hidden = !shown;
       this.gridLabel.hidden = !shown || !this.gridShown() || !this.grid || !this.grid.fade;

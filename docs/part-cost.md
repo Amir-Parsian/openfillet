@@ -72,7 +72,8 @@ parts, saying how much is turned. The bar is the next stocked size up from the l
 plus `bar_allowance` (3 to 200 mm in the usual steps, above that the next 10 mm), the part's length
 plus `part_off_mm` long, bought at the material's price. Turning time = the removed volume / the
 roughing rate plus the turned surface / the finishing rate of the material class, plus `bar_minutes`
-per part, at `lathe_rate`. The faces that are not turned (flats, cross and off-axis holes, keyways)
+per part, at `lathe_rate`; after `generate_lathe_program` ([turning.md](turning.md)), that program's time counts instead,
+in the same session while the shape is unchanged. The faces that are not turned (flats, cross and off-axis holes, keyways)
 are grouped into features by shared edges; when there are any, they are milled in a second setup:
 their surface / the milling finishing rate plus `feature_minutes` per feature, plus
 `handling_minutes`, at `machine_rate`, and one `setup_cost` per batch. Per batch:

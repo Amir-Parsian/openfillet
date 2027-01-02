@@ -757,8 +757,9 @@
   // ------------------------------------------------------------------ popovers
   function close() {
     if (!st.open) return false;
-    const { el, button } = st.open;
+    const { el, button, cmd, applied } = st.open;
     st.open = null;
+    if (cmd.form && cmd.form.live) cmd.form.live(null, () => {}, applied);
     el.remove();
     if (button && button.isConnected) {
       button.setAttribute("aria-expanded", "false");
@@ -774,7 +775,12 @@
     const root = els.root.getBoundingClientRect();
     const b = button.getBoundingClientRect();
     pop.style.top = `${b.bottom - root.top + 4}px`;
-    const left = Math.max(4, Math.min(b.left - root.left, root.width - pop.offsetWidth - 4));
+    let left = Math.max(4, Math.min(b.left - root.left, root.width - pop.offsetWidth - 4));
+    // a form that shows its effect in the 3D view stays beside the view where there is room
+    if (st.open && st.open.cmd.form && st.open.cmd.form.live && host.viewer()) {
+      const beside = host.viewer().container.getBoundingClientRect().left - root.left - pop.offsetWidth - 4;
+      if (beside >= -4 && beside < left) left = Math.max(0, beside);
+    }
     pop.style.left = `${left}px`;
   }
 
@@ -825,6 +831,14 @@
         } else control.append(option(o));
       }
       control.value = f.value;
+      if (f.button) { // a button next to the list that changes its value
+        const list = control;
+        control = h("span", { class: "rp-with" }, list, h("button", { type: "button", class: "btn rp-small", text: f.button.label,
+          title: f.button.title, onclick: () => {
+            list.value = f.button.next(list.value);
+            list.dispatchEvent(new Event("change", { bubbles: true }));
+          } }));
+      }
     } else if (f.type === "text") {
       const listId = f.list && f.list.length ? `${id}-list` : null;
       control = h("span", { class: "rp-text" },
@@ -839,6 +853,7 @@
       control = h("span", { class: "rp-point", id }, ...inputs,
         f.reset ? h("button", { type: "button", class: "btn rp-small", text: "Face centre", onclick: () => {
           inputs.forEach((l, i) => { l.querySelector("input").value = String(f.reset[i]); });
+          inputs[0].querySelector("input").dispatchEvent(new Event("change", { bubbles: true }));
         } }) : null);
     } else if (f.type === "colour") {
       const hex = (c) => `#${c.map((x) => Math.round(Math.max(0, Math.min(1, x)) * 255).toString(16).padStart(2, "0")).join("")}`;
@@ -877,7 +892,45 @@
     return v;
   }
 
-  function openForm(cmd, button) {
+  /** The form's values that count, {v} (rows hidden by ``when`` and empty optional numbers left out), or
+   *  what is wrong with them, {error, row}. */
+  function checkedValues(cmd, el) {
+    const v = readValues(cmd, el);
+    for (const f of cmd.form.fields) {
+      const row = el.querySelector(`[data-field="${f.name}"]`);
+      if (row.hidden || (f.optional && f.type === "number" && row.querySelector("input").value.trim() === "")) {
+        delete v[f.name];
+        continue;
+      }
+      const bad = f.type === "number" ? (!Number.isFinite(v[f.name]) || (f.positive && v[f.name] <= 0))
+        : f.type === "point" ? !v[f.name].every(Number.isFinite) : f.type === "text" && f.required && !v[f.name];
+      if (bad) {
+        return { row, error: f.required && f.type === "text" ? `${f.required}.`
+          : isLength(f) ? `Enter a ${f.positive ? "positive " : ""}length for ${f.label.toLowerCase()}, such as 6 or 1/4 in.`
+            : `Enter ${f.type === "point" ? "a position" : `a ${f.positive ? "positive " : ""}number for ${f.label.toLowerCase()}`}.` };
+      }
+    }
+    return { v };
+  }
+
+  /** What was typed into a form's fields, put into the same fields of the form that takes its place. */
+  function carryOver(from, to, fields) {
+    for (const f of fields) {
+      if (f.fresh) continue; // belongs to what is selected now
+      const a = from.querySelectorAll(`[data-field="${f.name}"] input, [data-field="${f.name}"] select`);
+      const b = to.querySelectorAll(`[data-field="${f.name}"] input, [data-field="${f.name}"] select`);
+      if (a.length !== b.length) continue;
+      b.forEach((x, i) => {
+        if (x.type === "checkbox") x.checked = a[i].checked;
+        else if (x.tagName !== "SELECT" || [...x.options].some((o) => o.value === a[i].value)) x.value = a[i].value;
+      });
+    }
+  }
+
+  /** ``form.live(values, say)``: called with the form's values as they change (null: they are not complete,
+   *  or the form is closed), to show what it would do; ``say(text, isError)`` writes under the fields.
+   *  ``before``: the form this one takes the place of, when the selection changed (``form.refill``). */
+  function openForm(cmd, button, before) {
     const form = cmd.form;
     const el = popover(cmd, button, "form", form.title, form.subtitle);
     // the command for the selection as it is now: picking more edges while the form is open counts
@@ -895,23 +948,12 @@
       }
     };
     const submit = async () => {
-      const v = readValues(cmd, el);
-      for (const f of form.fields) {
-        const row = el.querySelector(`[data-field="${f.name}"]`);
-        if (row.hidden || (f.optional && f.type === "number" && row.querySelector("input").value.trim() === "")) {
-          delete v[f.name];
-          continue;
-        }
-        const bad = f.type === "number" ? (!Number.isFinite(v[f.name]) || (f.positive && v[f.name] <= 0))
-          : f.type === "point" ? !v[f.name].every(Number.isFinite) : f.type === "text" && f.required && !v[f.name];
-        if (bad) {
-          error.textContent = f.required && f.type === "text" ? `${f.required}.`
-            : isLength(f) ? `Enter a ${f.positive ? "positive " : ""}length for ${f.label.toLowerCase()}, such as 6 or 1/4 in.`
-              : `Enter ${f.type === "point" ? "a position" : `a ${f.positive ? "positive " : ""}number for ${f.label.toLowerCase()}`}.`;
-          error.hidden = false;
-          (row.querySelector("input:not([type=checkbox])") || row.querySelector("input, select")).focus();
-          return;
-        }
+      const { v, error: wrong, row: badRow } = checkedValues(cmd, el);
+      if (wrong) {
+        error.textContent = wrong;
+        error.hidden = false;
+        (badRow.querySelector("input:not([type=checkbox])") || badRow.querySelector("input, select")).focus();
+        return;
       }
       const why = busyWhy();
       if (why) { error.textContent = `${why}.`; error.hidden = false; return; }
@@ -928,7 +970,7 @@
       render();
       try {
         const res = await (now.exec ? now.exec(args) : exec(now.tool, args));
-        if (st.open && st.open.el === el) close();
+        if (st.open && st.open.el === el) { st.open.applied = true; close(); }
         (now.form.done || ((r) => created(r, now)))(res);
       } catch (err) {
         error.textContent = err.message;
@@ -943,13 +985,34 @@
     for (const f of form.fields) body.append(fieldRow(f, null, (what) => { if (what === "submit") submit(); }));
     if (form.note) body.append(h("p", { class: "muted small rp-note", text: form.note }));
     for (const f of form.fields) if (f.note) body.querySelector(`[data-field="${f.name}"]`).append(h("p", { class: "muted small rp-note", text: f.note }));
-    body.append(error, h("div", { class: "rp-buttons" },
+    const said = h("p", { class: "small rp-note rp-live", "aria-live": "polite", hidden: true });
+    const say = (text, isError) => {
+      said.textContent = text || "";
+      said.hidden = !text;
+      said.classList.toggle("error", !!isError);
+      if (isError) error.hidden = true; // one message at a time
+      if (st.open && st.open.el === el) place(el, st.open.button);
+    };
+    const live = () => {
+      const now = current();
+      if (!now.form.live || !st.open || st.open.el !== el) return;
+      now.form.live(checkedValues(cmd, el).v || null, say);
+    };
+    if (form.live) {
+      body.addEventListener("input", live);
+      body.addEventListener("change", live);
+    }
+    body.append(said, error, h("div", { class: "rp-buttons" },
       h("button", { type: "button", class: "btn", text: "Cancel", onclick: close }), apply));
     body.addEventListener("submit", (e) => { e.preventDefault(); submit(); });
     body.addEventListener("change", showWhen);
     el.append(body);
+    if (before) carryOver(before, el, form.fields);
     showWhen();
     place(el, button);
+    st.open.live = live;
+    live();
+    if (before) return; // the pointer is in the 3D view
     const first = el.querySelector(".rp-field:not([hidden]) input:not([type=checkbox]), .rp-field:not([hidden]) select");
     if (first) { first.focus(); if (first.select) first.select(); }
   }
@@ -1088,7 +1151,8 @@
     const changed = key !== st.key;
     st.key = key;
     const a = analyse(st.items);
-    const list = groups(a);
+    // build.js adds what is built by hand: shapes, join and cut, copies, moving, mates, joints
+    const list = window.CopilotBuild ? window.CopilotBuild.groups(groups(a), a, assemblyOf(a.items)) : groups(a);
     const busy = busyWhy();
 
     els.context.textContent = "";
@@ -1100,7 +1164,7 @@
     els.groups.textContent = "";
     const found = new Map();
     for (const g of list) {
-      const group = h("div", { class: "rgroup", role: "group", "aria-label": g.name });
+      const group = h("div", { class: `rgroup${g.compact ? " compact" : ""}`, role: "group", "aria-label": g.name });
       for (const cmd of g.commands) {
         const why = cmd.why || (g.local ? null : busy);
         const button = h("button", { type: "button", class: `rbtn${cmd.danger ? " danger" : ""}`, "data-command": cmd.id,
@@ -1126,15 +1190,27 @@
       const now = found.get(st.open.id);
       const stale = changed && (st.open.kind !== "form" || now && now.cmd.closeOnChange);
       if (!now || now.cmd.why || stale) close();
-      else {
+      else if (changed && now.cmd.form && now.cmd.form.refill) {
+        const old = st.open.el;
+        st.open.cmd = { id: st.open.id }; // (its preview goes on: the new form takes it over)
+        openForm(now.cmd, now.button, old);
+      } else {
         st.open.button = now.button;
         now.button.setAttribute("aria-expanded", "true");
         st.open.cmd = now.cmd;
         const sub = now.cmd.form && now.cmd.form.subtitle;
         if (sub !== undefined && st.open.kind === "form") st.open.el.querySelector(".rp-sub").textContent = sub;
         place(st.open.el, now.button);
+        if (changed && st.open.live) st.open.live();
       }
     }
+  }
+
+  /** Open or run a command of the ribbon as it is now (the command palette, the move tool). */
+  function open(id) {
+    const button = els.groups.querySelector(`[data-command="${id}"]`);
+    if (button && !(st.open && st.open.id === id)) button.click();
+    return !!button;
   }
 
   function init(h_) {
@@ -1151,8 +1227,13 @@
       if (st.open && e.target.isConnected && !st.open.el.contains(e.target) && !e.target.closest(".viewer")) close();
     });
     window.addEventListener("resize", () => { if (st.open) place(st.open.el, st.open.button); });
+    if (window.CopilotBuild) {
+      window.CopilotBuild.init({ host, exec, render, open, close, names, countText, num, round2, round3, parseLength, ICONS,
+        remembered: () => st.remembered, running: (id) => { st.running = id; render(); },
+        formOpen: (id) => !!st.open && st.open.id === id });
+    }
     render([]);
   }
 
-  window.CopilotRibbon = { init, render, close, ICONS };
+  window.CopilotRibbon = { init, render, close, open, ICONS };
 })();
