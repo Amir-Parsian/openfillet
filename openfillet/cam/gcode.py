@@ -159,6 +159,22 @@ def comment_text(text: str, capitals: bool = False) -> str:
     return text
 
 
+def no_length(g: str, start: Sequence[Optional[float]], params: Dict[str, float], least: float) -> bool:
+    """Whether the arc ``g`` (G2 or G3) from ``start`` is shorter than ``least``: its end can then be written like its
+    start, which a control takes for a full circle. FreeCAD makes such arcs, a ten-millionth of a millimetre long,
+    where it joins passes."""
+    x0, y0 = start[0], start[1]
+    if x0 is None or y0 is None:
+        return False
+    x1, y1 = params.get("X", x0), params.get("Y", y0)
+    chord = math.hypot(x1 - x0, y1 - y0)
+    if chord < 1e-10 or chord >= least:
+        return False  # a full circle, or an arc that can be told from one
+    cx, cy = x0 + params.get("I", 0.0), y0 + params.get("J", 0.0)
+    ahead = (x0 - cx) * (y1 - cy) - (y0 - cy) * (x1 - cx)  # above 0: its end is just counterclockwise of its start
+    return (ahead > 0) == (g == "G3")  # else it goes nearly all the way round
+
+
 class _Writer:
     def __init__(self, program: Program):
         self.p = program
@@ -227,6 +243,9 @@ class _Writer:
             self.emit(self.d["dwell"] % self.num(seconds))
 
     def move(self, g: str, params: Dict[str, float]) -> None:
+        if g in ("G2", "G3") and no_length(g, self.pos, params, 10.0 ** -self.places):
+            g = "G1"
+            params = {k: v for k, v in params.items() if k in "ZF"}  # a helix this short still goes down
         parts = [g]
         coords = self.words(params, "XYZ")
         if coords:

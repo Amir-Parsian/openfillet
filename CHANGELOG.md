@@ -97,6 +97,8 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   suggested for them.
 - `generate_toolpaths` milled pockets and faced with FreeCAD's own stepover, whatever the material's table says: 50 % of
   the tool's diameter on FreeCAD 26.3, and 100 % on 1.0, which left ridges. It now uses the table's.
+- G-code from FreeCAD 26.3's toolpaths can hold arcs shorter than a millionth of a millimetre. Written out, such an arc is a
+  full circle to the control. They are now left out.
 - `generate_toolpaths` with FreeCAD 1.0: pockets get a pass along their walls, where a zigzag left ridges.
 - `generate_toolpaths` with `simulate` took minutes on deep parts. Level cuts are simulated much faster, very
   long programs on a coarser grid, and Stop works during the simulation.

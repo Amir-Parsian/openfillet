@@ -713,3 +713,24 @@ def test_spot_drilling():
     assert depths == [3.15, 3.6, 2.25] and chamfered == 1 and said == []  # 6.3 wide; narrower than the holes
     cmds, chamfered, said = spot_commands([hole()], 6, 20, 25, 22, 100)
     assert chamfered == 0 and "too small to chamfer" in said[0]
+
+
+@pytest.mark.parametrize("units", ["mm", "inch"])
+def test_an_arc_too_short_to_write_is_not_a_full_circle(units):
+    """FreeCAD 26.3 joins passes with arcs 2e-7 mm long: with the end written like the start, a control cuts a circle."""
+    def cut(*arcs):
+        ops = [gcode.Operation("Cut", MILL, 8000, [("G0", {"X": 0, "Y": 0}), ("G1", {"Z": -1, "F": 300})] + list(arcs))]
+        text = gcode.post(gcode.Program("Arcs", "linuxcnc", ops, units=units))[0]
+        at = [s for s in gcode.parse(text) if s.kind == "feed"]
+        return sum(s.length for s in at) - at[0].length, text  # at[0] is the plunge
+
+    tiny: dict = {"X": 2e-7, "Y": 1e-9, "I": 0.0, "J": 9.0, "F": 800}
+    length, text = cut(("G3", tiny))
+    assert abs(length) < 0.01 and "G3" not in text
+    assert abs(cut(("G2", dict(tiny, X=-2e-7)))[0]) < 0.01
+    around = 2 * math.pi * 9
+    assert cut(("G2", tiny))[0] == pytest.approx(around, abs=0.01)  # the other way: all the way round
+    assert cut(("G3", dict(tiny, X=0.0, Y=0.0)))[0] == pytest.approx(around, abs=0.01)
+    length, text = cut(("G3", dict(tiny, Z=-1.5)))
+    assert length == pytest.approx(0.5, abs=0.01) and "G3" not in text
+    assert "G3" in cut(("G3", {"X": 0.1, "Y": 0.0005, "I": 0.0, "J": 9.0, "F": 800}))[1]
