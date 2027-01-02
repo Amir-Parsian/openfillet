@@ -141,6 +141,7 @@ def register(reg: ToolRegistry) -> None:
             "work_offset": enum("Work offset the programs select.", list(machine.WORK_OFFSETS)),
             "retract": enum("Where Z goes before a tool change and at the end: just above the stock, or the "
                             "machine's top with G91 G28 Z0 or G53 G0 Z0 (after homing).", list(machine.RETRACTS)),
+            "clearance": num("Height above the stock for moves across it, mm: above its clamps or vise jaws."),
             "spindle_wait": num("Seconds to wait for the spindle to reach its speed."),
             "canned_cycles": boolean("Drill with G81 and G83 (else written out as moves)."),
             "program_number": integer("O number (fanuc, haas), 1 to 7999; a second setup gets the next one."),

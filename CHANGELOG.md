@@ -17,6 +17,8 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   control. A sample program shows the format before anything is cut. See
   [docs/cam.md](docs/cam.md#your-machine).
 - `generate_toolpaths` also posts for **Fanuc** and **Haas** controllers.
+- `generate_toolpaths` and `cnc_machine` take a `clearance`: the height above the stock for moves across it, so
+  they can pass over clamps and vise jaws.
 - **Capability films** in `docs/demo/capabilities/`: six short films of the real app, one per area (FEA and
   a redesign, motion and motor sizing, wind load with OpenFOAM, sheet metal to a quote, 3D printing,
   assemblies and renders), each from one demanding request. Made again with
@@ -75,6 +77,16 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Fixed
 
+- `generate_toolpaths` facing left the stock's corners standing when the stock had no margin. The tool now goes to
+  the stock's edge, and the simulation warns about material left on a faced top.
+- `generate_toolpaths` mills steps and other floors that are open at the side from outside the part, also when
+  they are narrower than the tool. They got no toolpath, or kept material at their open side.
+- `generate_toolpaths` cut through an overhang to reach the floor under it, without a warning unless `simulate` was
+  on. Such floors are now left and named in a warning; only what is open from above is milled. `flip` is no longer
+  suggested for them.
+- `generate_toolpaths` with FreeCAD 1.0: pockets get a pass along their walls, where a zigzag left ridges.
+- `generate_toolpaths` with `simulate` took minutes on deep parts. Level cuts are simulated much faster, very
+  long programs on a coarser grid, and Stop works during the simulation.
 - `extrude` `up_to_face` with `symmetric`, `reversed` or `direction` is refused: the solid stopped short of the
   face or went away from it, with a note saying it reached it.
 - `extrude` outside a Body with `taper` and `symmetric`: both halves are tapered; the half behind the sketch was

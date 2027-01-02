@@ -6,9 +6,10 @@ the bottom is milled in a second setup, with its own program. The toolpaths come
 FreeCAD's CAM workbench, run without its GUI in a temporary document, so the user's model gets no CAM
 objects:
 
-- facing: the stock above the part's top (MillFace);
+- facing: the stock above the part's top (MillFace), out to the stock's corners;
 - pockets: every upward flat face below the top, one operation per depth (PocketShape, or Adaptive
-  clearing);
+  clearing); a floor that is open at the side, such as a step, from outside the part
+  (:func:`open_floors`), which FreeCAD would take for a wall. What lies under an overhang is left;
 - drilling: the holes the ``hole`` tool recorded (``CopilotHoles``), drilled from the top with a drill
   of the recorded diameter; written here, not by FreeCAD, so it is the same on every release;
 - profile: through cut-outs, then the outline, with holding tabs (Profile + the Tags dress-up). With
@@ -42,7 +43,10 @@ FLIPS = ["none", "x", "y"]
 ZEROS = ["corner", "center"]
 REST_SHARE = 0.25  # in the bottom setup, warn when the part rests on less of its footprint than this
 EPS = 1e-4
-CLEARANCE = 5.0  # mm above the stock for moves between operations
+CLEARANCE = 5.0  # mm above the stock for moves across it, unless the call or the machine says otherwise
+SAFE = 3.0  # mm above the stock where FreeCAD's operations change from a rapid to the plunge feed
+MISSED = 0.1  # share of an open floor the tool cannot reach that is more than its walls' inside corners
+OVERSHOOT = 0.1  # x the tool's diameter: how far its centre goes past the open side of a floor
 RETRACT = 2.0  # mm above the stock: the drilling retract plane
 DRILL_POINT = 0.3  # a 118 degree drill's tip is 0.3 x its diameter long
 MAX_WARNINGS = 8
@@ -77,6 +81,170 @@ def pocket_floors(shape, holes: Sequence[Dict[str, Any]]) -> Dict[float, List[st
             continue
         out.setdefault(round(z, 4), []).append("Face%d" % (i + 1))
     return out
+
+
+def _moved_outline(wire, by: float) -> List[Any]:
+    """The faces within a flat closed wire moved out by ``by``, in if negative; none if nothing is left.
+    OpenCascade goes the other way for a wire that runs in reverse, so the area tells which way it went."""
+    import Part  # type: ignore
+
+    area = Part.Face(wire).Area
+    for d in (by, -by):
+        try:
+            faces = Part.Face(wire).makeOffset2D(d, 0, False, False, False).Faces
+        except Exception:  # nothing is left
+            continue
+        if faces and (sum(f.Area for f in faces) > area) == (by > 0):
+            return faces
+    return []
+
+
+def _grown(face, by: float) -> List[Any]:
+    """The face with its outline moved out by ``by`` and the holes in it made smaller (the other way round if
+    negative), one wire at a time: OpenCascade cannot move them all at once."""
+    out = _moved_outline(face.OuterWire, by)
+    for wire in face.Wires:
+        if not wire.isSame(face.OuterWire):
+            for hole in _moved_outline(wire, -by):
+                out = [g for f in out for g in f.cut(hole).Faces]
+    return out
+
+
+def _over(shape, z: float) -> Tuple[Any, List[Any]]:
+    """What of the part is above height ``z``, and the room under its flat overhangs down to ``z``."""
+    import FreeCAD  # type: ignore
+    import Part  # type: ignore
+
+    bb = shape.BoundBox
+    above = shape.common(Part.makeBox(bb.XLength + 2, bb.YLength + 2, bb.ZMax - z + 1.0,
+                                      FreeCAD.Vector(bb.XMin - 1, bb.YMin - 1, z)))
+    return above, [f.extrude(FreeCAD.Vector(0, 0, z - f.BoundBox.ZMin)) for f in above.Faces
+                   if f.BoundBox.ZMin > z + EPS and _horizontal(f, False)]
+
+
+def _uncovered(floor, above, under: Sequence[Any]) -> Optional[List[Any]]:
+    """The pieces of a floor that are open from above, where the part has material over it; None when it has none.
+    No pieces either when a sloped or round overhang covers it: how far that reaches is not worked out."""
+    import FreeCAD  # type: ignore
+
+    up = FreeCAD.Vector(0, 0, above.BoundBox.ZMax - floor.BoundBox.ZMax + 1.0) if above.Faces else None
+    if up is None or floor.extrude(up).common(above).Volume < 1e-3:
+        return None
+    left = floor.cut(list(under)) if under else floor
+    pieces = [f for f in left.Faces if f.Area > EPS]
+    return [] if any(f.extrude(up).common(above).Volume >= 1e-3 for f in pieces) else pieces
+
+
+def reachable(shape, floors: Dict[float, List[str]]) -> int:
+    """How many of the floors are open from above, at least in part."""
+    count = 0
+    for z, names in floors.items():
+        above, under = _over(shape, z)
+        count += sum(1 for n in names if _uncovered(shape.getElement(n), above, under) != [])
+    return count
+
+
+def open_floors(shape, names: Sequence[str], z: float, tool_d: float,
+                margin: float) -> Tuple[Any, List[str], List[str], float, List[str]]:
+    """Floors at height ``z`` that are open at the side (steps, slots that run out of the part), widened past
+    their open sides so that the tool can come in from outside: (the widened floors as one shape or None, their
+    names, the floors that are walled in, how far the tool's centre goes past the part, warnings).
+
+    Where the part is above a floor, only the piece that is open from above is milled, if the tool fits it: the
+    tool would cut through the overhang. Such a piece comes with the widened floors, and a floor without one is
+    in neither list.
+
+    A floor is widened all round and what has material of the part above it is taken off again, so its walls
+    stay where they are. The tool's centre goes a little past the open side, which also clears the floor's
+    outer corners; where the floor is too narrow for that, up to the tool's radius if the stock's margin
+    has the room."""
+    import FreeCAD  # type: ignore
+    import Part  # type: ignore
+
+    radius = tool_d / 2.0
+    bb = shape.BoundBox
+    up = FreeCAD.Vector(0, 0, bb.ZMax - z + 1.0)
+    # only what stands above the floor: with the floor's own face in it the cut would split along its edge
+    above, under = _over(shape, z)
+    solid = above.fuse(under) if under else above  # where the tool may not go at this height
+    little = OVERSHOOT * tool_d
+
+    def widen(floor, by: float) -> List[Any]:
+        free = [f for outline in _moved_outline(floor.OuterWire, radius + by)
+                for f in outline.extrude(up).cut(solid).Faces]
+        found = [f for f in free if abs(f.BoundBox.ZMin - z) < EPS and abs(f.BoundBox.ZMax - z) < EPS
+                 and f.common(floor).Area > EPS]
+        # nothing of the part may be over it: under an overhang the tool would cut into the part
+        return found if all(f.extrude(up).common(above).Volume < 1e-3 for f in found) else []
+
+    def missed(faces: Sequence[Any], floor) -> float:
+        """The area of the floor the tool cannot reach while it stays within the faces."""
+        left = floor.common(Part.makeCompound(list(faces)))
+        for f in faces:
+            for centre in _grown(f, -radius - 1e-3):
+                for reached in _grown(centre, radius + 2e-3):
+                    left = left.cut(reached)
+        return left.Area
+
+    wide: List[Any] = []
+    milled: List[str] = []
+    walled: List[str] = []
+    hidden: Dict[str, List[str]] = {}  # floors left because of an overhang, by what to add about them
+    warnings: List[str] = []
+    past = 0.0
+    for name in names:
+        whole = shape.getElement(name)
+        pieces = _uncovered(whole, above, under)
+        if pieces is not None:
+            fits = 0.0
+            for piece in pieces:
+                faces = widen(piece, little) or [piece]
+                if missed(faces, piece) <= 0.5 * piece.Area:
+                    fits += piece.Area
+                    wide += faces
+                    past = max(past, little if sum(f.cut(piece).Area for f in faces) > 1e-3 * piece.Area else 0.0)
+            if fits:
+                milled.append(name)
+                warnings.append("%s at Z%s is partly under an overhang: about %s of its %s mm2 is open from above and "
+                                "milled, the rest needs another setup from the side" % (
+                                    name, _n(z), _n(round(fits)), _n(round(whole.Area))))
+            else:
+                hidden.setdefault(", and what is open from above is too narrow for the %s mm tool" % _n(tool_d)
+                                  if pieces else "", []).append(name)
+            continue
+        try:
+            floor = Part.Face(shape.getElement(name).OuterWire)
+            faces = widen(floor, little)
+            if sum(f.cut(floor).Area for f in faces) < 1e-3 * floor.Area:
+                walled.append(name)
+                continue
+            by = little
+            more = min(radius, margin)
+            left = missed(faces, floor)
+            if more > little and left > 1e-3 * floor.Area:
+                further = widen(floor, more)
+                if further and missed(further, floor) < 0.99 * left:
+                    faces, by, left = further, more, missed(further, floor)
+        except Exception:  # a floor OpenCascade cannot widen is milled as FreeCAD does
+            walled.append(name)
+            continue
+        if left > 0.5 * floor.Area:  # a slot no wider than the tool: no use in cutting only its ends
+            walled.append(name)
+            continue
+        if left > MISSED * floor.Area:
+            warnings.append("the %s mm tool does not fit everywhere on %s: about %s mm2 of it is left; use a smaller tool"
+                            % (_n(tool_d), name, _n(round(left))))
+        wide += faces
+        milled.append(name)
+        past = max(past, by)
+    for more_about, left_out in hidden.items():
+        warnings.append("%s at Z%s: under an overhang%s, so not milled; this needs another setup from the side"
+                        % (" ".join(left_out), _n(z), more_about))
+    if not wide:
+        return None, [], walled, 0.0, warnings
+    down = FreeCAD.Vector(0, 0, bb.ZMin - z)
+    solids = [f.extrude(down) for f in wide]
+    return (solids[0].multiFuse(solids[1:]).removeSplitter() if len(solids) > 1 else solids[0]), milled, walled, past, warnings
 
 
 def _is_hole_floor(face, holes: Sequence[Dict[str, Any]]) -> bool:
@@ -491,9 +659,10 @@ def _tab_points(data, count: int, room: float) -> List[List[Tuple[float, float]]
     return points
 
 
-def _drill_commands(holes: Sequence[Dict[str, Any]], retract: float, feed: float, peck: float,
+def _drill_commands(holes: Sequence[Dict[str, Any]], clear: float, retract: float, feed: float, peck: float,
                     breakthrough: float) -> List[Tuple[str, Dict[str, float]]]:
-    cmds: List[Tuple[str, Dict[str, float]]] = [("G98", {})]
+    # G98 goes from hole to hole at the height the cycle starts from: the clearance height
+    cmds: List[Tuple[str, Dict[str, float]]] = [("G0", {"Z": clear}), ("G98", {})]
     for h in holes:
         bottom = h["z_top"] - h["depth"]
         if h["through"]:
@@ -544,6 +713,8 @@ def _job(PathJob, doc, name: str, models, plan: Dict[str, Any]):
     for prop, v in (("ExtXneg", m), ("ExtXpos", m), ("ExtYneg", m), ("ExtYpos", m), ("ExtZneg", 0.0),
                     ("ExtZpos", plan["stock_top"])):
         _set(job.Stock, prop, v)
+    _set(job.SetupSheet, "ClearanceHeightOffset", "%s mm" % plan["clearance"])
+    _set(job.SetupSheet, "SafeHeightOffset", "%s mm" % min(SAFE, plan["clearance"]))
     tc = job.Tools.Group[0]
     tool, sp = plan["tool"], plan["speeds"]
     tc.Label = "T1: %s" % tool.describe()
@@ -582,9 +753,12 @@ def build_operations(ctx: FreeCADContext, shape, plan: Dict[str, Any]) -> Tuple[
         if "face" in plan["operations"] and plan["stock_top"] > EPS and plan["top_faces"]:
             import Path.Op.MillFace as MillFace  # type: ignore
 
-            op = MillFace.Create("Facing", parentJob=job)
+            # FreeCAD keeps the whole tool inside the stock, which leaves the stock's corners standing: in a
+            # job of its own the stock is wider by the tool's radius, so the tool's centre goes to the edge
+            face_job = _job(PathJob, doc, "FaceJob", [part], dict(plan, margin=plan["margin"] + tool.diameter / 2.0))
+            op = MillFace.Create("Facing", parentJob=face_job)
             op.Label = "Facing to Z%s" % _n(top)
-            op.Base = [(model, plan["top_faces"])]  # FreeCAD 1.0 faces nothing without them
+            op.Base = [(face_job.Model.Group[0], plan["top_faces"])]  # FreeCAD 1.0 faces nothing without them
             _set(op, "BoundaryShape", "Stock")
             _set(op, "StepOver", stepover)
             _set_depths(op, stock_top, top, min(step, plan["stock_top"]) if plan["stock_top"] > step else None)
@@ -595,23 +769,50 @@ def build_operations(ctx: FreeCADContext, shape, plan: Dict[str, Any]) -> Tuple[
                 if _cancelled(ctx):
                     raise ToolError("stopped")
                 faces = plan["floors"][z]
-                if plan["strategy"] == "adaptive":
-                    import Path.Op.Adaptive as Adaptive  # type: ignore
+                wide, milled, walled, past, more = open_floors(shape, faces, z, tool.diameter, plan["margin"])
+                warnings += more
+                plan["past"] = max(plan.get("past", 0.0), past)
+                bases = [(job, model, walled, walled)] if walled else []  # job, model, its faces, their names
+                if wide is not None:
+                    # the widened floors are the top of a block in a job of its own, with the same stock top.
+                    # Its stock reaches well past them: Adaptive cuts outside a floor that ends where the stock does
+                    block = doc.addObject("Part::Feature", "OpenFloors")
+                    block.Shape = wide
+                    doc.recompute()
+                    wide_job = _job(PathJob, doc, "OpenFloorJob", [block],
+                                    dict(plan, stock_top=stock_top - z, margin=plan["margin"] + 2 * tool.diameter))
+                    wide_model = wide_job.Model.Group[0]
+                    bases.append((wide_job, wide_model,
+                                  ["Face%d" % (i + 1) for i, f in enumerate(wide_model.Shape.Faces)
+                                   if abs(f.BoundBox.ZMin - z) < EPS and _horizontal(f, True)],
+                                  milled))
+                for base_job, base_model, base_faces, base_names in bases:
+                    label = "Pocket to Z%s on %s" % (_n(z), " ".join(base_names))
+                    for strategy in (["adaptive", "offset"] if plan["strategy"] == "adaptive" else ["offset"]):
+                        if strategy == "adaptive":
+                            import Path.Op.Adaptive as Adaptive  # type: ignore
 
-                    op = Adaptive.Create("Adaptive", parentJob=job)
-                    _set(op, "StepOver", min(stepover, 40.0))
-                else:
-                    import Path.Op.PocketShape as PocketShape  # type: ignore
+                            op = Adaptive.Create("Adaptive", parentJob=base_job)
+                            _set(op, "StepOver", min(stepover, 40.0))
+                        else:
+                            import Path.Op.PocketShape as PocketShape  # type: ignore
 
-                    op = PocketShape.Create("Pocket", parentJob=job)
-                    _set(op, "StepOver", stepover)
-                op.Base = [(model, faces)]
-                op.Label = "Pocket to Z%s on %s" % (_n(z), " ".join(faces))
-                _set_depths(op, stock_top, z, step)
-                made.append((op.Label, op, "pocket"))
-                doc.recompute()  # one pocket at a time, so Stop is seen between them
-                if _cancelled(ctx):
-                    raise ToolError("stopped")
+                            op = PocketShape.Create("Pocket", parentJob=base_job)
+                            _set(op, "StepOver", stepover)
+                            # FreeCAD 1.0's own choice is a zigzag without a pass along the walls
+                            _set(op, "OffsetPattern", "Offset")
+                        op.Base = [(base_model, base_faces)]
+                        op.Label = label
+                        _set_depths(op, stock_top, z, step)
+                        doc.recompute()  # one pocket at a time, so Stop is seen between them
+                        if _cancelled(ctx):
+                            raise ToolError("stopped")
+                        if _moves(_commands(op)):
+                            if strategy != plan["strategy"]:
+                                warnings.append("%s: too narrow for adaptive clearing, so it is cleared with offset "
+                                                "passes at the full width of the tool" % label)
+                            break
+                    made.append((label, op, "pocket"))
 
         profile_end = bottom - plan["breakthrough"]
         if _cancelled(ctx):
@@ -697,7 +898,7 @@ def build_operations(ctx: FreeCADContext, shape, plan: Dict[str, Any]) -> Tuple[
                     warnings.append("chamfer %s is %s mm: larger than the %s mm V-bit can cut; not machined"
                                     % (c["face"], _n(c["size"]), _n(vtool.diameter)))
             if cut:
-                cmds = chamfer_commands(cut, stock_top + CLEARANCE, vsp.feed, vsp.plunge)
+                cmds = chamfer_commands(cut, stock_top + plan["clearance"], vsp.feed, vsp.plunge)
                 chamfer_op = gcode.Operation("Chamfer %d edge%s with the V-bit" % (
                     sum(len(c["edges"]) for c in cut), "" if sum(len(c["edges"]) for c in cut) == 1 else "s"),
                     vtool, vsp.rpm, cmds)
@@ -722,8 +923,8 @@ def build_operations(ctx: FreeCADContext, shape, plan: Dict[str, Any]) -> Tuple[
             for i, d in enumerate(used):
                 dtool, dspeeds = drills[d]
                 holes = [h for h in plan["holes"] if abs(h["diameter"] - d) < 1e-6]
-                cmds = _drill_commands(holes, stock_top + RETRACT, dspeeds.feed, dspeeds.depth_per_pass,
-                                       plan["breakthrough"])
+                cmds = _drill_commands(holes, stock_top + plan["clearance"], stock_top + min(RETRACT, plan["clearance"]),
+                                       dspeeds.feed, dspeeds.depth_per_pass, plan["breakthrough"])
                 label = "Drill %d hole%s, %s mm" % (len(holes), "" if len(holes) == 1 else "s", _n(d))
                 ops.insert(at + i, gcode.Operation(label, dtool, dspeeds.rpm, cmds))
             at += len(used)
@@ -732,7 +933,8 @@ def build_operations(ctx: FreeCADContext, shape, plan: Dict[str, Any]) -> Tuple[
                 threads, more = plan_thread_milling(plan["holes"], ttool.diameter)
                 warnings += more
                 if threads:
-                    cmds = thread_mill_commands(threads, ttool.diameter, stock_top + CLEARANCE, tsp.feed, tsp.plunge)
+                    cmds = thread_mill_commands(threads, ttool.diameter, stock_top + plan["clearance"],
+                                                tsp.feed, tsp.plunge)
                     names = sorted({h["thread_spec"]["designation"] for h in threads})
                     label = "Thread mill %d hole%s, %s" % (len(threads), "" if len(threads) == 1 else "s",
                                                           ", ".join(names))
@@ -850,13 +1052,16 @@ def _simulate(ctx: FreeCADContext, shape, text: str, rapid: float, origin: Tuple
     points, facets = shape.tessellate(0.05)
     pts = [(p.x - origin[0], p.y - origin[1], p.z - origin[2]) for p in points]
     triangles = [(pts[f[0]], pts[f[1]], pts[f[2]]) for f in facets]
-    out = simulate.simulate(segs, tools, box, depth, triangles, leftover=leftover)
+    try:
+        out = simulate.simulate(segs, tools, box, depth, triangles, leftover=leftover, stopped=lambda: _cancelled(ctx))
+    except InterruptedError:
+        raise ToolError("stopped")
     out["note"] = ("a check from above on a %s mm grid: inside corners keep the tool's radius, so some material "
                    "is always left there; thread milling is not simulated" % _n(out["resolution_mm"]))
     return out
 
 
-def _simulation_warnings(sim: Dict[str, Any], setup: str) -> List[str]:
+def _simulation_warnings(sim: Dict[str, Any], setup: str, faced: bool = False) -> List[str]:
     where = " (%s setup)" % setup if setup else ""
     out = []
     g = sim.get("gouges") or {}
@@ -868,17 +1073,23 @@ def _simulation_warnings(sim: Dict[str, Any], setup: str) -> List[str]:
         out.append("simulation%s: %d rapid move%s through material, first at X%s Y%s Z%s" % (
             where, r["count"], "" if r["count"] == 1 else "s", _n(r["first_at"][0]), _n(r["first_at"][1]),
             _n(r["first_at"][2])))
+    top = (sim.get("left_on_part") or {}).get("on_top")
+    if faced and top:  # nothing is in the way on a flat top, so this is not an inside corner
+        out.append("simulation%s: material is left on the part's top, over %s mm2 and up to %s mm high, worst at X%s Y%s"
+                   % (where, _n(top["area_mm2"]), _n(top["highest_mm"]), _n(top["at"][0]), _n(top["at"][1])))
     return out
 
 
 def _program(name: str, ops: List[gcode.Operation], post_name: str, origin: Tuple[float, float, float],
              notes: List[str], rapid: float, floor: float, size: Tuple[float, float],
-             shift: Tuple[float, float], options: Optional[Dict[str, Any]] = None) -> Tuple[str, Dict[str, Any], List[str]]:
+             shift: Tuple[float, float], options: Optional[Dict[str, Any]] = None, clearance: float = CLEARANCE,
+             past: float = 0.0) -> Tuple[str, Dict[str, Any], List[str]]:
     """Post one setup's operations and read them back: (text, analysis, warnings). ``options``: the
     program's units, coolant, probe, air_cut, machine and overrides (see gcode.Program), and the
-    acceleration to time it with."""
+    acceleration to time it with. ``clearance``: the height between operations, above the stock.
+    ``past``: how far the tool's centre may go outside the stock, for a floor that is open at the side."""
     warnings: List[str] = []
-    program = gcode.Program(name, post_name, ops, origin=origin, safe_z=origin[2] + CLEARANCE,
+    program = gcode.Program(name, post_name, ops, origin=origin, safe_z=origin[2] + clearance,
                             rapid_feed=rapid, notes=notes,
                             **{k: v for k, v in (options or {}).items() if k != "acceleration_mm_s2"})
     try:
@@ -896,7 +1107,8 @@ def _program(name: str, ops: List[gcode.Operation], post_name: str, origin: Tupl
     if box:
         lo = [box["min"][0] + shift[0], box["min"][1] + shift[1], box["min"][2]]
         hi = [box["max"][0] + shift[0], box["max"][1] + shift[1], box["max"][2]]
-        if lo[0] < -1e-3 or lo[1] < -1e-3 or hi[0] > size[0] + 1e-3 or hi[1] > size[1] + 1e-3:
+        room = past + 0.02 if past > 0 else 1e-3  # FreeCAD's arcs there are a few micrometres out
+        if lo[0] < -room or lo[1] < -room or hi[0] > size[0] + room or hi[1] > size[1] + room:
             warnings.append("the tool leaves the stock (cuts between X%s..%s, Y%s..%s; the stock is %s x %s mm)"
                             % (_n(box["min"][0]), _n(box["max"][0]), _n(box["min"][1]), _n(box["max"][1]),
                                _n(size[0]), _n(size[1])))
@@ -984,6 +1196,7 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
     tabs = int(a["tabs"]) if a.get("tabs") is not None else 4
     tab_height = float(a.get("tab_height") or min(2.0, thickness / 3.0))
     breakthrough = float(a["breakthrough"]) if a.get("breakthrough") is not None else 0.2
+    clearance = float(a["clearance"]) if a.get("clearance") is not None else CLEARANCE
     sx, sy = bb.XLength + 2 * margin, bb.YLength + 2 * margin
     center = (bb.Center.x, bb.Center.y, bb.Center.z)
 
@@ -1006,7 +1219,7 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
             warnings.append("hole %s is drilled from %s: %s" % (
                 r["ref"], "the bottom" if from_below else "the side, along %s" % [round(v, 3) for v in r["axis"]],
                 "set flip to x or y to drill it in a second setup" if from_below else "it needs another setup"))
-    n_under = sum(len(v) for v in under_floors.values())
+    n_under = reachable(under, under_floors) if flip == "none" else 0
     if flip == "none" and n_under:
         warnings.append("%s down (pockets from below): set flip to x or y to mill %s in a second setup" % (
             "1 flat floor faces" if n_under == 1 else "%d flat floors face" % n_under, "it" if n_under == 1 else "them"))
@@ -1057,7 +1270,7 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
     common = {"operations": operations, "top": bb.ZMax, "bottom": bb.ZMin, "margin": margin, "tool": tool,
               "speeds": sp, "strategy": a.get("strategy") or "offset", "tabs": tabs, "tab_height": tab_height,
               "tab_width": float(a.get("tab_width") or max(6.0, 2 * d)), "breakthrough": breakthrough,
-              "drills": drills, "thread_mill": thread_mill, "chamfer_tool": chamfer_tool}
+              "clearance": clearance, "drills": drills, "thread_mill": thread_mill, "chamfer_tool": chamfer_tool}
     setups = [dict(common, name="top", shape=shape, stock_top=stock_top, floors=pocket_floors(shape, top_holes),
                    top_faces=top_faces(shape), cutouts=cutouts, outline=flip == "none", holes=top_holes)]
     if flip != "none":
@@ -1126,7 +1339,8 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
         if dialect.get("number"):  # the second setup is a program of its own in the control's memory
             overrides = dict(overrides, program_number=dialect["program_number"] + i)
         text, report, more = _program(name, ops, post_name, origin, notes, rapid, floor, (sx, sy), shift,
-                                      dict(options, overrides=overrides))
+                                      dict(options, overrides=overrides), clearance,
+                                      max(0.0, setup.get("past", 0.0) - margin))
         warnings += more
         over = machine.check_travel(gcode.parse(text, rapid), own["travel"]) if own.get("travel") else None
         if over:  # first: the list of warnings is cut short when it is long
@@ -1135,7 +1349,8 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
             report["simulation"] = _simulate(ctx, setup["shape"], text, rapid, origin, (sx, sy), shift,
                                              thickness + setup["stock_top"], tool_kinds, flip == "none",
                                              options["air_cut"])
-            warnings += _simulation_warnings(report["simulation"], setup["name"] if flip != "none" else "")
+            warnings += _simulation_warnings(report["simulation"], setup["name"] if flip != "none" else "",
+                                             "face" in operations)
         results.append((setup, paths[i], text, report))
 
     if not results:
@@ -1308,6 +1523,8 @@ def register(reg: ToolRegistry) -> None:
             "stock_top": num("Extra stock above the part's top in mm, removed by facing (default 0).", minimum=0),
             "margin": num("Stock around the part on each side in mm (default tool diameter + 2, at least 5).",
                           minimum=0),
+            "clearance": num("Height above the stock for moves across it, in mm (default 5, or the machine's): more "
+                             "than the clamps and vise jaws stand up.", minimum=1, maximum=500),
             "tabs": integer("Holding tabs on the outline (default 4; 0 for none); round each piece, for a part in "
                             "separate pieces.", minimum=0, maximum=20),
             "tab_height": num("Tab height in mm (default 2, at most a third of the thickness).", minimum=0.1),
