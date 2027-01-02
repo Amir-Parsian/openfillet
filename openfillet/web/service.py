@@ -44,6 +44,7 @@ from ..llm.http import CancelToken
 from . import consent_api
 from . import project_lock
 from ..llm.types import DocumentBlock, ImageBlock, Message, TextBlock, ToolResult
+from ..scene.direct import PREVIEW_TOOLS
 from ..scene.ribbon import COMMAND_TOOLS, NO_UNDO_COMMANDS, CommandError, describe_command, execute_command, prepare_command
 from ..tools import standards
 from ..tools.materials import MATERIALS
@@ -321,6 +322,22 @@ class FreeCADBackend:
         from ..scene.handson import hands_on
 
         return hands_on(ctx)
+
+    def preview(self, ctx: Any, tool: Any, args: Dict[str, Any]) -> Dict[str, Any]:
+        """What a ribbon command would do, rolled back (see openfillet/scene/direct.py, also for the next two)."""
+        from ..scene.direct import preview
+
+        return preview(ctx, tool, args)
+
+    def placement(self, ctx: Any, name: str) -> Dict[str, Any]:
+        from ..scene.direct import placement_info
+
+        return placement_info(ctx, name)
+
+    def joints(self, ctx: Any) -> Dict[str, Any]:
+        from ..scene.direct import joint_list
+
+        return joint_list(ctx)
 
     def check_selection(self, ctx: Any, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """Selected objects and elements as {object, label, elements}; ToolError if one does not exist."""
@@ -1274,6 +1291,58 @@ class ProjectService:
         if changes:
             self.store.update(pid, lambda p: None)  # bumps 'updated'
         return {"tool": t.name, "changed": changes, "result": result}
+
+    def preview_command(self, pid: str, tool: Any, args: Any) -> Dict[str, Any]:
+        """What one of PREVIEW_TOOLS would do with these arguments, for the page's forms and handles: the
+        objects it would make or change as triangles, the parts it would move, and the tool's result. It runs
+        and is rolled back: nothing is saved, no version is made, and the copilot is not told. A tool error
+        is a 422 with the tool's message, as from run_command."""
+        try:
+            if str(tool or "") not in PREVIEW_TOOLS:
+                raise CommandError("%r has no preview" % str(tool or "")[:80])
+            t, checked = prepare_command(self._command_registry(), tool, args)
+        except CommandError as exc:
+            raise StoreError(str(exc), exc.status)
+        rt = self._rt(pid)
+        show = getattr(self.backend, "preview", None)
+        if show is None:
+            raise StoreError("this engine cannot show a preview", 501)
+        with rt.lock:
+            if rt.busy:
+                raise _busy_error()
+            try:
+                out = self.in_project(rt, lambda: show(rt.ctx, t, checked))
+            except StoreError:
+                raise
+            except ToolError as exc:
+                raise StoreError(str(exc), 422)
+            except Exception as exc:  # FreeCAD's own errors, as in run_command
+                raise StoreError("%s: %s" % (type(exc).__name__, exc), 422)
+        return dict(out, tool=t.name)
+
+    def placement(self, pid: str, name: str) -> Dict[str, Any]:
+        """Whether an object can be dragged in the 3D view and where its handles go, or what else decides
+        where it is. 404 when it is not in the model."""
+        if not name or len(name) > 200:
+            raise StoreError("give the object's name")
+        rt = self._rt(pid)
+        get = getattr(self.backend, "placement", None)
+        if get is None:
+            raise StoreError("this engine cannot say what places an object", 501)
+        try:
+            return self.in_project(rt, lambda: get(rt.ctx, name))
+        except ToolError as exc:
+            raise StoreError(str(exc), 404)
+
+    def joints(self, pid: str) -> Dict[str, Any]:
+        """The assemblies with their parts and joints, for the 3D view's joint markers and the joint form."""
+        if getattr(self.backend, "joints", None) is None:
+            return {"assemblies": []}
+        rt = self._rt(pid)
+        try:
+            return self.in_project(rt, lambda: self.backend.joints(rt.ctx))
+        except ToolError:  # no document yet
+            return {"assemblies": []}
 
     # ------------------------------------------------------------------
     # chat

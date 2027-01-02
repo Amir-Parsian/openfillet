@@ -18,7 +18,7 @@ from __future__ import annotations
 import contextlib
 import math
 import warnings
-from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
 
 from ..untrusted import quote
 from .materials import object_material
@@ -307,6 +307,14 @@ def final_results(obj) -> List[Any]:
 
 def _ref(obj) -> str:
     return obj.Name if obj.Label == obj.Name else "%s (label %r)" % (obj.Name, obj.Label)
+
+
+class _Previewed(Exception):
+    """Ends a previewed tool call after its recompute, so that it is rolled back like a failed one."""
+
+    def __init__(self, value: Any) -> None:
+        super().__init__("previewed")
+        self.value = value
 
 
 class Later:
@@ -605,7 +613,22 @@ class FreeCADContext(ToolContext):
             return [self.resolve(v) for v in value]
         return value
 
-    def invoke(self, tool: Tool, args: Dict[str, Any]) -> Any:
+    def preview(self, tool: Tool, args: Dict[str, Any], look: Callable[[Any], Any]) -> Any:
+        """What ``tool`` would do, without doing it: runs it, gives its result to ``look`` while the
+        changed model is there, and rolls everything back the way a failed tool is. Returns what
+        ``look`` returned. The steps undo_turn and redo_turn know stay as they were."""
+        if not tool.mutates:
+            raise ToolError("%s changes nothing, so it has no preview" % tool.name)
+        redo = list(self.redo_turns)
+        try:
+            self.invoke(tool, args, look)
+        except _Previewed as done:
+            return done.value
+        finally:
+            self.redo_turns = redo
+        raise AssertionError("unreachable")  # pragma: no cover
+
+    def invoke(self, tool: Tool, args: Dict[str, Any], look: Optional[Callable[[Any], Any]] = None) -> Any:
         if not tool.mutates:
             return self._ran(tool, args, self.resolve(tool.func(self, args)))
 
@@ -633,6 +656,8 @@ class FreeCADContext(ToolContext):
                     "adjust the parameters and try again." % details
                 )
             result = self.resolve(result)
+            if look is not None:
+                raise _Previewed(look(result))
         except BaseException:
             try:
                 doc.abortTransaction()

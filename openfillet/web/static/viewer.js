@@ -568,6 +568,10 @@
       // hands-on mode (handson.js; see setFloor, setInteraction)
       this.floor = null; // the height (mm) of the floor that is drawn, with the parts' shadows on it
       this.interaction = null; // what takes the pointer over the parts
+      // building by hand (preview.js, build.js)
+      this.preview = null; // what a command would do, drawn over the model (setPreview)
+      this.onPick = null; // (object, element, point) -> true when it has used the click itself
+      this.onOverlay = null; // (matrices or null): drawing over the view
       this.hoverSet = null; // objects highlighted together (the parts of one body)
 
       this.canvas = document.createElement("canvas");
@@ -733,6 +737,7 @@
       const gl = this.gl;
       const previous = new Map(this.objects.map((o) => [o.name, o.key]));
       const firstModel = !this.objects.length;
+      if (this.preview) this.setPreview(null); // the model is the news now
       this.disposeObjects();
       this.data = data;
       if (!gl) { this.showMessage(NO_WEBGL); return; }  // not "Loading…" for ever
@@ -869,6 +874,7 @@
 
     clear() {
       if (this.interaction) this.interaction.modelGone();
+      if (this.preview) this.setPreview(null);
       this.disposeObjects();
       this.data = null;
       this.env = PLAIN;
@@ -933,10 +939,9 @@
     }
 
     updateBounds() {
-      const b = this.modelBounds;
-      const e = this.poseBox;
-      if (!b || !e) { this.bounds = b || e || null; return; }
-      this.bounds = { min: b.min.map((x, k) => Math.min(x, e.min[k])), max: b.max.map((x, k) => Math.max(x, e.max[k])) };
+      const boxes = [this.modelBounds, this.poseBox, this.preview && this.preview.box].filter(Boolean);
+      this.bounds = boxes.length ? boxes.reduce((b, e) => ({
+        min: b.min.map((x, k) => Math.min(x, e.min[k])), max: b.max.map((x, k) => Math.max(x, e.max[k])) })) : null;
     }
 
     disposeObjects() {
@@ -1280,8 +1285,10 @@
       const theme = dark ? COLORS.dark : COLORS.light;
       const bg = env.background ? { top: env.background[0], bottom: env.background[1] } : theme;
       const P = this.programs;
-      const ready = this.objects.length && this.camera;
-      const visible = ready ? this.objects.filter((o) => !this.hidden.has(o.name)) : [];
+      const extra = this.preview ? this.preview.objects : [];
+      const ready = (this.objects.length || extra.length) && this.camera;
+      const visible = ready ? this.objects.filter((o) => !this.hidden.has(o.name)
+        && !(this.preview && this.preview.hidden.has(o.name))).concat(extra) : [];
       const opaque = visible.filter((o) => o.opacity >= SEE_THROUGH);
       const transparent = visible.filter((o) => o.opacity < SEE_THROUGH);
       const clip = ready ? this.clipPlane() : null;
@@ -2192,9 +2199,12 @@
     /** Hand the pointer over the model to ``handler`` (hands-on mode), or take it back with null:
      *  {pointerDown(x, y, event) -> true when it takes this drag, pointerMove(x, y), pointerUp(),
      *  wheel(delta) -> true when it used it, hover(x, y) (no arguments: the pointer left), escape(),
-     *  overlay(matrices, svg) (its drawing over the view), modelChanged(), modelGone()}. While it is set,
+     *  overlay(matrices, svg) (its drawing over the view), modelChanged(), modelGone(), and if it has them
+     *  click(x, y) (a click that was no drag) and replaced() (another handler takes over)}. While it is set,
      *  clicks do not select, and the section plane and measuring are off (they show the model as designed). */
     setInteraction(handler) {
+      const before = this.interaction;
+      if (handler && before && before !== handler && before.replaced) before.replaced();
       if (handler) {
         if (this.measure.on) this.setMeasure(false);
         if (this.section.on) this.setSection(false);
@@ -2523,12 +2533,13 @@
     selectId(id, additive, at) {
       const hit = this.pickTable[id];
       if (!hit) {
-        if (!additive) this.clearSelection();
+        if (!additive && !this.onPick) this.clearSelection();
         return;
       }
       const o = hit.obj;
       const element = hit.kind === "face" ? `Face${hit.index + 1}` : hit.kind === "edge" ? `Edge${hit.index + 1}` : null;
       const point = hit.kind === "face" && at ? this.pointOnFace(o, hit.index, at[0], at[1], true) : null;
+      if (this.onPick && this.onPick(o, element, point)) return;
       const entry = () => {
         const points = new Map();
         if (point) points.set(element, point);
@@ -2606,7 +2617,7 @@
       c.addEventListener("pointermove", (e) => {
         const p = local(e);
         if (drag && drag.held) {
-          if (e.pointerId === drag.id && this.interaction) this.interaction.pointerMove(p[0], p[1]);
+          if (e.pointerId === drag.id && this.interaction) this.interaction.pointerMove(p[0], p[1], e);
           return;
         }
         if (!drag || !pointers.has(e.pointerId)) {
@@ -2654,7 +2665,10 @@
           const click = drag.moved <= 3 && drag.button === 0 && e.type === "pointerup";
           const additive = e.shiftKey || e.metaKey;
           drag = null;
-          if (this.interaction) return; // hands-on mode: the parts are for handling, not for selecting
+          if (this.interaction) { // hands-on mode: the parts are for handling, not for selecting
+            if (click && this.interaction.click) this.interaction.click(...local(e));
+            return;
+          }
           if (click && this.measure.on) this.measureClick(...local(e));
           else if (click) this.selectId(this.pickAt(...local(e)), additive, local(e));
         }
@@ -2736,7 +2750,7 @@
     tools() {
       return { grid: this.gridOn, projection: this.projection, section: this.section.on, measure: this.measure.on,
         environment: this.env.id || "plain", environmentName: this.env.name || "Plain",
-        handsOn: !!this.interaction };
+        handsOn: !!this.interaction && !this.interaction.moveTool };
     }
 
     toolsChanged() {
@@ -2753,6 +2767,7 @@
     // -------------------------------------------------------------- overlays: cube, triad, grid label
     drawOverlays(m) {
       const shown = !!m;
+      if (this.onOverlay) this.onOverlay(m);
       this.cube.hidden = !shown;
       this.triad.hidden = !shown;
       this.gridLabel.hidden = !shown || !this.gridShown() || !this.grid || !this.grid.fade;

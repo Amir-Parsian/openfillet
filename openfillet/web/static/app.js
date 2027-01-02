@@ -1495,6 +1495,7 @@
       treeNode, treePath,
       tree: () => (state.tree.data && state.tree.data.objects) || [],
       changed: afterCommand, viewChanged, ask: askCopilot,
+      toggleHandsOn, showView: () => { if (els.viewerPane.hidden) setViewerCollapsed(false); },
       filesChanged: () => { if (state.project) refreshMeta(state.project.id); },
     });
     state.ribbonReady = true;
@@ -1683,6 +1684,7 @@
     refreshTree();
     refreshMesh(reason);
     if (window.CopilotHistory) window.CopilotHistory.changed();  // Undo/Redo and the version history
+    if (window.CopilotBuild) window.CopilotBuild.modelChanged();  // the assemblies' joints
   }
 
   // ------------------------------------------------------------------
@@ -2233,6 +2235,12 @@
       keywords: ["import", "open", "restore", "backup", "archive", "load", "ofproj"] });
     projectCmd("delete", "Delete the project…", () => projectAction("delete"), {
       detail: "With its model, files and conversation", keywords: ["remove", "trash", "erase"] });
+
+    if (window.CopilotBuild) {  // shapes, join and cut, moving, mates: as the ribbon offers them now
+      for (const c of window.CopilotBuild.searchCommands()) {
+        projectCmd(c.id, c.title, c.run, { detail: c.detail, keywords: c.keywords, disabled: needProject || c.why || "" });
+      }
+    }
 
     // the 3D view
     const noView = needProject || (v ? "" : "The 3D view is not available");

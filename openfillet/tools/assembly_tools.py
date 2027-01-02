@@ -436,17 +436,42 @@ def register(reg: ToolRegistry) -> None:
         the placements add_joint returns, then run check_interference. Change a joint with edit_joint
         rather than deleting it.
         """,
-        {"label": string("Display label, e.g. 'Gearbox'.", default="Assembly")},
+        {"label": string("Display label, e.g. 'Gearbox'.", default="Assembly"),
+         "parts": array({"type": "string"}, "Objects to put in at once, where they are, as add_part does (the first "
+                        "is grounded).")},
         mutates=True,
         category="assembly",
     )
     def create_assembly(ctx: FreeCADContext, a: Dict[str, Any]):
         doc = ctx.active_doc(create=True)
-        asm = api.create(doc, a["label"], ctx.gui_available)
-        out: Dict[str, Any] = {"created": asm.Name, "label": asm.Label, "type": asm.TypeId, "solver": api.has_solver(asm)}
-        if api.has_solver(asm):
-            out["next"] = "add parts with add_part (the first one is grounded), then mate them with add_joint"
+        targets = [_loose_part(ctx, name) for name in a.get("parts") or []]
+        if len({t.Name for t in targets}) != len(targets):
+            raise ToolError("the same part is listed twice; add further instances with add_part")
+        if targets:
+            with ctx.link_creation_step(doc, "create_assembly"):
+                asm = api.create(doc, a["label"], ctx.gui_available)
+                links = []
+                for t in targets:
+                    label = _instance_label(doc, t.Label)
+                    links.append(asm.newObject("App::Link", _object_name(label)))
+                    links[-1].Label = label
+            for link, t in zip(links, targets):
+                link.LinkedObject = t
+                link.Placement = global_placement(t)
+                t.Visibility = False
+            if api.has_solver(asm):
+                api.ground(asm, links[0], ctx.gui_available)
         else:
+            asm = api.create(doc, a["label"], ctx.gui_available)
+            links = []
+        out: Dict[str, Any] = {"created": asm.Name, "label": asm.Label, "type": asm.TypeId, "solver": api.has_solver(asm)}
+        if links:
+            out["parts"] = [link.Name for link in links]
+            if api.has_solver(asm):
+                out["grounded"] = links[0].Name
+        if api.has_solver(asm) and not links:
+            out["next"] = "add parts with add_part (the first one is grounded), then mate them with add_joint"
+        elif not api.has_solver(asm):
             out["note"] = NO_SOLVER % (asm.Name, " (this FreeCAD has no Assembly workbench; it needs 1.0+)")
         return out
 
@@ -846,6 +871,21 @@ def _lookup(ctx: FreeCADContext, name: str):
         return ctx.get(name)
     except ToolError:
         return None
+
+
+def _loose_part(ctx: FreeCADContext, name: str):
+    """An object that create_assembly can put into the new assembly as a part: a shape of its own (a
+    PartDesign feature stands for its Body), not a part of another assembly."""
+    obj = ctx.get(name)
+    body = ctx.body_of(obj)
+    if body is not None:
+        obj = body
+    if not _has_geometry(obj):
+        raise ToolError("%s is no solid, surface or mesh, so it cannot be a part" % obj.Label)
+    ctx.check_not_replaced(obj)
+    if api.has_solver(geo_parent(obj)):
+        raise ToolError("%s is already a part of %s" % (obj.Label, geo_parent(obj).Label))
+    return obj
 
 
 def _contains(obj, inner) -> bool:
