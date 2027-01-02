@@ -17,6 +17,10 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   control. A sample program shows the format before anything is cut. See
   [docs/cam.md](docs/cam.md#your-machine).
 - `generate_toolpaths` also posts for **Fanuc** and **Haas** controllers.
+- **Rigid tapping**: `generate_toolpaths` taps the `hole` tool's threads with `tap` on Fanuc and Haas (`G84`, `G74`) and
+  LinuxCNC (`G33.1`), and `spot_drill_diameter` spots the holes first and chamfers the threaded ones. `cnc_machine`
+  saves whether the machine can (`rigid_tapping`), its taps and Fanuc's M code for it. See
+  [docs/cam.md](docs/cam.md#what-it-machines).
 - `generate_toolpaths` and `cnc_machine` take a `clearance`: the height above the stock for moves across it, so
   they can pass over clamps and vise jaws.
 - **A showreel at the top of the README**: six results at once, then one scene per capability with its number,

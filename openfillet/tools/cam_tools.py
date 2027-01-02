@@ -46,7 +46,9 @@ EPS = 1e-4
 CLEARANCE = 5.0  # mm above the stock for moves across it, unless the call or the machine says otherwise
 SAFE = 3.0  # mm above the stock where FreeCAD's operations change from a rapid to the plunge feed
 MISSED = 0.1  # share of an open floor the tool cannot reach that is more than its walls' inside corners
+SPOT_CHAMFER = 1.05  # x the thread's diameter: the widest countersink DIN 76-1 gives a threaded hole
 OVERSHOOT = 0.1  # x the tool's diameter: how far its centre goes past the open side of a floor
+TAP_LEAD = 3.0  # threads of a tap's lead: DIN 2197 form C has 2 to 3
 RETRACT = 2.0  # mm above the stock: the drilling retract plane
 DRILL_POINT = 0.3  # a 118 degree drill's tip is 0.3 x its diameter long
 MAX_WARNINGS = 8
@@ -366,7 +368,7 @@ def drillable(recs: Sequence[Dict[str, Any]], bottom: float) -> Tuple[List[Dict[
             warnings.append("hole %s has a countersink: the drilling makes the hole only; cut the countersink with "
                             "a countersink or chamfer tool" % r["ref"])
         hole = {"ref": r["ref"], "x": float(p[0]), "y": float(p[1]), "z_top": z_top, "depth": depth,
-                "diameter": d, "through": through, "thread": bool(rec.get("thread"))}
+                "diameter": d, "through": through, "thread": bool(rec.get("thread")), "head": bool(head)}
         spec = thread_spec(rec)
         if spec:
             spec["length"] = (z_top - bottom) if through else float(rec.get("thread_depth") or rec.get("depth") or 0)
@@ -376,7 +378,8 @@ def drillable(recs: Sequence[Dict[str, Any]], bottom: float) -> Tuple[List[Dict[
 
 
 def thread_spec(rec: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    """The thread of a tapped hole record, for thread milling: major diameter, pitch, lead, hand, starts."""
+    """The thread of a tapped hole record, for thread milling and tapping: major diameter, pitch (``exact``:
+    not rounded, as a tap's feed needs it), threads per inch, lead, hand, starts."""
     t = rec.get("thread")
     if not isinstance(t, dict) or not rec.get("size"):
         return None
@@ -384,6 +387,7 @@ def thread_spec(rec: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         from . import standards
 
         major = float(standards.thread_profile(str(rec["size"]))["major"])
+        exact = float(standards.pitch(str(rec["size"])))
         lead_screw = standards.is_lead_screw(str(rec["size"]))
     except Exception:
         return None
@@ -391,6 +395,7 @@ def thread_spec(rec: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     if pitch <= 0:
         return None
     return {"designation": t.get("designation") or rec["size"], "major": major, "pitch": pitch,
+            "exact": exact, "tpi": float(t["tpi"]) if t.get("tpi") else None,
             "lead": float(t.get("lead") or pitch), "starts": int(t.get("starts") or 1),
             "left_hand": bool(t.get("left_hand")), "taper": bool(t.get("taper")), "lead_screw": lead_screw}
 
@@ -443,6 +448,91 @@ def plan_thread_milling(holes: Sequence[Dict[str, Any]], tool_d: float) -> Tuple
         else:
             out.append(h)
     return out, warnings
+
+
+def plan_tapping(holes: Sequence[Dict[str, Any]], lead_threads: float) -> Tuple[List[Dict[str, Any]], List[str]]:
+    """The tapped holes a machine tap can cut, and warnings about the others. Sets on each hole ``tap_depth``,
+    how far the tap's end goes below the hole's top, and on through holes ``below``, how far the drill's full
+    diameter goes below the part.
+
+    A tap's first ``lead_threads`` threads are ground to a taper and cut no full thread, so its end has to go
+    that much deeper than the thread. In a through hole it comes out below the part. In a blind hole it stops one
+    pitch above the end of the drilled cylinder, since a spindle overruns a little as it turns round."""
+    out, warnings = [], []
+    for h in holes:
+        t = h.get("thread_spec")
+        if not t or t["length"] <= 0:
+            continue
+        why = ("a taper thread" if t["taper"] else "a lead screw nut thread" if t.get("lead_screw") else
+               "a multi-start thread" if t["starts"] > 1 else "")
+        if why:
+            warnings.append("hole %s: %s is %s: not tapped, only drilled" % (h["ref"], t["designation"], why))
+            continue
+        pitch = t["exact"]
+        lead = lead_threads * pitch
+        if h["through"]:
+            out.append(h)
+            h["tap_depth"] = t["length"] + lead
+            h["below"] = lead + pitch
+            continue
+        room = h["depth"] - DRILL_POINT * h["diameter"] - pitch
+        full = min(t["length"], room - lead)
+        if full < pitch:
+            warnings.append("hole %s: too shallow to tap %s: the tap's first %s threads are not full, and it must stop "
+                            "above the hole's bottom. Only drilled; drill it at least %s mm deeper"
+                            % (h["ref"], t["designation"], _n(lead_threads), _n(math.ceil((t["length"] - full) * 10) / 10)))
+            continue
+        out.append(h)
+        h["tap_depth"] = full + lead
+        if full < t["length"] - 0.01:
+            warnings.append("hole %s: %s is tapped with full threads to %s mm, not %s: the tap's first %s threads are not "
+                            "full and it must stop above the hole's bottom. Drill the hole %s mm deeper, or use a tap with "
+                            "a shorter lead (tap_lead)" % (
+                                h["ref"], t["designation"], _n(round(full, 2)), _n(t["length"]), _n(lead_threads),
+                                _n(math.ceil((t["length"] - full) * 10) / 10)))
+    return out, warnings
+
+
+def tap_key(h: Dict[str, Any]) -> Tuple[float, float, bool]:
+    """What tells one tap from another: major diameter, pitch and hand."""
+    t = h["thread_spec"]
+    return round(t["major"], 3), round(t["exact"], 4), t["left_hand"]
+
+
+def tap_commands(holes: Sequence[Dict[str, Any]], surface: float, clearance: float) -> List[Tuple[str, Dict[str, float]]]:
+    """Rigid tapping of holes that take the same tap. Every hole starts above the stock, whatever is milled round it
+    by then, and far enough up for the spindle to reach its speed in step with Z: three threads."""
+    t = holes[0]["thread_spec"]
+    up = max(RETRACT, 3 * t["exact"])
+    cmds: List[Tuple[str, Dict[str, float]]] = [
+        ("G0", {"Z": surface + max(clearance, up)}), ("G0", {"X": holes[0]["x"], "Y": holes[0]["y"]}), ("G98", {})]
+    for h in holes:
+        cmds.append(("G74" if t["left_hand"] else "G84", {
+            "X": h["x"], "Y": h["y"], "Z": h["z_top"] - h["tap_depth"], "R": surface + up, "K": t["exact"]}))
+    return cmds
+
+
+def spot_commands(holes: Sequence[Dict[str, Any]], tool_d: float, surface: float, clear: float, retract: float,
+                  feed: float) -> Tuple[List[Tuple[str, Dict[str, float]]], int, List[str]]:
+    """Spot drilling with a 90 degree spot drill, before the holes are drilled: (commands, how many holes get a
+    chamfer, warnings). A threaded hole that starts at the surface gets a chamfer ``SPOT_CHAMFER`` x the thread's
+    diameter wide; the others only a mark narrower than the hole, so nothing of the part is cut."""
+    cmds: List[Tuple[str, Dict[str, float]]] = [("G0", {"Z": clear}), ("G98", {})]
+    chamfered, warnings = 0, []
+    for h in holes:
+        wide = min(0.9 * h["diameter"], tool_d)
+        t = h.get("thread_spec")
+        if t and not t["taper"] and not h["head"] and abs(h["z_top"] - surface) < EPS:
+            want = SPOT_CHAMFER * t["major"]
+            if want <= tool_d + EPS:
+                wide = want
+                chamfered += 1
+            else:
+                warnings.append("hole %s: the %s mm spot drill is too small to chamfer %s (%s mm): it only marks the hole"
+                                % (h["ref"], _n(tool_d), t["designation"], _n(round(want, 2))))
+        cmds.append(("G81", {"X": h["x"], "Y": h["y"], "Z": surface - min(wide / 2.0, max(h["depth"], 0.1)),
+                             "R": retract, "F": feed}))
+    return cmds, chamfered, warnings
 
 
 def chamfers(shape) -> List[Dict[str, Any]]:
@@ -666,7 +756,7 @@ def _drill_commands(holes: Sequence[Dict[str, Any]], clear: float, retract: floa
     for h in holes:
         bottom = h["z_top"] - h["depth"]
         if h["through"]:
-            bottom -= breakthrough + DRILL_POINT * h["diameter"]
+            bottom -= max(breakthrough, h.get("below", 0.0)) + DRILL_POINT * h["diameter"]
         p = {"X": h["x"], "Y": h["y"], "Z": bottom, "R": retract, "F": feed}
         if peck and h["depth"] > 3 * h["diameter"]:
             p["Q"] = peck
@@ -920,6 +1010,17 @@ def build_operations(ctx: FreeCADContext, shape, plan: Dict[str, Any]) -> Tuple[
             drills = plan["drills"]
             at = 1 if ops and made and made[0][2] == "face" and ops[0].label == made[0][0] else 0
             used = [d for d in sorted(drills) if any(abs(h["diameter"] - d) < 1e-6 for h in plan["holes"])]
+            if plan.get("spot_drill"):
+                stool, ssp = plan["spot_drill"]
+                surface = top if at else stock_top  # drilling comes after facing
+                cmds, chamfered, more = spot_commands(
+                    plan["holes"], stool.diameter, surface, stock_top + plan["clearance"],
+                    stock_top + min(RETRACT, plan["clearance"]), ssp.feed)
+                warnings += more
+                label = "Spot drill %d hole%s%s" % (len(plan["holes"]), "" if len(plan["holes"]) == 1 else "s",
+                                                    ", %d chamfered" % chamfered if chamfered else "")
+                ops.insert(at, gcode.Operation(label, stool, ssp.rpm, cmds))
+                at += 1
             for i, d in enumerate(used):
                 dtool, dspeeds = drills[d]
                 holes = [h for h in plan["holes"] if abs(h["diameter"] - d) < 1e-6]
@@ -939,6 +1040,14 @@ def build_operations(ctx: FreeCADContext, shape, plan: Dict[str, Any]) -> Tuple[
                     label = "Thread mill %d hole%s, %s" % (len(threads), "" if len(threads) == 1 else "s",
                                                           ", ".join(names))
                     ops.insert(at, gcode.Operation(label, ttool, tsp.rpm, cmds))
+            # tapping comes after the pockets and chamfers, and before the profiles while the stock holds the part
+            at = next((i for i, o in enumerate(ops) if o.label.startswith("Profile")), len(ops))
+            for key, (ttool, tsp) in sorted(plan["taps"].items()):
+                holes = [h for h in plan["holes"] if "tap_depth" in h and tap_key(h) == key]
+                if holes:
+                    label = "Tap %d hole%s, %s" % (len(holes), "" if len(holes) == 1 else "s", ttool.thread)
+                    ops.insert(at, gcode.Operation(label, ttool, tsp.rpm, tap_commands(holes, stock_top, plan["clearance"])))
+                    at += 1
         return ops, warnings
     finally:
         scratch.close()
@@ -1057,7 +1166,7 @@ def _simulate(ctx: FreeCADContext, shape, text: str, rapid: float, origin: Tuple
     except InterruptedError:
         raise ToolError("stopped")
     out["note"] = ("a check from above on a %s mm grid: inside corners keep the tool's radius, so some material "
-                   "is always left there; thread milling is not simulated" % _n(out["resolution_mm"]))
+                   "is always left there; thread milling, tapping and spot drilling are not simulated" % _n(out["resolution_mm"]))
     return out
 
 
@@ -1133,6 +1242,16 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
     overrides = machine.post_overrides(own) if own else {}
     dialect = gcode.dialect_for(post_name, overrides)
     ext = dialect["ext"]
+    if a.get("tap"):
+        if a.get("thread_mill_diameter"):
+            raise ToolError("give tap or thread_mill_diameter, not both: each cuts all the tapped holes")
+        if not gcode.DIALECTS[post_name].get("tapping"):
+            raise ToolError("no rigid tapping on %s: %s. Use thread_mill_diameter to thread mill the holes, or leave tap "
+                            "out and tap them by hand" % (gcode.DIALECTS[post_name]["name"], machine.UNSUPPORTED[post_name][
+                                ("rigid_tapping", True)]))
+        if not dialect.get("tapping"):
+            raise ToolError("%s is saved without rigid tapping. Use thread_mill_diameter to thread mill the holes, or leave "
+                            "tap out and tap them by hand" % machine_name)
     flip = a.get("flip") or "none"
     if flip not in FLIPS:
         raise ToolError("flip is none, x or y")
@@ -1226,10 +1345,20 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
 
     drills: Dict[float, Tuple[gcode.Tool, feeds.Speeds]] = {}
     used = top_holes + (bottom_holes if flip != "none" else [])
+    taps: Dict[Tuple[float, float, bool], Tuple[gcode.Tool, feeds.Speeds]] = {}
+    spot_drill = None
     for dia in sorted({h["diameter"] for h in used}):  # T2, T3 ... smallest first, or the magazine's numbers
         ds = feeds.drill(material.key, dia, "hss", max_rpm, min_rpm)
         within(ds, own.get("max_plunge"))
         drills[dia] = (gcode.Tool(numbers.take("drill", dia), dia, "drill", 2, "hss"), ds)
+    if a.get("spot_drill_diameter") and used:
+        sd = float(a["spot_drill_diameter"])
+        ssp = feeds.drill(material.key, sd, "hss", max_rpm, min_rpm)
+        ssp.feed = ssp.plunge = ssp.feed / 2.0
+        within(ssp, own.get("max_plunge"))
+        spot_drill = (gcode.Tool(numbers.take("spot drill", sd), sd, "spot drill", 2, "hss"), ssp)
+    elif a.get("spot_drill_diameter"):
+        warnings.append("spot_drill_diameter: there are no holes from the hole tool to drill")
     thread_mill = None
     if a.get("thread_mill_diameter"):
         td = float(a["thread_mill_diameter"])
@@ -1249,9 +1378,34 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
                                       "carbide"), tsp)
         else:
             warnings.append("thread_mill_diameter: there are no tapped holes from the hole tool to thread mill")
+    elif a.get("tap"):
+        lead_threads = float(a["tap_lead"]) if a.get("tap_lead") is not None else TAP_LEAD
+        tapped, more = plan_tapping(used, lead_threads)
+        warnings += more
+        if not tapped and not more:
+            warnings.append("tap: there are no tapped holes from the hole tool to tap")
+        for h in sorted(tapped, key=tap_key):
+            key, t = tap_key(h), h["thread_spec"]
+            if key in taps:
+                continue
+            try:
+                ps = feeds.tap(material.key, t["major"], t["exact"], t["tpi"], max_rpm, min_rpm, own.get("max_plunge"))
+            except ValueError as e:
+                raise ToolError(str(e))
+            taps[key] = (gcode.Tool(numbers.take("tap", t["major"], t["exact"], t["left_hand"]), t["major"], "tap", 1,
+                                    "hss", t["designation"], t["left_hand"]), ps)
+        below = [h for h in tapped if h["through"]]
+        if below:  # first: a drill or a tap that runs into the vise is the worst of these
+            deep = max(max(h["below"], breakthrough) + DRILL_POINT * h["diameter"] for h in below)
+            warnings.insert(0, "the drill goes up to %s mm below the part in %d through hole%s, so that the tap can come "
+                            "out: leave that much room under the stock there, clear of parallels, clamps and the table"
+                            % (_n(math.ceil(deep * 10) / 10), len(below), "" if len(below) == 1 else "s"))
+        if tapped and not own.get("rigid_tapping"):
+            warnings.insert(0, "rigid tapping needs %s on the machine. Make sure it has it before running this: without it "
+                            "the taps break. Save it with cnc_machine (rigid_tapping)" % gcode.TAP_NEEDS[post_name])
     elif any(h.get("thread_spec") for h in used):
         warnings.append("tapped holes are drilled to the tap drill size only: tap them, or give thread_mill_diameter "
-                        "to thread mill them")
+                        "to thread mill them%s" % (", or set tap for rigid tapping" if dialect.get("tapping") else ""))
     chamfer_tool = None
     if a.get("chamfer_tool_diameter"):
         vd = float(a["chamfer_tool_diameter"])
@@ -1270,7 +1424,8 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
     common = {"operations": operations, "top": bb.ZMax, "bottom": bb.ZMin, "margin": margin, "tool": tool,
               "speeds": sp, "strategy": a.get("strategy") or "offset", "tabs": tabs, "tab_height": tab_height,
               "tab_width": float(a.get("tab_width") or max(6.0, 2 * d)), "breakthrough": breakthrough,
-              "clearance": clearance, "drills": drills, "thread_mill": thread_mill, "chamfer_tool": chamfer_tool}
+              "clearance": clearance, "drills": drills, "thread_mill": thread_mill, "chamfer_tool": chamfer_tool,
+              "taps": taps, "spot_drill": spot_drill}
     setups = [dict(common, name="top", shape=shape, stock_top=stock_top, floors=pocket_floors(shape, top_holes),
                    top_faces=top_faces(shape), cutouts=cutouts, outline=flip == "none", holes=top_holes)]
     if flip != "none":
@@ -1310,7 +1465,7 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
     tool_kinds = {tool.number: ("end mill", d)}
     for dt, _ in drills.values():
         tool_kinds[dt.number] = ("drill", dt.diameter)
-    for extra in (thread_mill, chamfer_tool):
+    for extra in [thread_mill, chamfer_tool, spot_drill] + list(taps.values()):
         if extra:
             tool_kinds[extra[0].number] = (extra[0].kind, extra[0].diameter)
     results = []
@@ -1333,7 +1488,8 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
                                                  "the part sits on its bottom" if i == 0 else "turned over"),
                   "Material %s" % material.name]
         holes = setup["holes"]
-        floor = -(thickness + setup["stock_top"]) - breakthrough - max([DRILL_POINT * h["diameter"] for h in holes] or [0])
+        floor = -(thickness + setup["stock_top"]) - max(
+            [max(breakthrough, h.get("below", 0.0)) + DRILL_POINT * h["diameter"] for h in holes] or [breakthrough])
         name = obj.Label if flip == "none" else "%s, %s setup" % (obj.Label, setup["name"])
         loaded = sorted(set(loaded) | {op.tool.number for op in ops})
         if dialect.get("number"):  # the second setup is a program of its own in the control's memory
@@ -1364,7 +1520,9 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
                            "that number" if len(absent) == 1 else "those numbers"))
     if sp.notes:
         warnings += sp.notes
-    for extra in (thread_mill, chamfer_tool):
+    for _, ps in taps.values():
+        warnings += ps.notes
+    for extra in (thread_mill, chamfer_tool, spot_drill):
         if extra and extra[0].number in loaded and own:
             warnings += [n for n in extra[1].notes if n not in warnings]
     for _, (_, ds) in sorted(drills.items()):
@@ -1397,15 +1555,18 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
     for dia, (dt, ds) in sorted(drills.items()):
         tools.append({"number": dt.number, "tool": dt.describe(), "rpm": ds.rpm, "feed_mm_min": round(ds.feed),
                       "peck_mm": round(ds.depth_per_pass, 2) or None})
-    for extra, prefix in ((thread_mill, "Thread mill"), (chamfer_tool, "Chamfer")):
+    for extra, prefix in ((spot_drill, "Spot drill"), (thread_mill, "Thread mill"), (chamfer_tool, "Chamfer")):
         if extra and any(o["operation"].startswith(prefix) for _, _, _, r in results for o in r["operations"]):
             tt, ts = extra
             tools.append({"number": tt.number, "tool": tt.describe(), "rpm": ts.rpm, "feed_mm_min": round(ts.feed)})
+    for (_, pitch, _), (tt, ts) in sorted(taps.items()):
+        tools.append({"number": tt.number, "tool": tt.describe(), "rpm": ts.rpm, "feed_mm_min": round(ts.feed, 3),
+                      "pitch_mm": round(pitch, 4)})
     origin_text = "X0 Y0 at the stock's %s, Z0 on its top" % ("centre" if zero == "center" else "front left corner")
     out: Dict[str, Any] = {"post": post_name, "material": material.name}
     if machine_name:
         out["machine"] = machine_name
-    to_do = gcode.at_the_machine(dialect, loaded)
+    to_do = gcode.at_the_machine(dialect, loaded, bool(taps))
     if to_do:
         out["at_the_machine"] = to_do
     if options["units"] != "mm":
@@ -1499,7 +1660,7 @@ def register(reg: ToolRegistry) -> None:
         folder, or for one machine saved with cnc_machine (its tool numbers, offsets, limits, start and end). With
         flip, a second setup and program mills the bottom after the stock is turned over.
         Operations: face (stock above the part), pocket (every flat floor below the top), drill (holes
-        made by the hole tool), profile (cut-outs, then the outline with holding tabs). Feeds and speeds
+        made by the hole tool; tap also taps them), profile (cut-outs, then the outline with holding tabs). Feeds and speeds
         come from the stock material and the end mill. Returns machining time per operation, tools,
         and warnings (corners the tool cannot reach, holes it cannot cut, features only the bottom reaches).
         X0 Y0 is the stock's front left corner (or centre), Z0 its top. Run check_manufacturability with the
@@ -1550,6 +1711,13 @@ def register(reg: ToolRegistry) -> None:
                                         "drill; about 0.7 x it). Without it tapped holes are only drilled.",
                                         minimum=0.5, maximum=30),
             "thread_mill_flutes": integer("Thread mill flutes (default 3).", minimum=1, maximum=8),
+            "tap": boolean("Tap the tapped holes the hole tool made with machine taps, one per thread, by rigid tapping "
+                           "(fanuc, haas: G84; linuxcnc: G33.1). Only for a machine that has it: ask.", default=False),
+            "tap_lead": num("How many of the tap's first threads are not full (default 3; bottoming tap about 2, "
+                            "spiral point tap about 4): it goes that much deeper than the thread.", minimum=1, maximum=10),
+            "spot_drill_diameter": num("Spot drill the holes first with a 90 degree spot drill of this diameter in mm; "
+                                       "threaded holes at the surface get a chamfer as wide as the thread.",
+                                       minimum=1, maximum=30),
             "chamfer_tool_diameter": num("Cut the part's 45 degree chamfers that face the cutter with a 90 degree "
                                          "V-bit of this diameter in mm, its tip on each chamfer's lower edge "
                                          "(chamfers up to 0.45 x the diameter).", minimum=1, maximum=50),

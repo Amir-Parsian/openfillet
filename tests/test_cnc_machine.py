@@ -311,3 +311,28 @@ def test_which_machine_a_program_is_for(call):
         pick_machine(call.ctx, {"post": "linuxcnc", "machine": "Haas"})
     with pytest.raises(ToolError, match="no machine 'Lathe'"):
         pick_machine(call.ctx, {"machine": "Lathe"})
+
+
+def test_rigid_tapping_settings_and_tap_numbers():
+    m = machine.check_machine("M", {"controller": "fanuc", "rigid_tapping": True, "rigid_tap_m": 135, "tools": [
+        {"number": 4, "kind": "tap", "diameter": 8, "pitch": 1.25}, {"number": 6, "kind": "tap", "diameter": 8, "pitch": 1},
+        {"number": 8, "kind": "tap", "diameter": 8, "pitch": 1.25, "left_hand": True}]})
+    numbers = machine.ToolNumbers(m["tools"])
+    assert [numbers.take("tap", 8, 1.25), numbers.take("tap", 8, 1.0), numbers.take("tap", 8, 1.25, True)] == [4, 6, 8]
+    assert numbers.take("tap", 7.9375, 25.4 / 18) == 1 and numbers.missing == {1: "7.938 x 1.411 mm tap"}
+    text = machine.sample(m)
+    assert "M135 S400\nG84 X10. Y10. Z-8. R3. F400.\n" in text and "TAP 1 HOLE" in text
+    assert "G84" not in machine.sample(machine.check_machine("M", {"controller": "fanuc"}))
+    assert machine.post_overrides({"controller": "haas", "rigid_tapping": False}) == {"tapping": None}
+
+
+@pytest.mark.parametrize("data, why", [
+    ({"controller": "grbl", "rigid_tapping": True}, "no tapping cycle"),
+    ({"controller": "mach4", "rigid_tapping": True}, "motion controller"),
+    ({"controller": "haas", "rigid_tap_m": 29}, "not called with an M code"),
+    ({"controller": "haas", "tools": [{"number": 1, "kind": "tap", "diameter": 6}]}, "pitch"),
+    ({"controller": "haas", "tools": [{"number": 1, "kind": "drill", "diameter": 6, "pitch": 1}]}, "only a tap"),
+])
+def test_tapping_settings_that_are_refused(data, why):
+    with pytest.raises(ValueError, match=why):
+        machine.check_machine("M", data)

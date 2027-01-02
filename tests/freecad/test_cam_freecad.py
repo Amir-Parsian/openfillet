@@ -610,3 +610,51 @@ def test_a_pocket_from_below_under_an_overhang(run, doc, root, Part, App):
     res = milled(run, doc, shape, "Below", flip="x")
     said = " ".join(res["warnings"])
     assert "of its 1440 mm2" in said and "cuts up to" not in said
+
+
+def test_rigid_tapping_with_a_spot_drill(run, doc, root, Part, App):
+    """Spot, drill and tap: blind, through and left-hand threads, one of them in a pocket."""
+    obj = plate(doc, Part, App)  # 10 mm thick, a 5 mm deep pocket over X 10 to 40, Y 10 to 30
+    run("hole", object="Plate", face=top_face(obj), positions=[[20, 45, 10], [35, 45, 10]], size="M6", kind="tapped",
+        through_all=True)
+    top = doc.Objects[-1]
+    run("hole", object=top.Name, face=top_face(top), positions=[[60, 15, 10]], size="M4", kind="tapped", depth=9,
+        thread_depth=4, left_hand=True)
+    last = doc.Objects[-1]
+    floor = next("Face%d" % (i + 1) for i, f in enumerate(last.Shape.Faces)
+                 if abs(f.BoundBox.ZMin - 5) < 1e-6 and abs(f.BoundBox.ZMax - 5) < 1e-6)
+    run("hole", object=last.Name, face=floor, positions=[[25, 20, 5]], size="M6", kind="tapped", through_all=True)
+    part = doc.Objects[-1].Name
+    args = dict(object=part, material="aluminium", tap=True, spot_drill_diameter=10)
+    res = run("generate_toolpaths", post="haas", path="haas.nc", simulate=True, setup_sheet=True, **args)
+    names = list(ops(res))
+    assert names[:3] == ["Spot drill 4 holes, 3 chamfered", "Drill 1 hole, 3.3 mm", "Drill 3 holes, 5 mm"]
+    taps = [n for n in names if n.startswith("Tap")]
+    assert len(taps) == 2 and "Tap 3 holes, M6-6H" in taps
+    assert max(i for i, n in enumerate(names) if n.startswith("Pocket")) < names.index(taps[0])
+    assert names.index(taps[-1]) < min(i for i, n in enumerate(names) if n.startswith("Profile"))
+    assert res["simulation"]["gouges"]["area_mm2"] == 0 and "rapids_into_stock" not in res["simulation"]
+    assert ops(res)["Tap 3 holes, M6-6H"]["min_z"] == pytest.approx(-13)  # 10 mm and the lead's three threads
+    assert ops(res)["Drill 3 holes, 5 mm"]["min_z"] < -14  # the drill's full diameter is out of the tap's way
+    text = read(root, res)
+    assert text.count("\nG84 ") == 3 and text.count("\nG74 ") == 1
+    said = " ".join(res["warnings"])
+    assert "rigid tapping option" in res["warnings"][0] and "below the part in 3 through holes" in res["warnings"][1]
+    assert "stock's bottom" not in said and "tap them" not in said
+    assert "overrides at 100 %" in res["at_the_machine"]
+    tap = next(t for t in res["tools"] if t["tool"] == "M6-6H HSS tap")
+    assert tap["feed_mm_min"] == tap["rpm"] * tap["pitch_mm"] and "M6-6H HSS tap" in (root / "haas-setup.md").read_text(
+        encoding="utf-8")
+    lcnc = run("generate_toolpaths", post="linuxcnc", path="l.ngc", **args)
+    assert read(root, lcnc).count("G33.1 Z") == 4 and " M4\n" in read(root, lcnc)
+
+    # a machine with the option is not asked about it again; one without is refused, and so is Grbl
+    run("cnc_machine", name="VMC", controller="fanuc", rigid_tapping=True,
+        tools=[{"number": 9, "kind": "tap", "diameter": 6, "pitch": 1.0}])
+    own = run("generate_toolpaths", path="own.nc", **args)
+    assert not any("rigid tapping needs" in w for w in own["warnings"]) and "T9 M6" in read(root, own)
+    run("cnc_machine", name="VMC", rigid_tapping=False)
+    for more, why in (({}, "without rigid tapping"), ({"machine": "none", "post": "grbl"}, "no rigid tapping on Grbl"),
+                      ({"machine": "none", "post": "haas", "thread_mill_diameter": 2}, "not both")):
+        bad = run.raw("generate_toolpaths", path="no.nc", **dict(args, **more))
+        assert bad.is_error and why in bad.content[0].text

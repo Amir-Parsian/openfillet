@@ -17,6 +17,12 @@ Dialects (``DIALECTS``):
   every coordinate (without one these controls may read X10 as 0.010 mm), G54, ``G43 H..`` tool length
   offsets, Z sent home (``G91 G28 Z0.``; ``G53 G0 Z0.`` on Haas) before tool changes and at the end.
 
+Rigid tapping (``G84``, ``G74`` for left-hand threads, in an operation's commands; K is the thread's lead):
+``fanuc`` writes ``M29 S..`` and the cycle, ``haas`` ``S..`` and the cycle (both controls turn the spindle
+themselves, so there is no M3), ``linuxcnc`` ``G33.1``, its spindle-synchronized move (its own G84 is for a
+floating tap holder). The feed is always the speed times the lead. The other controllers have no such cycle,
+or one that depends on hardware the program cannot know about (Mach3/4): they are refused.
+
 A machine differs from its controller's dialect in details: ``Program.overrides`` replaces entries of the
 dialect (see :mod:`openfillet.cam.machine`, which makes them from a saved machine).
 
@@ -37,7 +43,7 @@ DIALECTS: Dict[str, Dict[str, Any]] = {
              "header": ["G21 G90 G17 G94"], "end": ["M5", "M2"], "dwell": "G4 P%s", "rapid_feed": False},
     "linuxcnc": {"name": "LinuxCNC", "ext": ".ngc", "comment": "()", "canned": True, "m6": True,
                  "header": ["G21 G90 G17 G94 G40 G49 G80"], "end": ["M5", "M2"], "dwell": "G4 P%s",
-                 "rapid_feed": False},
+                 "rapid_feed": False, "tapping": "G33.1"},
     "mach3": {"name": "Mach3", "ext": ".tap", "comment": "()", "canned": True, "m6": True,
               "header": ["G21 G90 G17 G94 G40 G49 G80"], "end": ["M5", "M30"], "dwell": None, "rapid_feed": False},
     "mach4": {"name": "Mach4", "ext": ".tap", "comment": "()", "canned": True, "m6": True,
@@ -50,12 +56,12 @@ DIALECTS: Dict[str, Dict[str, Any]] = {
               "header": ["G21", "G90 G17 G94 G40 G49 G80"], "end": ["M5", "M30"], "dwell": "G4 X%s",
               "rapid_feed": False, "capitals": True, "points": True, "percent": True, "number": "O%04d",
               "program_number": 1001, "work_offset": "G54", "length_offset": True, "retract": "G28",
-              "probe": None, "expand": ("G82",), "arc_words": "IJ"},
+              "probe": None, "expand": ("G82",), "arc_words": "IJ", "tapping": "G84", "rigid_tap_m": 29},
     "haas": {"name": "Haas", "ext": ".nc", "comment": "()", "canned": True, "m6": True,
              "header": ["G21", "G90 G17 G94 G40 G49 G80"], "end": ["M5", "M30"], "dwell": "G4 P%s",
              "rapid_feed": False, "capitals": True, "points": True, "percent": True, "number": "O%05d",
              "program_number": 1001, "work_offset": "G54", "length_offset": True, "retract": "G53",
-             "probe": None, "expand": ("G82",), "arc_words": "IJ"},
+             "probe": None, "expand": ("G82",), "arc_words": "IJ", "tapping": "G84"},
 }
 DIALECTS["mach3"]["probe"] = DIALECTS["mach4"]["probe"] = "G31"  # the others: G38.2
 POSTS = tuple(DIALECTS)
@@ -70,20 +76,28 @@ SPINDLE_WAIT = 2  # seconds to let the spindle get up to speed
 RETRACTS = ("G28", "G53")  # how Z goes to the machine's top; any other value: to the safe height only
 MOTION = ("G0", "G1", "G2", "G3")
 CYCLES = ("G81", "G82", "G83")
-PASSED = MOTION + CYCLES + ("G4", "G80", "G90", "G91", "G98", "G99", "G17")
+TAPS = ("G84", "G74")  # right-hand and left-hand threads
+TAP_NEEDS = {"fanuc": "its rigid tapping option, called with M29", "haas": "its rigid tapping option",
+             "linuxcnc": "an encoder on the spindle, for G33.1"}
+PASSED = MOTION + CYCLES + TAPS + ("G4", "G80", "G90", "G91", "G98", "G99", "G17")
 
 
 @dataclass
 class Tool:
     number: int
     diameter: float
-    kind: str = "end mill"  # or "drill", "thread mill", "v-bit"
+    kind: str = "end mill"  # or "drill", "thread mill", "v-bit", "tap", "spot drill"
     flutes: int = 2
     material: str = "carbide"
+    thread: str = ""  # a tap's thread, such as M6-6H
+    left_hand: bool = False  # a tap for left-hand threads
 
     def describe(self) -> str:
-        if self.kind in ("thread mill", "v-bit"):
-            extra = " 90 degree" if self.kind == "v-bit" else ""
+        if self.kind == "tap":
+            return "%s %s%s tap" % (self.thread or "%s mm" % _num(self.diameter), "left-hand " if self.left_hand else "",
+                                    self.material.upper() if self.material == "hss" else self.material)
+        if self.kind in ("thread mill", "v-bit", "spot drill"):
+            extra = "" if self.kind == "thread mill" else " 90 degree"
             return "%s mm%s %s %s" % (_num(self.diameter), extra, self.material.upper() if self.material == "hss"
                                       else self.material, self.kind)
         if self.kind == "drill":
@@ -156,6 +170,7 @@ class _Writer:
         self.pos: List[Optional[float]] = [None, None, None]  # machine coordinates
         self.retract_to_r = False  # G99 (else G98: back to the Z before the cycle)
         self.in_cycle = False
+        self.rpm = 0  # of the operation being written
         if program.units not in UNITS:
             raise ValueError("units are mm or inch")
         if program.coolant not in COOLANTS:
@@ -289,6 +304,31 @@ class _Writer:
             self.dwell(params.get("P") or 0.0)
         self.move("G0", {"Z": clear})
 
+    def tap(self, g: str, params: Dict[str, float]) -> None:
+        """Rigid tapping: down and back up with the spindle turning once per lead (K)."""
+        how = self.d.get("tapping")
+        if not how:
+            raise ValueError("the %s post has no rigid tapping" % self.d["name"])
+        lead = params["K"]
+        if how == "G33.1":
+            clear = self.pos[2] if self.pos[2] is not None else self.safe()["Z"]
+            self.move("G0", {k: params[k] for k in "XY" if k in params})  # first: G33.1 would go there slantwise
+            self.move("G0", {"Z": params["R"]})
+            self.emit("G33.1 %s K%s" % (self.words(params, "Z"), self.num(lead, 6)))  # back at R when it is done
+            self.move("G0", {"Z": clear})
+            return
+        if not self.in_cycle:
+            m = self.d.get("rigid_tap_m")
+            self.emit("M%d S%d" % (m, self.rpm) if m else "S%d" % self.rpm)
+        f = self.rpm * lead
+        self.emit("%s %s %s F%s" % (g, self.words(params, "XYZ"), self.words(params, "R"), self.num(f, self.places)))
+        self.feed = f
+        self.in_cycle = True
+        for i, k in enumerate("XY"):
+            if k in params:
+                self.pos[i] = params[k]
+        self.pos[2] = None
+
     def command(self, name: str, params: Dict[str, float]) -> None:
         if name.startswith("("):
             self.comment(name.strip("()"))
@@ -300,13 +340,15 @@ class _Writer:
             self.dropped[g] = self.dropped.get(g, 0) + 1
             return
         p = self.xyz(params)
-        if self.in_cycle and g not in CYCLES:
+        if self.in_cycle and g not in CYCLES + TAPS:
             self.emit("G80")
             self.in_cycle = False
         if g in MOTION:
             self.move(g, p)
         elif g in CYCLES:
             self.cycle(g, p)
+        elif g in TAPS:
+            self.tap(g, p)
         elif g in ("G98", "G99"):
             self.retract_to_r = g == "G99"
             if self.d["canned"]:
@@ -378,6 +420,13 @@ class _Writer:
         else:
             self.move("G0", safe)
 
+    def spindle(self, op: Operation) -> None:
+        """Start the spindle. A tapping cycle starts it itself; for G33.1 it turns the way of the thread."""
+        tap = op.tool.kind == "tap"
+        if tap and self.d.get("tapping") != "G33.1":
+            return
+        self.emit("S%d %s" % (op.rpm, "M4" if tap and op.tool.left_hand else "M3"))
+
     def tool_change(self, op: Operation, first: bool) -> None:
         t = op.tool
         if not first:
@@ -392,8 +441,10 @@ class _Writer:
             self.emit("M0")
         if self.p.probe is not None:
             self.probe_z(t)
-        self.emit("S%d M3" % op.rpm)
-        self.dwell(self.d.get("spindle_wait", SPINDLE_WAIT))
+        before = len(self.lines)
+        self.spindle(op)
+        if len(self.lines) > before:
+            self.dwell(self.d.get("spindle_wait", SPINDLE_WAIT))
         if self.d.get("length_offset") or self.d.get("retract") in RETRACTS:
             self.approach(op)
         self.coolant(True)
@@ -433,17 +484,20 @@ class _Writer:
         rpm = None
         for i, op in enumerate(p.operations):
             self.comment("OP %d: %s, T%d" % (i + 1, op.label, op.tool.number))
+            self.rpm = op.rpm
             if current != op.tool.number:
                 self.tool_change(op, current is None)
                 current, rpm = op.tool.number, op.rpm
             elif rpm != op.rpm:
-                self.emit("S%d M3" % op.rpm)
+                self.spindle(op)
                 rpm = op.rpm
             for name, params in op.commands:
                 self.command(name, params)
             if self.in_cycle:
                 self.emit("G80")
                 self.in_cycle = False
+            if op.tool.kind == "tap":
+                rpm = None  # the spindle stands still, or turns the other way
         self.comment("End")
         self.move("G0", self.safe())
         self.coolant(False)
@@ -467,8 +521,9 @@ class _Writer:
                 self.lines[i] = "N%d %s" % (n, line)
 
 
-def at_the_machine(dialect: Dict[str, Any], numbers: Sequence[int]) -> str:
-    """What the operator sets at the control before the program runs: work offset, tool lengths."""
+def at_the_machine(dialect: Dict[str, Any], numbers: Sequence[int], taps: bool = False) -> str:
+    """What the operator sets at the control before the program runs: work offset, tool lengths; with
+    ``taps``, what rigid tapping needs."""
     out = []
     if dialect.get("work_offset"):
         out.append("set the work zero in %s" % dialect["work_offset"])
@@ -476,6 +531,8 @@ def at_the_machine(dialect: Dict[str, Any], numbers: Sequence[int]) -> str:
         out.append("measure the tool lengths into %s" % ", ".join("H%d" % n for n in sorted(set(numbers))))
     if dialect.get("retract") in RETRACTS:
         out.append("home the machine first (Z goes to its top with %s)" % dialect["retract"])
+    if taps:
+        out.append("hold the taps in a rigid (collet) holder, and leave the speed and feed overrides at 100 %")
     return "; ".join(out)
 
 
@@ -528,7 +585,8 @@ class Segment:
 
 def parse(text: str, rapid_rate: float = 3000.0) -> List[Segment]:
     """The tool's moves, in order, with their times, in mm. Understands absolute G0/G1/G2/G3 (XY plane),
-    G4, the drilling cycles G81/G82/G83 with G98/G99, G20/G21, a probing move (G38.2, G31: skipped, the
+    G4, the drilling cycles G81/G82/G83 and rigid tapping (G84, G74, and G33.1 at the S word's speed: both ways
+    at the feed of the thread) with G98/G99, G20/G21, a probing move (G38.2, G31: skipped, the
     tool is where the next G92 says), moves in machine coordinates (G28, G30, G53: skipped, where they end
     in the program's coordinates is not known) and macro calls (G65: skipped), and comments ``OP n: label`` that name operations."""
     pos = [0.0, 0.0, 0.0]
@@ -542,6 +600,7 @@ def parse(text: str, rapid_rate: float = 3000.0) -> List[Segment]:
     op = ""
     tool = 0
     incremental = False  # after G91 on a G28 line, until G90
+    spindle = 0.0
     out: List[Segment] = []
 
     def add(kind: str, end: List[float], length: float, f: float, points=None, arc=None) -> None:
@@ -581,12 +640,19 @@ def parse(text: str, rapid_rate: float = 3000.0) -> List[Segment]:
             continue
         if "F" in vals:
             feed = vals["F"]
+        if "S" in vals:
+            spindle = vals["S"]
+        if any(abs(g - 33.1) < 1e-6 for g in gs):
+            top, bottom = pos[2], vals.get("Z", pos[2])
+            for z in (bottom, top):
+                add("feed", [pos[0], pos[1], z], abs(top - bottom), spindle * vals.get("K", 0.0))
+            continue
         new_motion = None
         for g in gs:
             name = "G%s" % _num(g)
             if name in MOTION:
                 new_motion, cycle = name, None
-            elif name in CYCLES:
+            elif name in CYCLES + TAPS:
                 new_motion, cycle_g = name, name
                 cycle = {}
             elif name == "G80":
@@ -610,7 +676,7 @@ def parse(text: str, rapid_rate: float = 3000.0) -> List[Segment]:
         has_xyz = any(k in vals for k in "XYZ")
         if has_xyz and incremental:
             raise ValueError("incremental moves (G91) are not supported")
-        if motion in CYCLES:
+        if motion in CYCLES + TAPS:
             if cycle is None:
                 continue
             for k in ("Z", "R", "Q", "P"):
@@ -642,7 +708,9 @@ def parse(text: str, rapid_rate: float = 3000.0) -> List[Segment]:
             if cycle_g == "G82" and cycle.get("P"):
                 out.append(Segment("dwell", tuple(pos), tuple(pos), 0.0, 0.0, op, cycle["P"]))
             clear = r if retract_r else max(start_z, r)
-            add("rapid", [pos[0], pos[1], clear], abs(clear - z), 0)
+            if cycle_g in TAPS:
+                add("feed", [pos[0], pos[1], r], abs(r - z), feed)
+            add("rapid", [pos[0], pos[1], clear], abs(clear - pos[2]), 0)
             known = [True, True, True]
             continue
         if not has_xyz:

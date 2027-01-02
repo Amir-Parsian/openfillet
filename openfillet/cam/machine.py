@@ -28,16 +28,18 @@ EXTENSIONS = (".nc", ".ngc", ".tap", ".gcode", ".cnc")
 WORK_OFFSETS = ("none", "G54", "G55", "G56", "G57", "G58", "G59")
 TOOL_CHANGES = ("auto", "pause")
 RETRACTS = ("safe_height",) + gcode.RETRACTS
-TOOL_KINDS = ("end mill", "drill", "thread mill", "v-bit")
+TOOL_KINDS = ("end mill", "drill", "thread mill", "v-bit", "tap", "spot drill")
 MAX_LINE = 80  # characters of an own line: Grbl's limit
 SAME_DIAMETER = 0.011  # mm: 3.175 and 3.18 are the same tool
+SAME_PITCH = 0.004  # mm: 24 threads per inch are 1.058 or 1.06 mm; 1.25 mm and 20 per inch are not the same
 
 # number entries: lowest and highest value
 NUMBERS: Dict[str, Tuple[float, float]] = {
     "max_rpm": (100, 200000), "min_rpm": (0, 200000), "max_feed": (1, 200000), "max_plunge": (1, 200000),
     "rapid_rate": (100, 200000), "acceleration": (0, 50000), "spindle_wait": (0, 120), "clearance": (1, 500)}
-INTEGERS: Dict[str, Tuple[int, int]] = {"program_number": (1, 7999)}  # from 8000 on they can be protected
-FLAGS = ("length_offset", "canned_cycles", "line_numbers")
+INTEGERS: Dict[str, Tuple[int, int]] = {"program_number": (1, 7999),  # from 8000 on they can be protected
+                                        "rigid_tap_m": (0, 999)}
+FLAGS = ("length_offset", "canned_cycles", "line_numbers", "rigid_tapping")
 CHOICES: Dict[str, Sequence[str]] = {
     "controller": gcode.POSTS, "extension": EXTENSIONS, "units": gcode.UNITS, "coolant": gcode.COOLANTS,
     "work_offset": WORK_OFFSETS, "tool_change": TOOL_CHANGES, "retract": RETRACTS}
@@ -49,15 +51,22 @@ CALL_DEFAULTS = ("units", "coolant", "clearance", "max_rpm", "min_rpm", "rapid_r
 # settings a controller has no (safe) code for: {controller: {(entry, value or None for any): why}}
 _NO_NUMBER = "it has no program numbers"
 _MACH_DWELL = "its G4 counts seconds or milliseconds by a setting of its own; set the spindle's delay in Mach"
+_MACH_TAP = "whether it can depends on the motion controller and spindle drive, and so does the code"
+_NO_TAP_M = "its rigid tapping is not called with an M code"
 UNSUPPORTED: Dict[str, Dict[Tuple[str, Any], str]] = {
-    "grbl": {("length_offset", True): "it has no tool length table (G43 H)", ("program_number", None): _NO_NUMBER},
-    "linuxcnc": {("program_number", None): _NO_NUMBER},
-    "mach3": {("program_number", None): _NO_NUMBER, ("spindle_wait", None): _MACH_DWELL},
-    "mach4": {("program_number", None): _NO_NUMBER, ("spindle_wait", None): _MACH_DWELL},
+    "grbl": {("length_offset", True): "it has no tool length table (G43 H)", ("program_number", None): _NO_NUMBER,
+             ("rigid_tapping", True): "it has no tapping cycle", ("rigid_tap_m", None): _NO_TAP_M},
+    "linuxcnc": {("program_number", None): _NO_NUMBER, ("rigid_tap_m", None): _NO_TAP_M},
+    "haas": {("rigid_tap_m", None): _NO_TAP_M},
+    "mach3": {("program_number", None): _NO_NUMBER, ("spindle_wait", None): _MACH_DWELL,
+              ("rigid_tapping", True): _MACH_TAP, ("rigid_tap_m", None): _NO_TAP_M},
+    "mach4": {("program_number", None): _NO_NUMBER, ("spindle_wait", None): _MACH_DWELL,
+              ("rigid_tapping", True): _MACH_TAP, ("rigid_tap_m", None): _NO_TAP_M},
     "marlin": {("length_offset", True): "it has no tool length table (G43 H)",
                ("canned_cycles", True): "it has no drilling cycles",
                ("line_numbers", True): "it takes N numbers for its serial protocol and then expects checksums",
                ("program_number", None): _NO_NUMBER,
+               ("rigid_tapping", True): "it has no tapping cycle", ("rigid_tap_m", None): _NO_TAP_M,
                ("tool_change", "auto"): "it has no M6",
                ("retract", "G28"): "its G28 homes the axes, which can drive the tool down into the work",
                ("retract", "G53"): "it has machine coordinates only in some builds",
@@ -145,13 +154,14 @@ def _check_numbers(line: str, name: str, controller: str) -> None:
 
 
 def check_tools(tools: Any) -> List[Dict[str, Any]]:
-    """The tools in a machine's magazine: [{"number", "kind", "diameter"}], by number."""
+    """The tools in a machine's magazine: [{"number", "kind", "diameter"}], by number; a tap also has its
+    "pitch" and, for left-hand threads, "left_hand": true."""
     if not isinstance(tools, list):
         raise ValueError("tools is a list of {number, kind, diameter}")
     out: Dict[int, Dict[str, Any]] = {}
     for t in tools:
-        if not isinstance(t, dict) or set(t) - {"number", "kind", "diameter"}:
-            raise ValueError("a tool has a number, a kind and a diameter")
+        if not isinstance(t, dict) or set(t) - {"number", "kind", "diameter", "pitch", "left_hand"}:
+            raise ValueError("a tool has a number, a kind and a diameter, and a tap a pitch")
         number = _number("a tool's number", t.get("number"), 1, 999)
         if number != int(number):
             raise ValueError("a tool's number is a whole number")
@@ -161,6 +171,15 @@ def check_tools(tools: Any) -> List[Dict[str, Any]]:
             raise ValueError("tool number %d is given twice" % number)
         out[int(number)] = {"number": int(number), "kind": t["kind"],
                             "diameter": _number("tool %d's diameter" % number, t.get("diameter"), 0.1, 200)}
+        if t["kind"] == "tap":
+            out[int(number)]["pitch"] = _number("tap %d's pitch in mm (25.4 / threads per inch)" % number,
+                                                t.get("pitch"), 0.1, 12)
+            if t.get("left_hand") not in (None, True, False):
+                raise ValueError("tool %d: left_hand is true or false" % number)
+            if t.get("left_hand"):
+                out[int(number)]["left_hand"] = True
+        elif t.get("pitch") is not None or t.get("left_hand"):
+            raise ValueError("tool %d: only a tap has a pitch or is left-hand" % number)
     return [out[n] for n in sorted(out)]
 
 
@@ -253,11 +272,13 @@ def post_overrides(m: Dict[str, Any]) -> Dict[str, Any]:
     out: Dict[str, Any] = {}
     for key, entry in (("extension", "ext"), ("program_number", "program_number"), ("spindle_wait", "spindle_wait"),
                        ("length_offset", "length_offset"), ("canned_cycles", "canned"), ("line_numbers", "line_numbers"),
-                       ("retract", "retract"), ("start_lines", "start_lines"), ("end_lines", "end_lines")):
+                       ("rigid_tap_m", "rigid_tap_m"), ("retract", "retract"), ("start_lines", "start_lines"), ("end_lines", "end_lines")):
         if key in m:
             out[entry] = m[key]
     if "tool_change" in m:
         out["m6"] = m["tool_change"] == "auto"
+    if m.get("rigid_tapping") is False:
+        out["tapping"] = None
     if "work_offset" in m:
         out["work_offset"] = None if m["work_offset"] == "none" else m["work_offset"]
     return out
@@ -277,14 +298,16 @@ class ToolNumbers:
         self.taken = {t["number"] for t in self.tools}
         self.missing: Dict[int, str] = {}  # number -> what to load there
 
-    def take(self, kind: str, diameter: float) -> int:
-        near = [t for t in self.tools if t["kind"] == kind and abs(t["diameter"] - diameter) < SAME_DIAMETER]
+    def take(self, kind: str, diameter: float, pitch: Optional[float] = None, left_hand: bool = False) -> int:
+        near = [t for t in self.tools if t["kind"] == kind and abs(t["diameter"] - diameter) < SAME_DIAMETER
+                and (pitch is None or abs(t["pitch"] - pitch) < SAME_PITCH) and bool(t.get("left_hand")) == left_hand]
         if near:
             return min(near, key=lambda t: abs(t["diameter"] - diameter))["number"]
         number = next(n for n in range(1, len(self.taken) + 2) if n not in self.taken)
         self.taken.add(number)
         if self.tools:
-            self.missing[number] = "%g mm %s" % (round(diameter, 3), kind)
+            self.missing[number] = "%g%s mm %s%s" % (round(diameter, 3), " x %g" % round(pitch, 3) if pitch else "",
+                                                     "left-hand " if left_hand else "", kind)
         return number
 
 
@@ -325,8 +348,8 @@ def check_travel(segs: Sequence[gcode.Segment], travel: Sequence[float]) -> Opti
 
 
 def sample(m: Dict[str, Any], name: str = "") -> str:
-    """A short program as this machine gets it (a slot and two holes), to hold against one that is known to
-    run on it."""
+    """A short program as this machine gets it (a slot and two holes, one tapped if it is saved with rigid
+    tapping), to hold against one that is known to run on it."""
     numbers = ToolNumbers(m.get("tools") or ())
     mill = gcode.Tool(numbers.take("end mill", 6), 6)
     drill = gcode.Tool(numbers.take("drill", 5), 5, "drill", material="hss")
@@ -337,6 +360,11 @@ def sample(m: Dict[str, Any], name: str = "") -> str:
            gcode.Operation("Drill 2 holes", drill, 3000, [
                ("G98", {}), ("G83", {"X": 10, "Y": 10, "Z": -12, "R": 2, "Q": 5, "F": 150}),
                ("G81", {"X": 50, "Y": 10, "Z": -6, "R": 2, "F": 150}), ("G0", top)])]
+    if m.get("rigid_tapping"):
+        tap = gcode.Tool(numbers.take("tap", 6, 1.0), 6, "tap", material="hss", thread="M6")
+        ops.append(gcode.Operation("Tap 1 hole", tap, 400, [
+            ("G0", top), ("G0", {"X": 10, "Y": 10}), ("G98", {}), ("G84", {"X": 10, "Y": 10, "Z": -8, "R": 3, "K": 1.0}),
+            ("G0", top)]))
     return gcode.post(gcode.Program("Sample", m["controller"], ops, rapid_feed=float(m.get("rapid_rate") or 3000),
                                     notes=["a sample, not for cutting"], units=m.get("units") or "mm",
                                     coolant=m.get("coolant") or "none", machine=name, overrides=post_overrides(m)))[0]
