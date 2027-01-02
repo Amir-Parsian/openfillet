@@ -78,10 +78,14 @@ def test_chamfer_second_distance_and_extents():
             mx.chamfer_second_distance(*args)
     mx.check_extent({"length": 5, "taper": 5, "length2": 2}, "length")
     mx.check_extent({"up_to_face": "Face6"}, "length")
+    mx.check_extent({"up_to_face": "Face6", "symmetric": False, "reversed": False, "direction": None}, "length")
     for a, msg in (({}, "give a length"), ({"length": 5, "up_to_face": "Face1"}, "not both"),
                    ({"length": 5, "length2": 2, "symmetric": True}, "symmetric"),
                    ({"up_to_face": "Face1", "taper": 3}, "taper goes with a length"),
-                   ({"length": 5, "taper": 70}, "between -60 and 60"), ({"length": -1}, "positive")):
+                   ({"length": 5, "taper": 70}, "between -60 and 60"), ({"length": -1}, "positive"),
+                   ({"up_to_face": "Face1", "symmetric": True}, "leave out symmetric"),
+                   ({"up_to_face": "Face1", "reversed": True}, "leave out reversed"),
+                   ({"up_to_face": "Face1", "direction": [0, 0, 1]}, "leave out direction")):
         with pytest.raises(ToolError, match=msg):
             mx.check_extent(a, "length")
 

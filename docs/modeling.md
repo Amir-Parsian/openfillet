@@ -10,10 +10,10 @@ on Part solids Part features.
 |---|---|
 | `taper` | Taper (draft) angle of the sides in degrees: positive narrows the solid away from the sketch, negative widens it (-60 to 60) |
 | `length2` | Also extrude this far to the other side of the sketch (not with `symmetric`) |
-| `up_to_face` | Instead of `length`: extrude up to a planar face, `Face6` (of the Body's tip) or `Plate.Face6` |
+| `up_to_face` | Instead of `length`: extrude up to a planar face, `Face6` (of the Body's tip) or `Plate.Face6`; the face sets the side, so not with `symmetric`, `reversed` or `direction` |
 
 A 10 mm square extruded 5 mm with `taper: 10` ends in a square 10 - 2 · 5 · tan 10° = 8.24 mm wide. With
-`length2` the taper applies to both sides. In a Body, a bare `Face6` is a face of the Body's tip, and the Pad
+`length2`, or `symmetric`, the taper applies to both sides. In a Body, a bare `Face6` is a face of the Body's tip, and the Pad
 is a FreeCAD "up to face" Pad that follows the face when the model changes. Outside a Body the face must be
 parallel to the sketch: the extrusion gets the distance to it (reversed if the face is behind the sketch),
 noted in the result.
@@ -116,7 +116,7 @@ at 0 and L0. The design is recorded on the object (`CopilotSpring`).
 
 ## Limits
 
-- Tapered extrusions and `length2` take a length, not `up_to_face`. Outside a Body, `up_to_face` needs a
+- Tapered extrusions and `length2` take a length, not `up_to_face`; so do `symmetric`, `reversed` and `direction`. Outside a Body, `up_to_face` needs a
   planar face parallel to the sketch and does not follow later changes to it (the length is fixed).
 - Grid patterns run along the principal axes. In FreeCAD 1.0 pattern copies that don't touch the Body's solid
   are dropped (FreeCAD's rule); newer FreeCAD keeps them.
