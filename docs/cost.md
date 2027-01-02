@@ -190,16 +190,16 @@ to the settings file for the FreeCAD add-on (`usage-freecad.json`) and the CLI (
 ### Prices
 
 The built-in table (`openfillet/llm/pricing.py`) holds list prices in US dollars per million tokens,
-checked on **2026-12-20**:
+checked on **2026-12-20** (claude-opus-5-6 and claude-sonnet-5-6 on 2027-01-02):
 
 | Model | Input | Cache read | Cache write | Output |
 |---|---:|---:|---:|---:|
 | claude-fable-5-2, claude-mythos-5-2 | 8.00 | 0.20 | 10.00 | 40.00 |
 | claude-fable-5-1, claude-mythos-5-1 | 10.00 | 0.25 | 12.50 | 50.00 |
 | claude-fable-5 | 10.00 | 1.00 | 12.50 | 50.00 |
-| claude-opus-5-5 | 4.00 | 0.20 | 5.00 | 20.00 |
+| claude-opus-5-6, claude-opus-5-5 | 4.00 | 0.20 | 5.00 | 20.00 |
 | claude-opus-5, claude-opus-4-8, claude-opus-4-7, claude-opus-4-6 | 5.00 | 0.50 | 6.25 | 25.00 |
-| claude-sonnet-5-5 | 2.00 | 0.10 | 2.50 | 10.00 |
+| claude-sonnet-5-6, claude-sonnet-5-5 | 2.00 | 0.10 | 2.50 | 10.00 |
 | claude-sonnet-5 | 2.00 | 0.20 | 2.50 | 10.00 |
 | claude-sonnet-4-6 | 3.00 | 0.30 | 3.75 | 15.00 |
 | claude-haiku-5-5 | 0.10 | 0.01 | 0.125 | 0.50 |
