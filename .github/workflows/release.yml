@@ -212,7 +212,7 @@ jobs:
           $cli = "$dir\bin\openfillet.cmd"
           $version = & $cli --version
           if ($LASTEXITCODE -ne 0 -or $version -notmatch 'openfillet \d') { throw "openfillet --version gave: $version" }
-          $plan = & "$dir\python\python.exe" -s -E -m openfillet uninstall --dry-run --json | ConvertFrom-Json
+          $plan = & "$dir\python\python.exe" -I -m openfillet uninstall --dry-run --json | ConvertFrom-Json
           if ($plan.installation.method -ne 'windows-setup') { throw "detected as $($plan.installation.method)" }
           $lnk = Join-Path ([Environment]::GetFolderPath('Programs')) 'OpenFillet.lnk'
           if (-not (Test-Path $lnk)) { throw "no Start menu entry at $lnk" }
