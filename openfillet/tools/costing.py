@@ -445,14 +445,16 @@ def bar_size(diameter: float) -> float:
 
 def turning(volume: float, length: float, diameter: float, turned_area: float, other_area: float,
             features: int, density: float, price: float, mclass: str, r: Dict[str, float], qs: Sequence[int],
-            currency: str = "EUR", turned_share: Optional[float] = None) -> Dict[str, Any]:
+            currency: str = "EUR", turned_share: Optional[float] = None,
+            minutes: Optional[float] = None) -> Dict[str, Any]:
     """Turning from round bar on a CNC lathe, with the features that are not turned (flats, cross and
     off-axis holes, keyways) milled in a second setup. ``volume`` mm^3; ``length`` along the axis and
     ``diameter`` the largest, mm; ``turned_area`` and ``other_area`` mm^2 (the surface turned about the
     axis and the rest); ``features`` the groups of faces that are not turned.
 
     Bar = the next bar size from diameter + bar_allowance, length + part_off_mm long. Turning time =
-    removed volume / roughing rate + turned area / finishing rate, plus bar_minutes, at lathe_rate. Each
+    removed volume / roughing rate + turned area / finishing rate (or ``minutes``, of the part's program), plus
+    bar_minutes, at lathe_rate. Each
     feature: the other area / the milling finishing rate + feature_minutes, plus handling_minutes, at
     machine_rate, in one more setup."""
     bar_d = bar_size(diameter + r["bar_allowance"])
@@ -460,7 +462,7 @@ def turning(volume: float, length: float, diameter: float, turned_area: float, o
     stock = math.pi / 4.0 * bar_d * bar_d * bar_len
     removed = max(0.0, stock - volume)
     mrr, finish = TURNING.get(mclass, TURNING["aluminium"])
-    turn_min = removed / 1000.0 / mrr + turned_area / 100.0 / finish
+    turn_min = removed / 1000.0 / mrr + turned_area / 100.0 / finish if minutes is None else minutes
     part = {"material": stock * density * 1e-9 * price,
             "lathe_time": (turn_min + r["bar_minutes"]) / 60.0 * r["lathe_rate"]}
     batch = {"programming": r["turning_programming"], "lathe_setup": r["turning_setup"]}

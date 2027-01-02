@@ -30,7 +30,7 @@
 | `tools` | `llm.types`, `drawing2d`, `dynamics`, `cfd`, `cam`, `slicing`; `scene` (plots, pictures) and FreeCAD imported lazily | Registry, validation, FreeCAD tool modules |
 | `dynamics` | stdlib | Rigid-body simulation: bodies, joints, springs, contact, the time stepper; assemblies as plain data in, reports out (no FreeCAD). Also the model as bodies and joints for the page's hands-on mode |
 | `cfd` | stdlib | Flow analysis: fluids, the OpenFOAM case, finding and running OpenFOAM, reading its mesh and fields, forces and flows (no FreeCAD) |
-| `cam` | stdlib | Feeds and speeds, G-code posting (per controller and per machine) and timing, the SVG preview, the material-removal simulation (no FreeCAD; the toolpaths come from FreeCAD's CAM workbench in `tools/cam_tools.py`) |
+| `cam` | stdlib | Feeds and speeds, G-code posting (per controller and per machine) and timing, the SVG preview, the material-removal simulation (no FreeCAD; the toolpaths come from FreeCAD's CAM workbench in `tools/cam_tools.py`); lathe programs, planned, posted and checked |
 | `slicing` | stdlib; `desktop.freecad`'s path helpers | Finding and running an installed slicer, its profiles, 3MF writing, results and the estimate without a slicer (no FreeCAD) |
 | `agent` | `llm`, `tools` | UI-agnostic loop with event callbacks and an executor hook |
 | `scene` | `tools`, `dynamics`; FreeCAD imported lazily | The model as named triangles, colours, software renderer, PNG; the page's design tree and properties; the appearance library, environments and the picture renderer; the model read for hands-on mode |
@@ -364,6 +364,7 @@ the web app, and the whole format layer is unit-tested without FreeCAD.
   through `resolve_path` and replaces a file only with `overwrite`. A saved machine's own start and end
   lines are the only G-code that comes from text: `openfillet/cam/machine.py` takes them word by word from a
   list of what is allowed, when they are saved and each time the file is read. See docs/cam.md.
+  `generate_lathe_program` does the same with its own planner and poster (`openfillet/cam/turning.py`, `lathe.py`).
 
 ### Holes and standard sizes
 - `tools/standards.py` holds the size tables as plain data, with their sources: coarse pitch, tap drills,
@@ -654,7 +655,10 @@ G-code (with acceleration-aware timing), one entry of `DIALECTS` per controller;
 the project's machines (`cnc-machines.json`, kept by `cnc_machine`) and turns one into overrides of its
 controller's entry, T numbers, feed limits and a travel check; `openfillet/cam/preview.py` draws it as SVG and
 `openfillet/cam/simulate.py` removes material on a height map to check it against the part; all four are pure
-Python and testable without FreeCAD. Milling adds drilling time from
+Python and testable without FreeCAD. Turning: `tools/lathe_tools.py` cuts the solid along its axis and reads the outline as
+lines and arcs; `openfillet/cam/turning.py` plans the cuts on that profile (what a tool feeding towards the chuck reaches,
+and the grooves below it), and `openfillet/cam/lathe.py` posts them, reads the program back and turns the stock on a
+grid with it, also without FreeCAD. Milling adds drilling time from
 `recognition_tools.recognize` and the hole and thread tools' records (`drawing_geometry.hole_metadata`); flat
 plates are found from their faces (constant thickness, cut square); `shop_rates` keeps `shop-rates.json` in the
 project folder, merged under each call's own rates; `slice_for_print` and `generate_toolpaths` leave their

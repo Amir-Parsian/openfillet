@@ -44,6 +44,7 @@ _MODULES = (
     "cfd_tools",
     "cam_tools",
     "cnc_machine_tools",
+    "lathe_tools",
     "cost_tools",
     "bolt_calc",
     "modeling_extra",

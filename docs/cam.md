@@ -10,6 +10,8 @@ Run `check_manufacturability` with the same tool diameter first and fix what it 
 corners an end mill can't cut, pockets narrower than the tool, faces only reachable from the side (see
 [docs/dfm.md](dfm.md)). The toolpath tool repeats those warnings.
 
+Round parts are turned: `generate_lathe_program` writes the program for a CNC lathe, see [turning.md](turning.md).
+
 ## Using it
 
 In chat, ask in your own words:
@@ -254,6 +256,8 @@ yours once and every program is posted for it:
   mill, T2 a 6 mm one, T7 a 5 mm drill."*
 - *"My router is Grbl, 24000 rpm, 3000 mm/min at most, 1000 in Z. Keep that for this project."*
 - *"Show me a sample program for it."*
+
+A lathe is saved the same way, with its own settings: see [turning.md](turning.md#your-lathe).
 
 `cnc_machine` keeps the machines in `cnc-machines.json` in the project folder, to share or put under
 version control. The first one saved is the default, which `generate_toolpaths` uses without being asked;
