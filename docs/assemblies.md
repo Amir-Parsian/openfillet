@@ -427,5 +427,8 @@ same for the project's model.
 - On a board, parts are turned in quarter turns onto their flattest side by their bounding box, and
   placed in the order of their size. Nothing checks that a part would rest that way, and the layout
   is for looking at the parts: it is not a nesting for cutting or a print bed.
+- A few hundred parts work well, but plan for up to about 60 joints in one assembly: FreeCAD's solver gets
+  slow beyond that. Measured figures:
+  [Large and slow models](performance.md).
 - Sub-assemblies are treated as rigid parts by the joints; the interference check and the bill of
   materials look inside them.

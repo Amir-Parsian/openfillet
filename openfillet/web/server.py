@@ -180,6 +180,7 @@ ROUTES: List[Tuple[str, "re.Pattern[str]", str]] = [
         ("GET", r"/api/projects/%s/joints" % _PID, "joints"),
         ("GET", r"/api/projects/%s/events" % _PID, "events"),
         ("POST", r"/api/projects/%s/stop" % _PID, "stop"),
+        ("GET", r"/api/projects/%s/progress" % _PID, "progress"),
         ("POST", r"/api/projects/%s/undo" % _PID, "undo"),
         ("POST", r"/api/projects/%s/redo" % _PID, "redo"),
         ("GET", r"/api/projects/%s/history" % _PID, "history"),
@@ -655,7 +656,7 @@ class Handler(BaseHTTPRequestHandler):
             shutil.rmtree(os.path.dirname(path), ignore_errors=True)
 
     def h_mesh(self, pid: str) -> None:
-        mesh = self.svc.mesh(pid)
+        mesh = self.svc.mesh(pid, self.query.get("base") or "")
         headers = {"Cache-Control": "no-cache", "ETag": mesh.etag, "Vary": "Accept-Encoding"}
         if mesh.etag in [t.strip() for t in (self.headers.get("If-None-Match") or "").split(",")]:
             self._headers(304, "application/json; charset=utf-8", None, headers)
@@ -785,6 +786,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def h_stop(self, pid: str) -> None:
         self._json({"stopping": self.svc.stop(pid)})
+
+    def h_progress(self, pid: str) -> None:
+        self._json(self.svc.progress(pid))
 
     def h_undo(self, pid: str) -> None:
         self._json(self.svc.undo(pid))

@@ -27,7 +27,7 @@ import tempfile
 import threading
 import time
 import uuid
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, FrozenSet, List, Optional, Tuple
 
 from .. import __version__
 from ..agent.agent import Agent, AgentEvent
@@ -50,6 +50,7 @@ from ..tools import standards
 from ..tools.materials import MATERIALS
 from ..scene.environment import presets_public
 from ..scene.ribbon import APPEARANCE_NAMES
+from ..tools.recompute import Activity, watch
 from ..tools.registry import ToolError, truncate
 from ..untrusted import clean, quote
 from .attachments import AttachmentStore, block_meta
@@ -75,6 +76,7 @@ COMMANDS_PREFIX = "Changes the user made with the toolbar since your last turn: 
 HISTORY_PREFIX = "Changes to the model's version history since your last turn: "
 THUMBNAIL_SIZE = (192, 144)
 THUMBNAIL_TIME_LIMIT = 1.5  # seconds; a version without a thumbnail is fine
+KEPT_MESHES = 4  # states of a model whose parts are remembered, to send a page only what it lacks
 MAX_COMMAND_LOG = 20
 
 _INTRO_WEB = """\
@@ -210,6 +212,7 @@ class FreeCADBackend:
         import FreeCAD  # type: ignore
 
         self.App = FreeCAD
+        watch(FreeCAD)
 
     def version(self) -> str:
         return freecad_version(self.App)
@@ -363,39 +366,15 @@ class FreeCADBackend:
     def geometry_signature(self, ctx: Any) -> bytes:
         """The shapes of the model as numbers that survive saving and opening it again (the version
         history's fingerprint uses them instead of the BREP files, which also hold triangulations)."""
-        def r(x: float) -> float:
-            x = float(x)
-            if abs(x) >= 1e9:  # too large for six decimals to hide the last digit (a datum plane is 2e100 wide)
-                return float("%.12g" % x)
-            return round(x, 6) + 0.0  # (no -0.0)
+        from ..scene.signature import geometry_signature
 
-        def bounds(shape: Any) -> Any:
-            """The bounding box of the shape itself. FreeCAD takes the one of the shape's triangulation
-            where it has one (the viewer leaves one on a part that links show), which is smaller on
-            curved faces; a copy comes without it."""
-            try:
-                return shape.copy().BoundBox
-            except Exception:
-                return shape.BoundBox
+        return geometry_signature(ctx, self.App.ActiveDocument)
 
-        lines = []
-        for obj in self.App.ActiveDocument.Objects:
-            try:
-                shape = getattr(obj, "Shape", None)
-                if shape is None or shape.isNull():
-                    continue
-                bb = bounds(shape)
-                points = sorted((r(v.X), r(v.Y), r(v.Z)) for v in shape.Vertexes)
-                try:
-                    measures = (r(shape.Volume), r(shape.Area), r(shape.Length))
-                except Exception:
-                    measures = ()
-                lines.append(repr((obj.Name, shape.ShapeType, len(shape.Solids), len(shape.Faces), len(shape.Edges),
-                                   len(points), measures, tuple(r(x) for x in (bb.XMin, bb.YMin, bb.ZMin, bb.XMax,
-                                                                               bb.YMax, bb.ZMax)), points)))
-            except Exception as exc:
-                lines.append(repr((obj.Name, type(exc).__name__)))
-        return "\n".join(lines).encode("utf-8")
+    def first_signature(self, ctx: Any) -> bytes:
+        """The same as versions up to 0.6 wrote it."""
+        from ..scene.signature import first_signature
+
+        return first_signature(self.App.ActiveDocument)
 
     def thumbnail(self, ctx: Any) -> Optional[bytes]:
         """A small PNG of the model for the version history (None when there is nothing to show)."""
@@ -620,7 +599,8 @@ def transcript_entries(messages: List[Message], notices: Optional[List[Dict[str,
 # ----------------------------------------------------------------------
 
 class MeshData:
-    """The viewer's JSON for one state of the model, and its gzip form (made on first use)."""
+    """The viewer's JSON for one state of the model (all of it, or what a page with another state lacks),
+    and its gzip form (made on first use)."""
 
     def __init__(self, key: str, body: bytes) -> None:
         self.etag = '"%s"' % key
@@ -645,8 +625,10 @@ class _Runtime:
         self.ctx: Any = None
         self.agent: Optional[Agent] = None
         self.turn: Optional[Turn] = None
+        self.activity = Activity()  # what FreeCAD does for the project now (GET /progress)
         self.auto_approve = False  # "always allow" chosen in this chat
-        self.mesh: Optional[MeshData] = None
+        self.meshes: Dict[str, MeshData] = {}  # of the model as it is: what a page that has state X needs
+        self.mesh_geometries: Dict[str, FrozenSet[str]] = {}  # the last states' ETags -> their geometries
         self.mesh_lock = threading.Lock()
         # toolbar commands that changed the model since the copilot's last turn (it hears of them in the next)
         self.commands: List[str] = []
@@ -674,7 +656,9 @@ class _ProjectExecutor:
     def call(self, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         if getattr(fn, "off_worker_thread", False):  # e.g. waiting for the user's approval
             return fn(*args, **kwargs)
-        return self.service.in_project(self.rt, lambda: fn(*args, **kwargs))
+        turn = self.rt.turn
+        return self.service.in_project(self.rt, lambda: fn(*args, **kwargs), "Working on the model",
+                                       turn.cancel if turn is not None else None)
 
 
 def _probe_provider(profile: Any) -> Any:
@@ -744,8 +728,9 @@ class ProjectService:
                 rt = self._runtimes[pid] = _Runtime(pid)
             return rt
 
-    def in_project(self, rt: _Runtime, fn: Callable[[], Any]) -> Any:
-        """Run ``fn`` on the FreeCAD thread with the project's document open and active."""
+    def in_project(self, rt: _Runtime, fn: Callable[[], Any], what: str = "", cancel: Any = None) -> Any:
+        """Run ``fn`` on the FreeCAD thread with the project's document open and active. ``what`` tells the
+        page what it is (see :meth:`progress`), ``cancel`` is the CancelToken if the user may stop it."""
 
         def job() -> Any:
             opened = fresh = False
@@ -756,16 +741,24 @@ class ProjectService:
                 except project_lock.ProjectLocked as exc:
                     raise StoreError(str(exc), 423)
                 fresh = not os.path.exists(self.store.model_path(rt.pid))
-                rt.doc_name = self._open_model(rt, project.name)
+                with rt.activity.doing("Opening the model"):
+                    rt.doc_name = self._open_model(rt, project.name)
                 opened = True
             self.backend.activate(rt.doc_name)
             if rt.ctx is None:
-                rt.ctx = self.backend.tool_context(self.store.files_dir(rt.pid))
+                self._new_context(rt)
             if opened:
                 self._history_baseline(rt, fresh)
-            return fn()
+            if not what:
+                return fn()
+            with rt.activity.doing(what, cancel):
+                return fn()
 
         return self.worker.call(job)
+
+    def _new_context(self, rt: _Runtime) -> None:
+        rt.ctx = self.backend.tool_context(self.store.files_dir(rt.pid))
+        rt.ctx.activity = rt.activity
 
     def _open_model(self, rt: _Runtime, label: str) -> str:
         """Open the project's model (on the FreeCAD thread). A model that cannot be opened is set aside
@@ -1145,22 +1138,34 @@ class ProjectService:
             raise
         return path, download_name(project, fmt), list(omitted)
 
-    def mesh(self, pid: str) -> MeshData:
-        """The model as triangles for the browser's 3D viewer.
+    def mesh(self, pid: str, base: str = "") -> MeshData:
+        """The model as triangles for the browser's 3D viewer. ``base`` is the ETag of what the page shows
+        now: the triangles of parts it has are left out (of none when that state is not remembered).
 
         The tessellation runs on the FreeCAD thread and is cached until an object's shape,
         placement or colour changes, so asking again is cheap; the JSON is cached too.
         """
         rt = self._rt(pid)
         try:
-            scene = self.in_project(rt, lambda: self.backend.scene(rt.ctx))
+            scene = self.in_project(rt, lambda: self.backend.scene(rt.ctx), "Updating the 3D view")
         except ToolError as exc:
             raise StoreError(str(exc), 409)
         with rt.mesh_lock:
-            if rt.mesh is None or rt.mesh.etag != '"%s"' % scene.key:
-                body = json.dumps(scene.payload(), separators=(",", ":")).encode("utf-8")
-                rt.mesh = MeshData(scene.key, body)
-            return rt.mesh
+            etag = '"%s"' % scene.key
+            if next(reversed(rt.mesh_geometries), None) != etag:
+                rt.meshes = {}
+                rt.mesh_geometries.pop(etag, None)
+                rt.mesh_geometries[etag] = frozenset(o.mesh_key() for o in scene.objects)
+                while len(rt.mesh_geometries) > KEPT_MESHES:
+                    del rt.mesh_geometries[next(iter(rt.mesh_geometries))]
+            if base == etag or base not in rt.mesh_geometries:
+                base = ""
+            mesh = rt.meshes.get(base)
+            if mesh is None:
+                payload = scene.payload(rt.mesh_geometries.get(base, ()))
+                mesh = MeshData(scene.key, json.dumps(payload, separators=(",", ":")).encode("utf-8"))
+                rt.meshes[base] = mesh
+            return mesh
 
     def tree(self, pid: str) -> Dict[str, Any]:
         """The design tree for the sidebar: {key, count, objects: [{name, label, type, icon, visible, error,
@@ -1274,6 +1279,7 @@ class ProjectService:
             def job() -> Any:
                 changed, result, note = execute_command(rt.ctx, t, checked)
                 if changed:
+                    rt.activity.stage("Saving the change", can_stop=False)
                     self.backend.save()
                     rt.commands.append(note)
                     del rt.commands[:-MAX_COMMAND_LOG]
@@ -1281,7 +1287,7 @@ class ProjectService:
                 return changed, result
 
             try:
-                changes, result = self.in_project(rt, job)
+                changes, result = self.in_project(rt, job, "Changing the model", CancelToken() if t.mutates else None)
             except StoreError:
                 raise
             except ToolError as exc:
@@ -1642,7 +1648,12 @@ class ProjectService:
         if rt.busy:
             rt.turn.cancel.cancel()
             return True
-        return False
+        return rt.activity.stop()  # a toolbar command
+
+    def progress(self, pid: str) -> Dict[str, Any]:
+        """What FreeCAD is doing for the project: {running, what, feature, done, total, seconds, can_stop,
+        stopping}. Answered without waiting for it."""
+        return self._rt(pid).activity.snapshot()
 
     def answer_approval(self, pid: str, approval_id: str, decision: str) -> None:
         if decision not in ("run", "always", "deny"):
@@ -1721,8 +1732,12 @@ class ProjectService:
                 signature = lambda: shapes
             if vid is None:
                 current = hist.current()
-                if current is None or not hist.holds_current(signature):
+                if current is None:
                     return
+                if not hist.holds_current(signature):
+                    first = getattr(self.backend, "first_signature", None)  # a history made by 0.6.0 or before?
+                    if signature is None or first is None or not hist.holds_current(lambda: first(rt.ctx)):
+                        return
                 vid = current["id"]
             hist.reloaded(vid, save_copy, signature)
         except Exception:
@@ -1755,14 +1770,18 @@ class ProjectService:
             rt.doc_name = self.backend.open_document(self.store.model_path(rt.pid), project.name)
             self.backend.activate(rt.doc_name)
             camera = rt.ctx.state.get("camera") if rt.ctx is not None else None
-            rt.ctx = self.backend.tool_context(self.store.files_dir(rt.pid))
+            self._new_context(rt)
             if camera is not None:
                 rt.ctx.state["camera"] = camera
             if rt.agent is not None:
                 rt.agent.ctx = rt.ctx
             self._reloaded(rt, vid)
 
-        self.worker.call(job)
+        def shown() -> None:
+            with rt.activity.doing("Opening the version"):
+                job()
+
+        self.worker.call(shown)
 
     def _history_ready(self, rt: _Runtime) -> ModelHistory:
         """The history, with any change not recorded yet saved as a version first (FreeCAD thread)."""

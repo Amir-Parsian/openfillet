@@ -231,8 +231,7 @@ async function more(page, r, shot, { view, cmd, field, submit, objects, seen, se
   await cmd("ground").click();
   await page.waitForTimeout(1200);
   r.grounded = (await state()).grounded;
-  await face(b, "round");
-  await cmd("pattern").click();
+  await cmd("pattern").click(); // (the part looks the same: its face is still picked)
   await field("kind").selectOption("linear");
   await field("count").fill("3");
   await waitPreview();

@@ -816,11 +816,9 @@ is the same page the web app serves, so there is one UI to maintain.
   by face, and neighbouring faces share their edge points), then read face by face, so a triangle range
   maps to `FaceN`; edges are discretized into polylines for `EdgeN`. The tolerance is 0.1% of each
   object's bounding-box diagonal; above 2 million triangles the scene is rebuilt 4x coarser per step
-  and says so. Scenes are cached in the tool context and rebuilt only when an object's geometry key
-  changes: `Shape.hashCode()` plus vertex coordinates, element counts, bounding box and area, because
-  FreeCAD can give a recomputed shape the hash of the one it replaced. Unchanged objects keep their
-  triangles. The scene key is the response's `ETag` (`If-None-Match` gets `304`), and the JSON and its
-  gzip form are cached per project.
+  and says so. The scene is cached in the tool context, and unchanged objects keep their triangles (see
+  [Large models](#large-models)). The scene key is the response's `ETag` (`If-None-Match` gets `304`), and
+  the JSON and its gzip form are cached per project.
 - **The viewer** (`static/viewer.js`) is a small WebGL 1 renderer without libraries, so the CSP stays
   `script-src 'self'`: orthographic camera, smooth shading inside a face (faces don't share vertices,
   so edges between faces stay sharp), flat shading for meshes, edges as lines, see-through objects
@@ -830,6 +828,25 @@ is the same page the web app serves, so there is one UI to maintain.
   refetches the mesh after tool calls (debounced), turns, uploads, imports and undo; objects whose key
   changed are tinted for a moment and lose their picked faces and edges (a whole selected object stays
   selected).
+- <a id="large-models"></a>**Large models** (figures: [performance.md](performance.md)). Assemblies show few
+  geometries many times, so a geometry is handled once. `scene/shapes.py` recognises it with
+  `Shape.isPartner` against the shape it keeps, because hashes do not tell: a link's `hashCode()` differs
+  each time its shape is read, and a recomputed shape can get the hash of the one it replaced. A copy of the
+  shape is meshed, because a triangulation would change the bounding box FreeCAD gives for the document's.
+  Objects that show one geometry are `PlacedObject`s with a 3 x 4 matrix; their global coordinates are worked
+  out when something asks. In the JSON, `geometries` maps a hash of the triangles to the arrays and each
+  object names its geometry and matrix. The page asks with `?base=<the ETag it shows>`, and the service, which
+  remembers the geometries of the last few states, leaves out those the page has. In the viewer a `Geometry`
+  owns the buffers; `u_place` puts a copy where the document has it, before `u_model` moves it, and picking
+  adds the object's first id to the ids in the buffer. `o.positions` stays in the model's coordinates.
+- **Recomputing** (`tools/recompute.py`). `doc.recompute()` holds Python's interpreter lock until it is done,
+  which silenced the HTTP threads too. A document observer, called after each feature, lets them run. Where the
+  user may press Stop, the features are computed one at a time in FreeCAD's order, with a look at the cancel
+  token in between and a plain `doc.recompute()` at the end; if a feature fails, that last call judges it as
+  before. After Stop the transaction is aborted, and what had been computed is computed again, because
+  aborting does not bring back every computed shape; features that were not reached only lose their touched
+  flag. `GET /progress` reads the project's `Activity` without waiting for FreeCAD, and `static/progress.js`
+  asks it while the page waits for something.
 - **Hands-on mode.** `GET /api/projects/<id>/physics` returns the model as rigid bodies (masses, convex
   outlines, joints with their limits, the floor), and the page simulates them itself:
   `static/physics.js` is a rigid-body engine without libraries (it also loads in node, where

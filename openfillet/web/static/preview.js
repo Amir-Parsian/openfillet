@@ -17,65 +17,20 @@
   const TINT = [0.27, 0.52, 0.95];
   const OPACITY = 0.62;
 
-  function decode(text, Type) {
-    const raw = atob(text || "");
-    const bytes = new Uint8Array(raw.length);
-    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-    return new Type(bytes.buffer);
-  }
-
-  function normals(pos, idx) {
-    const out = new Float32Array(pos.length);
-    for (let t = 0; t < idx.length; t += 3) {
-      const [a, b, c] = [idx[t] * 3, idx[t + 1] * 3, idx[t + 2] * 3];
-      const u = [pos[b] - pos[a], pos[b + 1] - pos[a + 1], pos[b + 2] - pos[a + 2]];
-      const v = [pos[c] - pos[a], pos[c + 1] - pos[a + 1], pos[c + 2] - pos[a + 2]];
-      const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
-      for (const i of [a, b, c]) for (let k = 0; k < 3; k++) out[i + k] += n[k];
-    }
-    for (let i = 0; i < out.length; i += 3) {
-      const l = Math.hypot(out[i], out[i + 1], out[i + 2]) || 1;
-      for (let k = 0; k < 3; k++) out[i + k] /= l;
-    }
-    return out;
-  }
-
   const mix = (a, b, t) => a.map((x, k) => x + (b[k] - x) * t);
   const SURFACE = { color2: TINT, metallic: 0, roughness: 0.6, clearcoat: 0, emission: 0, pattern: 0, scale: 1,
     strength: 0, axis: 2, origin: [0, 0, 0] };
 
-  /** An object of a mesh payload as viewer.js draws it; its name is its own, so that nothing that is
-   *  known about the object of the model (selection, results, poses) applies to it. */
-  function drawable(v, src) {
-    const gl = v.gl;
-    const pos = decode(src.positions, Float32Array);
-    const idx = decode(src.indices, Uint32Array);
-    const epos = decode(src.edge_positions, Float32Array);
-    const everts = decode(src.edge_verts, Uint32Array);
-    const lines = [];
-    const edgeSegs = new Uint32Array(src.edges + 1);
-    for (let e = 0; e < src.edges; e++) {
-      edgeSegs[e] = lines.length / 2;
-      for (let i = everts[e]; i + 1 < everts[e + 1]; i++) lines.push(i, i + 1);
-    }
-    edgeSegs[src.edges] = lines.length / 2;
-    const Index = v.uint32 ? Uint32Array : Uint16Array;
-    const color = mix(src.color, TINT, 0.6);
-    return {
-      name: `preview:${src.name}`, label: src.label, type: src.type, kind: src.kind, key: src.key,
-      color, opacity: OPACITY, faces: src.faces, edges: src.edges, closed: false, edgeInfo: [],
-      surface: Object.assign({}, SURFACE, { color2: color }),
-      faceTris: decode(src.face_tris, Uint32Array), positions: pos, indices: idx, edgePositions: epos, edgeVerts: everts,
-      edgeSegs, triCount: idx.length / 3,
-      indexType: v.uint32 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, indexSize: v.uint32 ? 4 : 2,
-      gl: {
-        pos: v.buffer(gl.ARRAY_BUFFER, pos),
-        nrm: v.buffer(gl.ARRAY_BUFFER, normals(pos, idx)),
-        idx: v.buffer(gl.ELEMENT_ARRAY_BUFFER, Index.from(idx)),
-        epos: epos.length ? v.buffer(gl.ARRAY_BUFFER, epos) : null,
-        eidx: lines.length ? v.buffer(gl.ELEMENT_ARRAY_BUFFER, Index.from(lines)) : null,
-      },
-    };
+  /** The objects of a mesh payload as viewer.js draws them. Their names are their own, so that nothing that
+   *  is known about the objects of the model (selection, results, poses) applies to them. */
+  function drawables(v, scene) {
+    const geometries = new Map();
+    return scene.objects.filter((o) => v.uint32 || o.triangles * 3 <= 65535).map((src) => {
+      if (!geometries.has(src.geometry)) geometries.set(src.geometry, v.geometry(scene.geometries[src.geometry]));
+      const color = mix(src.color, TINT, 0.6);
+      return v.drawable(Object.assign({}, src, { name: `preview:${src.name}`, closed: false, color, opacity: OPACITY,
+        surface: Object.assign({}, SURFACE, { color2: color }) }), geometries.get(src.geometry));
+    });
   }
 
   function corners(box) {
@@ -123,8 +78,7 @@
       const b = answer.scene && answer.scene.bounds;
       const poses = new Map((answer.moved || []).map((m) => [m.name, m.matrix]));
       v.preview = {
-        objects: ((answer.scene && answer.scene.objects) || [])
-          .filter((o) => v.uint32 || o.triangles * 3 <= 65535).map((o) => drawable(v, o)),
+        objects: answer.scene && answer.scene.objects ? drawables(v, answer.scene) : [],
         hidden: new Set(answer.hidden || []),
         box: b ? { min: b.slice(0, 3), max: b.slice(3) } : null,
         posed: poses.size > 0,
