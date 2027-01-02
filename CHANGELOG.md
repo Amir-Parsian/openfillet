@@ -17,6 +17,11 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   control. A sample program shows the format before anything is cut. See
   [docs/cam.md](docs/cam.md#your-machine).
 - `generate_toolpaths` also posts for **Fanuc** and **Haas** controllers.
+- **Programs for a CNC lathe**: `generate_lathe_program` reads the profile of a round solid and writes the program that
+  turns it from bar or tube, for Fanuc, Haas or LinuxCNC: facing, roughing, finishing with nose radius compensation,
+  grooves, drilling and boring, outside and internal threads, parting off, and a second program for the chuck end when it
+  needs one. The program is read back and checked against the part, and `estimate_cost` uses its time. `cnc_machine`
+  saves a lathe with `type: "lathe"`. See [docs/turning.md](docs/turning.md).
 - **Rigid tapping**: `generate_toolpaths` taps the `hole` tool's threads with `tap` on Fanuc and Haas (`G84`, `G74`) and
   LinuxCNC (`G33.1`), and `spot_drill_diameter` spots the holes first and chamfers the threaded ones. `cnc_machine`
   saves whether the machine can (`rigid_tapping`), its taps and Fanuc's M code for it. See

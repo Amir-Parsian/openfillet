@@ -355,8 +355,15 @@ FEATURES: Tuple[Feature, ...] = (
        "two-sided second setup bottom inch coolant probe touch plate air cut dry run acceleration preview svg "
        "setup sheet thread milling rigid tapping tap spot drill chamfer v-bit simulation gouge leftover", "generate_toolpaths",
        "Make CNC toolpaths for the part in aluminium with a 6 mm 2-flute end mill, as grbl G-code."),
+    _f("lathe-program", "CNC lathe program for a turned part", "Inspect",
+       "Turn a shaft, bushing or flange from bar or tube: facing, roughing, finishing, grooves, boring, threads and parting "
+       "off, as G-code for Fanuc, Haas or LinuxCNC lathes, checked against the part.",
+       "lathe turning turn turned cnc gcode g-code program fanuc haas linuxcnc g71 g70 g76 roughing finishing nose radius "
+       "compensation groove grooving thread threading boring bore drill parting part off cut-off bar tube stock shaft "
+       "bushing bush flange spacer ring pin turning center second setup chuck insert", "generate_lathe_program",
+       "Write the program to turn this shaft from bar on a Fanuc lathe, and tell me how to hold it."),
     _f("cnc-machine", "Your CNC machine (post-processor)", "Inspect",
-       "Save your mill or router: controller, travel, spindle and feed limits, tool numbers, offsets, start and end "
+       "Save your mill, router or lathe: controller, travel, spindle and feed limits, tool numbers, offsets, start and end "
        "lines. Toolpaths are then posted as G-code for that machine.",
        "cnc machine post-processor postprocessor post controller dialect fanuc haas grbl linuxcnc mach3 marlin vmc "
        "router mill travel envelope tool table magazine atc tool changer g43 g54 g28 g53 work offset tool length "

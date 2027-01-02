@@ -37,7 +37,7 @@ NOT_UNDONE_WRITERS = {
     "manage_document", "set_appearance", "set_view", "undo", "recompute", "export_file", "export_2d",
     "export_drawing", "export_flat_pattern", "bill_of_materials", "motion_study", "slice_for_print",
     "estimate_cost", "estimate_assembly_cost",
-    "generate_toolpaths",
+    "generate_toolpaths", "generate_lathe_program",
     "shop_rates", "cnc_machine",
     "simulate_dynamics",
     "analyze_assembly_stress",  # its run is kept in the document as a simulation study

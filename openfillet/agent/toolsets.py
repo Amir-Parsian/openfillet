@@ -59,8 +59,8 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
                  ("print_guidelines", "plan_print", "slice_for_print", "prepare_print", "split_for_print",
                   "print_test_part", "inspect_gcode")),
     "cam": ("CNC milling and routing toolpaths and G-code (grbl, LinuxCNC, Mach3/4, Marlin, Fanuc, Haas) with machining "
-            "time; the user's own machines to post for",
-            ("generate_toolpaths", "cnc_machine")),
+            "time; lathe programs for turned parts; the user's own machines to post for",
+            ("generate_toolpaths", "generate_lathe_program", "cnc_machine")),
     # The other analyses are groups of their own: together their definitions would not fit a 32k context
     # window next to two or three other groups (tests/freecad/test_tool_groups_freecad.py).
     "simulation": ("FEA: will a part hold (stress, deflection, safety factor, fatigue, yielding), natural "

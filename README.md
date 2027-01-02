@@ -45,7 +45,7 @@ model's replies are a scripted replay ([tools/demo](tools/demo/make_capabilities
 - **Guides:** [modelling](docs/modeling.md) · [holes](docs/holes.md) · [drawings](docs/drawings.md) ·
   [assemblies](docs/assemblies.md) · [sheet metal](docs/sheet-metal.md) · [simulation](docs/simulation.md) ·
   [stress](docs/fem.md) · [heat](docs/heat.md) · [flow](docs/cfd.md) · [dynamics](docs/dynamics.md) ·
-  [3D printing](docs/printing.md) · [CNC](docs/cam.md) · [cost](docs/part-cost.md) · [all guides](docs/)
+  [3D printing](docs/printing.md) · [CNC milling](docs/cam.md) · [turning](docs/turning.md) · [cost](docs/part-cost.md) · [all guides](docs/)
 - **Project:** [Benchmark](#benchmark) · [Architecture](#architecture) · [Development](#development) ·
   [Changelog](CHANGELOG.md) · [License](#license)
 
@@ -293,6 +293,9 @@ About 120 tools, grouped by what they do, most with a link to their guide.
   probing on a touch plate or an air cut; the machining time with acceleration; a material-removal simulation that
   finds gouges and rapids through the stock; an SVG preview and a setup sheet. See
   [docs/cam.md](docs/cam.md).
+- CNC lathe programs for round parts, for Fanuc, Haas or LinuxCNC: the profile read from the solid, facing, roughing,
+  finishing with nose radius compensation, grooves, drilling and boring, threads and parting off, a second setup when
+  the chuck end needs one; each program read back and checked against the part. See [docs/turning.md](docs/turning.md).
 - slicing for 3D printing: G-code (or Prusa binary G-code, or a Bambu .gcode.3mf) from the slicer you
   have installed (PrusaSlicer, OrcaSlicer, Bambu Studio, ElegooSlicer; CuraEngine experimental) with its
   profile for your printer, with print time, filament and cost, and a bed-size check for common printers;
@@ -435,7 +438,8 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
   ([engineering calculations](docs/engineering.md#limits)).
 - CNC: setups on the part's sides (only top and bottom), countersinks and chamfers other than 45 degrees, 3D
   surfaces (only flat floors and vertical walls), more than one end mill per program
-  ([CAM](docs/cam.md#limits)).
+  ([CAM](docs/cam.md#limits)); lathes with driven tools, a sub-spindle or a tailstock
+  ([turning](docs/turning.md#limits)).
 - The add-on's panel has no version history; its **Undo turn** goes back one request at a time
   ([history](docs/history.md)).
 - FreeCAD from Flatpak or snap cannot be the engine (see [Install and start](#install-and-start)).
@@ -1169,7 +1173,8 @@ openfillet/
   cfd/        flow analysis (standard library, no FreeCAD): the OpenFOAM case, finding and checking
               OpenFOAM, reading its results, forces and flows
   cam/        CNC without FreeCAD: feeds and speeds, G-code posting and timing, the SVG preview and the
-              material-removal simulation (the toolpaths come from FreeCAD's CAM workbench)
+              material-removal simulation (the toolpaths come from FreeCAD's CAM workbench); lathe programs
+              from the plan of the cuts to the check
   slicing/    finding and running an installed slicer, its profiles, 3MF writing, print estimates
   desktop/    the desktop app: FreeCAD discovery, the engine process, the window, the launcher
   gui/        Qt dock panel, settings dialog, main-thread executor, FreeCAD commands (the add-on)
