@@ -190,6 +190,14 @@ def document_context(ctx: Any, max_objects: int = 40) -> str:
         env = None
     if env is not None and not env.plain:
         lines.append("Environment (set_environment): %s" % quote(env.describe(), 200))
+    try:
+        from ..tools.requirements_tools import context_line
+
+        asked = context_line(ctx)
+    except Exception:
+        asked = ""
+    if asked:
+        lines.append(asked[:1].upper() + asked[1:])
 
     if ctx.Gui is not None:
         try:

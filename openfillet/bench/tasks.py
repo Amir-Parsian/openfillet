@@ -39,7 +39,7 @@ from .checks import validate_check
 TASK_KEYS = ("id", "category", "description", "start", "turns", "checks", "timeout", "max_steps", "tier",
              "difficulty", "images", "export")
 DEFAULT_TIER = "basic"
-TIERS = ("basic", "advanced")  # the built-in suite's tiers; other suites may name their own
+TIERS = ("basic", "advanced", "hidden-loads")  # the built-in suite's tiers; other suites may name their own
 IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
                ".webp": "image/webp"}
 EXPORT_TYPES = (".step", ".stp", ".brep", ".brp", ".iges", ".igs", ".stl")

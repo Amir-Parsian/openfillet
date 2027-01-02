@@ -41,9 +41,10 @@ COMMAND_TOOLS += ("slice_for_print",)  # the web ribbon's Slice command
 COMMAND_TOOLS += ("simulation_studies",)  # the web app's Simulations panel: rerun, rename, delete
 COMMAND_TOOLS += ("explode_assembly",)  # the Assembly group: exploded, on a board, assembled again
 COMMAND_TOOLS += ("set_environment",)  # the 3D view's Environment menu
+COMMAND_TOOLS += ("design_requirements", "check_requirements")  # the web app's Requirements panel
 # commands that change the model outside an undo step (a colour or an appearance is kept on the object, the
-# environment with the document)
-NO_UNDO_COMMANDS = ("set_appearance", "set_environment")
+# environment and the design requirements with the document)
+NO_UNDO_COMMANDS = ("set_appearance", "set_environment", "design_requirements")
 
 HOLE_SIZES = list(standards.SIZES)
 HOLE_SIZES_INCH = list(getattr(standards, "INCH_SIZES", ()))  # '1/4-20 UNC', '#10-32 UNF', ...

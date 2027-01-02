@@ -1121,7 +1121,7 @@ def build_parser() -> argparse.ArgumentParser:
     bench.add_argument("--task", action="append", metavar="ID", help="only these tasks; wildcards allowed (repeatable)")
     bench.add_argument("--category", action="append", help="only tasks in this category (repeatable)")
     bench.add_argument("--tier", action="append", metavar="TIER",
-                       help="only tasks in this tier: basic or advanced (repeatable)")
+                       help="only tasks in this tier: basic, advanced or hidden-loads (repeatable)")
     bench.add_argument("--repeat", type=int, default=1, help="runs per task and profile (default: 1)")
     bench.add_argument("--out", default="bench-results", help="results folder (default: bench-results)")
     bench.add_argument("--timeout", type=float, help="seconds per run (default: the task's, else 600)")

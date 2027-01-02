@@ -44,7 +44,7 @@ model's replies are a scripted replay ([tools/demo](tools/demo/make_capabilities
   Cursor) · [Headless / CLI](#headless--cli) · [Inside FreeCAD, as an add-on](docs/addon-panel.md)
 - **Guides:** [modelling](docs/modeling.md) · [holes](docs/holes.md) · [drawings](docs/drawings.md) ·
   [assemblies](docs/assemblies.md) · [sheet metal](docs/sheet-metal.md) · [simulation](docs/simulation.md) ·
-  [stress](docs/fem.md) · [heat](docs/heat.md) · [flow](docs/cfd.md) · [dynamics](docs/dynamics.md) ·
+  [stress](docs/fem.md) · [requirements](docs/requirements.md) · [heat](docs/heat.md) · [flow](docs/cfd.md) · [dynamics](docs/dynamics.md) ·
   [3D printing](docs/printing.md) · [CNC](docs/cam.md) · [cost](docs/part-cost.md) · [all guides](docs/)
 - **Project:** [Benchmark](#benchmark) · [Architecture](#architecture) · [Development](#development) ·
   [Changelog](CHANGELOG.md) · [License](#license)
@@ -193,8 +193,9 @@ installing anything else.
   "countersunk" or "weight"), a project, an object in the model or a file. Typos and initials work.
   A CAD feature puts a starter request in the message box for you to adjust and send.
 - **Also a web server.** The app's interface can be served to browsers from a server.
-- **Benchmark.** 53 CAD tasks with geometric checks, in a basic tier (34 single-feature tasks) and an
-  advanced tier (19 realistic multi-feature parts), show which models actually build correct parts and
+- **Benchmark.** 56 CAD tasks with geometric checks, in a basic tier (34 single-feature tasks), an
+  advanced tier (19 realistic multi-feature parts) and a tier of 3 parts that have to hold loads the request
+  doesn't name, show which models actually build correct parts and
   catch regressions after prompt or tool changes. Pass rates by model: [docs/results.md](docs/results.md)
   (none published yet). It also checks a FreeCAD file you made against a task
   ([the plate test](docs/plate-test.md)) and runs [CADGenBench](docs/cadgenbench.md).
@@ -329,6 +330,9 @@ About 120 tools, grouped by what they do, most with a link to their guide.
   a lot, yielding (plasticity: how far the part gives, and what stays bent when the load is taken
   off), and moving parts that only their own inertia holds (inertia relief), with the loads a dynamic
   simulation found. See [docs/fem.md](docs/fem.md).
+- design requirements: what a part has to carry, weigh and cost, kept with the project and checked at once with
+  margins, also under load cases you did not mention; the copilot changes dimensions and adds ribs until it
+  passes, and never by asking for less. See [docs/requirements.md](docs/requirements.md).
 - stress analysis of several parts together, each with its material, bonded or in contact with
   friction: each part's stress and safety factor and the force every connection carries. See
   [docs/fem-assembly.md](docs/fem-assembly.md).
@@ -374,7 +378,7 @@ change settings, tool names and the MCP surface (the [changelog](CHANGELOG.md) l
 changed). This is what to expect; each guide in [docs](docs/) lists its own limits in more detail.
 
 **Tested.** CI builds parts with the tools in FreeCAD 1.0 and the latest FreeCAD release, on Linux: each
-of the 53 benchmark tasks has a reference solution that must pass its geometric checks, and the README demo
+of the 56 benchmark tasks has a reference solution that must pass its geometric checks, and the README demo
 runs there as a test. The unit tests and the installers also run on macOS and Windows. FreeCAD 0.21 is
 supported on a best-effort basis.
 
@@ -1058,7 +1062,7 @@ FreeCAD's own output and the server's log go to stderr.
 
 - **Tools**: the same names, descriptions and input schemas the app's copilot uses. Read-only tools are
   marked `readOnlyHint`. `delete_objects`, `run_python`, `manage_document`, `run_variants`,
-  `simulation_studies` (it can delete a study) and the tools that write files, which can overwrite them
+  `simulation_studies` (it can delete a study), `design_requirements` (it can remove one) and the tools that write files, which can overwrite them
   (`export_file`, `export_drawing`, `slice_for_print`, `render_image` and the others with an `overwrite`
   parameter), are marked `destructiveHint`. The tools that run an installed program (the slicer, Gmsh
   and CalculiX, OpenFOAM) are marked `openWorldHint`.

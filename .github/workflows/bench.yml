@@ -19,7 +19,7 @@ on:
       tier:
         description: "Task tier"
         type: choice
-        options: [all, basic, advanced]
+        options: [all, basic, advanced, hidden-loads]
         default: all
       tasks:
         description: "Task ids or patterns, space-separated (empty: all tasks of the tier)"
@@ -50,6 +50,8 @@ jobs:
           create-args: >-
             -c conda-forge
             ${{ inputs.freecad }}
+            calculix
+            gmsh
           init-shell: bash
       - name: Run the benchmark
         env:

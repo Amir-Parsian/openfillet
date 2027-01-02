@@ -13,6 +13,7 @@
   <link rel="stylesheet" href="/static/dfm.css">
   <link rel="stylesheet" href="/static/welcome.css">
   <link rel="stylesheet" href="/static/simulation.css">
+  <link rel="stylesheet" href="/static/requirements.css">
   <script src="/static/compat.js" defer></script>
   <script src="/static/viewmath.js" defer></script>
   <script src="/static/viewer.js" defer></script>
@@ -34,6 +35,7 @@
   <script src="/static/welcome.js" defer></script>
   <script src="/static/simmath.js" defer></script>
   <script src="/static/simulation.js" defer></script>
+  <script src="/static/requirements.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
 <body>
@@ -57,6 +59,17 @@
     <nav aria-label="Projects">
       <ul id="project-list" class="project-list"></ul>
     </nav>
+    <!-- what the part has to do and whether it does (requirements.js): shown once there are any -->
+    <section id="reqs" class="props reqs" aria-labelledby="reqs-title" hidden>
+      <h2 class="props-head">
+        <button type="button" id="reqs-toggle" class="props-toggle" aria-expanded="true" aria-controls="reqs-body">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg>
+          <span id="reqs-title">Requirements</span>
+          <span id="reqs-what" class="props-what"></span>
+        </button>
+      </h2>
+      <div id="reqs-body" class="props-body"></div>
+    </section>
     <!-- the model's saved simulation studies (simulation.js): shown while there are any -->
     <section id="studies" class="props studies" aria-labelledby="studies-title" hidden>
       <h2 class="props-head">

@@ -1,0 +1,35 @@
+/* The design requirements in the sidebar (requirements.js). */
+.reqs { max-height: 46%; }
+.reqs-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 2px 0 6px; font-size: 12.5px; }
+.reqs-group { margin: 8px 0 3px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.reqs-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
+.req { padding: 4px 7px; border: 1px solid var(--border); border-left-width: 3px; border-radius: 6px; font-size: 12.5px; }
+.req.pass { border-left-color: var(--ok); }
+.req.fail { border-left-color: var(--danger); }
+.req.unchecked { border-left-color: var(--warn); }
+.req-head { display: flex; align-items: baseline; gap: 6px; }
+.req-name { flex: 1; min-width: 0; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.req-value { flex: none; font-variant-numeric: tabular-nums; }
+.req-badge {
+  flex: none; padding: 0 6px; border-radius: 10px; font-size: 11px; font-weight: 600; white-space: nowrap;
+  color: var(--muted); border: 1px solid var(--border);
+}
+.req-badge.pass { color: var(--ok); border-color: var(--ok); }
+.req-badge.fail { color: var(--danger); border-color: var(--danger); }
+.req-badge.stale, .req-badge.assumed { color: var(--warn); border-color: var(--warn); }
+.req p { margin: 2px 0 0; overflow-wrap: anywhere; line-height: 1.35; }
+.req-results { margin: 3px 0 0; padding: 0; list-style: none; font-variant-numeric: tabular-nums; }
+.req-results .fail { color: var(--danger); }
+.req-results .unchecked { color: var(--warn); }
+.req-buttons { display: flex; flex-wrap: wrap; margin: 3px 0 0 -4px; }
+.req-act { font-size: 12px; padding: 1px 4px; color: var(--accent); }
+.req-form { display: flex; flex-wrap: wrap; align-items: end; gap: 6px; margin-top: 4px; }
+.req-form label { display: flex; flex-direction: column; font-size: 11px; color: var(--muted); }
+.req-form input {
+  width: 92px; padding: 2px 5px; border: 1px solid var(--border); border-radius: 4px; background: var(--panel);
+  color: var(--text); font-size: 12.5px;
+}
+.reqs-stale .req, .reqs-stale .req-results { opacity: 0.75; }
+@media (max-width: 1000px) {
+  .reqs { flex: none; max-height: none; }
+}

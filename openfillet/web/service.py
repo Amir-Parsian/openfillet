@@ -315,6 +315,12 @@ class FreeCADBackend:
 
         return list_studies(ctx)
 
+    def requirements(self, ctx: Any) -> Dict[str, Any]:
+        """The document's design requirements and their last check (openfillet/tools/requirements_tools.py)."""
+        from ..tools.requirements_tools import panel
+
+        return panel(ctx)
+
     def physics(self, ctx: Any) -> Dict[str, Any]:
         """The model as rigid bodies, joints and a floor for the 3D view's hands-on mode (see
         openfillet/dynamics/handson.py)."""
@@ -1214,6 +1220,10 @@ class ProjectService:
     def studies(self, pid: str) -> List[Dict[str, Any]]:
         """The model's saved simulation studies for the Simulations panel, newest first."""
         return self._view(pid, "studies", []) or []
+
+    def requirements(self, pid: str) -> Dict[str, Any]:
+        """The model's design requirements for the Requirements panel, {} when it has none."""
+        return self._view(pid, "requirements", {}) or {}
 
     def properties(self, pid: str, name: str, element: str = "") -> Dict[str, Any]:
         """What the Properties panel shows for an object, or for one of its faces or edges:

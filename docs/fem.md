@@ -214,7 +214,8 @@ with a note that it has little reserve beyond it.
   that place.
 - **Safety factor** is the yield strength divided by the peak von Mises stress. Below 1 the part yields
   (deforms permanently). The linear analysis is not accurate above yield, so a factor below 1 means
-  "strengthen the part", not "it fails at this load times the factor".
+  "strengthen the part", not "it fails at this load times the factor". To keep the factor a part has to reach,
+  and have the part changed until it does, see [design requirements](requirements.md).
 - **Reaction.** The supports' total reaction must balance the loads (`equilibrium_error_percent` near
   0). A solution that does not balance is solved again once and then refused, so a number that comes
   back has passed this check.

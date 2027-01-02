@@ -3,7 +3,8 @@
 Tasks, fixtures, reference solutions and custom checks for `openfillet bench`.
 
 - `tasks/<id>.json`: the request (`turns`) and the geometric `checks`; `"tier": "advanced"` marks the
-  realistic multi-feature parts (the rest are `basic`)
+  realistic multi-feature parts and `"tier": "hidden-loads"` parts that have to hold loads the request does not
+  name (the rest are `basic`)
 - `fixtures/`: start models for edit and measurement tasks (`make_fixtures.py` regenerates them)
 - `solutions/<id>.py`: reference solution per task, plain FreeCAD Python; `openfillet bench --solutions` runs them
 - `checks.py`: functions for `"type": "python"` checks

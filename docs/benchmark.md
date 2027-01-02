@@ -29,7 +29,7 @@ and `gemini` work as names. `NAME=MODEL` benchmarks a profile with another model
 |---|---|
 | `--tasks DIR` | tasks folder or one task file (default `openfillet/bench/suite/tasks`) |
 | `--task ID`, `--category C` | only these tasks; wildcards like `--task 'param-*'` work (repeatable) |
-| `--tier T` | only this tier: `basic` or `advanced` (repeatable) |
+| `--tier T` | only this tier: `basic`, `advanced` or `hidden-loads` (repeatable) |
 | `--repeat N` | runs per task and profile; models are not deterministic, so use 3 or more for comparisons |
 | `--out DIR` | results folder (default `bench-results`) |
 | `--timeout S` | time limit per run (default: the task's `timeout`, else 600 s) |
@@ -117,7 +117,7 @@ A task is one JSON file in `openfillet/bench/suite/tasks/`, named after its id:
 | `start` | `null`, or a file in `openfillet/bench/suite/fixtures/` (STEP, IGES, BREP, STL, FCStd) imported before the first turn |
 | `checks` | what must hold at the end |
 | `description`, `timeout`, `max_steps` | optional: a note for people, seconds per run, model calls per turn |
-| `tier`, `difficulty` | optional: `basic` (the default) or `advanced`; 1 (easy), 2 (medium) or 3 (hard). Reports split pass rates by tier |
+| `tier`, `difficulty` | optional: `basic` (the default), `advanced` or `hidden-loads`; 1 (easy), 2 (medium) or 3 (hard). Reports split pass rates by tier |
 | `images` | optional: image files in `openfillet/bench/suite/fixtures/` sent with the first turn (a drawing, a sketch photo) |
 | `export` | optional: a file name such as `output.step`; after the run the harness writes the result there (in the run's `files/`), as a user's download would be |
 
@@ -138,6 +138,20 @@ multi-change edits of imported STEP parts, a three-turn design change, a plate f
 sheet-metal bracket with its flat pattern exported as DXF (developed length checked), and a meshing spur gear
 pair. `openfillet bench --list` shows
 the tasks with their tiers.
+
+#### The hidden-loads tier
+
+The **hidden-loads** tier (3 tasks: a shelf bracket, a grab handle and a camera post) asks for a part that
+holds a stated load within a mass limit, and says how it is used. The checks then solve the stated load and
+others the request never names: from the side, on a corner, along the part, reversed. The hidden cases stand only
+in the task's `checks`, which the model doesn't see. Look at the two results separately: a design that passes
+*the stated load* and fails *loads nobody mentioned* is strong only in the way it was asked about.
+`tests/freecad/test_bench_loads_freecad.py` has such a design for each task.
+
+The checks need [Gmsh and CalculiX](fem.md); without them these tasks fail with that reason, so leave the tier
+out there (`--tier basic --tier advanced`). The hidden cases and the cases
+[OpenFillet proposes](requirements.md) were written by the same authors, so a good result here says less than one
+on loads somebody else chose.
 
 ### What is measured
 
