@@ -40,6 +40,20 @@ def can_suppress(obj) -> bool:
     return "Suppressed" in list(getattr(obj, "PropertiesList", []) or [])
 
 
+def check_suppressible(ctx: FreeCADContext, o) -> None:
+    """ToolError, with what to do instead, for an object that cannot be suppressed."""
+    if can_suppress(o):
+        return
+    ver = version_tuple(ctx.App)
+    if o.TypeId.startswith("PartDesign::") and (0, 0) < ver < (1, 0):
+        raise ToolError("FreeCAD %d.%d cannot suppress features (that came with FreeCAD 1.0). Move the "
+                        "Body's tip before %s with set_tip, or delete it." % (ver + (o.Label,)))
+    if o.TypeId.startswith("Sketcher::"):
+        raise ToolError("%s is a sketch; suppress the feature made from it instead" % o.Label)
+    raise ToolError("%s (%s) cannot be suppressed: only PartDesign features can. Hide it, or "
+                    "delete it." % (o.Label, o.TypeId))
+
+
 def linked_objects(value: Any) -> List[Any]:
     """The objects held by a link property's value: Link, LinkSub ``(obj, subs)``, LinkList, LinkSubList."""
     if value is None or isinstance(value, (str, bytes)):
@@ -227,15 +241,7 @@ def register(reg: ToolRegistry) -> None:
             raise ToolError("name at least one feature")
         changed = []
         for o in objs:
-            if not can_suppress(o):
-                ver = version_tuple(ctx.App)
-                if o.TypeId.startswith("PartDesign::") and (0, 0) < ver < (1, 0):
-                    raise ToolError("FreeCAD %d.%d cannot suppress features (that came with FreeCAD 1.0). Move the "
-                                    "Body's tip before %s with set_tip, or delete it." % (ver + (o.Label,)))
-                if o.TypeId.startswith("Sketcher::"):
-                    raise ToolError("%s is a sketch; suppress the feature made from it instead" % o.Label)
-                raise ToolError("%s (%s) cannot be suppressed: only PartDesign features can. Hide it, or "
-                                "delete it." % (o.Label, o.TypeId))
+            check_suppressible(ctx, o)
             if bool(o.Suppressed) != a["suppress"]:
                 o.Suppressed = a["suppress"]
                 changed.append(o.Name)
@@ -248,11 +254,18 @@ def register(reg: ToolRegistry) -> None:
             if a["suppress"] and not [f for f in _solid_order(body) if not getattr(f, "Suppressed", False)]:
                 raise ToolError("suppressing %s would leave %s without a solid; keep at least one feature"
                                 % (", ".join(o.Label for o in objs), body.Label))
-        return {
+        out = {
             "features": [{"name": o.Name, "label": o.Label, "suppressed": bool(o.Suppressed)} for o in objs],
             "changed": changed,
             "bodies": [ctx.later(b, False) for b in bodies],
         }
+        if a["suppress"]:
+            from .variant_features import OFF, PREFIX, problems
+
+            warnings = problems(ctx.active_doc(), {PREFIX + o.Name: OFF for o in objs})
+            if warnings:
+                out["warnings"] = warnings
+        return out
 
     # ------------------------------------------------------------------
     @reg.tool(

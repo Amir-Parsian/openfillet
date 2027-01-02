@@ -5,6 +5,7 @@ A variant is a name plus values for parameters of the parameter spreadsheet (set
 and optionally exports files named after the variant, then puts the original values back. The table
 is kept in the document as a spreadsheet ("Variants"): column A holds the variant names, row 1 the
 parameter names, so FreeCAD users can read and edit it and a later request can re-run or extend it.
+A column ``feature:Pocket`` switches a feature on or off (see variant_features).
 
 The helpers at the top are pure Python (unit-tested without FreeCAD); FreeCAD is imported lazily.
 """
@@ -16,6 +17,7 @@ import os
 import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from . import variant_features as vf
 from . import variant_more as vm
 from .fc import FreeCADContext, r, recompute_from_sheet
 from .registry import ToolError, ToolRegistry, array, boolean, enum, num, string
@@ -345,7 +347,7 @@ def check(ctx: FreeCADContext, doc, objs: List[Any], before_bad: Dict[str, str])
 
 
 def sweep_schema() -> Dict[str, Any]:
-    return {"type": "object", "description": "One parameter's range or list; each value is a variant.",
+    return {"type": "object", "description": "One parameter's range; each value is a variant.",
             "properties": {"parameter": {"type": "string"}, "start": {"type": "number"}, "stop": {"type": "number"},
                            "count": {"type": "integer", "minimum": 2}, "step": num("Instead of count."),
                            "values": array({"type": "number"}, "Instead of a range."),
@@ -366,29 +368,31 @@ def register(reg: ToolRegistry) -> None:
     @reg.tool(
         "run_variants",
         """
-        Design variants (configurations) of a parametric model. Each variant sets parameters of the
-        parameter spreadsheet (set_parameters); each is recomputed, checked, measured (size, volume,
-        area, mass if a material is set) and optionally exported to files named after it; then the
-        original values return. The table is kept in the sheet 'Variants': a known name updates its
-        values; without 'variants'/'sweep' the stored table runs again.
+        Design variants (configurations) of a parametric model. Each sets parameters of the spreadsheet
+        (set_parameters) and can switch PartDesign features off; it is recomputed, checked, measured
+        (size, volume, area, mass with a material) and optionally exported to files named after it;
+        the original returns. The table is kept in the sheet 'Variants': a known name is updated;
+        without 'variants'/'sweep' the stored table runs again.
         """,
         {
             "variants": array({"type": "object", "properties": {
-                "name": string("Variant name, e.g. 'M6' or 'large'."),
-                "values": array({"type": "string"}, "Parameter values, e.g. ['width=30', 'height=20 mm']."),
-            }, "required": ["name", "values"]}, "Variants to add or update."),
+                "name": string("e.g. 'M6'."),
+                "values": array({"type": "string"}, "e.g. ['width=30', 'height=20 mm']."),
+                "off": array({"type": "string"}, "Features to leave out (with their patterns, fillets)."),
+                "on": {"type": "array", "items": {"type": "string"}},
+            }, "required": ["name"]}, "Variants to add or update."),
             "sweep": sweep_schema(),
-            "table_file": string("CSV: name, parameters."),
+            "table_file": string("CSV: name, parameters, feature:Name (on/off)."),
             "remove": array({"type": "string"}, "Variants to delete."),
             "limits": array({"type": "string"}, "e.g. 'mass_g<=50', 'size_z>=10' (also volume_mm3, area_mm2)."),
-            "best": string("Lowest within limits, e.g. 'mass_g' ('-mass_g': highest)."),
-            "report": string("Results to .csv or .md."),
-            "only": array({"type": "string"}, "Run just these stored variants."),
-            "objects": array({"type": "string"}, "Parts to check, measure and export (default: visible solids)."),
-            "export": array({"type": "string"}, "Formats per variant: step, stl, 3mf, dxf (top-view outline), ..."),
-            "folder": string("Export folder (default 'variants' next to the document); files are replaced."),
-            "apply": string("Leave this variant applied instead of restoring the original values."),
-            "run": boolean("false: only store the table.", default=True),
+            "best": string("Lowest: 'mass_g' ('-mass_g': highest)."),
+            "report": string("A .csv or .md file."),
+            "only": array({"type": "string"}, "Run only these."),
+            "objects": array({"type": "string"}, "Parts to use (default: visible solids)."),
+            "export": array({"type": "string"}, "Per variant: step, stl, 3mf, dxf (top-view outline), ..."),
+            "folder": string("Export folder (default 'variants'); files are replaced."),
+            "apply": string("Leave this variant applied."),
+            "run": boolean("false: only store it.", default=True),
             "spreadsheet": string("Parameter spreadsheet (default Params).", default="Params"),
         },
         mutates=True,
@@ -397,18 +401,22 @@ def register(reg: ToolRegistry) -> None:
     def run_variants(ctx: FreeCADContext, a: Dict[str, Any]):
         doc = ctx.active_doc()
         params = _sheet(doc, a["spreadsheet"])
-        if params is None:
-            raise ToolError("no spreadsheet %r; create the parameters with set_parameters first" % a["spreadsheet"])
-        cells = parameter_cells(params)
-        if not cells:
-            raise ToolError("%s has no named parameters (aliases); add them with set_parameters" % params.Name)
+        cells = parameter_cells(params) if params is not None else {}
+
+        def need_parameters() -> None:  # variants that only switch features do without a spreadsheet
+            if params is None:
+                raise ToolError("no spreadsheet %r; create the parameters with set_parameters first" % a["spreadsheet"])
+            if not cells:
+                raise ToolError("%s has no named parameters (aliases); add them with set_parameters" % params.Name)
 
         new: List[Tuple[str, List[Tuple[str, str]]]] = []
         for v in a.get("variants") or []:
             name = v["name"].strip()
             if not name:
                 raise ToolError("a variant needs a name")
-            new.append((name, parse_assignments(v["values"], "variant %r" % name)))
+            where = "variant %r" % name
+            new.append((name, parse_assignments(v.get("values") or [], where)
+                        + vf.switches(ctx, v.get("off") or [], v.get("on") or [], where)))
         if a.get("table_file"):
             from .io_tools import resolve_path
 
@@ -416,9 +424,12 @@ def register(reg: ToolRegistry) -> None:
             if not os.path.isfile(path):
                 raise ToolError("no file %s" % path)
             with open(path, encoding="utf-8-sig") as fh:
-                new.extend(vm.read_variant_csv(fh.read()))
+                for name, values in vm.read_variant_csv(fh.read()):
+                    new.append((name, [(vf.column_for(ctx, p), vf.state(v, "variant %r, %s" % (name, p)))
+                                       if vf.is_feature(p) else (p, v) for p, v in values]))
         sweep = a.get("sweep")
         if sweep:
+            need_parameters()
             sweeps = []
             for key, vals in (("parameter", None), ("parameter2", "values2")):
                 p = (sweep.get(key) or "").strip()
@@ -438,8 +449,9 @@ def register(reg: ToolRegistry) -> None:
             else:
                 new.extend(sweep_variants(*sweeps[0]))
         for name, values in new:
-            unknown = [p for p, _ in values if p not in cells]
+            unknown = [p for p, _ in values if p not in cells and not vf.is_feature(p)]
             if unknown:
+                need_parameters()
                 raise ToolError("variant %r: unknown parameter(s) %s; %s has: %s"
                                 % (name, ", ".join(unknown), params.Name, ", ".join(sorted(cells))))
 
@@ -458,7 +470,13 @@ def register(reg: ToolRegistry) -> None:
         table = merge_table(stored, new)
         if not table and not removed:
             raise ToolError("no variants: pass 'variants' or 'sweep' (the document has no stored Variants table)")
-        if new or removed:
+        columns = vf.feature_columns(table)
+        gone = [c for c in columns if vf.feature_of(doc, c) is None]
+        if gone:  # the feature was deleted: nothing to switch any more
+            table = [(n, {k: v for k, v in values.items() if k not in gone}) for n, values in table]
+            columns = [c for c in columns if c not in gone]
+        table = vf.fill_states(table, vf.current_states(doc, columns))
+        if new or removed or gone or table != stored:
             write_table(doc, table)
         if removed and not new and not a.get("only") and not a.get("apply"):
             return {"table": TABLE, "removed": removed, "variants_stored": len(table),
@@ -483,7 +501,12 @@ def register(reg: ToolRegistry) -> None:
             apply_name = lookup.get(a["apply"].strip().lower())
             if apply_name is None:
                 raise ToolError("unknown variant %r to apply; the table has: %s" % (a["apply"], ", ".join(names)))
-        out: Dict[str, Any] = {"table": TABLE, "spreadsheet": params.Name, "variants_stored": len(table)}
+        out: Dict[str, Any] = {"table": TABLE, "variants_stored": len(table)}
+        if params is not None:
+            out["spreadsheet"] = params.Name
+        if gone:
+            out["dropped"] = "no longer in the model, so taken out of the table: " + ", ".join(
+                c[len(vf.PREFIX):] for c in gone)
         if not a["run"]:
             if apply_name is None:
                 out["stored"] = names
@@ -494,6 +517,12 @@ def register(reg: ToolRegistry) -> None:
 
         values_of = dict(table)
         used = table_columns([(n, values_of[n]) for n in chosen + ([apply_name] if apply_name else [])])
+        used_features = [c for c in used if vf.is_feature(c)]
+        used = [p for p in used if not vf.is_feature(p)]
+        states_of = {n: {c: vf.state(values_of[n][c], "variant %r, %s" % (n, c)) for c in used_features
+                         if values_of[n].get(c)} for n in values_of}
+        if used or not used_features:
+            need_parameters()
         bad_cols = [p for p in used if p not in cells]
         if bad_cols:
             raise ToolError("the Variants table names parameter(s) %s that %s does not have"
@@ -507,24 +536,44 @@ def register(reg: ToolRegistry) -> None:
             folder = resolve_path(ctx, a.get("folder") or "variants")
         stems = unique_stems(chosen)
         original = {p: params.getContents(cells[p]) for p in used}
+        original_states = vf.current_states(doc, used_features)
+        if apply_name is not None:
+            wrong = vf.problems(doc, states_of[apply_name])
+            if wrong:
+                raise ToolError("variant %r can't be applied: %s" % (apply_name, "; ".join(wrong)))
         doc.recompute()
         before_bad = ctx.invalid_objects(doc)
         rows: List[Dict[str, Any]] = []
         baseline = measure(ctx, reg, objs) if chosen else {}
 
+        def recompute() -> None:
+            if params is not None:
+                recompute_from_sheet(doc, params)
+            else:
+                doc.recompute()
+
         def apply(name: str) -> None:
             for p in used:
                 v = values_of[name].get(p)
                 params.set(cells[p], cell_value(v) if v else original[p])
-            recompute_from_sheet(doc, params)
+            vf.set_states(doc, dict(original_states, **states_of[name]))
+            recompute()
 
         try:
             for name in chosen:
-                row: Dict[str, Any] = {"variant": name, "values": values_of[name]}
+                states = states_of[name]
+                row: Dict[str, Any] = {"variant": name, "values": vf.parameters_only(values_of[name])}
+                if states:
+                    row["features"] = vf.labels(doc, states)
                 try:
+                    wrong = vf.problems(doc, states)
+                    if wrong:
+                        raise ToolError("; ".join(wrong))
                     apply(name)
                     errors, warnings = check(ctx, doc, objs, before_bad)
-                    row.update(measure(ctx, reg, objs))
+                    errors = vf.explain(doc, errors, states)
+                    if not (errors and vf.OFF in states.values()):  # a Body keeps its old shape then
+                        row.update(measure(ctx, reg, objs))
                     if warnings:
                         row["warnings"] = warnings
                     if errors:
@@ -547,14 +596,16 @@ def register(reg: ToolRegistry) -> None:
         finally:
             for p in used:
                 params.set(cells[p], original[p])
-            recompute_from_sheet(doc, params)
+            vf.set_states(doc, original_states)
+            recompute()
             if apply_name is not None:
                 apply(apply_name)
         if apply_name is not None:
             bad = {k: v for k, v in ctx.invalid_objects(doc).items() if k not in before_bad}
             if bad:
                 raise ToolError("variant %r makes the model invalid (%s); nothing was applied"
-                                % (apply_name, "; ".join("%s: %s" % kv for kv in bad.items())))
+                                % (apply_name, "; ".join(vf.explain(doc, ["%s: %s" % kv for kv in bad.items()],
+                                                               states_of[apply_name]))))
             out["applied"] = apply_name
         else:
             out["restored"] = True
@@ -570,7 +621,9 @@ def register(reg: ToolRegistry) -> None:
             out["variants"] = rows
             if best:
                 pick = vm.pick_best(rows, best_q, best_mode)
-                out["best"] = ({"variant": pick["variant"], best_q: vm.quantity(pick, best_q), "values": pick["values"]}
+                features = {"features": pick["features"]} if pick and pick.get("features") else {}
+                out["best"] = ({"variant": pick["variant"], best_q: vm.quantity(pick, best_q), "values": pick["values"],
+                                **features}
                                if pick else "no variant builds and meets the limits")
             if not any("mass_g" in row for row in rows):
                 out["note"] = "no mass: assign a material with set_material"

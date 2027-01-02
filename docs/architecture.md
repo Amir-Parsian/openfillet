@@ -431,7 +431,9 @@ values stored as text with a leading `'`). A run writes each variant's values in
 the parameter spreadsheet, recomputes, checks (`Shape.check` plus features newly in error) and measures
 (the `mass_properties` tool's function, when every part has a material), exports with
 `io_tools.export_objects` or `io2d.export_profile`, and puts the original cell contents back in a
-`finally` block. All of it is one undo transaction; the tool is in the `variants` group, loaded on
+`finally` block. A column `feature:<name>` switches a PartDesign feature with `Suppressed`
+(`tools/variant_features.py`, which also finds the patterns FreeCAD would keep and explains what lost its edge
+or face). All of it is one undo transaction; the tool is in the `variants` group, loaded on
 request, and is marked destructive for MCP clients because it replaces its export files.
 
 ### Sheet metal

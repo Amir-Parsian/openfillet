@@ -160,6 +160,12 @@ def recompute_from_sheet(doc, sheet) -> None:
     doc.recompute()
 
 
+def lost_edges(obj) -> List[str]:
+    """Edges of a Part fillet or chamfer that are gone from its base: FreeCAD 1.0+ marks them ``?Edge5``."""
+    links = getattr(obj, "EdgeLinks", None)
+    return [str(s)[1:] for s in (links[1] if links else ()) if str(s).startswith("?")]
+
+
 def is_link(obj) -> bool:
     return obj.TypeId in ("App::Link", "App::LinkElement")
 
@@ -587,6 +593,9 @@ class FreeCADContext(ToolContext):
             st = getattr(o, "State", []) or []
             if "Invalid" in st or "Error" in st:
                 bad[o.Name] = self.status_message(o) or "invalid"
+            elif o.TypeId in ("Part::Fillet", "Part::Chamfer") and lost_edges(o):
+                # FreeCAD 1.0 goes on with whatever edge has the lost one's number now; newer versions fail
+                bad[o.Name] = "missing edge link: %s" % ", ".join(lost_edges(o))
         return bad
 
     # ------------------------------------------------------------------

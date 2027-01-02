@@ -85,14 +85,14 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
     "costing": ("rough manufacturing cost per part, batch or assembly (3D printing, CNC, sheet metal, moulding, "
                 "finishes), comparing processes; the shop's own rates",
                 ("estimate_cost", "estimate_assembly_cost", "shop_rates")),
-    "shaping": ("loft, sweep, draft, split, offset a solid, compression springs",
-                ("loft", "sweep", "draft", "split", "offset_solid", "spring")),
+    "shaping": ("loft, sweep, draft, split, offset a solid, variable-radius fillets, compression springs",
+                ("loft", "sweep", "draft", "split", "offset_solid", "variable_fillet", "spring")),
     "rendering": ("pictures for show: the appearance library, environments, rendering",
                   ("list_appearances", "set_environment", "render_image")),
     "engineering": ("hand calculations: ISO fits and press fits, tolerance stacks, bearing life, shafts, fatigue "
-                    "under repeated loads, keys and keyways, beams, timing belts",
+                    "under repeated loads, keys and keyways, beams, timing belts; extension and torsion springs",
                     ("fit_calc", "tolerance_stack", "bearing_life", "shaft_check", "fatigue_check", "key_check",
-                     "beam_calc", "belt_drive")),
+                     "beam_calc", "belt_drive", "extension_spring", "torsion_spring")),
 }
 
 

@@ -183,4 +183,5 @@ def test_engineering_group_waits_for_load_tools():
 
     assert "engineering" in ON_REQUEST and group_of("key_check") == "engineering"
     assert set(GROUPS["engineering"][1]) == {"fit_calc", "tolerance_stack", "bearing_life", "shaft_check",
-                                             "fatigue_check", "key_check", "beam_calc", "belt_drive"}
+                                             "fatigue_check", "key_check", "beam_calc", "belt_drive",
+                                             "extension_spring", "torsion_spring"}

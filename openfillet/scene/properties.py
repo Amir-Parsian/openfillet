@@ -595,6 +595,25 @@ def feature_info(obj: Any) -> Optional[Dict[str, Any]]:
     return info or None
 
 
+def variant_rows(sheet: Any) -> List[Dict[str, str]]:
+    """The design variants of a Variants table: each one's values, and the features it leaves out."""
+    from ..tools.variant_features import OFF, labels, parameters_only
+    from ..tools.variant_tools import read_table
+
+    rows = []
+    for name, values in read_table(sheet.Document, sheet.Name)[:MAX_ROWS]:
+        params = parameters_only(values)
+        states = labels(sheet.Document, {k: v for k, v in values.items() if k not in params})
+        parts = ["%s = %s" % item for item in params.items()]
+        off = [f for f, value in states.items() if value.lower() == OFF]
+        if off:
+            parts.append("without " + ", ".join(off))
+        on = [f for f in states if f not in off]
+        rows.append(_row(name, _clip("; ".join(parts) or "as the model is"),
+                         detail="Has " + ", ".join(on) if on else ""))
+    return rows
+
+
 def property_sections(obj: Any) -> List[Dict[str, Any]]:
     """The object's editable properties, grouped as in FreeCAD's property view (hidden ones left out)."""
     groups: Dict[str, List[Dict[str, str]]] = {}
@@ -721,6 +740,10 @@ def object_properties(obj: Any, element: str = "", shape_of: Callable[[Any], Any
         dims = dimension_rows(obj)
         if dims:
             sections.append({"id": "dimensions", "title": "Dimensions", "rows": dims})
+    if _type(obj) == "Spreadsheet::Sheet" and _object_name(obj) == "Variants":
+        rows = variant_rows(obj)
+        if rows:
+            sections.append({"id": "variants", "title": "Design variants", "rows": rows})
     sections.extend(property_sections(obj))
     out = {
         "object": obj.Name,

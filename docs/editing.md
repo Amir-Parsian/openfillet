@@ -80,6 +80,8 @@ flat, a support that comes later in the Body or is built from the sketch itself 
   and suggests moving the tip instead.
 - Sketch supports are `AttachmentSupport` from 1.0 and `Support` before; both work.
 - Splitting sketch curves needs FreeCAD 0.20 or later; trimming works on all supported versions.
+- A Part fillet or chamfer whose edge is gone after a change fails in 26.3; FreeCAD 1.0 rounds whichever edge has its
+  number now. OpenFillet treats both as a failed change and rolls it back.
 - Enumerations keep obsolete choices for old files (FreeCAD 26 lists `?TwoLengths` for a Pad's Type); the
   panel does not offer them, but they are accepted when typed.
 
