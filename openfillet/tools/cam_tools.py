@@ -837,7 +837,8 @@ def build_operations(ctx: FreeCADContext, shape, plan: Dict[str, Any]) -> Tuple[
         top, bottom = plan["top"], plan["bottom"]
         stock_top = top + plan["stock_top"]
         step = sp.depth_per_pass
-        stepover = max(5.0, min(90.0, sp.stepover / tool.diameter * 100.0))
+        # a whole number: FreeCAD refuses 40.0, and then keeps its own (1.0: the full width of the tool)
+        stepover = int(round(max(5.0, min(90.0, sp.stepover / tool.diameter * 100.0))))
         made: List[Tuple[str, Any, str]] = []  # (label, op, kind)
 
         if "face" in plan["operations"] and plan["stock_top"] > EPS and plan["top_faces"]:
@@ -883,7 +884,7 @@ def build_operations(ctx: FreeCADContext, shape, plan: Dict[str, Any]) -> Tuple[
                             import Path.Op.Adaptive as Adaptive  # type: ignore
 
                             op = Adaptive.Create("Adaptive", parentJob=base_job)
-                            _set(op, "StepOver", min(stepover, 40.0))
+                            _set(op, "StepOver", min(stepover, 40))
                         else:
                             import Path.Op.PocketShape as PocketShape  # type: ignore
 

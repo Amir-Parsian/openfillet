@@ -658,3 +658,15 @@ def test_rigid_tapping_with_a_spot_drill(run, doc, root, Part, App):
                       ({"machine": "none", "post": "haas", "thread_mill_diameter": 2}, "not both")):
         bad = run.raw("generate_toolpaths", path="no.nc", **dict(args, **more))
         assert bad.is_error and why in bad.content[0].text
+
+
+def test_passes_are_a_stepover_apart(run, doc, root, Part, App):
+    """FreeCAD takes only whole percentages: with its own stepover, 1.0 left islands between a pocket's passes."""
+    plate(doc, Part, App)
+    res = run("generate_toolpaths", object="Plate", material="aluminium", tool_diameter=6, operations=["pocket"],
+              simulate=True)
+    rings = sorted({round(min(s.start[0], s.end[0]), 2) for s in gcode.parse(read(root, res))
+                    if s.kind == "feed" and s.end[2] < -4.9 and abs(s.end[1] - s.start[1]) > 1 and s.start[0] < 30})
+    assert len(rings) > 2 and all(b - a <= 0.4 * 6 + 0.01 for a, b in zip(rings, rings[1:]))
+    # only the tool's radius in the pocket's four corners is left
+    assert res["simulation"]["left_on_part"]["area_mm2"] < 1.2 * 4 * (1 - math.pi / 4) * 3 ** 2
