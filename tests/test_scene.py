@@ -189,15 +189,17 @@ def test_payload_round_trip():
     scene = Scene([cube("Box", 2, (1, 2, 3)), cube("Other", 1, (-5, 0, 0), color=(0.1, 0.2, 0.3))], key="k1",
                   max_triangles=100)
     data = json.loads(json.dumps(scene.payload()))
-    assert data["version"] == 1 and data["key"] == "k1" and data["triangles"] == 24 and not data["coarsened"]
+    assert data["version"] == 2 and data["key"] == "k1" and data["triangles"] == 24 and not data["coarsened"]
     assert data["bounds"] == [-5.0, 0.0, 0.0, 3.0, 4.0, 5.0]
     box = data["objects"][0]
     assert (box["name"], box["faces"], box["edges"], box["triangles"]) == ("Box", 6, 12, 12)
     positions = array("f")
-    positions.frombytes(base64.b64decode(box["positions"]))
+    assert box["matrix"] is None  # its points are where the document has them
+    mesh = data["geometries"][box["geometry"]]
+    positions.frombytes(base64.b64decode(mesh["positions"]))
     assert list(positions[:3]) == [1.0, 2.0, 3.0]
     face_tris = array(U32)
-    face_tris.frombytes(base64.b64decode(box["face_tris"]))
+    face_tris.frombytes(base64.b64decode(mesh["face_tris"]))
     assert list(face_tris) == [0, 2, 4, 6, 8, 10, 12]
     assert data["objects"][1]["color"] == [0.1, 0.2, 0.3]
     # a closed solid: the 3D view caps its section cut (and hides faces turned away)

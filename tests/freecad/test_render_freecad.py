@@ -68,7 +68,7 @@ def test_appearances_are_kept_on_the_objects(doc, ctx, run, App):
     key = scene.key
     run("set_appearance", objects=["Knob"], roughness=0.6)
     again = get_scene(ctx)
-    assert again.key != key and again.object("Knob").positions is knob.positions
+    assert again.key != key and again.object("Knob").geometry is knob.geometry
     assert again.object("Knob").surface.roughness == 0.6
 
     # the copilot and the Properties panel see it
