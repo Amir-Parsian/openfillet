@@ -3,7 +3,9 @@
 
 import json
 import os
+import subprocess
 import sys
+import time
 
 import pytest
 
@@ -12,15 +14,15 @@ from openfillet import cli, installation as inst
 
 @pytest.fixture
 def home(tmp_path, monkeypatch):
-    """A home folder of its own, with the per-user folders inside it."""
+    """A home folder of its own, with the per-user folders inside it, in the same places on every system."""
     h = tmp_path / "home"
     h.mkdir()
     monkeypatch.setenv("HOME", str(h))
     monkeypatch.setenv("USERPROFILE", str(h))
     monkeypatch.setenv("XDG_DATA_HOME", str(h / ".local" / "share"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(h / ".config"))
-    monkeypatch.setenv("LOCALAPPDATA", str(h / "AppData" / "Local"))
-    monkeypatch.setenv("APPDATA", str(h / "AppData" / "Roaming"))
+    monkeypatch.setenv("LOCALAPPDATA", str(h / ".local" / "share"))
+    monkeypatch.setenv("APPDATA", str(h / ".config"))
     monkeypatch.setenv("OPENFILLET_CACHE", str(h / ".cache" / "openfillet"))
     for var in ("OPENFILLET_CONFIG", "OPENFILLET_DATA", "APPIMAGE"):
         monkeypatch.delenv(var, raising=False)
@@ -213,6 +215,40 @@ def test_pipx_and_windows_steps(home, monkeypatch):
                                                            home=str(home)).steps)
 
 
+def test_the_script_for_later_keeps_paths_out_of_its_text():
+    folder, tool = "C:\\Jörg & Söhne 100%\\app", ["C:\\R&D\\pipx.exe", "uninstall", "openfillet"]
+    text, values = inst._later_script([inst.Step("program", "", "delete", folder, later=True),
+                                       inst.Step("program", "", "run", tool, later=True)], 4711)
+    assert values == {"OPENFILLET_LATER_0": folder,
+                      "OPENFILLET_LATER_1": '"C:\\R&D\\pipx.exe" "uninstall" "openfillet"'}
+    text.encode("ascii")
+    assert "4711" in text and text.count("\n") == text.count("\r\n") == text.count("\r")
+    assert text.index(":remove") < text.index("%OPENFILLET_LATER_0%") < text.index("%OPENFILLET_LATER_1%")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="runs a Windows command script")
+def test_windows_removes_the_program_once_it_has_closed(tmp_path):
+    folder, launcher = tmp_path / "Jörg & Söhne 100%" / "app", tmp_path / "openfillet.cmd"
+    write(folder / "lib" / "module.py", "x = 1")
+    write(launcher, "@echo off")
+    script = write(tmp_path / "other uninstaller.py", "open(__file__ + '.ran', 'w').close()")
+    program = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE,
+                               cwd=str(folder))
+    try:
+        inst._run_later([inst.Step("program", "", "delete", str(folder), later=True),
+                         inst.Step("program", "", "delete", str(launcher), later=True),
+                         inst.Step("program", "", "run", [sys.executable, script], later=True)], program.pid)
+        time.sleep(5)
+        assert (folder / "lib" / "module.py").exists() and launcher.exists()  # not while it runs
+    finally:
+        program.stdin.close()
+        program.wait(30)
+    deadline = time.time() + 60
+    while time.time() < deadline and not os.path.exists(script + ".ran"):
+        time.sleep(0.5)
+    assert not folder.exists() and not launcher.exists() and os.path.exists(script + ".ran")
+
+
 def test_steps_for_later_are_handed_over_and_failures_reported(home):
     later = inst.Step("program", "Delete the program", "delete", str(home / "app"), later=True)
     broken = inst.Step("freecad", "Uninstall FreeCAD", "run", ["false-program"])
@@ -245,7 +281,7 @@ def test_record_install_and_freecad_notes(home, monkeypatch):
     entry = str(home / ".local" / "share" / "applications" / "openfillet.desktop")
     assert entry in data["shortcuts"]
     text = open(entry).read()
-    assert "Exec=%s" % app in text and inst.MARKER in text
+    assert "Exec=%s" % inst._desktop_quote(app) in text and inst.MARKER in text
     assert data["freecad"] == [{"path": "", "how": "brew"}]
     inst.note_freecad("/x/FreeCAD.AppImage", "download")
     inst.note_freecad("/x/FreeCAD.AppImage", "download")  # not twice
@@ -273,7 +309,7 @@ def test_appimage_keeps_its_menu_entry_current(home, tmp_path, monkeypatch):
     image = str(home / "Apps" / "OpenFillet-x86_64.AppImage")
     inst.ensure_bundle_setup(dict(os.environ, APPIMAGE=image), str(root))
     entry = str(home / ".local" / "share" / "applications" / "openfillet.desktop")
-    assert "Exec=%s" % image in open(entry).read()
+    assert "Exec=%s" % inst._desktop_quote(image) in open(entry).read()
     assert entry in inst.read_record()["shortcuts"]
 
 
