@@ -10,6 +10,12 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- **3D surface milling**: with `finish_tool_diameter`, `generate_toolpaths` roughs and then finishes slopes, filleted
+  floors and freeform faces with a ball or bull nose mill, by scallop height or stepover. Each such program is held against
+  the part's exact faces, and is not written when it cuts more than 0.03 mm into them. Works with FreeCAD 1.0 and later
+  without opencamlib. See [docs/cam.md](docs/cam.md#3d-surfaces).
+- **Milling the part's sides**: `sides` adds a setup and a program for the front, back, left or right, with how to turn,
+  clamp and zero the part. They are always simulated, and not written when they would cut into the part.
 - **G-code for your own CNC machine**: `cnc_machine` saves a machine in the project (`cnc-machines.json`): its
   controller, travel, spindle and feed limits, tool numbers, tool length and work offsets, tool change, where
   Z goes, program number, and its own start and end lines. `generate_toolpaths` then posts for it, warns when a

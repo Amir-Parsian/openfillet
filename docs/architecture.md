@@ -30,7 +30,7 @@
 | `tools` | `llm.types`, `drawing2d`, `dynamics`, `cfd`, `cam`, `slicing`; `scene` (plots, pictures) and FreeCAD imported lazily | Registry, validation, FreeCAD tool modules |
 | `dynamics` | stdlib | Rigid-body simulation: bodies, joints, springs, contact, the time stepper; assemblies as plain data in, reports out (no FreeCAD). Also the model as bodies and joints for the page's hands-on mode |
 | `cfd` | stdlib | Flow analysis: fluids, the OpenFOAM case, finding and running OpenFOAM, reading its mesh and fields, forces and flows (no FreeCAD) |
-| `cam` | stdlib | Feeds and speeds, G-code posting (per controller and per machine) and timing, the SVG preview, the material-removal simulation (no FreeCAD; the toolpaths come from FreeCAD's CAM workbench in `tools/cam_tools.py`) |
+| `cam` | stdlib | Feeds and speeds, G-code posting (per controller and per machine) and timing, the SVG preview, the material-removal simulation, 3D surface paths (no FreeCAD; the other toolpaths come from FreeCAD's CAM workbench in `tools/cam_tools.py`) |
 | `slicing` | stdlib; `desktop.freecad`'s path helpers | Finding and running an installed slicer, its profiles, 3MF writing, results and the estimate without a slicer (no FreeCAD) |
 | `agent` | `llm`, `tools` | UI-agnostic loop with event callbacks and an executor hook |
 | `scene` | `tools`, `dynamics`; FreeCAD imported lazily | The model as named triangles, colours, software renderer, PNG; the page's design tree and properties; the appearance library, environments and the picture renderer; the model read for hands-on mode |
@@ -53,7 +53,7 @@ runs on the user's machine and needs no network:
 
 | Work | Engine | Code |
 |---|---|---|
-| Geometry, drawings, toolpaths | FreeCAD (OpenCascade, TechDraw, CAM) | `tools/`, `cam/` |
+| Geometry, drawings, toolpaths | FreeCAD (OpenCascade, TechDraw, CAM); for 3D surfaces, plain Python on FreeCAD's mesh | `tools/`, `cam/` |
 | Stress of one part or several, yielding, natural frequencies, buckling, vibration and shock, topology optimisation (FEM) | Gmsh and CalculiX, installed programs | `tools/fem.py`, `fem_assembly.py`, `vibration.py`, `topology.py` |
 | Heat transfer (FEM) | Gmsh and CalculiX, installed programs | `tools/heat.py` |
 | Flow around and through parts (CFD) | OpenFOAM, an installed program | `cfd/` |
@@ -648,7 +648,10 @@ G-code (with acceleration-aware timing), one entry of `DIALECTS` per controller;
 the project's machines (`cnc-machines.json`, kept by `cnc_machine`) and turns one into overrides of its
 controller's entry, T numbers, feed limits and a travel check; `openfillet/cam/preview.py` draws it as SVG and
 `openfillet/cam/simulate.py` removes material on a height map to check it against the part; all four are pure
-Python and testable without FreeCAD. Milling adds drilling time from
+Python and testable without FreeCAD, as are the 3D surface paths: `openfillet/cam/dropcutter.py` finds where a flat, bull
+nose or ball mill comes to rest on a mesh, and `openfillet/cam/surfacing.py` makes roughing and finishing paths of that.
+`tools/cam_surface.py` picks the faces, and holds the posted program against the exact shape (`distToShape`) before
+it is written; `tools/cam_sides.py` turns the part for setups on its sides and writes how to clamp and zero it. Milling adds drilling time from
 `recognition_tools.recognize` and the hole and thread tools' records (`drawing_geometry.hole_metadata`); flat
 plates are found from their faces (constant thickness, cut square); `shop_rates` keeps `shop-rates.json` in the
 project folder, merged under each call's own rates; `slice_for_print` and `generate_toolpaths` leave their

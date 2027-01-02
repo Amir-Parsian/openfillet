@@ -4,7 +4,7 @@ into the part), material left on the part, and rapid moves through the stock.
 The stock is a grid of columns seen from above (program coordinates: Z0 on the stock's top), each as
 high as the stock until a tool passes over it. Each move lowers the columns within the tool's radius to
 the tool's tip, raised by the tool's shape: flat for end mills, a cone for drills (118 degrees) and
-V-bits (90 degrees). The part is a height map too, of its highest surface over each column (from its
+V-bits (90 degrees), round for ball and bull nose mills. The part is a height map too, of its highest surface over each column (from its
 triangles), so this is a check from above: it suits 2.5D milling from the top, one setup at a time.
 
 To tell a gouge from the grid's own steps at the part's walls, a column counts as gouged only when it is
@@ -172,19 +172,71 @@ def _cut(grid: Grid, p: Tuple[float, float, float], q: Tuple[float, float, float
             h[k] = z
 
 
-def simulate(segs: Sequence[Segment], tools: Dict[int, Tuple[str, float]], box: Tuple[float, float, float, float],
+def cut_round(grid: Grid, p: Tuple[float, float, float], q: Tuple[float, float, float], radius: float,
+              corner: float) -> None:
+    """Lower the columns a ball or bull nose mill (corner radius ``corner``) sweeps from p to q. On a slope the mill
+    cuts beside its tip, so it is set down at points half a column apart; none of them is off the move."""
+    across = math.hypot(q[0] - p[0], q[1] - p[1])
+    n = max(1, int(math.ceil(across / (0.5 * grid.res))))
+    if across < 1e-9:
+        p = q = min(p, q, key=lambda v: v[2])
+    res, h, nx, rr, flat, cc = grid.res, grid.h, grid.nx, radius * radius, radius - corner, corner * corner
+    sqrt = math.sqrt
+    for k in range(n + 1):
+        t = k / float(n)
+        x, y, z = (p[i] + t * (q[i] - p[i]) for i in range(3))
+        top = z + corner
+        first = max(0, int(math.ceil((y - radius - grid.y0) / res - 0.5)))
+        last = min(grid.ny - 1, int(math.floor((y + radius - grid.y0) / res - 0.5)))
+        for j in range(first, last + 1):
+            dy = grid.y0 + (j + 0.5) * res - y
+            left = rr - dy * dy
+            if left <= 0.0:
+                continue
+            half = sqrt(left)
+            i0 = max(0, int(math.ceil((x - half - grid.x0) / res - 0.5)))
+            i1 = min(nx, int(math.floor((x + half - grid.x0) / res - 0.5)) + 1)
+            if i0 >= i1:
+                continue
+            k0, k1 = j * nx + i0, j * nx + i1
+            row = h[k0:k1]
+            if max(row) <= z:
+                continue
+            start = grid.x0 + (i0 + 0.5) * res - x
+            if flat <= 0.0:
+                cut = [top - sqrt(max(0.0, left - (start + m * res) ** 2)) for m in range(i1 - i0)]
+            else:
+                cut = []
+                for m in range(i1 - i0):
+                    e = sqrt(dy * dy + (start + m * res) ** 2) - flat
+                    cut.append(z if e <= 0.0 else top - sqrt(max(0.0, cc - e * e)))
+            h[k0:k1] = [v if v < w else w for v, w in zip(row, cut)]
+
+
+def _corner(tool: Sequence[Any]) -> float:
+    """A tool's corner radius: the third entry of a ball or bull nose mill."""
+    return float(tool[2]) if len(tool) > 2 and tool[2] else 0.0
+
+
+def simulate(segs: Sequence[Segment], tools: Dict[int, Tuple], box: Tuple[float, float, float, float],
              depth: float, triangles: Optional[Sequence[Sequence[Tuple[float, float, float]]]] = None,
              tolerance: float = 0.05, skip: Sequence[str] = ("thread mill", "tap", "spot drill"), leftover: bool = True,
              stopped: Callable[[], bool] = lambda: False) -> Dict[str, Any]:
     """Run the program over a block of stock ``box`` (xmin, ymin, xmax, ymax), ``depth`` deep below Z0.
-    ``tools`` maps T numbers to (kind, diameter). Moves by tools of a kind in ``skip`` are left out.
+    ``tools`` maps T numbers to (kind, diameter), and for ball and bull nose mills the corner radius. Moves by tools of a kind in ``skip`` are left out.
     Raises InterruptedError once ``stopped`` says so."""
-    radii = [d / 2.0 for kind, d in tools.values() if kind not in skip] or [1.0]
+    radii = [t[1] / 2.0 for t in tools.values() if t[0] not in skip] or [1.0]
     res = finest = resolution_for(box, min(radii))
     moves = [(s, tools[s.tool][1] / 2.0, CONE.get(tools[s.tool][0], 0.0)) for s in segs
              if s.kind == "feed" and s.length > 0 and s.tool in tools and tools[s.tool][0] not in skip
              and min(s.start[2], s.end[2]) < 0]
-    while _work(moves, res) > MAX_WORK and res < max(finest, min(radii) / 2.0):
+    rounded = [(s.length, tools[s.tool][1] / 2.0) for s, _, _ in moves if _corner(tools[s.tool])]
+    moves = [m for m in moves if not _corner(tools[m[0].tool])]
+
+    def work(size: float) -> float:  # a round mill is set down twice a column, and its columns are quick to cut
+        return _work(moves, size) + sum((2.0 * n / size + 1) * (2 * r / size) ** 2 * 0.2 for n, r in rounded)
+
+    while work(res) > MAX_WORK and res < max(finest, min(radii) / 2.0):
         res = min(res * 1.25, max(finest, min(radii) / 2.0))
     grid = Grid(box, res, 0.0)
     crashes: List[Tuple[float, float, float]] = []
@@ -193,7 +245,8 @@ def simulate(segs: Sequence[Segment], tools: Dict[int, Tuple[str, float]], box: 
             raise InterruptedError("stopped")
         if s.kind not in ("rapid", "feed") or s.length <= 0:
             continue
-        kind, dia = tools.get(s.tool, ("end mill", 0.0))
+        tool = tools.get(s.tool, ("end mill", 0.0))
+        kind, dia, corner = tool[0], tool[1], _corner(tool)
         if kind in skip or dia <= 0:
             continue
         pts = _pieces(s, res)
@@ -217,6 +270,9 @@ def simulate(segs: Sequence[Segment], tools: Dict[int, Tuple[str, float]], box: 
         slope = CONE.get(kind, 0.0)
         r = dia / 2.0
         for a, b in zip(pts, pts[1:]):
+            if corner > 0:
+                cut_round(grid, a, b, r, corner)
+                continue
             if _level(a, b, slope):
                 _cut_level(grid, a, b, r)
                 continue
