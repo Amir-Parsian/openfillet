@@ -121,8 +121,8 @@ def unpack_python(archive: str, root: str) -> str:
     with tarfile.open(archive, "r:gz") as tf:
         tf.extractall(root, members=_safe_members(tf, root))  # the archive's top folder is python/
     python = os.path.join(root, "python")
-    # by the name as it is spelt: macOS and Windows disks ignore case, so there isdir("Lib") also finds "lib"
-    if "Lib" in os.listdir(python):  # Windows
+    # by python.exe, not by a "Lib" folder: where upper and lower case are the same (macOS, Windows), "lib" is one too
+    if os.path.isfile(os.path.join(python, "python.exe")):  # Windows
         stdlib = os.path.join(python, "Lib")
         site = os.path.join(stdlib, "site-packages")
         for name in ("tcl", os.path.join("DLLs", "_tkinter.pyd"), os.path.join("DLLs", "tcl86t.dll"),

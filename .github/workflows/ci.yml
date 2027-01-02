@@ -267,11 +267,13 @@ jobs:
             & $launcher uninstall --yes
             if ($LASTEXITCODE -ne 0) { throw "${method}: uninstall failed" }
             if (Test-Path $key) { throw "${method}: still listed under Settings > Apps" }
-            $program = if ($method -eq 'pipx') { $launcher } else { $env:OPENFILLET_HOME }
-            foreach ($i in 1..60) { if (-not (Test-Path $program)) { break }; Start-Sleep 1 }
-            if (Test-Path $program) {
-              Get-ChildItem -Recurse $program | Select-Object -First 20 | Out-Host
-              Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'openfillet' } | Format-List Name, CommandLine | Out-Host
-              throw "${method}: $program is still there"
+            $left = if ($method -eq 'pipx') { $launcher } else { $env:OPENFILLET_HOME }
+            foreach ($i in 1..60) { if (-not (Test-Path $left)) { break }; Start-Sleep 1 }
+            if (Test-Path $left) {
+              # what is left, and the script that should have removed it if that is still there or running
+              Get-ChildItem -Recurse -File $left | Select-Object -First 10 -ExpandProperty FullName
+              Get-ChildItem "$env:TEMP\openfillet-uninstall-*.cmd" | ForEach-Object { $_.FullName; Get-Content $_ }
+              Get-CimInstance Win32_Process -Filter "Name='cmd.exe'" | Select-Object -ExpandProperty CommandLine
+              throw "${method}: $left is still there"
             }
           }

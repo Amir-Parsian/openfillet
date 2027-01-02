@@ -645,39 +645,45 @@ def _delete_registry_key(key: str) -> None:  # pragma: no cover - Windows only
         pass
 
 
-def _later_script(steps: List[Step], pid: int) -> str:
-    """PowerShell that waits for the process ``pid`` to end and then takes the ``steps``. It holds no double
-    quotes, so it can be passed as one command line argument."""
-    def quoted(text: Any) -> str:
-        return "'%s'" % str(text).replace("'", "''")
-
-    lines = ["$ErrorActionPreference = 'SilentlyContinue'",
-             # long, since "uninstall --pause" keeps its window open until the user has read it
-             "Wait-Process -Id %d -Timeout 3600" % pid,
-             "Start-Sleep 1"]  # the launchers that started the process (openfillet.exe, a venv's python.exe) end too
+def _later_script(steps: List[Step], pid: int) -> Tuple[str, Dict[str, str]]:
+    """A Windows command script that waits for process ``pid`` to end and then takes the steps, and the
+    variables it reads. The paths are in variables because cmd.exe reads a script in another encoding than
+    Python writes, and would take the ``%`` of a folder's name for a variable."""
+    lines = ["@echo off", "set n=0", ":wait",
+             'tasklist /FI "PID eq %d" 2>nul | "%%SystemRoot%%\\System32\\find.exe" "%d" >nul' % (pid, pid),
+             "if errorlevel 1 goto remove", "set /a n+=1", "ping -n 2 127.0.0.1 >nul", "if %n% lss 120 goto wait",
+             ":remove", "ping -n 3 127.0.0.1 >nul"]
+    values: Dict[str, str] = {}
     for step in steps:
+        name = "OPENFILLET_LATER_%d" % len(values)
+        ref = "%" + name + "%"
         if step.action == "delete":
-            # again while something, a virus scanner for one, still has a file open
-            lines.append("foreach ($i in 1..60) { if (-not (Test-Path -LiteralPath %s)) { break }; "
-                         "Remove-Item -LiteralPath %s -Recurse -Force; Start-Sleep -Milliseconds 500 }"
-                         % (quoted(step.target), quoted(step.target)))
+            values[name] = str(step.target)
+            # again for half a minute: a virus scanner may still have a file open
+            lines += ["for /L %%i in (1,1,30) do " + 'if exist "%s" (' % ref,
+                      '  if exist "%s\\*" (rmdir /s /q "%s") else (del /f /q "%s")' % (ref, ref, ref),
+                      '  if exist "%s" ping -n 2 127.0.0.1 >nul' % ref, ")"]
         elif step.action == "run":
-            lines.append("& " + " ".join(quoted(a) for a in step.target))
-    return "; ".join(lines)
+            values[name] = " ".join('"%s"' % a for a in step.target)
+            lines.append(ref)
+    lines.append('del /f /q "%~f0"')
+    return "".join(line + "\r\n" for line in lines), values
 
 
 def _run_later(steps: List[Step], pid: int) -> None:  # pragma: no cover - Windows only
-    """Windows keeps the files of a running program: a PowerShell without a window waits for this process
-    to end, then removes them."""
-    powershell = os.path.join(os.environ.get("SystemRoot") or r"C:\Windows", "System32", "WindowsPowerShell", "v1.0",
-                              "powershell.exe")
-    # Started from PowerShell 7, this variable would make Windows PowerShell load modules it cannot use
-    env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
-    flags = 0x00000200 | 0x08000000  # CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW
-    subprocess.Popen([powershell, "-NoProfile", "-NonInteractive", "-Command", _later_script(steps, pid)],
-                     creationflags=flags, close_fds=True, env=env,
-                     cwd=tempfile.gettempdir(),  # a folder that is some program's current one cannot be deleted
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    """Windows keeps the files of a running program: a small script waits for this process to end,
+    then removes them."""
+    text, values = _later_script(steps, pid)
+    fd, script = tempfile.mkstemp(prefix="openfillet-uninstall-", suffix=".cmd")
+    with os.fdopen(fd, "wb") as fh:  # as bytes: text mode would make each line end in \r\r\n
+        fh.write(text.encode("ascii"))
+    # a console of its own that is not shown. With DETACHED_PROCESS there is none, and "tasklist | find" in the
+    # script waits for ever: tasklist opens a console for itself and writes there, not into the pipe
+    flags = 0x08000000 | 0x00000200  # CREATE_NO_WINDOW, CREATE_NEW_PROCESS_GROUP
+    # in the folder of temporary files: a folder that is some process's current one can't be deleted
+    subprocess.Popen(["cmd.exe", "/c", script], creationflags=flags, close_fds=True, env=dict(os.environ, **values),
+                     cwd=tempfile.gettempdir(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL)
 
 
 def perform(p: Plan, run: Run = subprocess.run, progress: Callable[[str], None] = lambda s: None,

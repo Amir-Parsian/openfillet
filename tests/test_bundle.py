@@ -6,7 +6,6 @@ import io
 import json
 import os
 import plistlib
-import re
 import sys
 import tarfile
 
@@ -71,12 +70,19 @@ def test_stage(tmp_path, target):
         assert " -I -m openfillet " in (stage / "bin" / "openfillet").read_text()
 
 
-@pytest.mark.parametrize("target", ["linux-x86_64", "macos-arm64"])
-def test_stage_on_a_disk_that_ignores_case(tmp_path, monkeypatch, target):
-    """macOS and Windows find python/lib under the name python/Lib too, which is Windows' layout."""
+def test_the_python_is_told_apart_where_case_does_not_matter(tmp_path, monkeypatch):
+    """macOS finds the folder "lib" as "Lib" too, which is where Python for Windows keeps its library."""
     real = os.path.isdir
-    monkeypatch.setattr(os.path, "isdir", lambda p: real(p) or real(re.sub(r"([\\/])Lib(?=[\\/]|$)", r"\1lib", str(p))))
-    test_stage(tmp_path, target)
+
+    def isdir(path):
+        folder, name = os.path.split(str(path))
+        return real(path) or real(folder) and any(
+            n.lower() == name.lower() and real(os.path.join(folder, n)) for n in os.listdir(folder))
+
+    monkeypatch.setattr(os.path, "isdir", isdir)
+    site = build_bundle.unpack_python(fake_archive(str(tmp_path / "python.tar.gz"), False), str(tmp_path / "root"))
+    assert site == str(tmp_path / "root" / "python" / "lib" / "python3.12" / "site-packages")
+    assert not (tmp_path / "root" / "python" / "lib" / "tcl8.6").exists()  # and it is made smaller
 
 
 def test_the_installation_is_recognised(tmp_path):
