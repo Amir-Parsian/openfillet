@@ -12,6 +12,7 @@ import io
 import re
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+from . import variant_features as vf
 from .registry import ToolError
 
 QUANTITIES = ("mass_g", "volume_mm3", "area_mm2", "size_x", "size_y", "size_z")
@@ -73,7 +74,8 @@ def grid_variants(first: Tuple[str, Sequence[float], str], second: Tuple[str, Se
 
 def read_variant_csv(text: str) -> List[Tuple[str, List[Tuple[str, str]]]]:
     """A variant table from CSV: the first row names the columns, the first column the variants
-    ('name' or anything), the others are parameters; empty cells leave a parameter as it is."""
+    ('name' or anything), the others are parameters, or features as 'feature:Pocket' with on or off below;
+    empty cells leave a parameter or feature as it is."""
     sample = text[:2048]
     try:
         dialect = csv.Sniffer().sniff(sample, delimiters=",;\t")
@@ -85,8 +87,8 @@ def read_variant_csv(text: str) -> List[Tuple[str, List[Tuple[str, str]]]]:
     header = [h.strip() for h in rows[0]]
     params = header[1:]
     for p in params:
-        if not p.isidentifier():
-            raise ToolError("CSV column %r is not a parameter name" % p)
+        if not p.isidentifier() and not vf.is_feature(p):
+            raise ToolError("CSV column %r is not a parameter name (or 'feature:Name', with on and off below it)" % p)
     out = []
     for row in rows[1:]:
         name = row[0].strip()
@@ -238,10 +240,14 @@ def _status(row: Dict[str, Any]) -> str:
 
 def report_rows(rows: Sequence[Dict[str, Any]]) -> Tuple[List[str], List[List[str]]]:
     params, measured = report_columns(rows)
-    header = ["Variant"] + params + measured + ["Status"]
+    features: List[str] = []
+    for row in rows:
+        features.extend(f for f in row.get("features", {}) if f not in features)
+    header = ["Variant"] + params + features + measured + ["Status"]
     body = []
     for row in rows:
         line = [row["variant"]] + [row.get("values", {}).get(p, "") for p in params]
+        line += [row.get("features", {}).get(f, "") for f in features]
         for q in measured:
             v = quantity(row, q)
             line.append("" if v is None else "%g" % v)

@@ -217,9 +217,10 @@ About 120 tools, grouped by what they do, most with a link to their guide.
   ceramics, woods) with the properties the analyses read and their sources, plus FreeCAD's own
   material library on FreeCAD 1.0+, saved in the document
 - create: primitives, sketches with constraints, extrude/pad (tapered, two-sided, up to a face),
-  pocket, revolve/groove, loft, sweep, PartDesign bodies, helical compression springs with their rate
-  and stresses
-- modify: booleans, fillet, chamfer (also unequal or by angle, all edges of a face),
+  pocket, revolve/groove, loft, sweep, PartDesign bodies, helical compression, extension and torsion
+  springs with their rate and stresses
+- modify: booleans, fillet (also with a radius that changes along the edge), chamfer (also
+  unequal or by angle, all edges of a face),
   shell, draft, split with a plane, offset a solid, linear/polar/mirror patterns and grids,
   move/rotate, copy, delete ([more modelling](docs/modeling.md))
 - edit in place: set any property from text with units or an expression, suppress features, reorder
@@ -252,8 +253,9 @@ About 120 tools, grouped by what they do, most with a link to their guide.
   direction, the blank's mass and count per stock sheet, and a CSV press brake setup sheet; embosses,
   ribs, louvres, extruded holes for tapping and self-clinching nuts, studs and standoffs
 - parametric: parameter spreadsheets and expressions; design variants run a table of sizes or a
-  sweep of one parameter (or a grid of two), check, measure and export each against limits, pick the
-  best and write a report, and keep the table in the document; goal seek finds the value for a target
+  sweep of one parameter (or a grid of two), check, measure and export each against limits, leave
+  features out of a variant (a version without the side holes), pick the best and write a report,
+  and keep the table in the document; goal seek finds the value for a target
   mass or size
   ([docs/variants.md](docs/variants.md))
 - assemblies: add parts as links, mate them with joints (FreeCAD's Assembly workbench) with limits,
@@ -392,8 +394,8 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
 
 **Not supported yet:**
 
-- Modelling: variable-radius fillets, extension and torsion springs, splitting with a curved surface
-  ([more modelling](docs/modeling.md#limits)).
+- Modelling: splitting with a curved surface, variable-radius fillets inside a Body's history (the fillet is
+  a new object after the Body), conical springs ([more modelling](docs/modeling.md#limits)).
 - Holes: holes on curved faces other than the outside of a cylinder, angled holes, taper threads modeled
   as helices, ISO 6410 thread lines in section views ([holes](docs/holes.md#limits)).
 - Text: several lines in one call, text inside bores or on cones and spheres, logos on curved faces
@@ -409,7 +411,7 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
 - Hands-on mode: parts that reach into each other's holes and hollows (they touch as their convex hulls),
   gears, belts and screws, flexible parts; it is for feel, and the dynamic simulation is for numbers
   ([hands-on mode](docs/hands-on.md#limits)).
-- Design variants: features switched on or off per variant; variants change parameter values only
+- Design variants: switching Part workbench objects on or off (PartDesign features can be)
   ([variants](docs/variants.md#limits)).
 - Standard parts: threads on screws and nuts (plain shanks and bores), inch set screws and lock nuts,
   bevel and worm gears; bearings and T-slot profiles are simplified inside ([standard parts](docs/standard-parts.md#limits)).

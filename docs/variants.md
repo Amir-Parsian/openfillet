@@ -7,6 +7,7 @@ you ask, exports files named after the variant. Afterwards the model is back to 
 
 It builds on the parameter spreadsheet: put the dimensions that change in `set_parameters` and bind
 features to them with `set_expression` first (the copilot does this when you ask for a parametric part).
+A variant can also [leave features out](#features-on-or-off), such as a version without the side holes.
 
 ## Asking for variants
 
@@ -16,6 +17,7 @@ features to them with `set_expression` first (the copilot does this when you ask
 - *"Add an XL variant with width 60 and run it."*
 - *"Export STL files of all variants to ~/prints/brackets."*
 - *"Switch the model to variant M."*
+- *"Add a variant without the side holes and compare its mass with the others."*
 
 `run_variants` is in the tool group `variants`, which the model loads with `load_tools` when it needs it,
 so its definition costs nothing in conversations that never use it.
@@ -23,7 +25,7 @@ so its definition costs nothing in conversations that never use it.
 ## What each variant does
 
 1. The variant's values go into the parameter cells (as if you typed them into the spreadsheet).
-   Parameters the variant doesn't name keep their original values.
+   Parameters the variant doesn't name keep their original values. Features it switches off are suppressed.
 2. The document is recomputed.
 3. **Check:** any feature that recomputes with an error, a shape that is invalid
    (`Shape.check`), a part without a solid, and a part that falls apart into several solids (a
@@ -56,6 +58,40 @@ written into the parameter spreadsheet (`30`, `8 mm`, `width / 5`).
 - `run: false` stores the variants without running them.
 - `apply: "M"` leaves that variant in the model instead of restoring the original values (for example,
   to continue modelling the M size). A variant that makes the model invalid is not applied.
+
+## Features on or off
+
+`off` lists the features a variant leaves out, `on` those it has:
+
+```json
+{"variants": [{"name": "Standard"},
+              {"name": "Plain", "off": ["Side hole", "Hole row"]},
+              {"name": "Long plain", "values": ["length=80"], "off": ["Side hole", "Hole row"]}]}
+```
+
+- This is FreeCAD's own suppression, so it works for PartDesign features in FreeCAD 1.0 and later: an
+  applied variant shows them struck through in the design tree. Part workbench objects can't be switched;
+  neither can sketches (switch the feature made from the sketch).
+- In the table a feature is a column named `feature:Pocket001` (its internal name, which doesn't change when
+  you rename it) with `on` or `off` below. You can edit it there, and a CSV file can have such columns too. A
+  variant that doesn't name a feature the table switches gets its state at that moment, written down as `on`
+  or `off`, so applying one variant never changes what another means. To switch features only, no parameter
+  spreadsheet is needed.
+- Each result lists `features` with their state by label, and reports have a column for each. Exports, limits,
+  the best variant, `apply` and undo work as with values.
+- **Features that depend on one that is off:**
+  - A pattern or mirror of it would go on making every copy, which FreeCAD doesn't report. Such a variant
+    fails with the name of the pattern: switch it off too.
+  - A fillet, chamfer or draft on its edges fails: switch it off too.
+  - A sketch attached to one of its faces fails, even if what is made from it is off as well. Attach the sketch
+    to a face or plane that stays, with `reattach_sketch`.
+  - Everything else, also features later in the Body, is rebuilt without it.
+
+  As with any failing variant, the others still run, and it can't be applied.
+- A feature you delete leaves the table at the next run; the result says so.
+
+In the app, click the **Variants** sheet in the design tree: the Properties panel lists each variant with its
+values and what it leaves out.
 
 ## Sweeps
 
@@ -118,7 +154,7 @@ updates its files.
 
 | Parameter | Meaning |
 |---|---|
-| `variants` | `[{"name": "M", "values": ["width=30", "height=8 mm"]}]`; values are `name=value` |
+| `variants` | `[{"name": "M", "values": ["width=30", "height=8 mm"], "off": ["Side hole"]}]`; values are `name=value`, `off` and `on` are features |
 | `sweep` | `parameter`, `start`, `stop` and `count` or `step`, or `values`; `parameter2` and `values2` for a grid |
 | `table_file` | CSV file of variants to add |
 | `remove` | Variants to delete from the table |
@@ -148,9 +184,9 @@ updates its files.
   with `set_expression` first.
 - At most 50 variants run in one call (the stored table can be longer; use `only`). Large models take as
   long per variant as a manual recompute.
-- Variants change values, not structure: a feature can't be switched on or off per variant (suppress
-  it with `suppress_feature` or a separate model), and FreeCAD's own configuration tables
-  (`App::PropertyEnumeration` with expression bindings) are not used.
+- Only PartDesign features can be switched on or off, in FreeCAD 1.0 or later (see
+  [above](#features-on-or-off)). FreeCAD's own configuration tables (`App::PropertyEnumeration` with
+  expression bindings) are not used.
 - The check is the one `check_geometry` does, not the strict BOP check, and not the manufacturing
   checks: run `check_printability` or `check_manufacturability` on an applied variant for those.
 - Faces chosen by number (`Face6`) in later features can refer to a different face when the geometry

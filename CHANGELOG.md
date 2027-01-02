@@ -10,6 +10,14 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- **Variable-radius fillets**: `variable_fillet` rounds an edge with a radius that changes from its start to its
+  end, and at points between. The radii are checked by measuring the result; radii that don't fit are refused
+  with the largest one that does. See [docs/modeling.md](docs/modeling.md#variable-radius-fillets).
+- **Features on or off per design variant**: a variant in `run_variants` can leave PartDesign features out
+  (`off`), such as a version without the side holes; comparison tables, exports, applying a variant and undo work
+  with it, and the Properties panel lists each variant. See [docs/variants.md](docs/variants.md#features-on-or-off).
+- **Extension and torsion springs**: `extension_spring` and `torsion_spring` calculate and model them, with the
+  stresses in hooks and legs. See [docs/modeling.md](docs/modeling.md#extension-and-torsion-springs).
 - **G-code for your own CNC machine**: `cnc_machine` saves a machine in the project (`cnc-machines.json`): its
   controller, travel, spindle and feed limits, tool numbers, tool length and work offsets, tool change, where
   Z goes, program number, and its own start and end lines. `generate_toolpaths` then posts for it, warns when a

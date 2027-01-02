@@ -47,6 +47,8 @@ _MODULES = (
     "cost_tools",
     "bolt_calc",
     "modeling_extra",
+    "variable_fillet",
+    "springs",
     "engineering_calc",
     "fatigue",
     "studies",

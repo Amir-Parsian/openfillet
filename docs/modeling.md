@@ -1,4 +1,4 @@
-# More modelling: tapers, faces to extrude up to, unequal chamfers, grids, draft, split, offset and springs
+# More modelling: tapers, faces to extrude up to, unequal chamfers, variable fillets, grids, draft, split, offset and springs
 
 These options and tools round out the basic modelling tools (`extrude`, `pocket`, `fillet`, `chamfer`,
 `pattern`). They work in both FreeCAD workflows: inside a PartDesign Body they make PartDesign features, and
@@ -35,6 +35,40 @@ orientation; swap `size` and `size2` to turn an unequal chamfer the other way.
 `["Face6"]` for the whole rim of the top face, curved edges included. For edges along an axis (the vertical
 edges of a box), `get_topology` with `kind: "edges"` and `aligned: "z"` lists them. The result's `edges` gives
 how many edges were used.
+
+## Variable-radius fillets
+
+`variable_fillet` rounds an edge with a radius that changes along it:
+
+```json
+{"tool": "variable_fillet", "args": {"object": "Box", "edges": ["Edge10"], "radii": [2, 6, 3], "positions": [0.3]}}
+```
+
+`radii` are the radii from the start of the edge to its end; those between are evenly spaced, or at
+`positions` (fractions of the length). The start is the end with the lowest x, then y, then z, or the one
+nearest `start_point`; the result gives both ends. Between the given points the radius changes smoothly.
+
+- **Several edges.** Edges that run on smoothly into each other (a straight edge and an arc) are one path, and
+  the radii run over its whole length; FreeCAD rounds such edges together, so all of them must be listed. Other
+  edges each get all the radii. A closed edge, such as a cylinder's rim, needs the same first and last radius,
+  for example `[1, 4, 1]`.
+- **The result is measured.** Planes across the edge cut the finished fillet, and the radius found at each given
+  point is in `measured_radii` (`null` where a corner with another rounded edge takes that end up).
+  This matters because FreeCAD accepts a radius larger than the face beside the edge and lets the opposite
+  face cut the fillet off.
+- **Radii that don't fit** are refused with the edge and the largest radius that works there, found by trying with
+  FreeCAD (for up to 20 seconds), and nothing changes.
+- **Changing it later.** Pass the fillet as `object` with new `radii` and no `edges`. In FreeCAD, double-click it.
+
+**What it makes.** In both FreeCAD 1.0 and 26.3 `PartDesign::Fillet` has a single radius, and only `Part::Fillet`
+has a start and an end radius, so the result is always a `Part::Fillet`. It follows changes to the solid.
+For radii between, the edge is first divided at these points with ordinary Part objects (the two halves of the
+solid, fused again), and a `Part::Refine` removes the seams.
+
+**In a Body** this means: the Body stays as it is and is hidden, and the fillet is a new object after it that
+follows the Body. Use that object for drawings, exports and analyses. Features you add to the Body go
+under the fillet, not on top of it; to go on with PartDesign features, select the fillet in FreeCAD
+and create a Body (Part Design workbench), which takes it as its base feature. A variable fillet can't go in the middle of a Body's history.
 
 ## Patterns: grids and mirroring across a face
 
@@ -114,8 +148,45 @@ a working deflection above 85 % of the travel, and a slender spring that can buc
 The model is a circle swept along the centre line, with one closed turn at each end; ground ends are cut flat
 at 0 and L0. The design is recorded on the object (`CopilotSpring`).
 
+## Extension and torsion springs
+
+`extension_spring` designs and models a close-wound extension spring with a hook at each end, and
+`torsion_spring` one with two straight legs. Both are in the tool group `engineering`, use the wire data of
+`spring` and take `wire_diameter`, one of `outer_diameter`, `mean_diameter` or `inner_diameter`, and
+`body_turns`; `model: false` only calculates.
+
+```json
+{"tool": "extension_spring", "args": {"wire_diameter": 1, "outer_diameter": 9, "body_turns": 20, "load": 30}}
+{"tool": "torsion_spring", "args": {"wire_diameter": 1, "inner_diameter": 7, "body_turns": 5.25, "leg1": 20,
+                                    "angle": 90, "pin_diameter": 6}}
+```
+
+| Extension spring (Shigley, section 10-11) | How |
+|---|---|
+| `rate_n_per_mm` | k = G d⁴ / (8 D³ Na), with Na = body turns + G/E for the hooks |
+| `free_length` | inside the hooks: (2C - 1 + body turns) d |
+| `initial_tension_n` | given, or the middle of the range coilers reach at this index (`initial_tension_range_n`); nothing moves below it |
+| `stress_mpa` | `coils` as in a compression spring; `hook_bending` where the loop is furthest from the axis; `hook_torsion` where the wire bends up from the coil |
+| allowable | 45 to 50 % of Sut in the coils, 75 % and 40 % in the hooks; stainless 35, 55 and 30 % |
+| `max_load_n`, `working` | the load where the weakest of the three reaches its allowable stress; with `load` or `deflection` the stresses, the safety factor and the `weakest` place |
+
+| Torsion spring (Shigley, section 10-12) | How |
+|---|---|
+| `rate_nmm_per_deg`, `rate_nmm_per_turn` | d⁴ E / (10.8 D Na) per turn, with Na = body turns + (leg1 + leg2) / (3 π D) |
+| `stress_mpa` | bending on the inside of the coil: Ki 32 M / (π d³), allowable its yield strength (78 % of Sut for music and hard-drawn wire, 87 % for oil-tempered and chrome-silicon, 61 % for stainless) |
+| `max_moment_nmm`, `max_angle_deg` | where the stress reaches the allowable |
+| `working` | with `moment` or `angle`: the stress, the safety factor, and the coils' inner diameter and length, since they tighten and the body grows |
+| `pin` | with `pin_diameter`: the clearance left then; a warning when the coils would grip the pin |
+
+Warnings flag a stress above the allowable, a spring index outside 4 to 12, an initial tension that is hard to
+wind in, and a load below it. The models are the relaxed spring, centred on `position` with its axis along Z.
+
 ## Limits
 
+- `variable_fillet`: points between stay where they are in space when the part changes, while the start and the
+  end follow the edge. When a later change leaves too little room, FreeCAD may cut the fillet off without an
+  error: check it after large changes. Where rounded edges meet in a corner, FreeCAD shapes the corner; give
+  them the same radius there.
 - Tapered extrusions and `length2` take a length, not `up_to_face`; so do `symmetric`, `reversed` and `direction`. Outside a Body, `up_to_face` needs a
   planar face parallel to the sketch and does not follow later changes to it (the length is fixed).
 - Grid patterns run along the principal axes. In FreeCAD 1.0 pattern copies that don't touch the Body's solid
@@ -124,8 +195,10 @@ at 0 and L0. The design is recorded on the object (`CopilotSpring`).
   faces next to fillets it can't follow, and on freeform faces. A drafted Part solid becomes a Body.
 - `split` cuts with one plane; `offset_solid` with a negative distance fails when it is more than about half
   the thinnest wall or the smallest concave radius.
-- `spring` is for round-wire helical compression springs with a constant pitch between the end coils:
-  no extension or torsion springs, conical or barrel springs, or fatigue (the stresses are static). The
+- The springs are of round wire, with static stresses: no conical or barrel springs, no fatigue. Extension springs
+  have one kind of hook, a loop across the axis that is open at its end; torsion springs have straight legs and are loaded
+  so that they wind tighter. Their coils touch, as they are wound, so neighbouring turns of the model touch
+  too. `spring` has a constant pitch between the end coils. The
   tensile strength formulas hold for the wire sizes of Shigley's table (the result warns outside them). The
   model's end coils are closed with a smooth transition, not the exact coiling of a spring maker, and its
   mass in `mass_properties` is the model's, slightly less than `mass_g` for ground ends.
