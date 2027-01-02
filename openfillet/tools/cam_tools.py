@@ -1100,6 +1100,9 @@ def _job(PathJob, doc, name: str, models, plan: Dict[str, Any]):
         _set(job.Stock, prop, v)
     _set(job.SetupSheet, "ClearanceHeightOffset", "%s mm" % plan["clearance"])
     _set(job.SetupSheet, "SafeHeightOffset", "%s mm" % min(SAFE, plan["clearance"]))
+    # 26.3 goes from one area to the next at the safe height unless told otherwise, also from pocket to pocket
+    # across the stock, where the clamps are; 1.0 has no such setting and always uses the clearance height
+    _set(job.SetupSheet, "CollisionAvoidanceStrategy", "Clearance Height")
     tc = job.Tools.Group[0]
     tool, sp = plan["tool"], plan["speeds"]
     tc.Label = "T1: %s" % tool.describe()
