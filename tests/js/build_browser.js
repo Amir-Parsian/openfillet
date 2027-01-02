@@ -453,8 +453,7 @@ async function build(page, r, shot, { view, cmd, field, submit, objects, seen, p
   await cmd("pattern").click();
   await field("kind").selectOption("grid");
   await field("count").fill("3");
-  await page.waitForTimeout(700);
-  r.patternPreview = await seen();
+  r.patternPreview = await preview();
   await shot("11-pattern");
   const beforePattern = await versions();
   await submit();
