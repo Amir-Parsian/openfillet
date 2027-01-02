@@ -406,15 +406,20 @@ def cmd_tools(args) -> int:
 
 
 def cmd_models(args) -> int:
-    from .copilot import make_provider
-
     from .cli_consent import require
+    from .copilot import make_provider
+    from .llm.base import ProviderError
 
     profile = _profile(_settings(args), args)
     refused = require([profile], args.allow_remote)
     if refused is not None:
         return refused
-    for m in make_provider(profile).list_models():
+    try:
+        models = make_provider(profile).list_models()
+    except (ProviderError, OSError) as exc:
+        print("Could not list the models: %s" % exc, file=sys.stderr)
+        return 1
+    for m in models:
         print(m)
     return 0
 

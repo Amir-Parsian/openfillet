@@ -10,6 +10,7 @@ window is a separate install: see [The FreeCAD add-on](addon-panel.md).
 - [Use OpenFillet in other AI apps (MCP)](#use-openfillet-in-other-ai-apps-mcp)
 - [What the installer does](#what-the-installer-does), and its [options](#options)
 - [FreeCAD: `openfillet install-freecad`](#freecad-openfillet-install-freecad)
+- [If it says `CERTIFICATE_VERIFY_FAILED`](#if-it-says-certificate_verify_failed)
 - [Programs for the analyses and for printing](#programs-for-the-analyses-and-for-printing) (optional)
 
 ## Install
@@ -392,6 +393,21 @@ is found, it offers this download itself and then carries on; without a terminal
 its message names the command. A FreeCAD release is several hundred MB; GitHub allows 60 anonymous API
 requests an hour, which is plenty for this. To remove it again, see
 [Uninstall, step 3](#3-remove-freecad).
+
+## If it says `CERTIFICATE_VERIFY_FAILED`
+
+OpenFillet could not check that it reached the right server, so it sent nothing.
+
+- **Python from python.org on a Mac, with OpenFillet 0.6.0 or older:** this Python has no certificates until
+  you add them. Newer versions use the ones of macOS. For an older one, add `certifi` with the Python
+  OpenFillet is installed in:
+
+  ```bash
+  python3 -m pip install certifi
+  ```
+
+- **A network with its own certificate** (many company proxies): ask for the certificate as a `.pem` file and
+  set the environment variable `OPENFILLET_CA_BUNDLE` to its path before you start OpenFillet.
 
 ## Programs for the analyses and for printing
 
