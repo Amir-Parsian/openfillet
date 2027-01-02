@@ -10,15 +10,20 @@ triangles), so this is a check from above: it suits 2.5D milling from the top, o
 To tell a gouge from the grid's own steps at the part's walls, a column counts as gouged only when it is
 lower than the part over it and all its neighbours, and as left over only when it is higher than the
 part over it and all its neighbours (by ``tolerance``). Features as narrow as a column or two can hide.
-Pure Python; the grid is sized to stay near ``MAX_CELLS`` columns.
+Pure Python; the grid is sized to stay near ``MAX_CELLS`` columns, and is made coarser for a program so long
+that it would take more than about ``MAX_WORK`` steps.
+
+A flat tool at one height lowers a run of neighbouring columns in each row of the grid to that height, so a
+level move is cut a row at a time; only ramps, drills and V-bits are worked out column by column.
 """
 
 import math
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from .gcode import Segment
 
 MAX_CELLS = 160000
+MAX_WORK = 12e6  # rows and columns to visit: about 10 to 20 seconds
 NONE = -1e30  # no part over this column
 CONE = {"drill": 1.0 / math.tan(math.radians(59)), "v-bit": 1.0}  # height gained per mm from the axis
 
@@ -79,11 +84,70 @@ def part_heights(grid: Grid, triangles: Sequence[Sequence[Tuple[float, float, fl
     return out
 
 
+def _turn(r: float, res: float) -> int:
+    """Straight pieces for a full turn of radius ``r``, off the arc by no more than a tenth of a column."""
+    return max(24, min(720, int(math.ceil(math.pi / math.acos(max(0.0, 1.0 - 0.1 * res / max(r, res)))))))
+
+
 def _pieces(s: Segment, res: float) -> List[Tuple[float, float, float]]:
-    if not s.arc:
-        return [s.start, s.end]
-    r = s.arc[2]
-    return s.path(max(24, min(720, int(2 * math.pi * r / max(res, 1e-6)))))
+    return s.path(_turn(s.arc[2], res)) if s.arc else [s.start, s.end]
+
+
+def _level(p: Sequence[float], q: Sequence[float], slope: float) -> bool:
+    """Whether the move cuts to one height: a flat tool, level or straight up and down."""
+    return slope == 0.0 and (abs(p[2] - q[2]) < 1e-9 or math.hypot(q[0] - p[0], q[1] - p[1]) < 1e-9)
+
+
+def _work(moves: Sequence[Tuple[Segment, float, float]], res: float) -> float:
+    """About how many rows and columns the cuts ``moves`` (move, radius, slope) visit on a grid of ``res``."""
+    total = 0.0
+    for s, r, slope in moves:
+        pieces = max(1, int(_turn(s.arc[2], res) * abs(s.arc[4]) / (2 * math.pi)) + 1) if s.arc else 1
+        if _level(s.start, s.end, slope):
+            rise = s.arc[2] if s.arc else abs(s.end[1] - s.start[1])
+            total += (pieces * 2 * r + (4 * rise if s.arc else rise)) / res
+        else:
+            across = math.hypot(s.end[0] - s.start[0], s.end[1] - s.start[1]) if not s.arc else s.arc[2] * abs(s.arc[4])
+            total += (pieces * 4 * r * r + 4 * r * across) / (res * res)
+    return total
+
+
+def _cut_level(grid: Grid, p: Tuple[float, float, float], q: Tuple[float, float, float], r: float) -> None:
+    """Lower the columns under a flat tool that moves from p to q at the height of the lower one."""
+    z = min(p[2], q[2])
+    dx, dy = q[0] - p[0], q[1] - p[1]
+    length = math.hypot(dx, dy)
+    sides: List[Tuple[float, float, float, float]] = []  # the swept body between the two discs, by its edges
+    if length > 1e-9:
+        nx, ny = -dy / length * r, dx / length * r
+        c = [(p[0] + nx, p[1] + ny), (q[0] + nx, q[1] + ny), (q[0] - nx, q[1] - ny), (p[0] - nx, p[1] - ny)]
+        sides = [(a[0], a[1], b[0], b[1]) for a, b in zip(c, c[1:] + c[:1]) if abs(a[1] - b[1]) > 1e-12]
+    res, h, rr = grid.res, grid.h, r * r
+    first = max(0, int(math.ceil((min(p[1], q[1]) - r - grid.y0) / res - 0.5)))
+    last = min(grid.ny - 1, int(math.floor((max(p[1], q[1]) + r - grid.y0) / res - 0.5)))
+    for j in range(first, last + 1):
+        y = grid.y0 + (j + 0.5) * res
+        xs = []
+        for cx, cy, _ in (p, q):
+            left = rr - (y - cy) * (y - cy)
+            if left >= 0.0:
+                half = math.sqrt(left)
+                xs += [cx - half, cx + half]
+        for ax, ay, bx, by in sides:
+            t = (y - ay) / (by - ay)
+            if 0.0 <= t <= 1.0:
+                xs.append(ax + t * (bx - ax))
+        if not xs:
+            continue
+        k0 = max(0, int(math.ceil((min(xs) - grid.x0) / res - 0.5 - 1e-9)))
+        k1 = min(grid.nx, int(math.floor((max(xs) - grid.x0) / res - 0.5 + 1e-9)) + 1)
+        if k0 >= k1:
+            continue
+        k0 += j * grid.nx
+        k1 += j * grid.nx
+        row = h[k0:k1]
+        if max(row) > z:
+            h[k0:k1] = [v if v < z else z for v in row]
 
 
 def _cut(grid: Grid, p: Tuple[float, float, float], q: Tuple[float, float, float], radius: float,
@@ -110,14 +174,23 @@ def _cut(grid: Grid, p: Tuple[float, float, float], q: Tuple[float, float, float
 
 def simulate(segs: Sequence[Segment], tools: Dict[int, Tuple[str, float]], box: Tuple[float, float, float, float],
              depth: float, triangles: Optional[Sequence[Sequence[Tuple[float, float, float]]]] = None,
-             tolerance: float = 0.05, skip: Sequence[str] = ("thread mill",), leftover: bool = True) -> Dict[str, Any]:
+             tolerance: float = 0.05, skip: Sequence[str] = ("thread mill",), leftover: bool = True,
+             stopped: Callable[[], bool] = lambda: False) -> Dict[str, Any]:
     """Run the program over a block of stock ``box`` (xmin, ymin, xmax, ymax), ``depth`` deep below Z0.
-    ``tools`` maps T numbers to (kind, diameter). Moves by tools of a kind in ``skip`` are left out."""
+    ``tools`` maps T numbers to (kind, diameter). Moves by tools of a kind in ``skip`` are left out.
+    Raises InterruptedError once ``stopped`` says so."""
     radii = [d / 2.0 for kind, d in tools.values() if kind not in skip] or [1.0]
-    res = resolution_for(box, min(radii))
+    res = finest = resolution_for(box, min(radii))
+    moves = [(s, tools[s.tool][1] / 2.0, CONE.get(tools[s.tool][0], 0.0)) for s in segs
+             if s.kind == "feed" and s.length > 0 and s.tool in tools and tools[s.tool][0] not in skip
+             and min(s.start[2], s.end[2]) < 0]
+    while _work(moves, res) > MAX_WORK and res < max(finest, min(radii) / 2.0):
+        res = min(res * 1.25, max(finest, min(radii) / 2.0))
     grid = Grid(box, res, 0.0)
     crashes: List[Tuple[float, float, float]] = []
-    for s in segs:
+    for count, s in enumerate(segs):
+        if count % 64 == 0 and stopped():
+            raise InterruptedError("stopped")
         if s.kind not in ("rapid", "feed") or s.length <= 0:
             continue
         kind, dia = tools.get(s.tool, ("end mill", 0.0))
@@ -144,6 +217,9 @@ def simulate(segs: Sequence[Segment], tools: Dict[int, Tuple[str, float]], box: 
         slope = CONE.get(kind, 0.0)
         r = dia / 2.0
         for a, b in zip(pts, pts[1:]):
+            if _level(a, b, slope):
+                _cut_level(grid, a, b, r)
+                continue
             n = max(1, int(math.ceil(math.hypot(b[0] - a[0], b[1] - a[1]) / max(2 * r, res))))
             for k in range(n):  # short pieces keep the box of columns looked at small
                 t0, t1 = k / float(n), (k + 1) / float(n)
@@ -151,6 +227,8 @@ def simulate(segs: Sequence[Segment], tools: Dict[int, Tuple[str, float]], box: 
                      tuple(a[m] + t1 * (b[m] - a[m]) for m in range(3)), r, slope)
     floor = -depth
     out: Dict[str, Any] = {"resolution_mm": round(res, 3), "columns": grid.nx * grid.ny}
+    if res > finest:
+        out["coarser"] = "the program is long: simulated on a %.3f mm grid instead of %.3f mm" % (res, finest)
     if crashes:
         x, y, z = crashes[0]
         out["rapids_into_stock"] = {"count": len(crashes), "first_at": [round(x, 2), round(y, 2), round(z, 2)]}
@@ -161,6 +239,8 @@ def simulate(segs: Sequence[Segment], tools: Dict[int, Tuple[str, float]], box: 
     gouged = left = 0
     worst_gouge, worst_gouge_at = 0.0, None
     left_volume, worst_left, worst_left_at = 0.0, 0.0, None
+    top = max(part) - 1e-3  # the part's flat top, which facing leaves nothing on
+    on_top, on_top_high, on_top_at = 0, 0.0, None
     nx, ny = grid.nx, grid.ny
     for j in range(ny):
         for i in range(nx):
@@ -180,10 +260,18 @@ def simulate(segs: Sequence[Segment], tools: Dict[int, Tuple[str, float]], box: 
                 left_volume += (h - part[k]) * cell_area
                 if h - part[k] > worst_left:
                     worst_left, worst_left_at = h - part[k], grid.center(i, j)
+                if part[k] >= top:
+                    on_top += 1
+                    if h - part[k] > on_top_high:
+                        on_top_high, on_top_at = h - part[k], grid.center(i, j)
     out["gouges"] = {"area_mm2": round(gouged * cell_area, 1), "deepest_mm": round(worst_gouge, 3),
                      "at": [round(v, 2) for v in worst_gouge_at] if worst_gouge_at else None}
     if leftover:
         out["left_on_part"] = {"area_mm2": round(left * cell_area, 1), "volume_mm3": round(left_volume, 1),
                                "highest_mm": round(worst_left, 3),
                                "at": [round(v, 2) for v in worst_left_at] if worst_left_at else None}
+        if on_top_at:
+            out["left_on_part"]["on_top"] = {"area_mm2": round(on_top * cell_area, 1),
+                                             "highest_mm": round(on_top_high, 3),
+                                             "at": [round(v, 2) for v in on_top_at]}
     return out

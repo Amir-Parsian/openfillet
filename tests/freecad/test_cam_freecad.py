@@ -490,3 +490,123 @@ def test_a_saved_machine(run, doc, root, Part, App):
     assert any("does not fit the machine's travel" in w for w in two["warnings"][:3])
     refused = run.raw("generate_toolpaths", object=part.Name, material="aluminium", probe_plate=10, path="p.nc")
     assert refused.is_error and "touch plate" in refused.text
+
+
+def milled(run, doc, shape, name, **args):
+    obj = doc.addObject("Part::Feature", name)
+    obj.Shape = shape
+    doc.recompute()
+    return run("generate_toolpaths", object=name, **dict(
+        dict(material="aluminium", tool_diameter=10, simulate=True), **args))
+
+
+def test_facing_clears_the_corners_of_the_stock(run, doc, root, Part):
+    res = milled(run, doc, Part.makeBox(100, 80, 29.5), "Block", stock_top=0.5, margin=0, zero="center",
+                 operations=["face"])
+    assert res["simulation"]["left_on_part"]["area_mm2"] == 0 and res["warnings"] == []
+    assert res["cut_box_mm"]["min"] == pytest.approx([-50, -40, -0.5]) and res["cut_box_mm"]["max"] == pytest.approx(
+        [50, 40, -0.5])
+
+
+@pytest.mark.parametrize("margin", [0, 12])
+def test_open_floors_are_milled_from_outside(run, doc, root, Part, App, margin):
+    """Steps narrower than the tool, two of them on one height, stairs, and the floor round a boss."""
+    block, at = Part.makeBox(60, 40, 20), App.Vector
+    shapes = {
+        "Narrow": block.cut(Part.makeBox(60, 5, 6, at(0, 0, 14))),
+        "Two": block.cut(Part.makeBox(60, 6, 6, at(0, 0, 14))).cut(Part.makeBox(60, 6, 6, at(0, 34, 14))),
+        "Stairs": block.cut(Part.makeBox(60, 16, 4, at(0, 0, 16))).cut(Part.makeBox(60, 8, 10, at(0, 0, 10))),
+        "Boss": Part.makeBox(60, 40, 10).fuse(Part.makeCylinder(12, 10, at(30, 20, 10))),
+    }
+    for name, shape in shapes.items():
+        res = milled(run, doc, shape, name, margin=margin, operations=["pocket"])
+        assert res["simulation"]["left_on_part"]["area_mm2"] == 0, name
+        assert res["simulation"]["gouges"]["area_mm2"] == 0 and res["warnings"] == [], name
+
+
+def test_slots_and_walled_pockets(run, doc, root, Part, App):
+    block, at = Part.makeBox(60, 40, 20), App.Vector
+    slot = milled(run, doc, block.cut(Part.makeBox(30, 14, 6, at(0, 13, 14))), "Slot", operations=["pocket"])
+    assert slot["simulation"]["left_on_part"]["area_mm2"] < 12  # its two inside corners
+    assert slot["simulation"]["gouges"]["area_mm2"] == 0
+    walled = milled(run, doc, block.cut(Part.makeBox(40, 20, 6, at(2, 10, 14))), "Walled", operations=["pocket"])
+    assert walled["simulation"]["left_on_part"]["area_mm2"] < 25 and walled["simulation"]["gouges"]["area_mm2"] == 0
+    # a slot exactly as wide as the tool is not half cut from its ends without a word
+    tight = run.raw("generate_toolpaths", object=milled_tight(doc, block, Part, at), material="aluminium",
+                    tool_diameter=10, operations=["pocket"])
+    assert tight.is_error and "too big" in tight.content[0].text
+
+
+def milled_tight(doc, block, Part, at):
+    obj = doc.addObject("Part::Feature", "Tight")
+    obj.Shape = block.cut(Part.makeBox(60, 10, 6, at(0, 15, 14)))
+    doc.recompute()
+    return obj.Name
+
+
+def test_adaptive_falls_back_on_a_narrow_step(run, doc, root, Part, App):
+    step = Part.makeBox(60, 40, 20).cut(Part.makeBox(60, 5, 6, App.Vector(0, 0, 14)))
+    res = milled(run, doc, step, "Step", strategy="adaptive", operations=["pocket"])
+    assert res["simulation"]["left_on_part"]["area_mm2"] == 0
+    assert len(res["warnings"]) == 1 and "too narrow for adaptive clearing" in res["warnings"][0]
+
+
+def test_clearance_height(run, doc, root, Part, App):
+    """Moves across the stock stay above the clamps, from the call or the machine; cuts stay the same."""
+    obj = plate(doc, Part, App)
+    run("hole", object="Plate", face=top_face(obj), positions=[[60, 15, 10], [70, 25, 10]], size="M5",
+        kind="clearance", through_all=True)
+    part = doc.Objects[-1].Name
+
+    def made(path, **args):
+        res = run("generate_toolpaths", object=part, material="aluminium", stock_top=1, path=path, **args)
+        rapids = [s for s in gcode.parse(read(root, res)) if s.kind == "rapid"
+                  and math.hypot(s.end[0] - s.start[0], s.end[1] - s.start[1]) > 1e-3]
+        return res, min(min(s.start[2], s.end[2]) for s in rapids[1:])
+
+    usual, low = made("usual.nc")
+    assert low == pytest.approx(5)
+    high, low = made("high.nc", clearance=30)
+    assert low == pytest.approx(30) and high["cut_box_mm"] == usual["cut_box_mm"]
+    assert made("low.nc", clearance=1.5)[1] == pytest.approx(1.5)
+    run("cnc_machine", name="Router", controller="grbl", clearance=20)
+    assert made("machine.nc")[1] == pytest.approx(20)
+    assert made("call.nc", clearance=8)[1] == pytest.approx(8)
+
+
+@pytest.mark.parametrize("strategy", ["offset", "adaptive"])
+def test_floors_under_an_overhang_are_left(run, doc, root, Part, App, strategy):
+    """The tool never cuts through the overhang: only what is open from above is milled."""
+    block, at = Part.makeBox(60, 40, 20), App.Vector
+
+    def made(name, shape, **args):
+        # one face per floor, also where only a part of it is covered
+        res = milled(run, doc, shape.removeSplitter(), name, strategy=strategy, **args)
+        assert res["simulation"]["gouges"]["area_mm2"] == 0, name
+        return res, [o for o in ops(res) if "Pocket" in o], " ".join(res["warnings"])
+
+    res, pockets, said = made("Window", block.cut(Part.makeBox(60, 16, 6, at(0, 12, 8))))
+    assert not pockets and "at Z8: under an overhang, so not milled" in said and "flip" not in said
+    slope = Part.Face(Part.makePolygon([at(0, 0, 10), at(0, 14, 10), at(0, 0, 16), at(0, 0, 10)]))
+    _, pockets, said = made("Slope", block.cut(slope.extrude(at(60, 0, 0))))
+    assert not pockets and "under an overhang" in said
+
+    half = block.cut(Part.makeBox(60, 24, 6, at(0, 0, 8))).cut(Part.makeBox(60, 12, 12, at(0, 0, 8)))
+    res, pockets, said = made("Half", half)
+    assert len(pockets) == 1 and "about 720 of its 1440 mm2" in said
+    assert res["simulation"]["left_on_part"]["area_mm2"] == 0
+    tee = block.cut(Part.makeBox(60, 24, 6, at(0, 8, 6)))
+    res, pockets, said = made("Tee", tee.cut(Part.makeBox(60, 14, 14, at(0, 13, 6))))
+    assert len(pockets) == 1 and "about 840 of its 1440 mm2" in said
+    assert res["simulation"]["left_on_part"]["area_mm2"] == 0
+    _, pockets, said = made("Narrow", tee.cut(Part.makeBox(60, 6, 14, at(0, 17, 6))))
+    assert not pockets and "too narrow for the 10 mm tool" in said
+
+
+def test_a_pocket_from_below_under_an_overhang(run, doc, root, Part, App):
+    """Turned over, the bottom's floors are looked at in the same way."""
+    shape = Part.makeBox(60, 40, 20).cut(Part.makeBox(60, 24, 6, App.Vector(0, 0, 6))).cut(
+        Part.makeBox(60, 12, 6, App.Vector(0, 0, 0))).removeSplitter()
+    res = milled(run, doc, shape, "Below", flip="x")
+    said = " ".join(res["warnings"])
+    assert "of its 1440 mm2" in said and "cuts up to" not in said

@@ -32,9 +32,9 @@ spoilboard, or on parallels in a vise.
 
 | Operation | What it does |
 | --- | --- |
-| `face` | Mills the stock above the part's top flat (only when `stock_top` is more than 0). |
+| `face` | Mills the stock above the part's top flat (only when `stock_top` is more than 0). The tool's centre goes to the stock's edge, so its corners are cleared too: keep clamps clear of the stock's sides by the tool's radius. |
 | `drill` | Drills the holes made by the `hole` tool from the top, one drill per diameter (the recorded drill size: tap drills for tapped holes). Through holes go through by `breakthrough` plus the drill's point; holes deeper than 3 x their diameter are pecked in metals. |
-| `pocket` | Clears every flat floor below the top (pockets, steps, counterbores, blind holes wide enough for the tool) down to its depth, one operation per depth. `strategy`: `offset` (default) or `adaptive` (constant tool load, kinder to small machines, slower to compute). |
+| `pocket` | Clears every flat floor below the top (pockets, steps, counterbores, blind holes wide enough for the tool) down to its depth, one operation per depth. `strategy`: `offset` (default) or `adaptive` (constant tool load, kinder to small machines, slower to compute; where it finds no room, `offset` is used and a warning says so). |
 | `profile` | Cuts out the inner openings that go through the part (cut-outs and round holes the hole tool didn't make; not drilled holes, nor the mouth of a pocket from below), then the outline, `breakthrough` (default 0.2 mm) below the part, with `tabs` holding tabs (default 4, `tab_height` 2 mm) so the part stays in the sheet. |
 
 **Holding tabs.** The outline gets exactly `tabs` tabs, `tab_width` wide (default 2 x the tool's
@@ -66,6 +66,16 @@ the waste around it). With `flip`, the bottom's chamfers are cut in the bottom s
 
 The operations run in that order: facing, drilling, thread milling, pockets, chamfers, profiles. Give `operations` to choose some
 of them.
+
+**Floors that are open at the side** (a step along an edge, a slot that runs out of the part, the floor round a
+boss) are milled from outside the part, so a step may be narrower than the tool. The tool's centre goes past
+the open side by a tenth of its diameter, or by up to its radius where the step is narrower and `margin` has the
+room. With `margin: 0` the tool overhangs the stock there: leave that side free of jaws. A slot no wider than
+the tool gets no toolpath, and a floor the tool reaches only partly is reported; both need a smaller tool.
+
+**Clearance height.** Moves across the stock run `clearance` above it (default 5 mm). Raise it to
+more than your clamps, screws or vise jaws stand up, or save it with [your machine](#your-machine). It does not
+steer round clamps: the tool still comes down to cut.
 
 Depths come from the model, and the tool sets them on every operation. FreeCAD's defaults differ between
 releases: FreeCAD 1.0 stops a pocket a step above its floor.
@@ -191,7 +201,8 @@ call with another controller's `post` leaves the default machine out, and says s
 | `tool_change` | `auto` (`T.. M6`) or `pause` (M0 and a comment). `auto` suits Grbl only with a sender or firmware that handles M6. |
 | `length_offset` | `G43 H..` after each tool change, from the control's tool length table. Not together with `probe_plate`, which zeroes Z for each tool instead. |
 | `work_offset` | `G54` to `G59`, or `none`. |
-| `retract` | Where Z goes before a tool change and at the end: `safe_height` (5 mm above the stock), `G28` (`G91 G28 Z0`) or `G53` (`G53 G0 Z0`): the machine's top, so **home it first**. On LinuxCNC and Grbl, G28 goes to the position you stored with G28.1. After either, the tool comes down over the operation's first point. |
+| `retract` | Where Z goes before a tool change and at the end: `safe_height` (`clearance` above the stock), `G28` (`G91 G28 Z0`) or `G53` (`G53 G0 Z0`): the machine's top, so **home it first**. On LinuxCNC and Grbl, G28 goes to the position you stored with G28.1. After either, the tool comes down over the operation's first point. |
+| `clearance` | The height above the stock for moves across it, in mm: more than its clamps stand up (default 5). |
 | `spindle_wait` | Seconds for the spindle to reach its speed (default 2). |
 | `canned_cycles` | `false` writes drilling out as moves. |
 | `program_number` | Fanuc and Haas: 1 to 7999 (default 1001). With `flip`, the bottom's program gets the next number. |
@@ -223,13 +234,15 @@ surface, from its triangles. Then:
 - **rapid moves through material** (a G0 that would plunge into or cross uncut stock) become a warning;
 - **material left on the part** (`left_on_part`: area, volume, the highest spot) is reported, not
   warned: inside corners always keep the tool's radius, so some is expected; a lot means an operation
-  is missing or stops short.
+  is missing or stops short. Material left on the part's top after facing is a warning, since nothing is in
+  the way there.
 
 A column counts as gouged or left only beyond the part under it and its neighbours (by 0.05 mm), so the
 grid's steps at the walls don't count, and anything narrower than a column or two can hide. Thread
 milling is left out (it cuts past the modelled hole, on purpose). With `flip` each setup is checked for
 gouges and rapids on its own, from a full block, and material left is not reported. It takes a few
-seconds; the result's `simulation` (per setup with `flip`) has the numbers.
+seconds; the result's `simulation` (per setup with `flip`) has the numbers. A program so long that it would take
+much longer is simulated on a coarser grid, and `coarser` says so.
 
 ### Preview and setup sheet
 
@@ -282,6 +295,9 @@ project folder and replaces an existing file only with `overwrite`, like other e
   routine.
 - 2.5D only: flat floors and vertical walls. Slopes, fillets on floors and 3D surfaces need 3D
   operations (FreeCAD's Surface and Waterline), which this tool doesn't offer yet.
+- Floors under an overhang (a T-slot's sides, a window through the part's side) are not milled, since the tool would cut
+  through what is above them: a warning names them. Where a flat overhang covers a floor only partly, the open piece is
+  milled if the tool fits it.
 - Holes are drilled only when the `hole` tool made them. Other round holes that go through are milled
   by the cut-out profile when they are larger than the tool, and reported when they are smaller.
 - Countersinks and counterbores: the counterbore's floor is pocketed, but a countersink needs a

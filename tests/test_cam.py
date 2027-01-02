@@ -554,3 +554,49 @@ def test_drill_points_are_cones():
     centre = grid.h[grid.at(10.1, 10.1)]
     edge = grid.h[grid.at(12.3, 10.1)]
     assert centre == pytest.approx(-5, abs=0.15) and edge == pytest.approx(-5 + 2.2 * 0.6, abs=0.2)
+
+
+@pytest.mark.parametrize("p, q", [((3, 4, -2), (17, 11, -2)), ((3, 15, -2), (16, 15, -2)), ((9, 2, -2), (9, 18, -2)),
+                                  ((10, 10, 1), (10, 10, -2)), ((-6, -3, -2), (30, 22, -2))])
+def test_level_cuts_lower_every_column_under_the_tool(p, q):
+    from openfillet.cam import simulate
+
+    grid = simulate.Grid((0, 0, 20, 20), 0.25, 0.0)
+    simulate._cut_level(grid, p, q, 3.0)
+    dx, dy = q[0] - p[0], q[1] - p[1]
+    for j in range(grid.ny):
+        for i in range(grid.nx):
+            x, y = grid.center(i, j)
+            t = max(0.0, min(1.0, ((x - p[0]) * dx + (y - p[1]) * dy) / ((dx * dx + dy * dy) or 1.0)))
+            far = math.hypot(x - p[0] - t * dx, y - p[1] - t * dy)
+            if abs(far - 3.0) > 1e-6:
+                assert grid.h[j * grid.nx + i] == (-2.0 if far < 3.0 else 0.0), (x, y)
+
+
+def test_long_programs_are_simulated_on_a_coarser_grid_and_can_be_stopped():
+    from openfillet.cam import simulate
+
+    tools, box = {1: ("end mill", 10.0)}, (0.0, 0.0, 60.0, 60.0)
+    ramps = "(OP 1: R, T1)\nG0 X5 Y5 Z5\n" + "\n".join(
+        "G1 X%d Y%d Z%.3f F500" % (5 + 50 * (k % 2), 5 + k % 50, -0.01 * k) for k in range(1, 400))
+    segs = gcode.parse(ramps)
+    out = simulate.simulate(segs, tools, box, 10)
+    assert "instead of" in out["coarser"] and out["resolution_mm"] <= 2.5 and out["columns"] < simulate.MAX_CELLS
+    assert "coarser" not in simulate.simulate(segs[:10], tools, box, 10)
+    with pytest.raises(InterruptedError):
+        simulate.simulate(segs, tools, box, 10, stopped=lambda: True)
+
+
+def test_material_left_on_a_faced_top_is_a_warning():
+    from openfillet.cam import simulate
+    from openfillet.tools.cam_tools import _simulation_warnings
+
+    # the tool stays inside the stock, so the corners stand
+    inside = "(OP 1: Face, T1)\nG0 X5 Y5 Z5\nG1 Z-2 F300\nG1 X35\nG1 Y35\nG1 X5\nG1 Y5\nG0 Z5\n" + "\n".join(
+        "G0 X5 Y%d\nG1 Z-2\nG1 X35\nG0 Z5" % y for y in range(10, 35, 5))
+    out = simulate.simulate(gcode.parse(inside), {1: ("end mill", 10.0)}, (0.0, 0.0, 40.0, 40.0), 10, _square(-2.0))
+    top = out["left_on_part"]["on_top"]
+    assert top["highest_mm"] == pytest.approx(2) and top["area_mm2"] == pytest.approx(4 * 25 * (1 - math.pi / 4), rel=0.15)
+    warned = _simulation_warnings(out, "", True)
+    assert len(warned) == 1 and "left on the part's top" in warned[0]
+    assert not _simulation_warnings(out, "", False)  # without facing, a top below the stock's is meant to stay
