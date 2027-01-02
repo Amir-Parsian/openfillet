@@ -10,6 +10,10 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- **A sketch editor in the app**: draw and change sketches by hand on XY, XZ, YZ or a flat face, with snapping,
+  automatic constraints, dimensions you can type, dragging, trim, construction geometry and undo. FreeCAD's solver
+  works out every step, and the panel says what is still free and which constraints conflict. Finish goes on to
+  Extrude or Pocket. See [docs/sketch-editor.md](docs/sketch-editor.md).
 - **G-code for your own CNC machine**: `cnc_machine` saves a machine in the project (`cnc-machines.json`): its
   controller, travel, spindle and feed limits, tool numbers, tool length and work offsets, tool change, where
   Z goes, program number, and its own start and end lines. `generate_toolpaths` then posts for it, warns when a

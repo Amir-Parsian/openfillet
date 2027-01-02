@@ -233,7 +233,9 @@
         title: `Show ${asm.label} assembled again`,
         run: () => showAssembly("assemble", { assembly: asm.name, collapse: true }, () => "Shown assembled again.") },
     ] };
-    if (!a.items.length) return assembly ? [assembly] : out;
+    const sketching = window.CopilotSketch && window.CopilotSketch.commands(a);  // the sketch editor (sketch.js)
+    if (sketching) out.push(sketching);
+    if (!a.items.length) return assembly ? [...out, assembly] : out;
     const objs = a.objects;
     const first = objs[0];
     const obj = a.one ? first : null;
@@ -925,7 +927,7 @@
       apply.textContent = "Working…";
       render();
       try {
-        const res = await exec(now.tool, args);
+        const res = await (now.exec ? now.exec(args) : exec(now.tool, args));
         if (st.open && st.open.el === el) close();
         (now.form.done || ((r) => created(r, now)))(res);
       } catch (err) {

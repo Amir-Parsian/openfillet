@@ -1,0 +1,128 @@
+/* The sketch editor (sketch.js): a toolbar in the ribbon's place, the drawing over the 3D view, and the
+   panel with the constraints beside it. */
+.project.sketching #ribbon, .project.sketching #files-pane, .project.sketching #files-expand { display: none; }
+.project.sketching .workspace.workspace { --files-col: 0px; }
+.viewer-pane { position: relative; }
+
+.sk-bar { align-items: center; }
+.sk-bar .ribbon-context { width: 170px; align-self: stretch; }
+.sk-bar .ribbon-context .ricon { color: var(--accent); }
+.sk-where { text-transform: none; letter-spacing: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sk-bar .rbtn { min-width: 46px; padding: 4px; }
+.sk-end { display: flex; flex-direction: column; gap: 4px; flex: none; padding-left: 12px; border-left: 1px solid var(--border); }
+.sk-end > div { display: flex; gap: 6px; justify-content: flex-end; }
+.sk-end .btn { padding: 2px 10px; font-size: 12.5px; }
+
+.sk-root { position: absolute; inset: 0; z-index: 12; display: flex; flex-direction: column; background: var(--panel); }
+.sk-main { flex: 1; display: flex; min-height: 0; }
+.sk-field { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; background: var(--bg); }
+.sk-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; outline: none; user-select: none; cursor: crosshair; }
+.sk-canvas:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+.sk-canvas[data-tool="select"] { cursor: default; }
+.sk-canvas.grab { cursor: move; }
+.sk-foot { display: flex; align-items: center; gap: 4px; min-height: 34px; padding: 3px 8px; border-top: 1px solid var(--border); }
+.sk-message { flex: 1; min-width: 0; margin: 0; font-size: 13px; line-height: 1.3; }
+.sk-message.error { color: var(--danger); font-weight: 600; }
+.sk-place { white-space: nowrap; font-variant-numeric: tabular-nums; margin-right: 6px; }
+
+/* the drawing */
+.sk-canvas path { fill: none; stroke: var(--text); stroke-width: 1; }
+.sk-grid .minor { stroke: var(--border); opacity: 0.45; }
+.sk-grid .major { stroke: var(--border); }
+.sk-grid .axis-1 { stroke: #d9534f; opacity: 0.75; }
+.sk-grid .axis-2 { stroke: #3f9d4b; opacity: 0.75; }
+.sk-canvas text { fill: var(--text); font-size: 12px; font-variant-numeric: tabular-nums; }
+.sk-canvas .axis-name { fill: var(--muted); font-size: 11px; }
+.sk-model .behind { stroke: var(--muted); opacity: 0.4; }
+.sk-model .ref { stroke: var(--muted); stroke-width: 1.4; opacity: 0.75; }
+.sk-model .ref.hover { stroke: var(--drawing); stroke-width: 3; opacity: 1; }
+.sk-model .external { stroke: var(--drawing); stroke-width: 1.8; }
+.sk-shapes path { stroke-width: 2; stroke-linecap: round; }
+.sk-shapes .loose { stroke: var(--accent); }
+.sk-shapes .fixed { stroke: var(--text); }
+.sk-shapes .constr { stroke-width: 1.4; stroke-dasharray: 7 5; }
+.sk-canvas .hover { stroke-width: 3.4; }
+.sk-canvas .marked { stroke-width: 3.4; stroke: var(--drawing); }
+.sk-canvas .bad { stroke: var(--danger); }
+.sk-canvas path.sel { stroke: rgb(40, 184, 61); stroke-width: 3; }  /* the 3D view's selection green */
+.sk-shapes .axis.hover { stroke-width: 2; stroke: var(--drawing); }
+.sk-shapes circle { fill: var(--accent); stroke: var(--bg); stroke-width: 1; }
+.sk-shapes circle.fixed { fill: var(--text); }
+.sk-shapes circle.centre { fill: var(--muted); }
+.sk-shapes circle.hover { fill: var(--drawing); }
+.sk-shapes circle.sel { fill: rgb(40, 184, 61); }
+.sk-shapes circle.origin { fill: var(--bg); stroke: var(--text); stroke-width: 1.5; }
+.sk-shapes circle.origin.hover { stroke: var(--drawing); stroke-width: 3; }
+.sk-shapes circle.origin.sel { stroke: rgb(40, 184, 61); stroke-width: 3; }
+.sk-marks circle { fill: none; stroke: var(--warn); stroke-width: 2; }
+.sk-marks circle.free { stroke: var(--drawing); stroke-width: 2.5; }
+.sk-marks .glyph rect { fill: var(--panel); stroke: var(--border); opacity: 0.92; }
+.sk-marks .glyph path, .sk-marks .glyph circle { stroke: var(--muted); stroke-width: 1.7; fill: none; }
+.sk-marks .glyph.sel rect { fill: var(--accent-soft); stroke: var(--accent); }
+.sk-marks .glyph.bad path, .sk-marks .glyph.bad circle { stroke: var(--danger); }
+.sk-dims path { stroke: var(--muted); }
+.sk-dims rect { fill: var(--bg); opacity: 0.88; }
+.sk-dims text { text-anchor: middle; }
+.sk-dims .ref text { fill: var(--muted); }
+.sk-dims .sel path { stroke: rgb(40, 184, 61); stroke-width: 1.4; }
+.sk-dims .sel text { font-weight: 700; }
+.sk-dims .bad path { stroke: var(--danger); }
+.sk-dims .bad text { fill: var(--danger); }
+.sk-draft .new { stroke: var(--accent); stroke-width: 2; }
+.sk-draft .constr { stroke-dasharray: 7 5; }
+.sk-draft .put { fill: var(--accent); }
+.sk-draft .snap { fill: none; stroke: var(--warn); stroke-width: 2; }
+.sk-draft .cross { stroke: var(--muted); }
+.sk-draft .note { fill: var(--warn); font-weight: 600; }
+.sk-draft .note, .sk-draft .size { paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
+.sk-draft .box { fill: var(--accent); fill-opacity: 0.1; stroke: var(--accent); }
+.sk-draft .box.touch { stroke-dasharray: 5 4; }
+
+.sk-value { position: absolute; z-index: 3; width: 186px; padding: 5px 8px; background: var(--panel); border: 1px solid var(--accent); border-radius: 6px; box-shadow: var(--shadow); }
+.sk-value label { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 1px 6px; }
+.sk-value label span:first-child { grid-column: 1 / 3; line-height: 1.2; }
+.sk-value input { width: 100%; min-width: 0; padding: 3px 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); }
+.sk-value .error { margin: 3px 0 0; }
+
+/* the panel */
+.sk-panel { flex: none; width: 264px; overflow-y: auto; padding: 10px; border-left: 1px solid var(--border); }
+.sk-panel h3 { margin: 12px 0 4px; font-size: 12px; color: var(--muted); }
+.sk-panel p { margin: 2px 0 0; }
+.sk-state { padding: 8px 10px; border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: 6px; background: var(--sunken); }
+.sk-state.full { border-left-color: var(--ok); }
+.sk-state.full strong { color: var(--ok); }
+.sk-state.bad { border-left-color: var(--danger); }
+.sk-state.bad strong { color: var(--danger); }
+.sk-free { margin: 2px 0 0; padding-left: 16px; font-size: 12px; max-height: 132px; overflow-y: auto; }
+.sk-state .sk-open { margin-top: 6px; color: var(--warn); }
+.sk-rules { display: grid; grid-template-columns: 1fr 1fr; gap: 1px 4px; }
+.sk-rule { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 3px 5px; border: 1px solid transparent; border-radius: 5px; background: transparent; font-size: 12px; text-align: left; cursor: pointer; }
+.sk-rule span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sk-rule .ricon { width: 16px; height: 16px; color: var(--accent); }
+.sk-rule:hover:not([aria-disabled="true"]) { background: var(--sunken); border-color: var(--border); }
+.sk-rule[aria-disabled="true"] { opacity: 0.45; cursor: default; }
+.sk-panel .fill, .sk-marks .fill { fill: currentColor; }
+.sk-list { list-style: none; margin: 0; padding: 0; }
+.sk-row { display: flex; align-items: center; gap: 4px; padding: 1px 2px; border-radius: 4px; font-size: 12px; }
+.sk-row:hover, .sk-row.on { background: var(--accent-soft); }
+.sk-row > .ricon { width: 14px; height: 14px; color: var(--muted); }
+.sk-row.bad .sk-words, .sk-row.bad > .ricon { color: var(--danger); }
+.sk-words { flex: 1; min-width: 0; padding: 2px; border: 0; background: none; text-align: left; line-height: 1.25; cursor: pointer; }
+.sk-size { width: 62px; padding: 2px 5px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); font-variant-numeric: tabular-nums; }
+.sk-size[readonly] { color: var(--muted); background: transparent; border-style: dashed; }
+.sk-row .icon-btn { padding: 2px 4px; font-size: 11px; }
+.sk-drive[aria-pressed="true"] { background: var(--accent-soft); color: var(--text); }
+
+@media (max-width: 1250px) {  /* the name and Finish above the tools */
+  .sk-panel { width: 220px; }
+  .sk-bar { flex-wrap: wrap; gap: 4px 0; }
+  .sk-bar .ribbon-context { flex: 1; border-right: 0; }
+  .sk-bar .ribbon-groups { order: 3; flex: 1 0 100%; }
+  .sk-end { flex-flow: row wrap; border-left: 0; }
+  .sk-bar .rbtn { min-width: 40px; height: 42px; }
+}
+@media (max-width: 860px) {
+  .project.sketching .viewer-pane { height: 84vh; }
+  .sk-main { flex-direction: column; }
+  .sk-panel { width: auto; max-height: 34%; border-left: 0; border-top: 1px solid var(--border); }
+}

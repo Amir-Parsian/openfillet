@@ -137,6 +137,10 @@ installing anything else.
   Extrude and Pocket. Material, colour, appearance, mass, measure, delete and view commands are always
   there, and **Ask copilot** suggests requests about the selection. For an assembly, **Explode**,
   **Board** and **Assemble** show its parts moved apart, lying side by side on a board, or assembled again.
+- **Sketches drawn by hand.** Draw lines, rectangles, circles, arcs and slots on a plane or a flat face, type
+  sizes as you go, constrain and drag them, and finish with Extrude or Pocket. FreeCAD's solver works out
+  every step and the app says in words what is still free or in conflict. See
+  [Drawing a sketch by hand](docs/sketch-editor.md).
 - **Looks for showing a design.** Give parts an appearance from a library of 64 (oak, brushed aluminium,
   glossy red plastic, glass, carbon fibre, marble) and put the model in an environment: ten are ready-made
   (studio, product white, dark showroom, daylight, sunset, night, workshop, gallery, neon, blueprint), or
@@ -224,7 +228,8 @@ About 120 tools, grouped by what they do, most with a link to their guide.
   move/rotate, copy, delete ([more modelling](docs/modeling.md))
 - edit in place: set any property from text with units or an expression, suppress features, reorder
   a Body's features and set its tip, re-attach sketches, trim and offset sketch geometry
-  (see [docs/editing.md](docs/editing.md))
+  (see [docs/editing.md](docs/editing.md)), or draw and change a sketch by hand in the app
+  ([sketch editor](docs/sketch-editor.md))
 - holes: clearance, tapped, counterbored and countersunk holes for metric screws (M1.6 to M24, coarse
   and fine), with sizes from ISO tables, inch screws (#0 to 2", UNC/UNF/UNEF/8-UN) from ASME tables, and
   pipe ports (BSP G/Rp/Rc, NPT; taper ports get a 1:16 tapered bore); radial holes into shafts;
@@ -394,6 +399,9 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
 
 - Modelling: variable-radius fillets, extension and torsion springs, splitting with a curved surface
   ([more modelling](docs/modeling.md#limits)).
+- Sketch editor: splines and ellipses as drawing tools, fillet, extend, mirror and patterns inside the editor,
+  dragging several things at once, touch gestures; steps other than dragging take about half a second from
+  300 lines ([sketch editor](docs/sketch-editor.md#limits)).
 - Holes: holes on curved faces other than the outside of a cylinder, angled holes, taper threads modeled
   as helices, ISO 6410 thread lines in section views ([holes](docs/holes.md#limits)).
 - Text: several lines in one call, text inside bores or on cones and spheres, logos on curved faces
@@ -796,6 +804,8 @@ How you work in the app:
    - **Faces:** Hole (one flat face; screw clearance, tapped or plain, at the point you clicked or the
      face's centre, through or to a depth, with a counterbore or countersink) and Shell (hollow the
      part, leaving the selected faces open).
+   - **Nothing selected, a flat face or a sketch:** New sketch, Sketch on face and Edit sketch open the
+     [sketch editor](docs/sketch-editor.md); double-clicking a sketch in the design tree does too.
    - **Sketch:** Extrude (along the sketch's normal, reversed or both sides) and Pocket (sketches in a
      Body).
    - **Feature:** Suppress or Unsuppress, Move (before or after another feature of its Body) and Set

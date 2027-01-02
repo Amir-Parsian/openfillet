@@ -50,6 +50,7 @@ JSON API (all paths under ``/api``)::
     POST   /projects/<id>/chat                {message, selection?, camera?, attachments?: [aid]} -> {turn}
     POST   /projects/<id>/command             {tool, args} -> {tool, changed, result}: a toolbar command
                                            (fillet, measure, ...; service.COMMAND_TOOLS) run directly
+    POST   /projects/<id>/sketch              {action, session, rev, ...}: the sketch editor (sketches.py)
     GET    /projects/<id>/events?turn=T       Server-Sent Events of a turn (replayable)
     POST   /projects/<id>/stop | undo | redo | reset
                                            undo / redo step the model back / forward one version;
@@ -170,6 +171,7 @@ ROUTES: List[Tuple[str, "re.Pattern[str]", str]] = [
         ("GET", r"/api/projects/%s/attachments/(?P<aid>[0-9a-f]{24})" % _PID, "attachment"),
         ("POST", r"/api/projects/%s/chat" % _PID, "chat"),
         ("POST", r"/api/projects/%s/command" % _PID, "command"),
+        ("POST", r"/api/projects/%s/sketch" % _PID, "sketch"),
         ("GET", r"/api/projects/%s/events" % _PID, "events"),
         ("POST", r"/api/projects/%s/stop" % _PID, "stop"),
         ("POST", r"/api/projects/%s/undo" % _PID, "undo"),
@@ -739,6 +741,9 @@ class Handler(BaseHTTPRequestHandler):
     def h_command(self, pid: str) -> None:
         data = self._body_json()
         self._json(self.svc.run_command(pid, data.get("tool"), data.get("args")))
+
+    def h_sketch(self, pid: str) -> None:
+        self._json(self.svc.sketches.handle(pid, self._body_json()))
 
     def h_events(self, pid: str) -> None:
         turn = self.svc.turn(pid, self.query.get("turn") or "")

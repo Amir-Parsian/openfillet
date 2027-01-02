@@ -60,6 +60,7 @@ from . import demos as demo_files
 from .features import features_public
 from .history import HistoryError, ModelHistory, public
 from .settings import apply_update, profile_from_json, public_settings
+from .sketches import SketchEditor
 from .store import (MODEL_FILE, MODEL_KINDS, UPLOAD_EXTENSIONS, NotFound, Project, ProjectStore, StoreError, check_fcstd,
                     clean_text, file_kind)
 from .templates import find_template, templates_public
@@ -321,6 +322,12 @@ class FreeCADBackend:
         from ..scene.handson import hands_on
 
         return hands_on(ctx)
+
+    def sketch_session(self, ctx: Any, target: Dict[str, Any]) -> Any:
+        """A sketch opened for editing by hand (openfillet/tools/sketch_session.py)."""
+        from ..tools.sketch_session import SketchSession
+
+        return SketchSession(ctx, target)
 
     def check_selection(self, ctx: Any, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """Selected objects and elements as {object, label, elements}; ToolError if one does not exist."""
@@ -715,6 +722,7 @@ class ProjectService:
         self._lock = threading.Lock()
         self._version: Optional[str] = None
         self._commands: Any = None  # the registry toolbar commands run from
+        self.sketches = SketchEditor(self)  # sketches being edited by hand (sketches.py)
 
     # ------------------------------------------------------------------
     # plumbing
@@ -975,6 +983,7 @@ class ProjectService:
         with rt.lock:
             if rt.busy:
                 raise _busy_error()
+            self.sketches.forget(pid)
             if rt.doc_name is not None:
                 self.worker.call(self.backend.close_document, rt.doc_name)
             with self._lock:
@@ -1257,10 +1266,7 @@ class ProjectService:
             def job() -> Any:
                 changed, result, note = execute_command(rt.ctx, t, checked)
                 if changed:
-                    self.backend.save()
-                    rt.commands.append(note)
-                    del rt.commands[:-MAX_COMMAND_LOG]
-                    self._record_version(rt, "command", note, note=note)
+                    self.changed_by_user(rt, note, note)
                 return changed, result
 
             try:
@@ -1274,6 +1280,14 @@ class ProjectService:
         if changes:
             self.store.update(pid, lambda p: None)  # bumps 'updated'
         return {"tool": t.name, "changed": changes, "result": result}
+
+    def changed_by_user(self, rt: _Runtime, note: str, label: str) -> None:
+        """Save the user's own change to the model as a version called ``label``; ``note`` tells the
+        copilot of it in its next turn. On the FreeCAD thread."""
+        self.backend.save()
+        rt.commands.append(note)
+        del rt.commands[:-MAX_COMMAND_LOG]
+        self._record_version(rt, "command", label, note=note)
 
     # ------------------------------------------------------------------
     # chat

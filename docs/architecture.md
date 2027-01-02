@@ -878,6 +878,17 @@ is the same page the web app serves, so there is one UI to maintain.
   tree's feature buttons and sends each edit as a ribbon command (`set_property`, `suppress_feature`,
   `reorder_feature`, `set_tip`, `reattach_sketch` are in `COMMAND_TOOLS`), so it gets the same undo step,
   rollback, save and note for the copilot. See [editing.md](editing.md).
+- **Sketch editor.** `POST /api/projects/<id>/sketch` (`web/sketches.py`) opens a session, and
+  `tools/sketch_session.py` copies the sketch into a hidden, temporary FreeCAD document. Each step (add,
+  constrain, trim, drag) changes that copy and FreeCAD's solver works it out; what is free is found by asking
+  the solver to move each point a little. The model is not touched until Finish, which writes the sketch in one
+  transaction (rolled back if a dependent feature fails) and saves one version with a note for the copilot, like a
+  ribbon command. Undo inside the editor restores snapshots of the copy. Each request names the revision it was
+  made for; one for an older revision is refused (412) and the page takes the current state.
+  `static/sketch.js` draws an SVG over the 3D view and keeps one drag request in flight, always sending the
+  newest position; `static/sketchmath.js` has the picking, snapping and inferred constraints, without the page, so
+  node tests it. `tools/sketch_words.py` puts constraints and what is free in words. See
+  [sketch-editor.md](sketch-editor.md).
 - **Search (Ctrl+K).** `static/search.js` is a command palette: a modal `<dialog>` with a combobox
   and a listbox (`aria-activedescendant`), and the matching. Text is folded (case, accents,
   separators) to one UTF-16 unit per code point, so match positions are positions in the shown text.

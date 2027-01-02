@@ -756,6 +756,8 @@ class FreeCADContext(ToolContext):
         items: List[Any] = []
         for name in sorted(self.App.listDocuments()):
             doc = self.App.getDocument(name)
+            if getattr(doc, "Temporary", False):  # a sketch being edited by hand, not the model
+                continue
             items.append(name)
             for o in list(doc.Objects)[:max_objects]:
                 entry: List[Any] = [o.Name, o.Label, o.TypeId, tuple(getattr(o, "State", []) or [])]

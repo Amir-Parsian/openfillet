@@ -119,7 +119,8 @@ def document_context(ctx: Any, max_objects: int = 40) -> str:
         "Active document: %s (%s), %d objects"
         % (quote(doc.Label), "file " + quote(file_name) if file_name else "not saved yet", len(objs))
     )
-    others = [d for d in App.listDocuments() if d != doc.Name]
+    # (not the sketch editor's scratch documents, which are marked temporary)
+    others = [name for name, d in App.listDocuments().items() if name != doc.Name and not getattr(d, "Temporary", False)]
     if others:
         lines.append("Other open documents: %s" % ", ".join(clean(d) for d in others))
     try:
