@@ -10,6 +10,15 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- **Build by hand in the app**, without asking the copilot: the ribbon and Ctrl+K add a box, cylinder, cone, sphere or
+  tube (at a position or on the picked face, sizes with units), join, cut and intersect the picked solids, repeat
+  and mirror a part, move and turn it with handles in the 3D view or typed values, and mate two parts of an
+  assembly at the faces or edges you pick (fixed, revolute, slider, cylindrical, ball, distance; flip, offset,
+  limits). Each shows a preview first and is one version in the history. Joints show in the 3D view; click one to
+  edit, flip, suppress or delete it. See [docs/editing.md](docs/editing.md#build-by-hand) and
+  [docs/assemblies.md](docs/assemblies.md#mating-parts-by-hand).
+- `create_primitive` makes tubes and places a shape on a face (`on_face`), `pattern` can `join` the copies with the
+  original, and `create_assembly` takes the `parts` to put in.
 - **G-code for your own CNC machine**: `cnc_machine` saves a machine in the project (`cnc-machines.json`): its
   controller, travel, spindle and feed limits, tool numbers, tool length and work offsets, tool change, where
   Z goes, program number, and its own start and end lines. `generate_toolpaths` then posts for it, warns when a
@@ -87,6 +96,9 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Fixed
 
+- `delete_objects` with `with_dependents`, which the ribbon's **Delete** uses, deleted the whole assembly with a joint or a
+  part. It now deletes the part and its joints, or the joint alone.
+- FreeCAD could crash at the next joint after a step that added parts to an assembly (`pattern_part`) had been rolled back.
 - On FreeCAD 26.3, `generate_toolpaths` moved from one pocket or cut-out to the next 3 mm above the stock, whatever
   `clearance` said, which could hit clamps or vise jaws. These moves now run at the clearance height, as on FreeCAD 1.0.
 - macOS with Python from python.org: `openfillet models`, `openfillet install-freecad` and everything else that

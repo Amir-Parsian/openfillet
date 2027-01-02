@@ -7,8 +7,9 @@ import math
 import re
 from typing import Any, Dict, List
 
+from . import assembly_api as api
 from .drawing_pages import drawing_summary
-from .fc import PREPARE_SUFFIX, FreeCADContext, center_of, global_placement, r, recompute_from_sheet, rv
+from .fc import PREPARE_SUFFIX, FreeCADContext, center_of, geo_parent, global_placement, r, recompute_from_sheet, rv
 from .io_tools import resolve_in_root
 from .registry import ToolError, ToolRegistry, array, boolean, enum, integer, num, string, vec3
 from .units import quantity_text
@@ -68,6 +69,24 @@ def _used_cells(sheet: Any) -> List[str]:
             except Exception:
                 continue
     return ["%s%d" % (col, row) for row in range(1, 500) for col in "ABCDEFGH"]  # pragma: no cover
+
+
+def _users(obj) -> List[Any]:
+    """The objects that depend on ``obj``: not a Body, a group or an assembly that only holds it (deleting a
+    joint or a part must not take its assembly along)."""
+    def only_holds(other) -> bool:
+        if other.TypeId == "PartDesign::Body":
+            return True
+        return other.TypeId.startswith(("App::DocumentObjectGroup", "App::Part", "Assembly::")) and any(
+            member is obj or getattr(member, "Name", None) == obj.Name for member in getattr(other, "Group", None) or [])
+
+    users = [o for o in obj.InList if not only_holds(o)]
+    asm = geo_parent(obj)
+    if api.has_solver(asm) and not api.is_joint(obj) and not api.is_ground(obj):
+        # FreeCAD 1.0's joints refer to the assembly and the part's path in it, not to the part
+        names = {o.Name for o in users}
+        users += [j for j in api.joints(asm) if j.Name not in names and any(p is obj for p in api.joint_parts(asm, j))]
+    return users
 
 
 def register(reg: ToolRegistry) -> None:
@@ -312,13 +331,13 @@ def register(reg: ToolRegistry) -> None:
             stack = list(targets)
             while stack:
                 o = stack.pop()
-                for dep in o.InList:
-                    if dep.Name not in names and dep.TypeId != "PartDesign::Body":
+                for dep in _users(o):
+                    if dep.Name not in names:
                         names.add(dep.Name)
                         stack.append(dep)
         else:
             for o in targets:
-                deps = [d.Name for d in o.InList if d.Name not in names and d.TypeId != "PartDesign::Body"]
+                deps = [d.Name for d in _users(o) if d.Name not in names]
                 if deps:
                     raise ToolError("%s is used by %s; set with_dependents=true or delete those first" % (o.Name, ", ".join(deps)))
         doomed = [o for o in (doc.getObject(name) for name in names) if o is not None]

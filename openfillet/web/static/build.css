@@ -1,0 +1,54 @@
+/* building by hand: the Add group's small buttons, the forms' previews, the move tool, joints in the view */
+.rgroup.compact .rbtn { min-width: 34px; padding: 4px 5px; }
+.rgroup.compact .rlabel { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.rp-live { color: var(--muted); }
+.rp-live.error { color: var(--danger); }
+.rp-with { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.rp-with select { flex: 1; min-width: 0; }
+
+.move-panel { width: 292px; }
+.mt-form { display: flex; flex-direction: column; gap: 5px; margin-top: 5px; }
+.mt-form[hidden] { display: none; }
+.mt-row { display: grid; grid-template-columns: 46px repeat(3, minmax(0, 1fr)) 20px; align-items: center; gap: 5px; }
+.mt-row .vp-number { width: 100%; }
+.mt-row .vp-number[aria-invalid="true"] { border-color: var(--danger); }
+.mt-head { margin-bottom: -3px; }
+.mt-name { text-align: center; font-weight: 600; font-size: 11.5px; }
+.mt-name.mt-x { color: #d23c3c; }
+.mt-name.mt-y { color: #2f9a48; }
+.mt-name.mt-z { color: var(--accent); }
+.mt-status:empty { display: none; }
+.mt-status.error { color: var(--danger); }
+.mt-why { margin: 6px 0 4px; }
+.mt-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+
+.mh { fill: none; stroke-width: 3; stroke-linecap: round; }
+.mh-halo { fill: none; stroke: #fff; stroke-opacity: 0.55; stroke-width: 6; stroke-linecap: round; }
+.mh-x { stroke: #d23c3c; }
+.mh-y { stroke: #2f9a48; }
+.mh-z { stroke: #2f6fde; }
+.mh-turn { stroke-width: 2; }
+.mh-plane { fill-opacity: 0.35; stroke-width: 1.2; }
+.mh-tip { stroke-width: 1; stroke-linejoin: round; }
+.mh-x.mh-tip, .mh-x.mh-plane { fill: #d23c3c; }
+.mh-y.mh-tip, .mh-y.mh-plane { fill: #2f9a48; }
+.mh-z.mh-tip, .mh-z.mh-plane { fill: #2f6fde; }
+.mh.hot { stroke: #f0a020; stroke-width: 4; }
+.mh.hot.mh-tip, .mh.hot.mh-plane { fill: #f0a020; stroke-width: 1.5; }
+.mh-text { font: 600 13px system-ui, sans-serif; fill: var(--text); stroke: var(--panel); stroke-width: 4; paint-order: stroke;
+  font-variant-numeric: tabular-nums; }
+
+.joint-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.joint-layer[hidden] { display: none; }
+.joint-mark {
+  position: absolute; left: 0; top: 0; width: 20px; height: 20px; padding: 0; border-radius: 50%; pointer-events: auto; cursor: pointer;
+  border: 1.5px solid var(--accent); background: var(--panel); color: var(--accent); font-size: 12px; line-height: 1;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+}
+.joint-mark[hidden] { display: none; }
+.joint-mark:hover, .joint-mark:focus-visible { background: var(--accent-soft); }
+.joint-mark.on { background: var(--accent); color: var(--accent-text); }
+.joint-mark.off { border-style: dashed; border-color: var(--muted); color: var(--muted); }
+@media (prefers-color-scheme: dark) {
+  .mh-halo { stroke: #000; }
+}

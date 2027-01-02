@@ -258,6 +258,10 @@ def new_joint(asm, ftype: str, label: str = "", gui: bool = False):
         raise ValueError("this FreeCAD has no %s joint (available: %s)" % (ftype, ", ".join(types)))
     group = joint_group(asm, create=True)
     joint = group.newObject("App::FeaturePython", "Joint")
+    # A joint without references undoes the assembly's last solve (JointObject.setJointConnectors), with pointers
+    # to the parts solved then. A part that a rolled back step or an undo has removed since would crash FreeCAD.
+    if hasattr(asm, "clearUndo"):
+        asm.clearUndo()
     JointObject.Joint(joint, types.index(ftype))
     joint.Label = label or ftype
     if gui and getattr(joint, "ViewObject", None) is not None:
