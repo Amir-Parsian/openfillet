@@ -284,8 +284,8 @@ About 120 tools, grouped by what they do, most with a link to their guide.
 - manufacturing checks: 3D printing (FDM/SLA overhangs, bridges, thin walls, small holes, build volume,
   print orientation) and CNC milling, sheet metal and injection moulding (corner radii, undercuts, drill
   sizes, draft); the web app highlights each issue's faces. See [docs/dfm.md](docs/dfm.md).
-- CNC toolpaths: facing, pockets (offset or adaptive), drilling, thread milling and rigid tapping of the holes
-  the hole tool made, 45 degree chamfers with a V-bit, and cut-outs and the outline with holding tabs,
+- CNC toolpaths: facing, pockets (offset or adaptive), rest milling with smaller end mills, drilling,
+  thread milling and rigid tapping of the holes the hole tool made, 45 degree chamfers with a V-bit, and cut-outs and the outline with holding tabs,
   milled from the top with FreeCAD's CAM workbench, and from the bottom in a second setup after
   turning the stock over (with how to zero it again); feeds and speeds from the stock material and the
   end mill; G-code for Grbl, LinuxCNC, Mach3/4, Marlin, Fanuc or Haas, or for your own machine once it

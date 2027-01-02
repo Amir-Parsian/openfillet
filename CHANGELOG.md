@@ -21,6 +21,9 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   LinuxCNC (`G33.1`), and `spot_drill_diameter` spots the holes first and chamfers the threaded ones. `cnc_machine`
   saves whether the machine can (`rigid_tapping`), its taps and Fanuc's M code for it. See
   [docs/cam.md](docs/cam.md#what-it-machines).
+- **Several mills in one program**: with `smaller_tools`, `generate_toolpaths` lets smaller end mills mill what the larger
+  ones leave (inside corners, narrow pockets and slots, small cut-outs), and `face_tool_diameter` faces the
+  stock with a face mill. See [docs/cam.md](docs/cam.md#several-mills).
 - `generate_toolpaths` and `cnc_machine` take a `clearance`: the height above the stock for moves across it, so
   they can pass over clamps and vise jaws.
 - **A showreel at the top of the README**: six results at once, then one scene per capability with its number,
@@ -97,6 +100,7 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   suggested for them.
 - `generate_toolpaths` milled pockets and faced with FreeCAD's own stepover, whatever the material's table says: 50 % of
   the tool's diameter on FreeCAD 26.3, and 100 % on 1.0, which left ridges. It now uses the table's.
+- `generate_toolpaths` with FreeCAD 26.3: some round steps that are open at the side got no toolpath.
 - G-code from FreeCAD 26.3's toolpaths can hold arcs shorter than a millionth of a millimetre. Written out, such an arc is a
   full circle to the control. They are now left out.
 - `generate_toolpaths` with FreeCAD 1.0: pockets get a pass along their walls, where a zigzag left ridges.

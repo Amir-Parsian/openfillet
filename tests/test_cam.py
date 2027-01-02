@@ -715,6 +715,34 @@ def test_spot_drilling():
     assert chamfered == 0 and "too small to chamfer" in said[0]
 
 
+@pytest.mark.parametrize("box, tool_d", [((0, 0, 100, 60), 50), ((0, 0, 30, 90), 40), ((-5, -5, 20, 20), 63)])
+def test_facing_with_a_face_mill(box, tool_d):
+    """Every spot of the stock comes under it, and it only goes down and turns beside the stock."""
+    from openfillet.tools.cam_tools import face_commands
+
+    sp = feeds.face_mill("aluminium", tool_d)
+    assert sp.depth_per_pass == 1.5 and sp.stepover == pytest.approx(0.6 * tool_d)
+    cmds = face_commands(box, 20, 17, tool_d, sp.stepover, sp.depth_per_pass, 25, sp.feed, sp.plunge)
+    r, at, runs, levels = tool_d / 2.0, [None, None, None], [], []
+    for g, p in cmds:
+        before = list(at)
+        at = [p.get(k, v) for k, v in zip("XYZ", at)]
+        if g != "G1":
+            continue
+        beside = at[0] < box[0] - r or at[0] > box[2] + r or at[1] < box[1] - r or at[1] > box[3] + r
+        assert beside  # where a move ends: down, at the end of a pass, or turned to the next
+        if before[2] != at[2]:
+            levels.append(at[2])
+            assert before[:2] == at[:2]
+        elif at[2] == 17:
+            runs.append((before, at))
+    assert levels == [18.5, 17]
+    for x in range(int(box[0]), int(box[2]) + 1, 5):
+        for y in range(int(box[1]), int(box[3]) + 1, 5):
+            assert any(min(a[0], b[0]) <= x <= max(a[0], b[0]) and abs(y - a[1]) <= r + 1e-6 if a[1] == b[1] else
+                       min(a[1], b[1]) <= y <= max(a[1], b[1]) and abs(x - a[0]) <= r + 1e-6 for a, b in runs), (x, y)
+
+
 @pytest.mark.parametrize("units", ["mm", "inch"])
 def test_an_arc_too_short_to_write_is_not_a_full_circle(units):
     """FreeCAD 26.3 joins passes with arcs 2e-7 mm long: with the end written like the start, a control cuts a circle."""
@@ -734,3 +762,16 @@ def test_an_arc_too_short_to_write_is_not_a_full_circle(units):
     length, text = cut(("G3", dict(tiny, Z=-1.5)))
     assert length == pytest.approx(0.5, abs=0.01) and "G3" not in text
     assert "G3" in cut(("G3", {"X": 0.1, "Y": 0.0005, "I": 0.0, "J": 9.0, "F": 800}))[1]
+
+
+def test_a_pass_that_goes_nowhere_is_left_out():
+    from openfillet.tools.cam_tools import _without_stubs
+
+    to = [("G0", {"X": 5.0, "Y": 5.0}), ("G0", {"X": 5.0, "Y": 5.0, "Z": 2.0})]
+    plunge = ("G1", {"X": 5.0, "Y": 5.0, "Z": -6.0})
+    tiny = ("G3", {"X": 5.0 + 2e-7, "Y": 5.0, "I": 0.0, "J": 9.0})
+    up = [("G0", {"Z": 5.0})]
+    cut = [("G1", {"X": 9.0, "Y": 5.0, "Z": -6.0})]
+    assert _without_stubs(to + [plunge, tiny] + up + to + [plunge] + cut + up) == to + up + to + [plunge] + cut + up
+    for kept in ([plunge], [plunge, tiny] + cut, [plunge, ("G3", {"X": 5.0, "Y": 5.0, "I": 0.0, "J": 9.0})], cut + [tiny]):
+        assert _without_stubs(to + kept + up) == to + kept + up

@@ -28,7 +28,7 @@ EXTENSIONS = (".nc", ".ngc", ".tap", ".gcode", ".cnc")
 WORK_OFFSETS = ("none", "G54", "G55", "G56", "G57", "G58", "G59")
 TOOL_CHANGES = ("auto", "pause")
 RETRACTS = ("safe_height",) + gcode.RETRACTS
-TOOL_KINDS = ("end mill", "drill", "thread mill", "v-bit", "tap", "spot drill")
+TOOL_KINDS = ("end mill", "face mill", "drill", "thread mill", "v-bit", "tap", "spot drill")
 MAX_LINE = 80  # characters of an own line: Grbl's limit
 SAME_DIAMETER = 0.011  # mm: 3.175 and 3.18 are the same tool
 SAME_PITCH = 0.004  # mm: 24 threads per inch are 1.058 or 1.06 mm; 1.25 mm and 20 per inch are not the same
@@ -297,6 +297,9 @@ class ToolNumbers:
         self.tools = list(tools)
         self.taken = {t["number"] for t in self.tools}
         self.missing: Dict[int, str] = {}  # number -> what to load there
+
+    def has(self, kind: str, diameter: float) -> bool:
+        return any(t["kind"] == kind and abs(t["diameter"] - diameter) < SAME_DIAMETER for t in self.tools)
 
     def take(self, kind: str, diameter: float, pitch: Optional[float] = None, left_hand: bool = False) -> int:
         near = [t for t in self.tools if t["kind"] == kind and abs(t["diameter"] - diameter) < SAME_DIAMETER

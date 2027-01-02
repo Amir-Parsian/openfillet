@@ -86,7 +86,7 @@ PASSED = MOTION + CYCLES + TAPS + ("G4", "G80", "G90", "G91", "G98", "G99", "G17
 class Tool:
     number: int
     diameter: float
-    kind: str = "end mill"  # or "drill", "thread mill", "v-bit", "tap", "spot drill"
+    kind: str = "end mill"  # or "drill", "thread mill", "v-bit", "tap", "spot drill", "face mill"
     flutes: int = 2
     material: str = "carbide"
     thread: str = ""  # a tap's thread, such as M6-6H
@@ -102,8 +102,8 @@ class Tool:
                                       else self.material, self.kind)
         if self.kind == "drill":
             return "%s mm %s drill" % (_num(self.diameter), self.material.upper() if self.material == "hss" else self.material)
-        return "%s mm %d-flute %s end mill" % (_num(self.diameter), self.flutes,
-                                                self.material.upper() if self.material == "hss" else self.material)
+        return "%s mm %d-flute %s %s" % (_num(self.diameter), self.flutes, self.material.upper()
+                                         if self.material == "hss" else self.material, self.kind)
 
 
 @dataclass
