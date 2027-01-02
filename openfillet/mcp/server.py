@@ -63,19 +63,21 @@ WEBSITE = "https://github.com/Amir-Parsian/openfillet"
 # cnc_machine does the same with cnc-machines.json.
 # analyze_assembly_stress leaves the model alone, but its run is kept in the document as a simulation study
 # (tools/studies.py), like the runs of the other analyses. set_environment keeps the environment with the
-# document.
+# document, design_requirements the requirements.
 CHANGES_STATE = frozenset({"manage_document", "set_appearance", "set_view", "undo", "recompute", "shop_rates", "cnc_machine",
-                           "analyze_assembly_stress", "set_environment"})
+                           "analyze_assembly_stress", "set_environment", "design_requirements"})
 # Tools that can destroy work: deleting objects, arbitrary code, and saving over files (manage_document
 # save_as). File writers with an ``overwrite`` parameter count too: they replace files when it is true, and
 # run_variants replaces the files of a variant when it runs again.
 DESTRUCTIVE = frozenset({"delete_objects", "run_python", "manage_document", "run_variants",
-                         "simulation_studies"})  # its delete action drops a stored study
+                         "simulation_studies",  # its delete action drops a stored study
+                         "design_requirements"})  # its remove action drops a requirement
 # Tools that run a program outside FreeCAD (an installed slicer; Gmsh and CalculiX for the analyses and
 # optimize_topology; OpenFOAM for analyze_flow), beyond the document and local files.
 RUNS_PROGRAMS = frozenset({"slice_for_print", "analyze_stress", "analyze_vibration", "analyze_heat",
                            "analyze_assembly_stress", "optimize_topology", "analyze_flow",
-                           "simulation_studies"})  # reruns the analyses
+                           "simulation_studies",  # reruns the analyses
+                           "check_requirements", "improve_design"})
 _TITLE_WORDS = {"api": "API", "python": "Python", "gdt": "GD&T"}
 
 

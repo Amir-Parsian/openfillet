@@ -10,6 +10,15 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- **Design requirements, and redesigning until they are met**: `design_requirements` keeps what a part has to do
+  with the project (load cases, safety factor, deflection, natural frequency, mass, cost, size, process),
+  `check_requirements` checks all of it with the real analyses in one table with margins and says what was not
+  checked, and `improve_design` changes dimensions and switches on ribs or fillets until it passes, each step
+  undoable. Load cases you did not mention (from the side, off centre, reversed, overload, weak material and thin
+  tolerances, a drop) are proposed from the stated use and stay assumptions until you accept them. Nothing is made
+  easier to meet without your word. With a **Requirements** panel in the web app. See
+  [docs/requirements.md](docs/requirements.md).
+- Benchmark tier `hidden-loads`: three parts checked with CalculiX under loads the request doesn't name.
 - **G-code for your own CNC machine**: `cnc_machine` saves a machine in the project (`cnc-machines.json`): its
   controller, travel, spindle and feed limits, tool numbers, tool length and work offsets, tool change, where
   Z goes, program number, and its own start and end lines. `generate_toolpaths` then posts for it, warns when a

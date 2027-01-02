@@ -430,6 +430,21 @@ FEATURES: Tuple[Feature, ...] = (
        "simulation simulations study studies saved rerun run again repeat stale outdated compare before after "
        "list history analysis analyses results rename delete",
        "simulation_studies", "Rerun the stale simulation studies and tell me what changed."),
+    _f("design-requirements", "Design requirements: does it do its job?", "Inspect",
+       "Keep what a part has to carry, weigh and cost with the project, and check all of it at once: a table "
+       "of pass or fail with margins, also under load cases you did not think of.",
+       "requirements requirement specification spec acceptance criteria pass fail check verify margin safety "
+       "factor load case cases loads hidden unexpected sideways reversed off-centre overload drop tolerance "
+       "robust robustness will it hold strong enough mass limit cost limit deflection assumption",
+       "design_requirements check_requirements",
+       "This bracket holds a 10 kg shelf. Write down what it has to meet, think of loads I forgot, and check it."),
+    _f("improve-design", "Redesign until it passes", "Inspect",
+       "Change dimensions and add ribs or fillets until the part meets its requirements, with every trial "
+       "analysed and every step undoable.",
+       "redesign improve strengthen stronger optimise optimize automatic iterate loop until passes fix thicker "
+       "rib gusset reinforce lighter lightweight requirements sizing size dimensions parameters",
+       "improve_design check_requirements",
+       "Change the thickness and the rib of the bracket until it meets all its requirements."),
     _f("topology-optimisation", "Topology optimisation", "Inspect",
        "Find where material can be removed from a part and keep it stiff: the lightest layout that carries the "
        "loads to the supports, as a shape to remodel from.",

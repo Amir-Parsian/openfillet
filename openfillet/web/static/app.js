@@ -470,6 +470,7 @@
     els.undo.disabled = busy;
     if (window.CopilotHistory) window.CopilotHistory.busy(busy);
     if (window.CopilotSimulation && state.simReady) window.CopilotSimulation.busyChanged();
+    if (window.CopilotRequirements) window.CopilotRequirements.busyChanged();
     renderRibbon();
     if (state.project) {
       const p = state.projects.find((x) => x.id === state.project.id);
@@ -1329,6 +1330,7 @@
     Object.assign(m, { pid: null, etag: null, again: null, fit: false });
     Object.assign(state.results, { pid: null, etag: null, again: false });
     if (window.CopilotSimulation && state.simReady) window.CopilotSimulation.reset();
+    if (window.CopilotRequirements) window.CopilotRequirements.reset();
     if (!state.viewer) return;
     state.viewer.clear();
     renderSelection([]);
@@ -1375,6 +1377,7 @@
       if (state.project && state.project.id === pid) {
         refreshResults();
         if (window.CopilotSimulation && state.simReady) window.CopilotSimulation.refresh();  // the dynamics run, the studies
+        if (window.CopilotRequirements) window.CopilotRequirements.refresh();
       }
     }
   }
@@ -1482,6 +1485,18 @@
     });
     state.simReady = true;
     if (state.viewer) window.CopilotSimulation.toolsChanged(state.viewer.tools());
+  }
+
+  /** The design requirements in the sidebar (requirements.js). */
+  function wireRequirements() {
+    if (!window.CopilotRequirements) return;
+    window.CopilotRequirements.init({
+      h, api, toast,
+      projectId: () => (state.project ? state.project.id : null),
+      busy: () => state.busy,
+      changed: afterCommand,
+      section: $("#reqs"), toggle: $("#reqs-toggle"), what: $("#reqs-what"), body: $("#reqs-body"),
+    });
   }
 
   function wireRibbon() {
@@ -2627,6 +2642,7 @@
     wireSearch();
     createViewer();
     wireSimulation();
+    wireRequirements();
     window.CopilotReady = true;  // compat.js shows an error page if this never happens
     try {
       const [info, profiles] = await Promise.all([api("GET", "/api/info"), api("GET", "/api/profiles")]);

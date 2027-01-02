@@ -25,11 +25,14 @@ def _failures(results):
 
 
 def test_every_reference_solution_passes_its_checks(tmp_path):
+    from test_requirements_freecad import HAVE_SOLVER
+
     suite = load_suite(TASKS)
-    results = run_bench(suite, suite.tasks, [], BenchOptions(out_dir=str(tmp_path), mode="solutions", isolate=False),
+    tasks = [t for t in suite.tasks if HAVE_SOLVER or t.tier != "hidden-loads"]  # those are solved with CalculiX
+    results = run_bench(suite, tasks, [], BenchOptions(out_dir=str(tmp_path), mode="solutions", isolate=False),
                         log=lambda s: None)
-    assert len(results["runs"]) == len(suite.tasks) >= 25
-    assert results["summary"]["overall"]["passed"] == len(suite.tasks), _failures(results)
+    assert len(results["runs"]) == len(tasks) >= 25
+    assert results["summary"]["overall"]["passed"] == len(tasks), _failures(results)
 
 
 def test_isolated_worker_process(tmp_path):

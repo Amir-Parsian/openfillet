@@ -620,6 +620,20 @@ old and new key numbers), renames and deletes; it is one of the ribbon's `COMMAN
 Simulations panel uses `POST /command` without a model service and each action is one version. The user
 guide is [simulation-app.md](simulation-app.md).
 
+### Design requirements and the redesign loop
+`tools/requirements.py` (plain Python) holds the store, kept as JSON in the document's hidden
+`CopilotRequirements` property, and the rules: `weakenings` lists what a change asks less of, and
+`apply_changes` refuses it without the user's word. Cases are `given`, `proposed` or `accepted`, and every row
+of a result says which. `tools/requirements_check.py` (`Checker`) answers each requirement by calling the
+analysis tools' functions directly, so a check makes no undo steps or studies of its own; what fails to run
+becomes a row "not checked". Faces are stored with a description and matched again with `find_face`.
+
+`tools/redesign.py` is the loop: `improve(variables, evaluate, ...)` fits a power law for each result to choose
+the next trial, and only `evaluate`, the engines, says whether it passes. `tools/redesign_tools.py` gives it the
+model: every trial happens inside the tool's transaction and is rolled back, and `keep` commits an improvement
+as an undo step "Copilot: improve_design (step N)", which `undo_turn` takes back with the rest. The user guide is
+[requirements.md](requirements.md).
+
 For playback, `simulate_dynamics` ends in the web app with `simulation_view.keep_for_view`: per moving part
 its centre of gravity and, per sample, where that point is and the part's rotation as a quaternion (at most
 300 samples, fewer for many parts), the tool's CSV columns thinned to about 400 points for the chart, and
@@ -1122,7 +1136,7 @@ Design decisions, and the TechDraw behaviour behind them (checked on FreeCAD 1.0
   Annotations come from the tool flags: tools without `mutates` are `readOnlyHint`, except a few that
   change state outside an undo transaction (`CHANGES_STATE`) and the tools that write files (they take
   `overwrite`), which are also `destructiveHint`, like the tools in `DESTRUCTIVE` (`delete_objects`,
-  `run_python`, `manage_document`, `run_variants`, `simulation_studies`). The tools that run an installed
+  `run_python`, `manage_document`, `run_variants`, `simulation_studies`, `design_requirements`). The tools that run an installed
   program (`RUNS_PROGRAMS`: the slicer, Gmsh and CalculiX, OpenFOAM) and `risky` ones are `openWorldHint`. Headless, `set_view` is the only tool that needs a 3D
   view; `capture_view` renders in software. The `freecad://context` resource is
   `document_context()`, because clients don't get it attached to messages. The `openfillet` prompt is

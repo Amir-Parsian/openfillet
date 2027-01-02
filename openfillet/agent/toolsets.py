@@ -67,6 +67,9 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
                    "frequencies, buckling, thermal stress; heat transfer (how hot a part gets, heat sinks, warming "
                    "up and cooling down); saved studies to rerun",
                    ("analyze_stress", "analyze_heat", "stress_results", "simulation_studies")),
+    "requirements": ("what a part has to do (loads, safety factor, deflection, mass, cost, process), kept with the "
+                     "project: one check of all of it, load cases nobody mentioned, redesigning until it passes",
+                     ("design_requirements", "check_requirements", "improve_design")),
     "assembly_stress": ("FEA of several parts, bonded or in contact; bonded ones also frequencies, buckling, shaking",
                         ("analyze_assembly_stress",)),
     "vibration": ("a part shaken, hit by a shock or dropped", ("analyze_vibration",)),
@@ -99,7 +102,7 @@ GROUPS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
 # Groups that wait for ``load_tools`` with every tool set (see the module's docstring).
 ON_REQUEST: Tuple[str, ...] = ("drawings", "assemblies", "standard_parts", "sheet_metal", "printing", "simulation",
                                "threads", "variants", "cam", "costing", "recognition", "engineering", "dynamics",
-                               "assembly_stress", "vibration", "topology", "flow", "rendering")
+                               "assembly_stress", "vibration", "topology", "flow", "rendering", "requirements")
 
 
 def group_of(tool: str) -> str:

@@ -1,0 +1,20 @@
+{
+  "id": "hidden-grab-handle",
+  "category": "strength",
+  "description": "The stated pull is straight out; the hidden ones are sideways, along the grip and a push.",
+  "tier": "hidden-loads",
+  "difficulty": 3,
+  "start": null,
+  "timeout": 1800,
+  "turns": [
+    "Design a grab handle in aluminium 6061 as one solid, for a machine door. Its two feet stand on the door, the plane z = 0, one from x = 0 to 20 and one from x = 120 to 140, and both are bolted down over their whole underside. The grip runs along X over the full length, and its flat outer side lies at z = 50. Leave at least 35 mm between the door and the grip for a hand. 1000 N pull straight out (+Z) in the middle of the grip. The safety factor against yielding must be at least 2, the grip may move at most 0.35 mm, nothing may stick out past y = 0 to 30, and the handle may weigh at most 100 g. Many people use this door every day."
+  ],
+  "checks": [
+    {"type": "solids", "equals": 1},
+    {"type": "valid"},
+    {"type": "python", "label": "size and hand space", "function": "handle_space", "args": {}},
+    {"type": "python", "label": "at most 100 g", "function": "weighs", "args": {"density": 2700, "at_most": 100}},
+    {"type": "python", "label": "the stated load", "function": "holds", "args": {"material": "aluminium 6061", "fixed": [{"plane": "-z", "at": 0}], "cases": [{"name": "1000 N out", "on": {"plane": "+z", "at": 50}, "force": 1000, "direction": [0, 0, 1], "min_safety_factor": 2, "max_deflection_mm": 0.35}]}},
+    {"type": "python", "label": "loads nobody mentioned", "function": "holds", "args": {"material": "aluminium 6061", "fixed": [{"plane": "-z", "at": 0}], "cases": [{"name": "500 N sideways", "on": {"plane": "+z", "at": 50}, "force": 500, "direction": [0, 1, 0], "min_safety_factor": 2}, {"name": "500 N along the grip", "on": {"plane": "+z", "at": 50}, "force": 500, "direction": [1, 0, 0], "min_safety_factor": 2}, {"name": "1000 N pushed in", "on": {"plane": "+z", "at": 50}, "force": 1000, "direction": [0, 0, -1], "min_safety_factor": 2}]}}
+  ]
+}

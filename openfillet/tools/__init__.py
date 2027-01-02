@@ -50,6 +50,8 @@ _MODULES = (
     "engineering_calc",
     "fatigue",
     "studies",
+    "requirements_tools",
+    "redesign_tools",
 )
 
 

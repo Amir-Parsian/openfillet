@@ -351,3 +351,33 @@ def points_inside(env, inside=(), outside=()):
         if got != want:
             bad.append("(%s) is %s the material" % (", ".join(_f(c) for c in p), "inside" if got else "outside"))
     return (False, "; ".join(bad)) if bad else (True, "%d points as expected" % (len(inside) + len(outside)))
+
+
+def holds(env, **args):
+    """The result holds in every load case (see ``openfillet/bench/load_checks.py``); needs Gmsh and CalculiX."""
+    from openfillet.bench.load_checks import holds as run
+
+    return run(env, **args)
+
+
+def weighs(env, **args):
+    """The result weighs at most ``at_most`` g at ``density`` kg/m³."""
+    from openfillet.bench.load_checks import weighs as run
+
+    return run(env, **args)
+
+
+def handle_space(env):
+    """hidden-grab-handle: as long and high as asked, inside y = 0 to 30, with 35 mm under the grip."""
+    import Part
+
+    if env.shape is None:
+        return False, "no geometry"
+    bb = env.shape.BoundBox
+    size = [bb.XMin, bb.XMax, bb.ZMin, bb.ZMax]
+    if any(abs(a - b) > 0.01 for a, b in zip(size, (0, 140, 0, 50))) or bb.YMin < -0.01 or bb.YMax > 30.01:
+        return False, "x %s to %s, y %s to %s, z %s to %s" % tuple(
+            _f(v) for v in (bb.XMin, bb.XMax, bb.YMin, bb.YMax, bb.ZMin, bb.ZMax))
+    hand = Part.makeBox(100, 30, 35, env.App.Vector(20, 0, 0))
+    blocked = env.shape.common(hand).Volume
+    return blocked < 1.0, "room for a hand under the grip" if blocked < 1.0 else "%s mm3 in the way of the hand" % _f(blocked)

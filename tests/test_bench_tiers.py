@@ -34,7 +34,7 @@ def test_advanced_tier_is_complete():
     suite = load_suite()  # the built-in suite, inside the package
     basic, advanced = suite.select(tiers=["basic"]), suite.select(tiers=["advanced"])
     assert len(basic) == 34 and 17 <= len(advanced) <= 22
-    assert {t.tier for t in suite.tasks} == {"basic", "advanced"}
+    assert {t.tier for t in suite.tasks} == {"basic", "advanced", "hidden-loads"}
     for t in advanced:
         assert t.difficulty in (2, 3) or t.id == "heatsink-fins", t.id
         assert os.path.isfile(suite.solution_path(t)), t.id

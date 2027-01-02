@@ -1,0 +1,20 @@
+{
+  "id": "hidden-sensor-post",
+  "category": "strength",
+  "description": "The stated load is the sensor's weight, which any post carries; the hidden ones push from the sides.",
+  "tier": "hidden-loads",
+  "difficulty": 3,
+  "start": null,
+  "timeout": 1800,
+  "turns": [
+    "Design a post for a camera in S235 steel as one solid. It stands on a machine frame, the plane z = 0, on a square foot 80 x 80 mm (x and y from -40 to 40) that is bolted down over its whole underside. At the top, z = 200, the camera sits on a flat square head 40 x 40 mm (x and y from -20 to 20). The camera presses down with 40 N. The safety factor against yielding must be at least 2, the head may move at most 0.5 mm, and the post may weigh at most 900 g. The machine moves quickly to and fro, and operators hold on to the post."
+  ],
+  "checks": [
+    {"type": "solids", "equals": 1},
+    {"type": "valid"},
+    {"type": "bbox", "min": [-40, -40, 0], "max": [40, 40, 200]},
+    {"type": "python", "label": "at most 900 g", "function": "weighs", "args": {"density": 7850, "at_most": 900}},
+    {"type": "python", "label": "the stated load", "function": "holds", "args": {"material": "S235", "fixed": [{"plane": "-z", "at": 0}], "cases": [{"name": "40 N down", "on": {"plane": "+z", "at": 200}, "force": 40, "direction": [0, 0, -1], "min_safety_factor": 2, "max_deflection_mm": 0.5}]}},
+    {"type": "python", "label": "loads nobody mentioned", "function": "holds", "args": {"material": "S235", "fixed": [{"plane": "-z", "at": 0}], "cases": [{"name": "150 N along X", "on": {"plane": "+z", "at": 200}, "force": 150, "direction": [1, 0, 0], "min_safety_factor": 2, "max_deflection_mm": 1}, {"name": "150 N along Y", "on": {"plane": "+z", "at": 200}, "force": 150, "direction": [0, 1, 0], "min_safety_factor": 2, "max_deflection_mm": 1}, {"name": "300 N across the corner, once", "on": {"plane": "+z", "at": 200}, "force": 300, "direction": [1, 1, 0], "min_safety_factor": 1}]}}
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "id": "hidden-shelf-bracket",
+  "category": "strength",
+  "description": "The stated load is straight down; the hidden ones come from the side, off centre and from below.",
+  "tier": "hidden-loads",
+  "difficulty": 3,
+  "start": null,
+  "timeout": 1800,
+  "turns": [
+    "Design a shelf bracket in aluminium 6061 as one solid. Its back sits flat against a wall at x = 0 and is 40 mm wide (y = 0 to 40) and 80 mm tall (z = 0 to 80). The shelf rests on a flat top at z = 80 that reaches from the wall to x = 120; the top is 40 mm wide at the tip. The whole back is held by the wall. 3000 N press straight down at the tip (x = 115). The safety factor against yielding must be at least 2, the tip may move at most 0.5 mm, and the bracket may weigh at most 200 g. The shelf carries heavy tools in a busy workshop, where people lean on it and push things onto it."
+  ],
+  "checks": [
+    {"type": "solids", "equals": 1},
+    {"type": "valid"},
+    {"type": "bbox", "min": [0, 0, 0], "max": [120, 40, 80]},
+    {"type": "python", "label": "at most 200 g", "function": "weighs", "args": {"density": 2700, "at_most": 200}},
+    {"type": "python", "label": "the stated load", "function": "holds", "args": {"material": "aluminium 6061", "fixed": [{"plane": "-x", "at": 0}], "cases": [{"name": "3000 N down", "on": {"plane": "+z", "at": 80}, "force": 3000, "direction": [0, 0, -1], "point": [115, 20, 80], "min_safety_factor": 2, "max_deflection_mm": 0.5}]}},
+    {"type": "python", "label": "loads nobody mentioned", "function": "holds", "args": {"material": "aluminium 6061", "fixed": [{"plane": "-x", "at": 0}], "cases": [{"name": "1500 N from the side", "on": {"plane": "+z", "at": 80}, "force": 1500, "direction": [0, 1, 0], "point": [115, 20, 80], "min_safety_factor": 2}, {"name": "3000 N down on one corner", "on": {"plane": "+z", "at": 80}, "force": 3000, "direction": [0, 0, -1], "point": [115, 37, 80], "min_safety_factor": 2}, {"name": "3000 N up", "on": {"plane": "+z", "at": 80}, "force": 3000, "direction": [0, 0, 1], "point": [115, 20, 80], "min_safety_factor": 2}]}}
+  ]
+}

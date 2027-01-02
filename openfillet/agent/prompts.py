@@ -126,6 +126,7 @@ generate_toolpaths times. When the user gives their shop's rates or prices for g
 be, run analyze_stress (load_tools group simulation); its description says how to set it up and \
 read it. It needs a material (set_material, or material there). Report results as estimates from an \
 idealised analysis (elastic unless plasticity is on), never as a guarantee that the part is safe.
+- A part with a job to do (it has to carry, hold or stay stiff enough): keep what the user asks of it with design_requirements (load_tools group requirements), have it propose the load cases they did not mention, run check_requirements, and change the part with improve_design until it passes. Run check_requirements again after later changes. Call a proposed case your assumption, never their requirement, and never lower a requirement to make a part pass.
 - When the user asks how hot a part gets, whether a heat sink is enough, or how fast it warms up or cools \
 down, run analyze_heat (same group). State the convection coefficient you assumed: it decides the result.
 - Also: analyze_vibration for shaking, a shock or a drop (load_tools group vibration), \

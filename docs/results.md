@@ -20,8 +20,9 @@ _No published runs yet._
 |---|---:|---|
 | `basic` | 34 | one or two features each: primitives and booleans, sketch and pad, holes and patterns, fillets and chamfers on chosen edges, shells, revolve, loft and sweep, spreadsheet parameters, edits to an imported STEP, measurement questions, export, a follow-up turn |
 | `advanced` | 19 | realistic multi-feature parts: an electronics enclosure with screw bosses and a lid lip, a flange with a bolt circle and raised face, a shaft with keyway and retaining-ring groove, a V-belt pulley, a ribbed bracket with counterbores, an involute spur gear, a bent sheet-metal bracket, a pin assembly with a clearance check, a part toleranced with ISO fits, a heatsink, a fully parametric flange (hole count driven by a parameter), two multi-change edits of imported STEP parts and a three-turn design change |
+| `hidden-loads` | 3 | parts that have to hold: the stated load and others the request never names, solved with CalculiX (see [the tier](benchmark.md#the-hidden-loads-tier)) |
 
-`openfillet bench --list --tier advanced` lists them; each has a reference solution that passes its
+`openfillet bench --list --tier advanced` lists the advanced ones; each has a reference solution that passes its
 checks in CI, so a failure is the model's. The advanced checks are strict: positions, counts and sizes
 of every feature, volume to 0.1 %, planar faces at the right depth, separate regions in cross-sections,
 tooth counts on three circles, gaps between assembled parts, parameters that really drive the model, and
