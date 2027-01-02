@@ -189,11 +189,15 @@ def python_exe(root: str) -> str:
 
 
 def compile_package(root: str) -> None:
-    """Byte-compile the package with the bundled Python, when it runs here (built on its own system)."""
+    """Byte-compile the package and the standard library with the bundled Python, when it runs here (built on
+    its own system).
+
+    All of it, and "unchecked": Python then never writes or renews a .pyc in the installed app, whatever
+    copying did to the files' dates. A changed file would break the macOS app's signature."""
     exe = python_exe(root)
     try:
-        subprocess.run([exe, "-s", "-E", "-m", "compileall", "-q", os.path.join(root, "app")], check=True,
-                       stdout=subprocess.DEVNULL)
+        subprocess.run([exe, "-I", "-m", "compileall", "-q", "-f", "--invalidation-mode", "unchecked-hash",
+                        os.path.join(root, "app"), os.path.join(root, "python")], check=True, stdout=subprocess.DEVNULL)
     except (OSError, subprocess.CalledProcessError):
         say("(not byte-compiled: the bundled Python does not run on this system)")
 
@@ -202,29 +206,31 @@ def compile_package(root: str) -> None:
 # the three kinds
 # ----------------------------------------------------------------------
 
+# Everything starts the bundled Python with -I (isolated): neither the user's own Python settings and packages
+# nor the files of the folder it is started in (a json.py, an OpenFillet checkout) can take the place of its own.
 APPRUN = """#!/bin/sh
 # OpenFillet AppImage: without arguments the desktop app, with arguments the openfillet command
 # (./OpenFillet.AppImage mcp, ... uninstall, ... --help).
 HERE=$(dirname "$(readlink -f "$0")")
 unset PYTHONHOME PYTHONPATH
-exec "$HERE/python/bin/python3" -s -E -m openfillet "$@"
+exec "$HERE/python/bin/python3" -I -m openfillet "$@"
 """
 
 MAC_MAIN = """#!/bin/sh
 # OpenFillet.app: the desktop app. Finder may pass -psn_... arguments, so none are passed on.
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 unset PYTHONHOME PYTHONPATH
-exec "$HERE/Resources/python/bin/python3" -s -E -m openfillet.desktop.launcher
+exec "$HERE/Resources/python/bin/python3" -I -m openfillet.desktop.launcher
 """
 
 MAC_CLI = """#!/bin/sh
 # The openfillet command inside OpenFillet.app (for a terminal, scripts and AI apps).
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 unset PYTHONHOME PYTHONPATH
-exec "$HERE/python/bin/python3" -s -E -m openfillet "$@"
+exec "$HERE/python/bin/python3" -I -m openfillet "$@"
 """
 
-WIN_CLI = '@"%~dp0..\\python\\python.exe" -s -E -m openfillet %*\r\n'
+WIN_CLI = '@"%~dp0..\\python\\python.exe" -I -m openfillet %*\r\n'
 
 
 def build_appimage(target: dict, work: str, out: str, archive: str, stage_only: bool) -> str:

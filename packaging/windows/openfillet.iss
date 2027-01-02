@@ -60,14 +60,14 @@ Type: filesandordirs; Name: "{app}\app"
 Source: "{#Stage}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 
 [Icons]
-Name: "{autoprograms}\OpenFillet"; Filename: "{app}\python\pythonw.exe"; Parameters: "-s -E -m openfillet.desktop.launcher"; WorkingDir: "{app}"; IconFilename: "{app}\openfillet.ico"; Comment: "AI CAD copilot with FreeCAD as its engine"
-Name: "{autodesktop}\OpenFillet"; Filename: "{app}\python\pythonw.exe"; Parameters: "-s -E -m openfillet.desktop.launcher"; WorkingDir: "{app}"; IconFilename: "{app}\openfillet.ico"; Tasks: desktopicon
+Name: "{autoprograms}\OpenFillet"; Filename: "{app}\python\pythonw.exe"; Parameters: "-I -m openfillet.desktop.launcher"; WorkingDir: "{app}"; IconFilename: "{app}\openfillet.ico"; Comment: "AI CAD copilot with FreeCAD as its engine"
+Name: "{autodesktop}\OpenFillet"; Filename: "{app}\python\pythonw.exe"; Parameters: "-I -m openfillet.desktop.launcher"; WorkingDir: "{app}"; IconFilename: "{app}\openfillet.ico"; Tasks: desktopicon
 
 [Registry]
 Root: HKCU; Subkey: "Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}\bin"; Check: NeedsAddPath(ExpandConstant('{app}\bin')); Tasks: addtopath
 
 [Run]
-Filename: "{app}\python\pythonw.exe"; Parameters: "-s -E -m openfillet.desktop.launcher"; WorkingDir: "{app}"; Description: "Start OpenFillet"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\python\pythonw.exe"; Parameters: "-I -m openfillet.desktop.launcher"; WorkingDir: "{app}"; Description: "Start OpenFillet"; Flags: postinstall nowait skipifsilent
 
 [Code]
 function HasParam(Name: String): Boolean;
@@ -115,7 +115,7 @@ begin
     if not HasParam('/FROMAPP') then
     begin
       // the rest of what OpenFillet added, while its Python is still here
-      Params := '-s -E -m openfillet uninstall --yes --keep-program --force';
+      Params := '-I -m openfillet uninstall --yes --keep-program --force';
       if not UninstallSilent and
          (MsgBox('Also delete your OpenFillet projects, settings and saved API keys?' + #13#10#13#10 +
                  'Choose No to keep them, so that a later install finds them again.',
