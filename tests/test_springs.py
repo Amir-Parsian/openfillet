@@ -1,4 +1,6 @@
-"""Extension and torsion springs: the numbers, against Shigley's worked examples (no FreeCAD needed)."""
+"""Extension and torsion springs: the numbers, against the formulas worked by hand (no FreeCAD needed).
+
+The two inch examples are after Shigley's 10-6 and 10-8; their values have not been compared with the book."""
 
 import math
 
@@ -12,9 +14,9 @@ INCH, LBF = 25.4, 4.44822
 
 
 def test_extension_spring_rate_lengths_and_initial_tension():
-    """Shigley example 10-6: 0.035 in hard-drawn wire, 0.248 in outside, 12.17 body turns, 1.19 lbf initial
-    tension, 5.25 lbf load. Na = 12.57 turns, k = 17.91 lbf/in, L0 = 0.817 in, y = 0.227 in (the book's moduli for
-    this wire are 0.3 % from the table's here)."""
+    """After Shigley example 10-6: 0.035 in hard-drawn wire, 0.248 in outside, 12.17 body turns, 1.19 lbf initial
+    tension, 5.25 lbf load. Na = 12.57 turns, k = 17.91 lbf/in, L0 = 0.817 in, y = 0.227 in (with moduli
+    0.3 % from the table's here)."""
     out = sp.extension_design(0.035 * INCH, 0.213 * INCH, 12.17, "hard_drawn", 1.19 * LBF, load=5.25 * LBF)
     assert out["active_coils"] == pytest.approx(12.57, abs=0.01)
     assert out["rate_n_per_mm"] == pytest.approx(17.91 * LBF / INCH, rel=0.01)
@@ -47,7 +49,7 @@ def test_extension_spring_stresses_by_hand():
 
 
 def test_torsion_spring():
-    """Shigley example 10-8: 0.072 in music wire, 0.521 in mean diameter, 4.25 turns, two 1 in legs:
+    """After Shigley example 10-8: 0.072 in music wire, 0.521 in mean diameter, 4.25 turns, two 1 in legs:
     Na = 4.657, k' = 29.2 lbf in per turn."""
     out = sp.torsion_design(0.072 * INCH, 0.521 * INCH, 4.25, INCH, INCH)
     assert out["active_turns"] == pytest.approx(4.657, abs=0.002)
