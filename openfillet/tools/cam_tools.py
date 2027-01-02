@@ -33,7 +33,7 @@ from __future__ import annotations
 import math
 import os
 import re
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from ..cam import feeds, gcode, machine
 from .cnc_machine_tools import pick_machine
@@ -716,14 +716,17 @@ def plan_thread_milling(holes: Sequence[Dict[str, Any]], tool_d: float) -> Tuple
     return out, warnings
 
 
-def plan_tapping(holes: Sequence[Dict[str, Any]], lead_threads: float) -> Tuple[List[Dict[str, Any]], List[str]]:
+def plan_tapping(holes: Sequence[Dict[str, Any]], lead_threads: float,
+                 point_of: Callable[[Dict[str, Any]], float] = lambda t: 0.0) -> Tuple[List[Dict[str, Any]], List[str]]:
     """The tapped holes a machine tap can cut, and warnings about the others. Sets on each hole ``tap_depth``,
     how far the tap's end goes below the hole's top, and on through holes ``below``, how far the drill's full
     diameter goes below the part.
 
     A tap's first ``lead_threads`` threads are ground to a taper and cut no full thread, so its end has to go
-    that much deeper than the thread. In a through hole it comes out below the part. In a blind hole it stops one
-    pitch above the end of the drilled cylinder, since a spindle overruns a little as it turns round."""
+    that much deeper than the thread. So does a point in front of them, which many taps have, small ones above all:
+    ``point_of`` a thread gives how long its tap's is. In a through hole the tap comes out below the part. In a blind
+    hole it stops one pitch above the end of the drilled cylinder, since a spindle overruns a little as it turns
+    round."""
     out, warnings = [], []
     for h in holes:
         t = h.get("thread_spec")
@@ -735,7 +738,10 @@ def plan_tapping(holes: Sequence[Dict[str, Any]], lead_threads: float) -> Tuple[
             warnings.append("hole %s: %s is %s: not tapped, only drilled" % (h["ref"], t["designation"], why))
             continue
         pitch = t["exact"]
-        lead = lead_threads * pitch
+        point = point_of(t)
+        lead = lead_threads * pitch + point  # from the tap's end to its first full thread
+        tip = "the tap's first %s threads are not full%s" % (
+            _n(lead_threads), ", its point is %s mm long" % _n(point) if point else "")
         if h["through"]:
             out.append(h)
             h["tap_depth"] = t["length"] + lead
@@ -744,18 +750,18 @@ def plan_tapping(holes: Sequence[Dict[str, Any]], lead_threads: float) -> Tuple[
         room = h["depth"] - DRILL_POINT * h["diameter"] - pitch
         full = min(t["length"], room - lead)
         if full < pitch:
-            warnings.append("hole %s: too shallow to tap %s: the tap's first %s threads are not full, and it must stop "
-                            "above the hole's bottom. Only drilled; drill it at least %s mm deeper"
-                            % (h["ref"], t["designation"], _n(lead_threads), _n(math.ceil((t["length"] - full) * 10) / 10)))
+            warnings.append("hole %s: too shallow to tap %s: %s, and it must stop above the hole's bottom. Only "
+                            "drilled; drill it at least %s mm deeper"
+                            % (h["ref"], t["designation"], tip, _n(math.ceil((t["length"] - full) * 10) / 10)))
             continue
         out.append(h)
         h["tap_depth"] = full + lead
         if full < t["length"] - 0.01:
-            warnings.append("hole %s: %s is tapped with full threads to %s mm, not %s: the tap's first %s threads are not "
-                            "full and it must stop above the hole's bottom. Drill the hole %s mm deeper, or use a tap with "
-                            "a shorter lead (tap_lead)" % (
-                                h["ref"], t["designation"], _n(round(full, 2)), _n(t["length"]), _n(lead_threads),
-                                _n(math.ceil((t["length"] - full) * 10) / 10)))
+            warnings.append("hole %s: %s is tapped with full threads to %s mm, not %s: %s, and it must stop above the "
+                            "hole's bottom. Drill the hole %s mm deeper, or use a tap with a shorter lead (tap_lead)%s" % (
+                                h["ref"], t["designation"], _n(round(full, 2)), _n(t["length"]), tip,
+                                _n(math.ceil((t["length"] - full) * 10) / 10),
+                                " or point" if point else ""))
     return out, warnings
 
 
@@ -1776,8 +1782,23 @@ def generate_toolpaths(ctx: FreeCADContext, a: Dict[str, Any]) -> Dict[str, Any]
             warnings.append("thread_mill_diameter: there are no tapped holes from the hole tool to thread mill")
     elif a.get("tap"):
         lead_threads = float(a["tap_lead"]) if a.get("tap_lead") is not None else TAP_LEAD
-        tapped, more = plan_tapping(used, lead_threads)
+        flat_tips: Set[str] = set()  # threads whose tap's point nobody gave
+
+        def point_of(t: Dict[str, Any]) -> float:
+            if a.get("tap_point") is not None:
+                return float(a["tap_point"])
+            saved = numbers.tap_point(t["major"], t["exact"], t["left_hand"])
+            if saved is None:
+                flat_tips.add(t["designation"])
+            return saved or 0.0
+
+        tapped, more = plan_tapping(used, lead_threads, point_of)
         warnings += more
+        flat_tips &= {h["thread_spec"]["designation"] for h in tapped}
+        if flat_tips:
+            warnings.append("the depth for %s is for a tap with a flat end. Many taps, small ones above all, end in a point: "
+                            "then the full threads stop that much higher: measure it and give tap_point, or save it with "
+                            "the tap in cnc_machine (point; 0 for none)" % ", ".join(sorted(flat_tips)))
         if not tapped and not more:
             warnings.append("tap: there are no tapped holes from the hole tool to tap")
         for h in sorted(tapped, key=tap_key):
@@ -2141,6 +2162,9 @@ def register(reg: ToolRegistry) -> None:
                            "(fanuc, haas: G84; linuxcnc: G33.1). Only for a machine that has it: ask.", default=False),
             "tap_lead": num("How many of the tap's first threads are not full (default 3; bottoming tap about 2, "
                             "spiral point tap about 4): it goes that much deeper than the thread.", minimum=1, maximum=10),
+            "tap_point": num("Length in mm of the point in front of the tap's threads (default: as saved with the tap in "
+                             "cnc_machine, else 0): it goes that much deeper too. Ask, or have it measured.",
+                             minimum=0, maximum=20),
             "spot_drill_diameter": num("Spot drill the holes first with a 90 degree spot drill of this diameter in mm; "
                                        "threaded holes at the surface get a chamfer as wide as the thread.",
                                        minimum=1, maximum=30),

@@ -680,9 +680,9 @@ def hole(**kw):
 def test_how_deep_taps_go():
     from openfillet.tools.cam_tools import plan_tapping, tap_commands
 
-    def plan(lead=3.0, **kw):
+    def plan(lead=3.0, point=0.0, **kw):
         h = hole(**kw)
-        found, warnings = plan_tapping([h], lead)
+        found, warnings = plan_tapping([h], lead, lambda t: point)
         return (h if found else None), " ".join(warnings)
 
     h, said = plan()  # drilled 15 mm deep and its point: 10 mm of thread and 3 of lead fit
@@ -694,6 +694,16 @@ def test_how_deep_taps_go():
     assert h is None and "too shallow" in said
     h, said = plan(through=True, depth=10.0)
     assert h["tap_depth"] == 13 and h["below"] == 4 and said == ""  # the drill goes further down than the tap
+    # a pointed tap is measured to its tip: as much full thread needs as much more depth
+    h, said = plan(point=1.0)
+    assert h["tap_depth"] == 14 and said == ""
+    h, said = plan(point=2.0)  # 15 mm drilled: the tip still stops at 14
+    assert h["tap_depth"] == 14 and "full threads to 9 mm, not 10" in said and "its point is 2 mm long" in said
+    assert "1 mm deeper" in said
+    h, said = plan(point=2.0, through=True, depth=10.0)
+    assert h["tap_depth"] == 15 and h["below"] == 6
+    h, said = plan(point=8.0, depth=12.5)
+    assert h is None and "too shallow" in said and "its point is 8 mm long" in said
     for spec, why in (({"taper": True}, "taper"), ({"lead_screw": True}, "lead screw"), ({"starts": 2}, "multi-start")):
         h, said = plan(spec=spec)
         assert h is None and why in said

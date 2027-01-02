@@ -19,7 +19,8 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 - `generate_toolpaths` also posts for **Fanuc** and **Haas** controllers.
 - **Rigid tapping**: `generate_toolpaths` taps the `hole` tool's threads with `tap` on Fanuc and Haas (`G84`, `G74`) and
   LinuxCNC (`G33.1`), and `spot_drill_diameter` spots the holes first and chamfers the threaded ones. `cnc_machine`
-  saves whether the machine can (`rigid_tapping`), its taps and Fanuc's M code for it. See
+  saves whether the machine can (`rigid_tapping`), its taps and Fanuc's M code for it. For a tap that ends in a point,
+  `tap_point` (or `point` of the saved tap) makes it go that much deeper. See
   [docs/cam.md](docs/cam.md#what-it-machines).
 - **Several mills in one program**: with `smaller_tools`, `generate_toolpaths` lets smaller end mills mill what the larger
   ones leave (inside corners, narrow pockets and slots, small cut-outs), and `face_tool_diameter` faces the
