@@ -6,6 +6,7 @@ import io
 import json
 import os
 import plistlib
+import re
 import sys
 import tarfile
 
@@ -68,6 +69,14 @@ def test_stage(tmp_path, target):
         assert info["CFBundleExecutable"] == "OpenFillet" and info["CFBundleShortVersionString"] == build_bundle.version()
         assert "openfillet.desktop.launcher" in (contents / "MacOS" / "OpenFillet").read_text()
         assert "-m openfillet " in (stage / "bin" / "openfillet").read_text()
+
+
+@pytest.mark.parametrize("target", ["linux-x86_64", "macos-arm64"])
+def test_stage_on_a_disk_that_ignores_case(tmp_path, monkeypatch, target):
+    """macOS and Windows find python/lib under the name python/Lib too, which is Windows' layout."""
+    real = os.path.isdir
+    monkeypatch.setattr(os.path, "isdir", lambda p: real(p) or real(re.sub(r"([\\/])Lib(?=[\\/]|$)", r"\1lib", str(p))))
+    test_stage(tmp_path, target)
 
 
 def test_the_installation_is_recognised(tmp_path):

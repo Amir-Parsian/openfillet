@@ -43,8 +43,16 @@ def write(path, text=""):
     return str(path)
 
 
-def files_for(h):
-    return inst.user_files()
+def settings_file():
+    """Where this system keeps the settings: %APPDATA% on Windows, ~/.config elsewhere."""
+    return inst.user_files().config_file
+
+
+def project(name):
+    """A project in the default projects folder of this system; returns that folder."""
+    projects = inst.user_files().projects
+    os.makedirs(os.path.join(projects, name))
+    return projects
 
 
 # ----------------------------------------------------------------------
@@ -141,8 +149,9 @@ def test_a_launcher_the_user_changed_is_kept(home):
 
 
 def test_projects_and_settings_are_kept_unless_asked(home):
-    write(home / ".config" / "openfillet" / "config.json", '{"profiles": [{"id": "a1"}]}')
-    os.makedirs(str(home / ".local" / "share" / "openfillet" / "projects" / "bracket"))
+    config = write(settings_file(), '{"profiles": [{"id": "a1"}]}')
+    projects = project("bracket")
+    assert config.startswith(str(home)) and projects.startswith(str(home))
     installation = inst.Installation("source", str(home), str(home))
     kept = inst.plan(record={}, installation=installation, home=str(home))
     assert not any(s.group == "data" for s in kept.steps)
@@ -152,11 +161,10 @@ def test_projects_and_settings_are_kept_unless_asked(home):
     targets = {s.action: s.target for s in gone.steps if s.group == "data"}
     assert "keys" in targets
     deleted = [s.target for s in gone.steps if s.action == "delete"]
-    assert str(home / ".config" / "openfillet") in deleted
-    assert str(home / ".local" / "share" / "openfillet" / "projects") in deleted
+    assert os.path.dirname(config) in deleted and projects in deleted
     results = inst.perform(gone, record_file=str(home / "record.json"))
     assert all(r.ok for r in results)
-    assert not os.path.exists(str(home / ".local" / "share" / "openfillet" / "projects"))
+    assert not os.path.exists(projects) and not os.path.exists(config)
 
 
 def test_a_projects_folder_the_user_chose_is_never_deleted(home, monkeypatch):
@@ -232,10 +240,47 @@ def test_steps_for_later_are_handed_over_and_failures_reported(home):
     assert os.path.exists(record)  # kept: something it names is still there
 
 
+def test_the_script_for_later():
+    steps = [inst.Step("program", "", "delete", "C:\\Users\\J\u00f6rg O'Neil\\app", later=True),
+             inst.Step("program", "", "run", [r"C:\Program Files\pipx.exe", "uninstall", "openfillet"], later=True)]
+    script = inst._later_script(steps, 4711)
+    assert script.index("Wait-Process -Id 4711 ") < script.index("Remove-Item") < script.index("pipx.exe")
+    assert "-LiteralPath 'C:\\Users\\J\u00f6rg O''Neil\\app' -Recurse" in script
+    assert "& 'C:\\Program Files\\pipx.exe' 'uninstall' 'openfillet'" in script
+    assert '"' not in script and "\n" not in script  # one argument of a Windows command line
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows keeps the files of a running program")
+def test_files_in_use_go_once_the_program_has_ended(tmp_path):
+    import subprocess
+    import time
+
+    app = tmp_path / "J\u00f6rg O'Neil" / "app"
+    held = write(app / "venv" / "held.txt", "x")
+    os.chmod(write(app / "read-only.txt"), 0o444)
+    # a program with a file of the folder open, until its input ends
+    program = subprocess.Popen([sys.executable, "-c", "import sys; fh = open(sys.argv[1]); print('open', flush=True); "
+                                                      "sys.stdin.read()", held],
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    try:
+        assert program.stdout.readline().strip() == b"open"
+        inst._run_later([inst.Step("program", "", "delete", str(app), later=True)], program.pid)
+        time.sleep(3)
+        assert os.path.exists(held) and (app / "read-only.txt").exists()  # nothing goes while it runs
+    finally:
+        program.communicate()
+    for _ in range(120):
+        if not app.exists():
+            break
+        time.sleep(0.5)
+    assert not app.exists()
+
+
 # ----------------------------------------------------------------------
 # the record and the menu entries
 # ----------------------------------------------------------------------
 
+@pytest.mark.skipif(os.name == "nt", reason="Linux's application menu")
 def test_record_install_and_freecad_notes(home, monkeypatch):
     monkeypatch.setattr(sys, "platform", "linux")
     app = write(home / ".local" / "bin" / "openfillet-app", "")
@@ -267,6 +312,7 @@ def test_windows_uninstall_command():
     assert inst.windows_uninstall_command([r"C:\bin\openfillet-app.cmd"], env) == ""
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Linux's application menu")
 def test_appimage_keeps_its_menu_entry_current(home, tmp_path, monkeypatch):
     root = tmp_path / "mount" / "usr" / "app"
     write(root / inst.BUNDLE_FILE, json.dumps({"kind": "appimage"}))
@@ -293,13 +339,13 @@ def test_uninstall_command_json_and_refusal(home, as_source, monkeypatch, capsys
 
 
 def test_uninstall_asks_at_a_terminal(home, as_source, monkeypatch, capsys):
-    os.makedirs(str(home / ".local" / "share" / "openfillet" / "projects" / "bracket"))
+    projects = project("bracket")
     monkeypatch.setattr(inst, "_interactive", lambda: True)
     answers = iter(["n", "n"])  # keep the projects; then do not uninstall
     monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
     assert cli.main(["uninstall"]) == 1
     assert "Nothing was changed" in capsys.readouterr().out
-    assert os.path.isdir(str(home / ".local" / "share" / "openfillet" / "projects" / "bracket"))
+    assert os.path.isdir(os.path.join(projects, "bracket"))
 
 
 def test_record_install_command(home, monkeypatch):
@@ -348,12 +394,11 @@ def test_computer_actions(home, as_source, monkeypatch):
 
     opened = []
     monkeypatch.setattr("webbrowser.open", lambda url, *a, **k: opened.append(url) or True)
-    config = write(home / ".config" / "openfillet" / "config.json", '{"profiles": []}')
-    projects = home / ".local" / "share" / "openfillet" / "projects"
-    os.makedirs(str(projects / "bracket"))
+    config = write(settings_file(), '{"profiles": []}')
+    projects = project("bracket")
     (home / ".cursor").mkdir()
     quits = []
-    actions = ComputerActions(config, str(projects), lambda: quits.append(1))
+    actions = ComputerActions(config, projects, lambda: quits.append(1))
     about = actions.handlers()["computer"]({})
     assert about["project_count"] == 1 and about["installation"]["method"]
     assert {c["id"]: c for c in about["clients"]}["cursor"]["available"]
@@ -374,6 +419,6 @@ def test_computer_actions(home, as_source, monkeypatch):
         time.sleep(0.02)
     assert quits == [1] and actions.requested == {"remove_data": True, "remove_freecad": False}
     assert actions.finish(True, say=lambda s: None) == 0
-    assert not projects.exists() and not os.path.exists(config)
+    assert not os.path.exists(projects) and not os.path.exists(config)
     assert "openfillet" not in json.loads((home / ".cursor" / "mcp.json").read_text())["mcpServers"]
     assert opened and opened[0].startswith("file:")

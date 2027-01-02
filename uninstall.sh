@@ -53,6 +53,7 @@ DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
 CACHE_HOME=${XDG_CACHE_HOME:-$HOME/.cache}
 APP_HOME=${OPENFILLET_HOME:-$DATA_HOME/openfillet/app}
 BIN_DIR=${OPENFILLET_BIN_DIR:-$HOME/.local/bin}
+APPLICATIONS=${OPENFILLET_APPLICATIONS:-/Applications}   # macOS; the tests point it elsewhere
 
 # a terminal to ask at, also when the script comes through a pipe (curl ... | sh)
 TTY=""
@@ -108,7 +109,7 @@ for p in python3 python /opt/homebrew/bin/python3 /usr/local/bin/python3; do
 done
 
 APPS=""      # OpenFillet.app and AppImages
-for f in /Applications/OpenFillet.app "$HOME/Applications/OpenFillet.app" \
+for f in "$APPLICATIONS/OpenFillet.app" "$HOME/Applications/OpenFillet.app" \
     "$HOME"/Applications/OpenFillet*.AppImage "$HOME"/Downloads/OpenFillet*.AppImage \
     "$HOME"/Desktop/OpenFillet*.AppImage "$HOME"/.local/bin/OpenFillet*.AppImage "$HOME"/bin/OpenFillet*.AppImage; do
     [ -e "$f" ] && APPS="$APPS
@@ -206,9 +207,9 @@ FC_APPS=""
 FC_NOTES=""
 if have brew && brew list --cask 2>/dev/null | grep -qx freecad; then FC_BREW=1; fi
 if [ "$OS" = Darwin ]; then
-    for f in /Applications/FreeCAD*.app "$HOME"/Applications/FreeCAD*.app; do
+    for f in "$APPLICATIONS"/FreeCAD*.app "$HOME"/Applications/FreeCAD*.app; do
         [ -e "$f" ] || continue
-        [ "$FC_BREW" = 1 ] && [ "$f" = /Applications/FreeCAD.app ] && continue   # brew removes that one
+        [ "$FC_BREW" = 1 ] && [ "$f" = "$APPLICATIONS/FreeCAD.app" ] && continue   # brew removes that one
         FC_APPS="$FC_APPS
 $f"
     done

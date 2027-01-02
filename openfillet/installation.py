@@ -645,25 +645,38 @@ def _delete_registry_key(key: str) -> None:  # pragma: no cover - Windows only
         pass
 
 
-def _run_later(steps: List[Step], pid: int) -> None:  # pragma: no cover - Windows only
-    """Windows keeps the files of a running program: a small script waits for this process to end,
-    then removes them."""
-    lines = ["@echo off", "set n=0", ":wait",
-             'tasklist /FI "PID eq %d" 2>nul | find "%d" >nul' % (pid, pid),
-             "if not errorlevel 1 (", "  set /a n+=1", "  if %n% lss 120 (", "    ping -n 2 127.0.0.1 >nul",
-             "    goto wait", "  )", ")", "ping -n 3 127.0.0.1 >nul"]
+def _later_script(steps: List[Step], pid: int) -> str:
+    """PowerShell that waits for the process ``pid`` to end and then takes the ``steps``. It holds no double
+    quotes, so it can be passed as one command line argument."""
+    def quoted(text: Any) -> str:
+        return "'%s'" % str(text).replace("'", "''")
+
+    lines = ["$ErrorActionPreference = 'SilentlyContinue'",
+             # long, since "uninstall --pause" keeps its window open until the user has read it
+             "Wait-Process -Id %d -Timeout 3600" % pid,
+             "Start-Sleep 1"]  # the launchers that started the process (openfillet.exe, a venv's python.exe) end too
     for step in steps:
         if step.action == "delete":
-            target = str(step.target)
-            lines.append('if exist "%s\\*" (rmdir /s /q "%s") else (del /f /q "%s")' % (target, target, target))
+            # again while something, a virus scanner for one, still has a file open
+            lines.append("foreach ($i in 1..60) { if (-not (Test-Path -LiteralPath %s)) { break }; "
+                         "Remove-Item -LiteralPath %s -Recurse -Force; Start-Sleep -Milliseconds 500 }"
+                         % (quoted(step.target), quoted(step.target)))
         elif step.action == "run":
-            lines.append(subprocess.list2cmdline([str(a) for a in step.target]))
-    lines.append('del /f /q "%~f0"')
-    fd, script = tempfile.mkstemp(prefix="openfillet-uninstall-", suffix=".cmd")
-    with os.fdopen(fd, "w", encoding="mbcs", errors="replace") as fh:
-        fh.write("\r\n".join(lines) + "\r\n")
-    flags = 0x00000008 | 0x00000200 | 0x08000000  # DETACHED_PROCESS, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW
-    subprocess.Popen(["cmd.exe", "/c", script], creationflags=flags, close_fds=True,
+            lines.append("& " + " ".join(quoted(a) for a in step.target))
+    return "; ".join(lines)
+
+
+def _run_later(steps: List[Step], pid: int) -> None:  # pragma: no cover - Windows only
+    """Windows keeps the files of a running program: a PowerShell without a window waits for this process
+    to end, then removes them."""
+    powershell = os.path.join(os.environ.get("SystemRoot") or r"C:\Windows", "System32", "WindowsPowerShell", "v1.0",
+                              "powershell.exe")
+    # Started from PowerShell 7, this variable would make Windows PowerShell load modules it cannot use
+    env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
+    flags = 0x00000200 | 0x08000000  # CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW
+    subprocess.Popen([powershell, "-NoProfile", "-NonInteractive", "-Command", _later_script(steps, pid)],
+                     creationflags=flags, close_fds=True, env=env,
+                     cwd=tempfile.gettempdir(),  # a folder that is some program's current one cannot be deleted
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
