@@ -1,27 +1,34 @@
 # OpenFillet
 
+[![Six results at once: stress on a bracket, a swinging motorised arm, wind pressure on a sign, a sheet metal
+enclosure, a printed fan bracket and an exploded gear stage. Then each in turn: a bracket that fails at a safety
+factor of 1.08 is redesigned and passes at 2.89, a motor is sized at 20 N·m, the wind load is 450 N, and a price,
+a print time, a render and a drawing follow](docs/demo/preview.webp)](docs/demo/openfillet-demo.mp4)
+
+**Say what the part should be: the copilot builds it in FreeCAD as real, editable CAD, checks it with
+analyses that run on your computer and gets it ready to make, with the model of your choice.**
+
+**[Install it](#quick-start)** (Windows, macOS, Linux) ·
+**[Watch the film](docs/demo/openfillet-demo.mp4)** (1 min 44 s) ·
+**[Try the sample project](docs/first-run.md)**, no API key needed
+
 [![PyPI](https://img.shields.io/pypi/v/openfillet.svg)](https://pypi.org/project/openfillet/)
 [![CI](https://github.com/Amir-Parsian/openfillet/actions/workflows/ci.yml/badge.svg)](https://github.com/Amir-Parsian/openfillet/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-blue.svg)](pyproject.toml)
 
-**Say what the part should be: the copilot builds it in FreeCAD as real, editable CAD, checks it with
-analyses that run on your computer and gets it ready to make, with the model of your choice.**
+## One request each
 
-[![One sentence becomes a pillow-block bearing housing; the bearing is changed in place, the part is checked
-for CNC milling and fixed by hand, a drawing with a section is made, and the part is cut open in the 3D
-view](docs/demo/preview.webp)](docs/demo/openfillet-demo.mp4)
+Click a picture for its film (under a minute).
 
-<sub>Recorded in the real app with a real FreeCAD; the model's replies are a scripted replay
-([tools/demo](tools/demo/make_demo.py)). [Watch the whole film (1 min 48 s)](docs/demo/openfillet-demo.mp4).</sub>
+| [![Stress colours on the bracket in the 3D view](docs/demo/capabilities/strength.webp)](docs/demo/capabilities/strength.mp4) | [![The motorised arm at the top of its swing](docs/demo/capabilities/motion.webp)](docs/demo/capabilities/motion.mp4) | [![Wind pressure in colour on the road sign](docs/demo/capabilities/wind.webp)](docs/demo/capabilities/wind.mp4) |
+|---|---|---|
+| **Will it hold?** A wall bracket for a 120 kg motor fails its stress analysis, gets a gusset and passes. | **Which motor?** An arm swings up in 0.3 s: 20 N·m peak torque, 131 W, and the arm holds. | **Will the wind break it?** OpenFOAM finds 450 N of drag on a road sign in a 30 m/s storm, and the pole holds. |
+| [![The bent sheet metal enclosure](docs/demo/capabilities/sheet-metal.webp)](docs/demo/capabilities/sheet-metal.mp4) | [![The fan bracket with its inserts and screws](docs/demo/capabilities/printing.webp)](docs/demo/capabilities/printing.mp4) | [![The rendered gear stage, exploded, on a walnut bench](docs/demo/capabilities/assembly-render.webp)](docs/demo/capabilities/assembly-render.mp4) |
+| **Ready for the shop.** A bent enclosure with its flat pattern, press brake sheet and a price estimate. | **Ready to print.** A fan bracket with heat-set inserts, sliced by PrusaSlicer: 1 h 13 min, 14 g. | **Ready to show.** A gear stage from catalogue gears and bearings, exploded and rendered. |
 
-**Short films, one per capability**, each from a single demanding request:
-[FEA and a redesign](docs/demo/capabilities/strength.mp4) ·
-[motion and motor sizing](docs/demo/capabilities/motion.mp4) ·
-[wind load with OpenFOAM](docs/demo/capabilities/wind.mp4) ·
-[sheet metal to a quote](docs/demo/capabilities/sheet-metal.mp4) ·
-[ready to 3D print](docs/demo/capabilities/printing.mp4) ·
-[assembly and render](docs/demo/capabilities/assembly-render.mp4).
+<sub>Recorded in the real app with a real FreeCAD and real solvers, which work out every number above; the
+model's replies are a scripted replay ([tools/demo](tools/demo/make_capabilities.py)).</sub>
 
 ## Contents
 

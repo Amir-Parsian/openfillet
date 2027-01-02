@@ -19,6 +19,8 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 - `generate_toolpaths` also posts for **Fanuc** and **Haas** controllers.
 - `generate_toolpaths` and `cnc_machine` take a `clearance`: the height above the stock for moves across it, so
   they can pass over clamps and vise jaws.
+- **A showreel at the top of the README**: six results at once, then one scene per capability with its number,
+  and a picture that links to each capability film. Made with `tools/demo/make_reel.py`.
 - **Capability films** in `docs/demo/capabilities/`: six short films of the real app, one per area (FEA and
   a redesign, motion and motor sizing, wind load with OpenFOAM, sheet metal to a quote, 3D printing,
   assemblies and renders), each from one demanding request. Made again with

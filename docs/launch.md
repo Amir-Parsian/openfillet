@@ -135,10 +135,10 @@ animation about 220 KB); keep it that way.
 
 ## The demo film
 
-[`docs/demo/openfillet-demo.mp4`](demo/openfillet-demo.mp4) (1920 × 1080, 1 min 48 s, about 7 MB, no
+[`docs/demo/openfillet-demo.mp4`](demo/openfillet-demo.mp4) (1920 × 1080, 1 min 44 s, about 7 MB, no
 sound) is the one to post in an announcement, on the release page or in a talk;
-[`docs/demo/poster.png`](demo/poster.png) is its preview image. The README shows a shorter, animated
-version linked to the film ([`docs/demo/preview.webp`](demo/preview.webp), from the web cut below). It tells one story in six captioned steps:
+[`docs/demo/poster.png`](demo/poster.png) is its preview image. The README opens with a showreel
+linked to this film ([below](#the-top-of-the-readme)). The film tells one story in six captioned steps:
 
 1. one sentence becomes a pillow block for a 6204 bearing (base, bolt holes, housing, seat, bore, grey
    cast iron, 2.10 kg), built tool call by tool call;
@@ -178,10 +178,27 @@ python3 tools/demo/make_demo.py --compose /tmp/demo-take   # compose again from 
 Watch the whole film before committing it.
 
 **Playing it on GitHub.** GitHub does not play a video file that is committed to the repository inside
-the README, but it does play an animated image, so the README shows `preview.webp`, and the link opens the
-film's page. For a player with controls inline in the README, the owner can drag the MP4 into the README editor on github.com (it is
+the README, but it does play an animated image, so the README shows the showreel (below), and its link opens
+the film's page. For a player with controls inline in the README, the owner can drag the MP4 into the README editor on github.com (it is
 uploaded as a `user-attachments` link) and put that link on a line of its own in place of the preview. The
 same upload works in a release's notes and in issues.
+
+## The top of the README
+
+[`docs/demo/preview.webp`](demo/preview.webp) (1200 × 630, animated, 30 s, under 4 MB) is the first thing a
+visitor sees. It opens with six results moving at once, then shows one scene per capability with its number in
+large type: a request, a bracket that fails and is redesigned, a motor sized, a wind load, a sheet metal
+price, a print time, a gear stage and a drawing. Under it, a picture per capability film
+(`docs/demo/capabilities/<film>.webp`) links to the film.
+
+[`tools/demo/make_reel.py`](../tools/demo/make_reel.py) cuts all of it from the demo film and the
+[capability films](#the-capability-films), only cropped and played faster. Its captions quote the numbers the
+films show, and so does the README: after recording a film again, check both.
+
+```bash
+python3 tools/demo/make_reel.py                       # preview.webp and the pictures (about a minute)
+python3 tools/demo/make_reel.py --stills /tmp/stills  # the last frame of every scene, to check the crops
+```
 
 ## Short cuts for LinkedIn and a website
 
@@ -198,12 +215,10 @@ Nothing is added to the app's own picture.
 | `docs/demo/openfillet-square.mp4` | 1080 × 1080, H.264, silent AAC track | places that crop to a square |
 | `docs/demo/openfillet-web.mp4`, `.webm` | 1600 × 900, no sound track | a muted, looping video on a website |
 | `docs/demo/openfillet-web-poster.jpg` | 1600 × 900 | the website video's first frame |
-| `docs/demo/preview.webp` | 960 × 540, animated, about 4 MB | the top of the README and the release page |
 
 ```bash
 python3 tools/demo/make_social.py                         # every version (about 3 minutes)
 python3 tools/demo/make_social.py --only linkedin         # one of: linkedin, square, web
-python3 tools/demo/make_social.py --preview               # only preview.webp, from the web cut
 python3 tools/demo/make_social.py --stills /tmp/stills    # a frame from every scene, to check the crops
 ```
 

@@ -11,16 +11,14 @@ It writes to ``docs/demo/``:
   for LinkedIn and other feeds;
 - ``openfillet-square.mp4``: 1080 x 1080, the same cut for places that crop to a square;
 - ``openfillet-web.mp4`` and ``openfillet-web.webm``: 1600 x 900, no sound track, for a muted, looping
-  ``<video>`` on a website, and ``openfillet-web-poster.jpg``, its first frame;
-- ``preview.webp``: 960 x 540, the web cut a little faster as an animated image, for the top of the README
-  (GitHub plays an animated image there, but not a video file from the repository).
+  ``<video>`` on a website, and ``openfillet-web-poster.jpg``, its first frame.
 
-Needs Pillow and ``ffmpeg`` with libx264 (and libvpx-vp9 for the WebM), and ``img2webp`` (from libwebp) for
-the preview. Run from the repository root:
+The animated image at the top of the README is made by ``make_reel.py``.
+
+Needs Pillow and ``ffmpeg`` with libx264 (and libvpx-vp9 for the WebM). Run from the repository root:
 
     python3 tools/demo/make_social.py                 # every version
     python3 tools/demo/make_social.py --only web      # one of: linkedin, square, web
-    python3 tools/demo/make_social.py --preview       # only preview.webp, from the web cut
     python3 tools/demo/make_social.py --stills DIR    # a frame from every scene, to check the crops
 
 Run ``make_demo.py`` first when the app changed; then run this again and watch the results.
@@ -31,7 +29,6 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -404,20 +401,6 @@ def webm(mp4, path):
     log("wrote %s (%d KB)" % (os.path.relpath(path, ROOT), os.path.getsize(path) // 1024))
 
 
-def preview(mp4, path):
-    """The web cut as an animated WebP for the README: smaller, 8 frames a second, a quarter faster."""
-    fps = 8
-    with tempfile.TemporaryDirectory() as tmp:
-        subprocess.run(["ffmpeg", "-v", "error", "-i", mp4, "-vf",
-                        "setpts=PTS/1.25,fps=%d,scale=960:-2:flags=lanczos" % fps,
-                        os.path.join(tmp, "%04d.png")], check=True)
-        frames = sorted(os.path.join(tmp, name) for name in os.listdir(tmp))
-        # below a quality of about 60, blocks of a faded highlight stay on the part
-        subprocess.run(["img2webp", "-loop", "0", "-min_size", "-lossy", "-q", "65", "-m", "4",
-                        "-d", str(1000 // fps)] + frames + ["-o", path], check=True, stdout=subprocess.DEVNULL)
-    log("wrote %s (%.1f MB)" % (path, os.path.getsize(path) / 1e6))
-
-
 def stills(folder, names):
     os.makedirs(folder, exist_ok=True)
     for name in names:
@@ -434,14 +417,8 @@ def main(argv=None):
     ap.add_argument("--only", choices=sorted(LAYOUTS), help="make one version only")
     ap.add_argument("--out", default=OUT, help="where to write (default: docs/demo)")
     ap.add_argument("--stills", metavar="DIR", help="write a frame from every scene to DIR, no films")
-    ap.add_argument("--preview", action="store_true", help="only the README's preview.webp, from the web cut")
     args = ap.parse_args(argv)
     web = os.path.join(args.out, "openfillet-web.mp4")
-    if args.preview:
-        if not os.path.exists(web):
-            raise SystemExit("%s is missing: run with --only web first" % web)
-        preview(web, os.path.join(args.out, "preview.webp"))
-        return 0
     if not os.path.exists(SOURCE):
         raise SystemExit("%s is missing: run tools/demo/make_demo.py first" % os.path.relpath(SOURCE, ROOT))
     if args.stills:
@@ -455,7 +432,6 @@ def main(argv=None):
             first = encode(layout, web, audio=False)
             first.convert("RGB").save(os.path.join(args.out, "openfillet-web-poster.jpg"), quality=88)
             webm(web, os.path.join(args.out, "openfillet-web.webm"))
-            preview(web, os.path.join(args.out, "preview.webp"))
         else:
             encode(layout, os.path.join(args.out, "openfillet-%s.mp4" % name), audio=True)
     return 0
