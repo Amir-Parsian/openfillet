@@ -103,6 +103,7 @@ class Message:
     role: str  # "user" | "assistant"
     content: List[Block] = field(default_factory=list)
     # Exact provider payload for assistant turns: {"provider": str, "model": str, "content": ...}
+    # (Anthropic adds "after", a digest of the history its thinking is bound to)
     raw: Optional[Dict[str, Any]] = None
 
     # -- convenience -------------------------------------------------------

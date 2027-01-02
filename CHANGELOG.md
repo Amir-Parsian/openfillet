@@ -79,6 +79,9 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Fixed
 
+- With newer Claude models the chat stopped with "Invalid `signature` in `thinking` block" as soon as the model loaded
+  more tools (drawings, toolpaths, stress analysis and others), and when a saved chat was continued after an update.
+  Reasoning that no longer fits the request is now left out. A chat that got stuck this way continues.
 - Claude Opus 5.6 and Claude Sonnet 5.6 have their list prices: their costs are shown, and dollar budgets and
   `openfillet bench --budget` work with them. They were "price unknown", and the benchmark refused a budget.
 - `generate_toolpaths` facing left the stock's corners standing when the stock had no margin. The tool now goes to

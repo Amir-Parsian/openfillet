@@ -215,6 +215,7 @@ class RecordedClaude:
         self.count = 0
         self.replayed = 0
         self.summaries = 0
+        self.next_call = None  # (tool, input) to call next instead of ``inspect``
 
     def respond(self, body, tokens):
         self.check(body)
@@ -230,6 +231,8 @@ class RecordedClaude:
         if any(b.get("type") == "tool_result" for b in body["messages"][-1]["content"]):
             return _stream([thinking, {"type": "text", "text": "Checked (%d)." % self.count}], "end_turn", tokens)
         call = {"type": "tool_use", "id": "toolu_%d" % self.count, "name": "inspect", "input": {"n": self.count}}
+        if self.next_call:
+            (call["name"], call["input"]), self.next_call = self.next_call, None
         return _stream([thinking, {"type": "text", "text": "Inspecting."}, call], "tool_use", tokens)
 
     def check(self, body):
@@ -274,6 +277,60 @@ def test_compacted_conversation_keeps_thinking_valid(scripted_http, long_convers
     # assistant turns from before the last compaction were sent without their thinking
     first_kept = http.requests[-1]["body"]["messages"][1]
     assert first_kept["role"] == "assistant" and all(b["type"] != "thinking" for b in first_kept["content"])
+
+
+def _with_groups(http):
+    """An agent with a tool in the request from the start and one that waits for ``load_tools``."""
+    from openfillet.agent import Agent, AgentSettings
+    from openfillet.tools import ToolContext, ToolRegistry
+    from openfillet.tools.registry import integer
+
+    reg = ToolRegistry()
+    for name in ("inspect", "generate_toolpaths"):
+        reg.tool(name, "A tool.", {"n": integer("Turn number.")})(lambda ctx, a: "done")
+    return Agent(provider(http), reg, ToolContext(), "You model things.", AgentSettings(provider_retries=0))
+
+
+def _thinking(body):
+    return [b["signature"] for m in body["messages"] for b in m["content"] if b.get("type") == "thinking"]
+
+
+def test_loading_tools_drops_the_thinking_from_before_it(scripted_http):
+    """Thinking is bound to the tools too: the API rejects it once load_tools has added a group."""
+    claude = RecordedClaude()
+    http = scripted_http(claude.respond, window=10 ** 6)
+    agent = _with_groups(http)
+    assert agent.run("inspect the part").status == "done"
+    claude.next_call = ("load_tools", {"groups": ["cam"]})
+    assert agent.run("make toolpaths").status == "done"
+    assert agent.run("and again").status == "done"
+    bodies = [r["body"] for r in http.requests]
+    tools = [{t["name"] for t in b["tools"]} for b in bodies]
+    assert "generate_toolpaths" not in tools[2] and "generate_toolpaths" in tools[3]
+    # kept while nothing changes, gone with the new tools, and kept again from there on
+    assert [_thinking(b) for b in bodies] == [[], ["sig-1"], ["sig-1", "sig-2"], [], ["sig-4"], ["sig-4", "sig-5"]]
+
+
+def test_a_saved_conversation_with_other_tools_or_instructions_continues(scripted_http):
+    """After an update of OpenFillet or a change of settings, and with a log from before the digest was stored."""
+    from openfillet.agent.session import messages_to_json, read_session
+
+    claude = RecordedClaude()
+    http = scripted_http(claude.respond, window=10 ** 6)
+    agent = _with_groups(http)
+    assert agent.run("inspect the part").status == "done"
+    saved = messages_to_json(agent.messages)
+
+    def resumed(text, system=None):
+        again = _with_groups(http)
+        again.system_prompt = system or again.system_prompt
+        again.restore(read_session(text).messages)
+        assert again.run("once more").status == "done"
+        return _thinking(http.requests[-2]["body"])
+
+    assert resumed(saved) == ["sig-1", "sig-2"]
+    assert resumed(saved, "You model other things.") == []
+    assert resumed(saved.replace('"after"', '"unknown"')) == []
 
 
 def test_reactive_compaction_mid_tool_loop_drops_stale_thinking(scripted_http, long_conversation):
