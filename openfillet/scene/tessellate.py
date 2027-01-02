@@ -11,9 +11,12 @@ The tolerance follows each object's size (a fraction of its bounding-box
 diagonal). When the model would exceed the triangle limit, it is tessellated
 again with a coarser tolerance and the scene says so.
 
+Each geometry is meshed once, in its own coordinates, and shared by all the links that
+show it (:class:`~openfillet.scene.shapes.ShapeCache`). See ``shapes.py`` for how a geometry is known again.
+
 Scenes are cached in ``ctx.state`` and rebuilt only when an object's shape,
 placement, colour or appearance changes, or the document's environment; unchanged
-objects keep their triangles.
+objects are taken over as they are.
 """
 
 from __future__ import annotations
@@ -22,15 +25,12 @@ import hashlib
 import math
 from typing import Any, Dict, List, Optional, Tuple
 
-from ..tools.fc import document_placement, document_shape
+from ..tools.fc import document_placement, placed_shape
 from ..tools.registry import ToolError
 from .appearance import object_appearance, object_surface
-from .appearance_library import Surface
 from .environment import stored as stored_environment
-from .model import Scene, SceneObject
-
-# (geometry key, object key, colour, opacity, surface)
-Keys = Tuple[str, str, Tuple[float, float, float], float, Surface]
+from .shapes import ShapeCache, shape_cache
+from .model import Geometry, Matrix, PlacedObject, Scene, SceneObject
 
 DEFAULT_MAX_TRIANGLES = 2000000
 RELATIVE_DEFLECTION = 0.001  # linear deflection as a fraction of the object's bounding-box diagonal
@@ -126,42 +126,105 @@ def geometry_key(obj: Any, exact: bool = True) -> str:
     return _hash(obj.Name, obj.TypeId, geom, _placement_key(obj))
 
 
-def _keys(objs: List[Any]) -> List[Keys]:
-    out = []
-    for i, o in enumerate(objs):
-        gkey = geometry_key(o)
-        color, opacity = object_appearance(o, i)
-        surface = object_surface(o, color)
-        out.append((gkey, _hash(gkey, o.Label, color, opacity, surface.key()), color, opacity, surface))
-    return out
+class _Meshed:
+    """One geometry of the document and its triangles at the tolerances asked for so far."""
+
+    def __init__(self, shape: Any) -> None:
+        self.shape = shape  # kept: isPartner needs it
+        self.ready: Dict[float, Geometry] = {}  # coarseness -> triangles
+        self.counts: Dict[float, int] = {}
+        self.waiting: Optional[Tuple[float, Any, float]] = None  # (coarseness, meshed copy, tolerance) not read yet
+        self.error = ""
+        self.empty = False
+
+    def count(self, coarseness: float) -> int:
+        """Mesh the geometry (if that was not done yet) and say how many triangles it has."""
+        if coarseness not in self.counts:
+            shape, tol, n = _premesh(self.shape, coarseness)
+            self.counts[coarseness] = n
+            self.empty = shape is None
+            self.waiting = (coarseness, shape, tol)
+        return self.counts[coarseness]
+
+    def geometry(self, coarseness: float, edge_budget: List[int]) -> Geometry:
+        """The triangles as Python arrays."""
+        found = self.ready.get(coarseness)
+        if found is None:
+            if self.waiting is None or self.waiting[0] != coarseness:
+                shape, tol, _ = _premesh(self.shape, coarseness)
+            else:
+                _, shape, tol = self.waiting
+            found = Geometry()
+            _read_shape(shape, tol, found, edge_budget)
+            self.ready[coarseness] = found.seal()
+            self.waiting = None
+        return found
+
+
+def _matrix(placement: Any) -> Optional[Matrix]:
+    """A placement as the 12 numbers of :class:`PlacedObject` (None: nothing moves)."""
+    m = tuple(round(v, 12) + 0.0 for v in placement.toMatrix().A[:12])
+    return None if m == (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0) else m
+
+
+class _Item:
+    """An object to show: what it looks like and, for a shape, its geometry and where it is."""
+
+    def __init__(self, obj: Any, index: int, cache: ShapeCache) -> None:
+        self.obj = obj
+        self.color, self.opacity = object_appearance(obj, index)
+        self.surface = object_surface(obj, self.color)
+        self.meshed: Optional[_Meshed] = None
+        self.matrix: Optional[Matrix] = None
+        self.mesh_key = ""
+        self.error = ""
+        if _is_mesh(obj):
+            self.mesh_key = geometry_key(obj)
+            return
+        try:
+            shape, placement = placed_shape(obj)
+            if not shape.isNull():
+                self.meshed = cache.find(obj, shape)
+                self.matrix = _matrix(placement)
+        except Exception as exc:
+            self.error = "cannot tessellate: %s" % exc
+
+    def key(self, geometry: str) -> str:
+        """Changes when anything shown about the object changes."""
+        o = self.obj
+        return _hash(geometry, o.Name, o.TypeId, self.matrix, o.Label, self.color, self.opacity, self.surface.key())
+
+
+def _scene_key(scene: Scene, environment: Any) -> str:
+    return _hash(scene.max_triangles, scene.coarseness, environment.key(), *([o.key for o in scene.objects] + [
+        sorted(s.items()) for s in scene.skipped]))
 
 
 def get_scene(ctx: Any, max_triangles: int = DEFAULT_MAX_TRIANGLES) -> Scene:
-    """The current scene, from the cache when nothing shown has changed. Runs on the FreeCAD thread."""
+    """The current scene; what has not changed since the last one is taken over. Runs on the FreeCAD thread."""
     doc = ctx.active_doc()  # ToolError when there is no document
-    objs = scene_objects(ctx)
-    keys = _keys(objs)
     environment = stored_environment(doc, ctx.state)
-    key = _hash(max_triangles, environment.key(), *[k[1] for k in keys])
     cache: Dict[int, Scene] = ctx.state.setdefault(_CACHE, {})
     cached = cache.get(max_triangles)
-    if cached is not None and cached.key == key:
-        return cached
-    scene = build_scene(objs, keys, max_triangles, previous=cached)
+    scene = build_scene(scene_objects(ctx), max_triangles, cached, shape_cache(ctx, "scene_geometry", _Meshed))
     scene.environment = environment
-    scene.key = key
+    scene.key = _scene_key(scene, environment)
+    if cached is not None and cached.key == scene.key:
+        return cached
     cache[max_triangles] = scene
     return scene
 
 
-def build_scene(objs: List[Any], keys: Optional[List[Keys]] = None,
-                max_triangles: int = DEFAULT_MAX_TRIANGLES, previous: Optional[Scene] = None) -> Scene:
-    keys = keys if keys is not None else _keys(objs)
+def build_scene(objs: List[Any], max_triangles: int = DEFAULT_MAX_TRIANGLES, previous: Optional[Scene] = None,
+                geometries: Optional[ShapeCache] = None) -> Scene:
+    geometries = geometries if geometries is not None else ShapeCache(_Meshed)
+    geometries.start()
+    items = [_Item(o, i, geometries) for i, o in enumerate(objs)]
+    geometries.finish()
     coarseness = 1.0
     for attempt in range(MAX_RETRIES + 1):
-        reuse = previous if previous is not None and previous.coarseness == coarseness else None
         try:
-            scene = _build(objs, keys, coarseness, max_triangles, reuse, last=attempt == MAX_RETRIES)
+            scene = _build(items, coarseness, max_triangles, previous, last=attempt == MAX_RETRIES)
         except _TooManyTriangles:
             coarseness *= COARSER
             continue
@@ -170,73 +233,94 @@ def build_scene(objs: List[Any], keys: Optional[List[Keys]] = None,
     raise AssertionError("unreachable")  # pragma: no cover
 
 
-def _build(objs: List[Any], keys: List[Keys], coarseness: float,
-           max_triangles: int, previous: Optional[Scene], last: bool) -> Scene:
-    reusable = {o.geometry_key: o for o in previous.objects} if previous is not None else {}
+def _build(items: List[_Item], coarseness: float, max_triangles: int, previous: Optional[Scene], last: bool) -> Scene:
+    old = {o.name: o for o in previous.objects} if previous is not None else {}
     scene = Scene(coarseness=coarseness)
     # First pass: mesh every shape and count triangles before any (slow) conversion to Python lists.
-    prepared: List[Tuple[Any, Any, Any, Any, float]] = []  # (obj, keys, reusable SceneObject, shape, tolerance)
+    shown: List[_Item] = []
     total = 0
-    for obj, okeys in zip(objs, keys):
-        gkey = okeys[0]
-        ready = reusable.get(gkey)
-        shape = None
-        tol = 0.0
-        if ready is not None:
-            count = ready.triangles
-        elif _is_mesh(obj):
+    for item in items:
+        obj, meshed = item.obj, item.meshed
+        if item.error:
+            scene.skipped.append(_skip(obj, item.error))
+            continue
+        if item.mesh_key:
             try:
                 count = int(obj.Mesh.CountFacets)
             except Exception as exc:
                 scene.skipped.append(_skip(obj, "cannot read the mesh: %s" % exc))
                 continue
+        elif meshed is None:
+            continue
         else:
-            try:
-                shape, tol, count = _premesh(obj, coarseness)
-            except Exception as exc:
-                scene.skipped.append(_skip(obj, "cannot tessellate: %s" % exc))
+            if not meshed.error:
+                try:
+                    count = meshed.count(coarseness)
+                except Exception as exc:
+                    meshed.error = "cannot tessellate: %s" % exc
+            if meshed.error:
+                scene.skipped.append(_skip(obj, meshed.error))
                 continue
-            if shape is None:
+            if meshed.empty:
                 continue
         if total + count > max_triangles:
-            if not last and (shape is not None or ready is not None and ready.kind == "shape"):
+            if not last and (meshed is not None or any(i.meshed is not None for i in shown)):
                 raise _TooManyTriangles()
             scene.skipped.append(_skip(obj, "too many triangles (%d; the limit is %d)" % (count, max_triangles)))
             continue
         total += count
-        prepared.append((obj, okeys, ready, shape, tol))
+        shown.append(item)
 
     edge_budget = [MAX_EDGE_POINTS]
-    for obj, (gkey, okey, color, opacity, surface), ready, shape, tol in prepared:
-        if ready is not None:
-            so = SceneObject(ready.name, obj.Label, ready.type, ready.kind, color, opacity, ready.closed, gkey, okey,
-                             ready.positions, ready.indices, ready.face_tris, ready.face_verts, ready.edge_positions,
-                             ready.edge_verts, surface=surface, box=ready.box)
-        else:
-            so = SceneObject(obj.Name, obj.Label, obj.TypeId, "mesh" if shape is None else "shape", color, opacity,
-                             geometry_key=gkey, key=okey, surface=surface)
-            try:
-                if shape is None:
-                    _read_mesh(obj, so)
+    for item in shown:
+        obj, meshed = item.obj, item.meshed
+        before = old.get(obj.Name)
+        try:
+            if meshed is None:
+                so = _mesh_object(item, before)
+            else:
+                geometry = meshed.geometry(coarseness, edge_budget)
+                key = item.key(geometry.key)
+                if before is not None and before.key == key:
+                    so = before
                 else:
-                    _read_shape(shape, tol, so, edge_budget)
-            except Exception as exc:
-                scene.skipped.append(_skip(obj, "cannot tessellate: %s" % exc))
-                continue
+                    so = PlacedObject(obj.Name, obj.Label, obj.TypeId, geometry, item.matrix, item.color, item.opacity,
+                                      key, item.surface)
+                    if before is not None:
+                        so.take_over(before)
+        except Exception as exc:
+            scene.skipped.append(_skip(obj, "cannot tessellate: %s" % exc))
+            continue
         scene.objects.append(so)
     return scene
+
+
+def _mesh_object(item: _Item, before: Optional[SceneObject]) -> SceneObject:
+    obj, gkey = item.obj, item.mesh_key
+    key = item.key(gkey)
+    if before is not None and before.key == key:
+        return before
+    so = SceneObject(obj.Name, obj.Label, obj.TypeId, "mesh", item.color, item.opacity, geometry_key=gkey, key=key,
+                     surface=item.surface)
+    if before is not None and before.geometry_key == gkey:  # only its look changed
+        so.positions, so.indices, so.box = before.positions, before.indices, before.box
+    else:
+        _read_mesh(obj, so)
+    return so
 
 
 def _skip(obj: Any, reason: str) -> Dict[str, str]:
     return {"name": obj.Name, "label": obj.Label, "reason": reason}
 
 
-def _premesh(obj: Any, coarseness: float) -> Tuple[Any, float, int]:
-    """A copy of the object's shape in global coordinates, meshed; returns (shape, tolerance, triangles)."""
-    src = obj.Shape
-    if src is None or src.isNull() or not src.Faces:
+def _premesh(source: Any, coarseness: float) -> Tuple[Any, float, int]:
+    """A meshed copy of a shape in its own coordinates (without the placement it is shown at); returns
+    (shape, tolerance, triangles). A copy, because meshing a shape changes the bounding box FreeCAD
+    reports for it, and with it what the document says about its objects."""
+    if not source.Faces:
         return None, 0.0, 0
-    shape = document_shape(obj)
+    shape = source.copy()
+    shape.Placement = type(shape.Placement)()
     diag = shape.BoundBox.DiagonalLength
     tol = max(diag * RELATIVE_DEFLECTION * coarseness, 1e-6)
     try:
@@ -250,7 +334,7 @@ def _premesh(obj: Any, coarseness: float) -> Tuple[Any, float, int]:
     return shape, tol, count
 
 
-def _read_shape(shape: Any, tol: float, so: SceneObject, edge_budget: List[int]) -> None:
+def _read_shape(shape: Any, tol: float, so: Geometry, edge_budget: List[int]) -> None:
     positions, indices = so.positions, so.indices
     face_tris, face_verts = so.face_tris, so.face_verts
     face_tris.append(0)

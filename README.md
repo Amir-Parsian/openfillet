@@ -45,7 +45,8 @@ model's replies are a scripted replay ([tools/demo](tools/demo/make_capabilities
 - **Guides:** [modelling](docs/modeling.md) · [holes](docs/holes.md) · [drawings](docs/drawings.md) ·
   [assemblies](docs/assemblies.md) · [sheet metal](docs/sheet-metal.md) · [simulation](docs/simulation.md) ·
   [stress](docs/fem.md) · [heat](docs/heat.md) · [flow](docs/cfd.md) · [dynamics](docs/dynamics.md) ·
-  [3D printing](docs/printing.md) · [CNC milling](docs/cam.md) · [turning](docs/turning.md) · [cost](docs/part-cost.md) · [all guides](docs/)
+  [3D printing](docs/printing.md) · [CNC milling](docs/cam.md) · [turning](docs/turning.md) · [cost](docs/part-cost.md) ·
+  [large models](docs/performance.md) · [all guides](docs/)
 - **Project:** [Benchmark](#benchmark) · [Architecture](#architecture) · [Development](#development) ·
   [Changelog](CHANGELOG.md) · [License](#license)
 

@@ -93,6 +93,11 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Changed
 
+- **Large assemblies are much faster, and slow models no longer freeze the app.** A part used several times is
+  meshed and sent to the 3D view once, and after a change only what changed is. With 200 parts, a changed
+  dimension shows after 0.7 seconds instead of 6. While FreeCAD computes, a line in the 3D view says which
+  feature it is at, and **Stop** takes the change back, now also for toolbar commands and edits in the
+  Properties panel. Measured figures and the practical limits: [docs/performance.md](docs/performance.md).
 - The MCP entry the README's examples add is called `openfillet` (it was `freecad`). Entries you already
   have keep working.
 

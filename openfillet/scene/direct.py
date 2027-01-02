@@ -19,9 +19,9 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from ..tools import assembly_api as api
-from ..tools.fc import (document_placement, document_shape, final_results, frame_placement, geo_parent, in_container,
-                        is_identity)
+from ..tools.fc import document_shape, final_results, frame_placement, geo_parent, in_container, is_identity, placed_shape
 from ..tools.registry import ToolError, ToolOutput
+from .shapes import same_geometry
 
 # The commands that have a preview: each changes the document only, within its transaction (no files, no
 # programs), and is quick enough to run while the user types.
@@ -36,28 +36,35 @@ MAX_TRIANGLES = 400000  # a preview is drawn coarser rather than late
 # previews
 # ----------------------------------------------------------------------
 
-def _shape(obj: Any) -> Any:
-    try:
-        shape = obj.Shape
-        return None if shape.isNull() else shape
-    except Exception:
-        return None
-
-
 def _matrix(pl: Any) -> List[float]:
     """A placement as a column-major 4 x 4 matrix, as the viewer's poses are."""
     rows = pl.toMatrix().A
     return [round(float(rows[r * 4 + c]), 9) for c in range(4) for r in range(4)]
 
 
-def _moved_only(before: Tuple[str, Any, Any], obj: Any) -> Optional[Any]:
-    """The motion that took an object to where it is now, if its geometry is still the same; else None."""
-    shape, was = _shape(obj), before[1]
-    if shape is None or was is None:
+def _look_at(obj: Any) -> Tuple[Any, Any]:
+    """An object before the command: its shape and where that is, or a key for a mesh. The shape is kept, so
+    that it is known again afterwards (see scene/shapes.py)."""
+    from .tessellate import _is_mesh, geometry_key
+
+    if _is_mesh(obj):
+        return None, geometry_key(obj)
+    try:
+        shape, placement = placed_shape(obj)
+        return (None, "") if shape.isNull() else (shape, placement)
+    except Exception:
+        return None, ""
+
+
+def _motion(before: Tuple[Any, Any], after: Tuple[Any, Any]) -> Optional[Any]:
+    """The motion that took an object from where it was to where it is now (the identity: it did not change
+    at all), if its geometry is still the same; else None."""
+    (was, old), (shape, new) = before, after
+    if was is None or shape is None:
         return None
     try:
-        motion = document_placement(obj).multiply(before[2].inverse())
-        return motion if shape.isPartner(was) or _same_after(was, motion, shape) else None
+        motion = new.multiply(old.inverse())
+        return motion if same_geometry(shape, was) or _same_after(was, motion, shape) else None
     except Exception:
         return None
 
@@ -81,28 +88,25 @@ def preview(ctx: Any, tool: Any, args: Dict[str, Any]) -> Dict[str, Any]:
     would be new or have another shape (a mesh payload), ``moved`` the parts that would only be somewhere
     else ([{name, matrix}], from where they are shown now) and ``hidden`` the names of the objects that
     would go or be replaced. The document is as it was afterwards. Runs on the FreeCAD thread."""
-    from .tessellate import _keys, build_scene, geometry_key, scene_objects
+    from .tessellate import build_scene, scene_objects
 
-    before: Dict[str, Tuple[str, Any, Any]] = {}
-    for o in scene_objects(ctx):
-        before[o.Name] = (geometry_key(o), _shape(o), document_placement(o))
+    before = {o.Name: _look_at(o) for o in scene_objects(ctx)}
 
     def look(result: Any) -> Dict[str, Any]:
         objs = scene_objects(ctx)
-        keys = _keys(objs)
         changed, moved = [], []
-        for obj, k in zip(objs, keys):
-            old = before.get(obj.Name)
-            if old is not None and old[0] == k[0]:
+        for obj in objs:
+            old, now = before.get(obj.Name), _look_at(obj)
+            if old is not None and old[0] is None and now == old:  # the same mesh
                 continue
-            motion = _moved_only(old, obj) if old is not None else None
+            motion = _motion(old, now) if old is not None else None
             if motion is None:
-                changed.append((obj, k))
+                changed.append(obj)
             elif not is_identity(motion, 1e-9):
                 moved.append({"name": obj.Name, "matrix": _matrix(motion)})
-        scene = build_scene([o for o, _ in changed], [k for _, k in changed], MAX_TRIANGLES)
+        scene = build_scene(changed, MAX_TRIANGLES)
         shown = {o.Name for o in objs}
-        hidden = [n for n in before if n not in shown] + [o.Name for o, _ in changed if o.Name in before]
+        hidden = [n for n in before if n not in shown] + [o.Name for o in changed if o.Name in before]
         if isinstance(result, ToolOutput):
             result = result.data
         return {"result": json.loads(json.dumps(result, default=str)), "scene": scene.payload(), "moved": moved,
