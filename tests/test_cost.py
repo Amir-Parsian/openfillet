@@ -41,6 +41,19 @@ def test_price_table_lookup():
     assert price_for("some-new-model") is None
 
 
+def test_the_claude_5_6_models_are_priced_so_a_budget_can_be_set():
+    from openfillet.bench.report import run_cost
+    from openfillet.bench.runner import report_prices
+
+    opus, sonnet = price_for("claude-opus-5-6"), price_for("claude-sonnet-5-6")
+    assert (opus.input, opus.output, opus.cached, opus.cache_write) == (4.0, 20.0, 0.2, 5.0)
+    assert (sonnet.input, sonnet.output, sonnet.cached, sonnet.cache_write) == (2.0, 10.0, 0.1, 2.5)
+    for model in ("claude-opus-5-6", "claude-sonnet-5-6"):
+        assert price_for(model).for_prompt(900000) == price_for(model)  # no surcharge for long prompts
+        # the benchmark refuses --budget for a model without a price
+        assert run_cost({}, report_prices(model, {"base_url": "https://api.anthropic.com"}, "live")) is not None
+
+
 def test_every_hosted_default_model_of_the_big_providers_has_a_price():
     from openfillet.llm.presets import PRESETS_BY_ID
 

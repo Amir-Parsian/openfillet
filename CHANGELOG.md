@@ -77,6 +77,8 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Fixed
 
+- Claude Opus 5.6 and Claude Sonnet 5.6 have their list prices: their costs are shown, and dollar budgets and
+  `openfillet bench --budget` work with them. They were "price unknown", and the benchmark refused a budget.
 - `generate_toolpaths` facing left the stock's corners standing when the stock had no margin. The tool now goes to
   the stock's edge, and the simulation warns about material left on a faced top.
 - `generate_toolpaths` mills steps and other floors that are open at the side from outside the part, also when
