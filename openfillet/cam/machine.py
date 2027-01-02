@@ -6,7 +6,8 @@ A project keeps its machines in ``cnc-machines.json`` (``MACHINES_FILE``)::
     {"default": "Shop VMC", "machines": {"Shop VMC": {"controller": "haas", "travel": [762, 406, 508], ...}}}
 
 :func:`check` validates the file and :func:`check_machine` one machine; both raise ValueError with what is
-wrong. The values reach a program that moves a real machine, so nothing is guessed or passed over: an
+wrong. A lathe (``"type": "lathe"``) has entries of its own (``LATHE_FIELDS``), and ``"default_lathe"`` names the
+one :mod:`openfillet.cam.lathe` posts for. The values reach a program that moves a real machine, so nothing is guessed or passed over: an
 unknown entry, a setting the controller has no code for, or a line of G-code that would change what the
 rest of the program means is refused.
 
@@ -20,7 +21,7 @@ import math
 import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from . import gcode
+from . import gcode, lathe
 from .feeds import Speeds
 
 MACHINES_FILE = "cnc-machines.json"
@@ -185,8 +186,120 @@ def check_tools(tools: Any) -> List[Dict[str, Any]]:
     return [out[n] for n in sorted(out)]
 
 
+# ----------------------------------------------------------------------
+# lathes
+# ----------------------------------------------------------------------
+
+LATHE_CHOICES: Dict[str, Sequence[str]] = {"type": ("lathe",), "controller": lathe.POSTS, "extension": EXTENSIONS,
+                                           "units": gcode.UNITS, "coolant": gcode.COOLANTS, "work_offset": WORK_OFFSETS}
+LATHE_NUMBERS: Dict[str, Tuple[float, float]] = {
+    "max_rpm": (100, 200000), "min_rpm": (0, 200000), "max_feed": (1, 200000), "rapid_rate": (100, 200000),
+    "max_diameter": (1, 10000), "max_length": (1, 100000)}
+LATHE_INTEGERS: Dict[str, Tuple[int, int]] = {"program_number": (1, 7999), "catcher_out": (3, 999), "catcher_in": (3, 999)}
+LATHE_FIELDS = tuple(LATHE_CHOICES) + tuple(LATHE_NUMBERS) + tuple(LATHE_INTEGERS) + (
+    "canned_cycles", "tool_change_at", "tools", "start_lines", "end_lines", "note")
+# a lathe tool's sizes: {kind: (needed, optional)}
+LATHE_TOOL: Dict[str, Tuple[Sequence[str], Sequence[str]]] = {
+    "rough turning": ((), ("nose_radius",)), "finish turning": ((), ("nose_radius",)),
+    "grooving": (("width",), ("nose_radius", "reach")), "parting": (("width",), ("nose_radius", "reach")),
+    "threading": ((), ("pitch",)), "drill": (("diameter",), ()), "boring": (("min_bore",), ("nose_radius", "bar")),
+    "internal grooving": (("width", "min_bore"), ("nose_radius", "reach")),
+    "internal threading": (("min_bore",), ("pitch",))}
+LATHE_SIZES: Dict[str, Tuple[float, float]] = {
+    "nose_radius": (0, 6), "width": (0.5, 20), "reach": (0.2, 200), "pitch": (0.2, 20), "diameter": (0.5, 200),
+    "min_bore": (1, 500), "bar": (1, 200)}
+
+
+def check_lathe_tools(tools: Any) -> List[Dict[str, Any]]:
+    """The tools in a lathe's turret: [{"number", "kind", sizes as in LATHE_TOOL}], by number."""
+    if not isinstance(tools, list):
+        raise ValueError("tools is a list of {number, kind, ...}")
+    out: Dict[int, Dict[str, Any]] = {}
+    for t in tools:
+        if not isinstance(t, dict):
+            raise ValueError("a lathe tool has a number and a kind")
+        number = _number("a tool's number", t.get("number"), 1, lathe.MAX_TOOL)
+        if number != int(number):
+            raise ValueError("a tool's number is a whole number")
+        number = int(number)
+        kind = t.get("kind")
+        if kind not in LATHE_TOOL:
+            raise ValueError("tool %d: a lathe's tool is one of %s" % (number, ", ".join(LATHE_TOOL)))
+        if number in out:
+            raise ValueError("tool number %d is given twice" % number)
+        needed, optional = LATHE_TOOL[kind]
+        given = {k: v for k, v in t.items() if k not in ("number", "kind") and v is not None}
+        wrong = sorted(set(given) - set(needed) - set(optional))
+        if wrong:
+            raise ValueError("tool %d: a %s tool has no %s; it takes %s" % (
+                number, kind, ", ".join(wrong), ", ".join(tuple(needed) + tuple(optional))))
+        for k in needed:
+            if k not in given:
+                raise ValueError("tool %d: give the %s tool's %s in mm" % (number, kind, k))
+        out[number] = dict({"number": number, "kind": kind},
+                           **{k: _number("tool %d's %s" % (number, k), v, *LATHE_SIZES[k]) for k, v in given.items()})
+        if out[number].get("width") and 2 * out[number].get("nose_radius", 0) > out[number]["width"]:
+            raise ValueError("tool %d: its corner radius is more than half its width" % number)
+    return [out[n] for n in sorted(out)]
+
+
+def check_lathe(name: str, data: Dict[str, Any]) -> Dict[str, Any]:
+    """One lathe's checked entries."""
+    unknown = sorted(set(data) - set(LATHE_FIELDS))
+    if unknown:
+        raise ValueError("a lathe has no %s; it has %s" % (", ".join(unknown), ", ".join(LATHE_FIELDS)))
+    if not data.get("controller"):
+        raise ValueError("say which controller %r has: %s" % (name, ", ".join(lathe.POSTS)))
+    out: Dict[str, Any] = {}
+    for key, value in data.items():
+        if value is None:
+            continue
+        if key in LATHE_CHOICES:
+            if value not in LATHE_CHOICES[key]:
+                raise ValueError("a lathe's %s is one of %s, not %r" % (key, ", ".join(LATHE_CHOICES[key]), value))
+            out[key] = value
+        elif key in LATHE_NUMBERS:
+            out[key] = _number(key, value, *LATHE_NUMBERS[key])
+        elif key in LATHE_INTEGERS:
+            if _number(key, value, *LATHE_INTEGERS[key]) != int(value):
+                raise ValueError("%s is a whole number" % key)
+            if key != "program_number" and int(value) in (3, 4, 5, 6, 7, 8, 9, 30, 98, 99):
+                raise ValueError("%s: M%d has another meaning" % (key, value))
+            out[key] = int(value)
+        elif key == "canned_cycles":
+            if not isinstance(value, bool):
+                raise ValueError("canned_cycles is true or false")
+            out[key] = value
+        elif key == "tool_change_at":
+            if not isinstance(value, (list, tuple)) or len(value) != 2:
+                raise ValueError("tool_change_at is [X as a diameter, Z] in mm from the work zero")
+            out[key] = [_number("tool_change_at", v, 0, 10000) for v in value]
+        elif key == "tools":
+            out[key] = check_lathe_tools(value)
+        elif key == "note":
+            out[key] = _text("note", value, 500)
+        else:  # start_lines, end_lines
+            if not isinstance(value, list) or len(value) > 20:
+                raise ValueError("%s is a list of up to 20 lines of G-code" % key)
+            out[key] = [check_line(line, key) for line in value]
+            for line in out[key]:
+                _check_numbers(line, key, out.get("controller") or data["controller"])
+    d = lathe.CONTROLS[out["controller"]]
+    if "program_number" in out and d["number"] is None:
+        raise ValueError("program_number is not available on %s: %s" % (d["name"], _NO_NUMBER))
+    if out.get("canned_cycles") and not d["canned"]:
+        raise ValueError("canned_cycles is not available on %s: its turning cycles are written out as moves" % d["name"])
+    if ("catcher_out" in out) != ("catcher_in" in out):
+        raise ValueError("a parts catcher has two M codes: catcher_out and catcher_in")
+    if out.get("min_rpm") and out.get("max_rpm") and out["min_rpm"] > out["max_rpm"]:
+        raise ValueError("min_rpm is above max_rpm")
+    return {k: out[k] for k in LATHE_FIELDS if k in out}
+
+
 def check_machine(name: str, data: Any) -> Dict[str, Any]:
     """One machine's checked entries."""
+    if isinstance(data, dict) and data.get("type") == "lathe":
+        return check_lathe(name, data)
     if not isinstance(data, dict):
         raise ValueError("machine %r is an object of settings" % name)
     unknown = sorted(set(data) - set(FIELDS))
@@ -241,9 +354,9 @@ def check(data: Any) -> Dict[str, Any]:
     """The checked contents of a machines file: {"default": name or None, "machines": {name: machine}}."""
     if not isinstance(data, dict) or not isinstance(data.get("machines", {}), dict):
         raise ValueError("a machines file holds {\"default\": name, \"machines\": {name: settings}}")
-    unknown = sorted(set(data) - {"default", "machines"})
+    unknown = sorted(set(data) - {"default", "default_lathe", "machines"})
     if unknown:
-        raise ValueError("unknown entries %s; a machines file has default and machines" % ", ".join(unknown))
+        raise ValueError("unknown entries %s; a machines file has default, default_lathe and machines" % ", ".join(unknown))
     machines: Dict[str, Any] = {}
     for name, m in (data.get("machines") or {}).items():
         label = _text("a machine's name", name, 60)
@@ -257,7 +370,19 @@ def check(data: Any) -> Dict[str, Any]:
     default = data.get("default")
     if default is not None and default not in machines:
         raise ValueError("the default machine %r is not in the file" % (default,))
-    return {"default": default, "machines": machines}
+    if default is not None and is_lathe(machines[default]):
+        raise ValueError("%r is a lathe: name it under default_lathe" % default)
+    out: Dict[str, Any] = {"default": default, "machines": machines}
+    turns = data.get("default_lathe")
+    if turns is not None:
+        if turns not in machines or not is_lathe(machines[turns]):
+            raise ValueError("the default lathe %r is not a lathe in the file" % (turns,))
+        out["default_lathe"] = turns
+    return out
+
+
+def is_lathe(m: Dict[str, Any]) -> bool:
+    return m.get("type") == "lathe"
 
 
 def find(machines: Dict[str, Any], name: str) -> Optional[str]:
@@ -361,8 +486,10 @@ def check_travel(segs: Sequence[gcode.Segment], travel: Sequence[float]) -> Opti
 
 
 def sample(m: Dict[str, Any], name: str = "") -> str:
-    """A short program as this machine gets it (a slot and two holes, one tapped if it is saved with rigid
+    """A short program as this machine gets it (a facing cut and a shoulder on a lathe; on a mill a slot and two holes, one tapped if it is saved with rigid
     tapping), to hold against one that is known to run on it."""
+    if is_lathe(m):
+        return lathe.sample(m, name)
     numbers = ToolNumbers(m.get("tools") or ())
     mill = gcode.Tool(numbers.take("end mill", 6), 6)
     drill = gcode.Tool(numbers.take("drill", 5), 5, "drill", material="hss")

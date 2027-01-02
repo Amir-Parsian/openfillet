@@ -89,7 +89,8 @@ The selected feature's row in the design tree has the same buttons: ↑ and ↓ 
 
 Select a sketch, or a sketch and a face of another object, and **Re-attach** puts the sketch on that face
 or on a base plane (XY, XZ, YZ), with an offset along the new plane's x, y and normal and a rotation; its
-geometry keeps its sketch coordinates and moves with it. A face that does not exist, a face that is not
+geometry keeps its sketch coordinates and moves with it. To change what the sketch contains, double-click it in the
+design tree: see [Drawing a sketch by hand](sketch-editor.md). A face that does not exist, a face that is not
 flat, a support that comes later in the Body or is built from the sketch itself are refused with the reason.
 
 ## Copilot tools

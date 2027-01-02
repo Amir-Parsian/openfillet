@@ -50,6 +50,7 @@ JSON API (all paths under ``/api``)::
     POST   /projects/<id>/chat                {message, selection?, camera?, attachments?: [aid]} -> {turn}
     POST   /projects/<id>/command             {tool, args} -> {tool, changed, result}: a toolbar command
                                            (fillet, measure, ...; service.COMMAND_TOOLS) run directly
+    POST   /projects/<id>/sketch              {action, session, rev, ...}: the sketch editor (sketches.py)
     POST   /projects/<id>/preview             {tool, args} -> {tool, result, scene, moved, hidden}: what such a
                                            command would do; the model is not changed (scene/direct.py)
     GET    /projects/<id>/placement?object=Box
@@ -175,6 +176,7 @@ ROUTES: List[Tuple[str, "re.Pattern[str]", str]] = [
         ("GET", r"/api/projects/%s/attachments/(?P<aid>[0-9a-f]{24})" % _PID, "attachment"),
         ("POST", r"/api/projects/%s/chat" % _PID, "chat"),
         ("POST", r"/api/projects/%s/command" % _PID, "command"),
+        ("POST", r"/api/projects/%s/sketch" % _PID, "sketch"),
         ("POST", r"/api/projects/%s/preview" % _PID, "preview"),
         ("GET", r"/api/projects/%s/placement" % _PID, "placement"),
         ("GET", r"/api/projects/%s/joints" % _PID, "joints"),
@@ -748,6 +750,9 @@ class Handler(BaseHTTPRequestHandler):
     def h_command(self, pid: str) -> None:
         data = self._body_json()
         self._json(self.svc.run_command(pid, data.get("tool"), data.get("args")))
+
+    def h_sketch(self, pid: str) -> None:
+        self._json(self.svc.sketches.handle(pid, self._body_json()))
 
     def h_preview(self, pid: str) -> None:
         data = self._body_json()

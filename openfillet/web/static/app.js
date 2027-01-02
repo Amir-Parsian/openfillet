@@ -139,7 +139,7 @@
       await api("POST", "/api/consent", { url: c.url, label: c.label, data_version: c.data_version }, true);
       return api(method, url, body, true);
     }
-    if (!res.ok) throw new Error((data && data.error) || `${res.status} ${res.statusText}`);
+    if (!res.ok) throw Object.assign(new Error((data && data.error) || `${res.status} ${res.statusText}`), { status: res.status });
     return data;
   }
 
@@ -1132,6 +1132,7 @@
     renderProjects();
     if (p.turn) listen(pid, p.turn.id);
     refreshModel(switched ? "open" : "reload");
+    if (window.CopilotSketch) window.CopilotSketch.project(pid);
     if (!state.rename) els.input.focus({ preventScroll: true });  // not away from a name being typed
   }
 
@@ -1510,6 +1511,19 @@
     });
     state.simReady = true;
     if (state.viewer) window.CopilotSimulation.toolsChanged(state.viewer.tools());
+  }
+
+  /** The sketch editor (sketch.js): drawing by hand over the 3D view. */
+  function wireSketch() {
+    if (!window.CopilotSketch) return;
+    window.CopilotSketch.init({
+      h, api, toast, treeNode, treeRoot: els.tree,
+      projectId: () => (state.project ? state.project.id : null),
+      viewer: () => state.viewer,
+      tree: () => (state.tree.data && state.tree.data.objects) || [],
+      changed: afterCommand,
+      showView: () => { if (els.viewerPane.hidden) setViewerCollapsed(false); },
+    });
   }
 
   function wireRibbon() {
@@ -2247,6 +2261,14 @@
         detail: "Reopen, rename or delete earlier conversations of this project",
         keywords: ["chats", "conversations", "archive", "old", "previous", "reopen", "history"] });
     }
+    if (window.CopilotSketch) {
+      for (const plane of ["XY", "XZ", "YZ"]) {
+        projectCmd(`sketch-${plane}`, `New sketch on ${plane}`, () => window.CopilotSketch.open({ plane }), {
+          detail: "Draw lines, rectangles, circles, arcs and slots by hand", searchOnly: plane !== "XY",
+          keywords: ["sketch", "draw", "drawing", "editor", "profile", "line", "rectangle", "circle", "2d"],
+          disabled: needProject || (window.CopilotSketch.active() ? "A sketch is open" : "") });
+      }
+    }
     projectCmd("stop", "Stop the copilot", stop, {
       detail: "Cancel its reply", keywords: ["cancel", "halt", "abort", "interrupt"],
       disabled: needProject || (state.busy ? "" : "The copilot is not working") });
@@ -2664,6 +2686,7 @@
     wireViewer();
     wireViewTools();
     wireTree();
+    wireSketch();
     wireRibbon();
     wireProperties();
     wireEdit();

@@ -34,7 +34,7 @@ def _fingerprint(ctx: FreeCADContext, obj) -> Tuple:
 
 def remember(ctx: FreeCADContext, obj, **values: Any) -> None:
     """Keep a process result for the part (slice_for_print's print time and filament, generate_toolpaths'
-    cutting time) for this session, so estimate_cost uses it while the part's shape is unchanged."""
+    and generate_lathe_program's cutting time) for this session, so estimate_cost uses it while the part's shape is unchanged."""
     try:
         fp = _fingerprint(ctx, obj)
         key = (obj.Document.Name, obj.Name)
@@ -595,8 +595,12 @@ def estimate(ctx: FreeCADContext, a: Dict[str, Any], obj=None) -> Dict[str, Any]
         if not t or not t["turned"]:
             raise ToolError(_not_turned(obj, t))
         mclass = costing.machining_class(category, name)
+        kept = recall(ctx, obj)
         out = costing.turning(g["volume"], t["length"], t["diameter"], t["turned_area"], t["other_area"],
-                              t["features"], density, float(price), mclass, used, qs, currency, t["share"])
+                              t["features"], density, float(price), mclass, used, qs, currency, t["share"],
+                              kept.get("turning_time_min"))
+        if kept.get("turning_time_min") is not None:
+            out["notes"].append("turning time from the last generate_lathe_program of this part")
         out["details"]["axis"] = [r(x) for x in t["direction"]]
     else:
         found = _flat(ctx, obj)

@@ -10,6 +10,10 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- **A sketch editor in the app**: draw and change sketches by hand on XY, XZ, YZ or a flat face, with snapping,
+  automatic constraints, dimensions you can type, dragging, trim, construction geometry and undo. FreeCAD's solver
+  works out every step, and the panel says what is still free and which constraints conflict. Finish goes on to
+  Extrude or Pocket. See [docs/sketch-editor.md](docs/sketch-editor.md).
 - **Build by hand in the app**, without asking the copilot: the ribbon and Ctrl+K add a box, cylinder, cone, sphere or
   tube (at a position or on the picked face, sizes with units), join, cut and intersect the picked solids, repeat
   and mirror a part, move and turn it with handles in the 3D view or typed values, and mate two parts of an
@@ -26,6 +30,13 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   control. A sample program shows the format before anything is cut. See
   [docs/cam.md](docs/cam.md#your-machine).
 - `generate_toolpaths` also posts for **Fanuc** and **Haas** controllers.
+- **Programs for a CNC lathe**: `generate_lathe_program` reads the profile of a round solid and writes the program that
+  turns it from bar or tube, for Fanuc, Haas or LinuxCNC: facing, roughing, finishing with nose radius compensation,
+  grooves, drilling and boring, outside and internal threads, parting off, and a second program for the chuck end when it
+  needs one. The program is read back and checked against the part, and `estimate_cost` uses its time. `cnc_machine`
+  saves a lathe with `type: "lathe"`. See [docs/turning.md](docs/turning.md).
+- `openfillet mcp --groups cam,recognition` offers an AI app the modelling tools and only the groups it needs: about 62 kB
+  of tool definitions instead of 285 kB.
 - **Rigid tapping**: `generate_toolpaths` taps the `hole` tool's threads with `tap` on Fanuc and Haas (`G84`, `G74`) and
   LinuxCNC (`G33.1`), and `spot_drill_diameter` spots the holes first and chamfers the threaded ones. `cnc_machine`
   saves whether the machine can (`rigid_tapping`), its taps and Fanuc's M code for it. For a tap that ends in a point,

@@ -45,7 +45,7 @@ model's replies are a scripted replay ([tools/demo](tools/demo/make_capabilities
 - **Guides:** [modelling](docs/modeling.md) · [holes](docs/holes.md) · [drawings](docs/drawings.md) ·
   [assemblies](docs/assemblies.md) · [sheet metal](docs/sheet-metal.md) · [simulation](docs/simulation.md) ·
   [stress](docs/fem.md) · [heat](docs/heat.md) · [flow](docs/cfd.md) · [dynamics](docs/dynamics.md) ·
-  [3D printing](docs/printing.md) · [CNC](docs/cam.md) · [cost](docs/part-cost.md) ·
+  [3D printing](docs/printing.md) · [CNC milling](docs/cam.md) · [turning](docs/turning.md) · [cost](docs/part-cost.md) ·
   [large models](docs/performance.md) · [all guides](docs/)
 - **Project:** [Benchmark](#benchmark) · [Architecture](#architecture) · [Development](#development) ·
   [Changelog](CHANGELOG.md) · [License](#license)
@@ -138,6 +138,10 @@ installing anything else.
   Extrude and Pocket. Material, colour, appearance, mass, measure, delete and view commands are always
   there, and **Ask copilot** suggests requests about the selection. For an assembly, **Explode**,
   **Board** and **Assemble** show its parts moved apart, lying side by side on a board, or assembled again.
+- **Sketches drawn by hand.** Draw lines, rectangles, circles, arcs and slots on a plane or a flat face, type
+  sizes as you go, constrain and drag them, and finish with Extrude or Pocket. FreeCAD's solver works out
+  every step and the app says in words what is still free or in conflict. See
+  [Drawing a sketch by hand](docs/sketch-editor.md).
 - **Looks for showing a design.** Give parts an appearance from a library of 64 (oak, brushed aluminium,
   glossy red plastic, glass, carbon fibre, marble) and put the model in an environment: ten are ready-made
   (studio, product white, dark showroom, daylight, sunset, night, workshop, gallery, neon, blueprint), or
@@ -225,7 +229,8 @@ About 120 tools, grouped by what they do, most with a link to their guide.
   move/rotate, copy, delete ([more modelling](docs/modeling.md))
 - edit in place: set any property from text with units or an expression, suppress features, reorder
   a Body's features and set its tip, re-attach sketches, trim and offset sketch geometry
-  (see [docs/editing.md](docs/editing.md))
+  (see [docs/editing.md](docs/editing.md)), or draw and change a sketch by hand in the app
+  ([sketch editor](docs/sketch-editor.md))
 - holes: clearance, tapped, counterbored and countersunk holes for metric screws (M1.6 to M24, coarse
   and fine), with sizes from ISO tables, inch screws (#0 to 2", UNC/UNF/UNEF/8-UN) from ASME tables, and
   pipe ports (BSP G/Rp/Rc, NPT; taper ports get a 1:16 tapered bore); radial holes into shafts;
@@ -294,6 +299,9 @@ About 120 tools, grouped by what they do, most with a link to their guide.
   probing on a touch plate or an air cut; the machining time with acceleration; a material-removal simulation that
   finds gouges and rapids through the stock; an SVG preview and a setup sheet. See
   [docs/cam.md](docs/cam.md).
+- CNC lathe programs for round parts, for Fanuc, Haas or LinuxCNC: the profile read from the solid, facing, roughing,
+  finishing with nose radius compensation, grooves, drilling and boring, threads and parting off, a second setup when
+  the chuck end needs one; each program read back and checked against the part. See [docs/turning.md](docs/turning.md).
 - slicing for 3D printing: G-code (or Prusa binary G-code, or a Bambu .gcode.3mf) from the slicer you
   have installed (PrusaSlicer, OrcaSlicer, Bambu Studio, ElegooSlicer; CuraEngine experimental) with its
   profile for your printer, with print time, filament and cost, and a bed-size check for common printers;
@@ -395,6 +403,9 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
 
 - Modelling: variable-radius fillets, extension and torsion springs, splitting with a curved surface
   ([more modelling](docs/modeling.md#limits)).
+- Sketch editor: splines and ellipses as drawing tools, fillet, extend, mirror and patterns inside the editor,
+  dragging several things at once, touch gestures; steps other than dragging take about half a second from
+  300 lines ([sketch editor](docs/sketch-editor.md#limits)).
 - Holes: holes on curved faces other than the outside of a cylinder, angled holes, taper threads modeled
   as helices, ISO 6410 thread lines in section views ([holes](docs/holes.md#limits)).
 - Text: several lines in one call, text inside bores or on cones and spheres, logos on curved faces
@@ -436,7 +447,8 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
   ([engineering calculations](docs/engineering.md#limits)).
 - CNC: setups on the part's sides (only top and bottom), countersinks and chamfers other than 45 degrees, 3D
   surfaces (only flat floors and vertical walls), more than one end mill per program
-  ([CAM](docs/cam.md#limits)).
+  ([CAM](docs/cam.md#limits)); lathes with driven tools, a sub-spindle or a tailstock
+  ([turning](docs/turning.md#limits)).
 - The add-on's panel has no version history; its **Undo turn** goes back one request at a time
   ([history](docs/history.md)).
 - FreeCAD from Flatpak or snap cannot be the engine (see [Install and start](#install-and-start)).
@@ -797,6 +809,8 @@ How you work in the app:
    - **Faces:** Hole (one flat face; screw clearance, tapped or plain, at the point you clicked or the
      face's centre, through or to a depth, with a counterbore or countersink) and Shell (hollow the
      part, leaving the selected faces open).
+   - **Nothing selected, a flat face or a sketch:** New sketch, Sketch on face and Edit sketch open the
+     [sketch editor](docs/sketch-editor.md); double-clicking a sketch in the design tree does too.
    - **Sketch:** Extrude (along the sketch's normal, reversed or both sides) and Pocket (sketches in a
      Body).
    - **Feature:** Suppress or Unsuppress, Move (before or after another feature of its Body) and Set
@@ -1049,6 +1063,7 @@ quoted path with a backslash (`"C:\cad\"`), because `\"` is a literal quote ther
 | `--root DIR` | Keep the file tools (imports, exports, drawings, bill of materials) and `manage_document` inside this folder. Relative paths start there. |
 | `--allow-python` | Offer `run_python`. It is off by default because it runs any code with your permissions, and only the client's approval prompt guards it. `--root` does not confine it. |
 | `--disable TOOL` | Don't offer this tool (repeatable). |
+| `--groups GROUP,...` | Offer the modelling tools and only these groups of the others, such as `cam,recognition`. All the tools' definitions are about 285 kB, which a client may put in every request; with those two groups it is about 62 kB. `core` offers the modelling tools alone. A wrong name lists the groups. |
 | `--freecad PATH` | The FreeCAD to run in: its program, installation folder or macOS app bundle (default: the one the app uses). |
 
 To try the server, run the [MCP Inspector](https://github.com/modelcontextprotocol/inspector):
@@ -1170,7 +1185,8 @@ openfillet/
   cfd/        flow analysis (standard library, no FreeCAD): the OpenFOAM case, finding and checking
               OpenFOAM, reading its results, forces and flows
   cam/        CNC without FreeCAD: feeds and speeds, G-code posting and timing, the SVG preview and the
-              material-removal simulation (the toolpaths come from FreeCAD's CAM workbench)
+              material-removal simulation (the toolpaths come from FreeCAD's CAM workbench); lathe programs
+              from the plan of the cuts to the check
   slicing/    finding and running an installed slicer, its profiles, 3MF writing, print estimates
   desktop/    the desktop app: FreeCAD discovery, the engine process, the window, the launcher
   gui/        Qt dock panel, settings dialog, main-thread executor, FreeCAD commands (the add-on)

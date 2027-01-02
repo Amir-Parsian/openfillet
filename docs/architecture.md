@@ -30,7 +30,7 @@
 | `tools` | `llm.types`, `drawing2d`, `dynamics`, `cfd`, `cam`, `slicing`; `scene` (plots, pictures) and FreeCAD imported lazily | Registry, validation, FreeCAD tool modules |
 | `dynamics` | stdlib | Rigid-body simulation: bodies, joints, springs, contact, the time stepper; assemblies as plain data in, reports out (no FreeCAD). Also the model as bodies and joints for the page's hands-on mode |
 | `cfd` | stdlib | Flow analysis: fluids, the OpenFOAM case, finding and running OpenFOAM, reading its mesh and fields, forces and flows (no FreeCAD) |
-| `cam` | stdlib | Feeds and speeds, G-code posting (per controller and per machine) and timing, the SVG preview, the material-removal simulation (no FreeCAD; the toolpaths come from FreeCAD's CAM workbench in `tools/cam_tools.py`) |
+| `cam` | stdlib | Feeds and speeds, G-code posting (per controller and per machine) and timing, the SVG preview, the material-removal simulation (no FreeCAD; the toolpaths come from FreeCAD's CAM workbench in `tools/cam_tools.py`); lathe programs, planned, posted and checked |
 | `slicing` | stdlib; `desktop.freecad`'s path helpers | Finding and running an installed slicer, its profiles, 3MF writing, results and the estimate without a slicer (no FreeCAD) |
 | `agent` | `llm`, `tools` | UI-agnostic loop with event callbacks and an executor hook |
 | `scene` | `tools`, `dynamics`; FreeCAD imported lazily | The model as named triangles, colours, software renderer, PNG; the page's design tree and properties; the appearance library, environments and the picture renderer; the model read for hands-on mode |
@@ -364,6 +364,7 @@ the web app, and the whole format layer is unit-tested without FreeCAD.
   through `resolve_path` and replaces a file only with `overwrite`. A saved machine's own start and end
   lines are the only G-code that comes from text: `openfillet/cam/machine.py` takes them word by word from a
   list of what is allowed, when they are saved and each time the file is read. See docs/cam.md.
+  `generate_lathe_program` does the same with its own planner and poster (`openfillet/cam/turning.py`, `lathe.py`).
 
 ### Holes and standard sizes
 - `tools/standards.py` holds the size tables as plain data, with their sources: coarse pitch, tap drills,
@@ -654,7 +655,10 @@ G-code (with acceleration-aware timing), one entry of `DIALECTS` per controller;
 the project's machines (`cnc-machines.json`, kept by `cnc_machine`) and turns one into overrides of its
 controller's entry, T numbers, feed limits and a travel check; `openfillet/cam/preview.py` draws it as SVG and
 `openfillet/cam/simulate.py` removes material on a height map to check it against the part; all four are pure
-Python and testable without FreeCAD. Milling adds drilling time from
+Python and testable without FreeCAD. Turning: `tools/lathe_tools.py` cuts the solid along its axis and reads the outline as
+lines and arcs; `openfillet/cam/turning.py` plans the cuts on that profile (what a tool feeding towards the chuck reaches,
+and the grooves below it), and `openfillet/cam/lathe.py` posts them, reads the program back and turns the stock on a
+grid with it, also without FreeCAD. Milling adds drilling time from
 `recognition_tools.recognize` and the hole and thread tools' records (`drawing_geometry.hole_metadata`); flat
 plates are found from their faces (constant thickness, cut square); `shop_rates` keeps `shop-rates.json` in the
 project folder, merged under each call's own rates; `slice_for_print` and `generate_toolpaths` leave their
@@ -901,6 +905,17 @@ is the same page the web app serves, so there is one UI to maintain.
   tree's feature buttons and sends each edit as a ribbon command (`set_property`, `suppress_feature`,
   `reorder_feature`, `set_tip`, `reattach_sketch` are in `COMMAND_TOOLS`), so it gets the same undo step,
   rollback, save and note for the copilot. See [editing.md](editing.md).
+- **Sketch editor.** `POST /api/projects/<id>/sketch` (`web/sketches.py`) opens a session, and
+  `tools/sketch_session.py` copies the sketch into a hidden, temporary FreeCAD document. Each step (add,
+  constrain, trim, drag) changes that copy and FreeCAD's solver works it out; what is free is found by asking
+  the solver to move each point a little. The model is not touched until Finish, which writes the sketch in one
+  transaction (rolled back if a dependent feature fails) and saves one version with a note for the copilot, like a
+  ribbon command. Undo inside the editor restores snapshots of the copy. Each request names the revision it was
+  made for; one for an older revision is refused (412) and the page takes the current state.
+  `static/sketch.js` draws an SVG over the 3D view and keeps one drag request in flight, always sending the
+  newest position; `static/sketchmath.js` has the picking, snapping and inferred constraints, without the page, so
+  node tests it. `tools/sketch_words.py` puts constraints and what is free in words. See
+  [sketch-editor.md](sketch-editor.md).
 - **Search (Ctrl+K).** `static/search.js` is a command palette: a modal `<dialog>` with a combobox
   and a listbox (`aria-activedescendant`), and the matching. Text is folded (case, accents,
   separators) to one UTF-16 unit per code point, so match positions are positions in the shown text.
