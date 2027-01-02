@@ -86,6 +86,8 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Fixed
 
+- On FreeCAD 26.3, `generate_toolpaths` moved from one pocket or cut-out to the next 3 mm above the stock, whatever
+  `clearance` said, which could hit clamps or vise jaws. These moves now run at the clearance height, as on FreeCAD 1.0.
 - macOS with Python from python.org: `openfillet models`, `openfillet install-freecad` and everything else that
   runs outside FreeCAD failed with `CERTIFICATE_VERIFY_FAILED`, because this Python has no certificates of its own.
   OpenFillet now uses those of macOS. When a certificate still can't be checked, the message says what to do.

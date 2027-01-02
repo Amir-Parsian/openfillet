@@ -574,6 +574,24 @@ def test_clearance_height(run, doc, root, Part, App):
     assert made("call.nc", clearance=8)[1] == pytest.approx(8)
 
 
+@pytest.mark.parametrize("args", [{}, {"strategy": "adaptive"}, {"smaller_tools": [2]}], ids=["offset", "adaptive", "rest"])
+def test_clearance_height_between_features(run, doc, root, Part, App, args):
+    """From one pocket or cut-out to the next the tool crosses stock that stays, and whatever clamps it."""
+    shape = Part.makeBox(120, 80, 12)
+    for x in (10, 90):
+        shape = shape.cut(Part.makeBox(20, 20, 5, App.Vector(x, 10, 7))).cut(Part.makeBox(20, 20, 12, App.Vector(x, 50, 0)))
+    obj = doc.addObject("Part::Feature", "Pair")
+    obj.Shape = shape
+    doc.recompute()
+    res = run("generate_toolpaths", object="Pair", material="aluminium", tool_diameter=6, stock_top=1, clearance=30, **args)
+    across = {}  # by operation: the lowest rapid that goes further than the 20 mm a pocket or cut-out is wide
+    for s in gcode.parse(read(root, res))[3:]:
+        if s.kind == "rapid" and math.hypot(s.end[0] - s.start[0], s.end[1] - s.start[1]) > 30:
+            across[s.op] = min(across.get(s.op, math.inf), s.start[2], s.end[2])
+    assert any(op.startswith("Pocket to Z7") for op in across) and "Profile of the cut-outs" in across
+    assert across == {op: pytest.approx(30) for op in across}
+
+
 @pytest.mark.parametrize("strategy", ["offset", "adaptive"])
 def test_floors_under_an_overhang_are_left(run, doc, root, Part, App, strategy):
     """The tool never cuts through the overhang: only what is open from above is milled."""
