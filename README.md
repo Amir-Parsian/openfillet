@@ -872,6 +872,10 @@ How it behaves:
   and a thumbnail, and restores (as a new version) or downloads any of them. The copilot is told with
   your next message. Old versions are pruned past `history_max_versions` (100) or `history_max_mb`
   (1024) in `config.json`; see [docs/history.md](docs/history.md).
+- **Review a design together.** **Review** pins comments to faces and parts, shows two versions over each
+  other with what changed, and notes who approved a version (a note, not a signature). *Send for review* makes one file
+  that opens in any browser, without OpenFillet, FreeCAD or a network; the comments come back as a small file
+  and are merged with yours. See [docs/review.md](docs/review.md).
 - **Conversations are kept.** **⋯ → New conversation** archives the current one; **⋯ → Conversations**
   lists them to reopen, rename or delete. Reopening brings back the chat and its compaction for the
   copilot; the model is the project's and stays as it is (restore a version for an earlier model).

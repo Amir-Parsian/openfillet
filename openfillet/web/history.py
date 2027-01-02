@@ -49,7 +49,7 @@ import threading
 import time
 import uuid
 import zipfile
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Collection, Dict, List, Optional, Tuple
 
 from .store import StoreError
 
@@ -136,7 +136,10 @@ def _objects(path: str) -> Optional[set]:
 class ModelHistory:
     """The versions of one project's model. Thread-safe; every change is written to disk at once."""
 
-    def __init__(self, project_dir: str, model_file: str = "model.FCStd") -> None:
+    def __init__(self, project_dir: str, model_file: str = "model.FCStd",
+                 keep: Optional[Callable[[], Collection[Tuple[int, str]]]] = None) -> None:
+        """``keep`` names versions, as (id, hash), that are never pruned (the approved ones, see review.py)."""
+        self.keep = keep
         self.dir = os.path.join(project_dir, HISTORY_DIR)
         self.model_path = os.path.join(project_dir, model_file)
         self.ext = os.path.splitext(model_file)[1] or ".FCStd"
@@ -385,8 +388,14 @@ class ModelHistory:
         def total() -> int:
             return sum(v["size"] for v in {v["hash"]: v for v in data["versions"]}.values())
 
+        protected: Any = None
         while len(data["versions"]) > 1 and (len(data["versions"]) > max_versions or total() > max_bytes):
-            oldest = next(v for v in data["versions"] if v["id"] != data["current"])
+            if protected is None:
+                protected = set(self.keep()) if self.keep is not None else set()
+            oldest = next((v for v in data["versions"] if v["id"] != data["current"]
+                           and (v["id"], v["hash"]) not in protected), None)
+            if oldest is None:
+                break
             data["versions"].remove(oldest)
         ids = {v["id"] for v in data["versions"]}
         data["redo"] = [i for i in data["redo"] if i in ids]

@@ -358,6 +358,11 @@ the web app, and the whole format layer is unit-tested without FreeCAD.
   through `resolve_path` and replaces a file only with `overwrite`. A saved machine's own start and end
   lines are the only G-code that comes from text: `openfillet/cam/machine.py` takes them word by word from a
   list of what is allowed, when they are saved and each time the file is read. See docs/cam.md.
+- A review file comes from somebody else (`openfillet/web/review_package.py`). OpenFillet reads the data
+  block in it and never runs, shows or serves its page. Everything is rebuilt from known fields: text through
+  `openfillet/untrusted.py`, sizes limited, and no triangle may refer outside its arrays. The page shows names
+  and comments as text only. A comment reaches the model only when the user puts it into the message box
+  and sends it, quoted as the reviewer's words. See [Design review](#design-review).
 
 ### Holes and standard sizes
 - `tools/standards.py` holds the size tables as plain data, with their sources: coarse pitch, tap drills,
@@ -944,6 +949,52 @@ is the same page the web app serves, so there is one UI to maintain.
   be a loopback name (DNS-rebinding guard). Upload names are reduced to a plain file name, and file
   paths are checked against the project folder (symlinks resolved). Pages get a strict
   Content-Security-Policy, and the UI renders model output through an escaping Markdown subset only.
+
+### Design review
+
+The question was how several people can review a design when OpenFillet runs on one person's computer, without
+a service or accounts. One person, the owner, changes the model; the reviewers (a colleague, a customer,
+a machine shop) look and comment, and many of them have neither OpenFillet nor FreeCAD.
+
+| Option | The design gets there as | Comments come back as | Two people changed things |
+|---|---|---|---|
+| **A file that travels** (chosen) | one HTML page with triangles and comments | a small file with the new entries | comments merge; the model has one owner |
+| A shared folder or Git repository | the project folder | files in the same folder | comments merge; two edited `model.FCStd` are a conflict nobody can merge |
+| The `.ofproj` archive both ways | the whole project | the whole project | a second project, compared by hand |
+
+The archive fails on two counts: it sends the conversation and every file to someone who only has to
+look, and what comes back cannot be merged. The shared folder needs OpenFillet, FreeCAD and access to the
+folder on both sides, which shuts out most reviewers, and the app locks a project for one program at a
+time. The file needs a browser. It asks the user to send and receive files by hand, which is the price
+of having no service.
+
+The shared folder still gets what it needs at no cost: each entry is a file of its own, so a
+synchroniser or Git only ever sees new files. The model is never merged; whoever changed a copy sends an `.ofproj`.
+
+- **Entries** (`web/review_store.py`): comments, replies, states, approvals and withdrawals, in
+  `<project>/review/entries/<id>.json`. They are added and never changed, so merging is the union by id: in any
+  order, any number of times. An entry that has another's id but other content is kept beside it under a
+  new id. Deleting is local; a marker in `review/deleted/` keeps the entry from coming back.
+- **No clock decides.** A state lists the entries its author had seen. A comment is resolved only while
+  every state that no other has seen says so and every reply was seen (`static/reviewmath.js`), so
+  "resolved" that crossed with a reply leaves the comment open.
+- **Anchors.** FreeCAD numbers faces anew when a model changes. A comment on `Face3` also keeps the face's area
+  and centre of mass, and is found again by them.
+- **Comparing** (`scene/snapshot.py`, `web/review_compare.py`). A version is opened from its file in a
+  document of its own and read as plain data: triangles, measures from FreeCAD's shapes, parameters. Two of
+  them are compared without FreeCAD. Faces are paired by the same marks as the anchors. Snapshots are
+  cached by the version's fingerprint.
+- **The package** (`web/review_package.py`) is one HTML page with the app's own viewer and review window in it.
+  Its Content-Security-Policy allows those scripts by their hashes and no connection of any kind. Version
+  labels are left out, because they are the requests the user typed. What the user is shown before
+  saving is read back from the finished bytes, not from what went in.
+- **A reply finds its project** by a design id (`review/design.json`) that copies of a project share. When
+  two projects here are copies of each other, the app asks instead of guessing.
+- **Approval** is an entry like the others, and is called a note everywhere: nothing proves who wrote it.
+  `ModelHistory` keeps approved versions when it prunes.
+
+Reviews received from others are in `<data>/reviews/<id>/`, named by a hash of their content, so opening a file
+twice finds the same one. User guide: [review.md](review.md).
 
 ## Drawings (TechDraw)
 

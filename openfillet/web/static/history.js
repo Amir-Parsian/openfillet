@@ -218,6 +218,9 @@
       if (v.current) badges.append(h("span", { class: "hist-badge current", text: "Current" }));
       else if (v.undone) badges.append(h("span", { class: "hist-badge undone", text: "Undone · Redo brings it back", title: "Redo goes forward to this version" }));
       else if (!v.on_line) badges.append(h("span", { class: "hist-badge branch", text: "Replaced", title: "Undone, then replaced by a newer change. Restore it to get it back." }));
+      if (v.approved && v.approved.length) {
+        badges.append(h("span", { class: "hist-badge current", text: `✓ Approved by ${v.approved.join(", ")}`, title: "A note in the review, not a signature" }));
+      }
       const kind = SOURCES[v.source] || v.source;
       let title = v.label || kind;
       let detail = "";
@@ -237,13 +240,18 @@
         class: "btn hist-small", href: url(`/history/${v.id}/model`), download: "",
         title: "Download this version as a FreeCAD file", text: "Download",
       });
+      const compare = window.CopilotReview && !v.current ? h("button", {
+        type: "button", class: "btn hist-small", text: "Compare",
+        title: "What changed between this version and the current one",
+        onclick: () => { els.history.close(); window.CopilotReview.open(0, v.id); },
+      }) : null;
       const row = h("li", { class: `hist-item${v.current ? " current" : ""}${v.on_line ? "" : " off-line"}`, "data-id": v.id },
         thumb,
         h("div", { class: "hist-text" },
           h("div", { class: "hist-title", title: v.label || "", text: short(title, 160) }),
           detail ? h("div", { class: "hist-detail muted small", title: v.label, text: detail }) : null,
           h("div", { class: "hist-meta muted small", title: new Date(v.time * 1000).toLocaleString() }, meta.join(" · "), badges)),
-        h("div", { class: "hist-actions" }, restoreBtn, download));
+        h("div", { class: "hist-actions" }, restoreBtn, compare, download));
       list.append(row);
     }
     renderButtons();
