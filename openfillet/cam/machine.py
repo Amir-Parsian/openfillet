@@ -155,12 +155,12 @@ def _check_numbers(line: str, name: str, controller: str) -> None:
 
 def check_tools(tools: Any) -> List[Dict[str, Any]]:
     """The tools in a machine's magazine: [{"number", "kind", "diameter"}], by number; a tap also has its
-    "pitch" and, for left-hand threads, "left_hand": true."""
+    "pitch" and, for left-hand threads, "left_hand": true. "point" is the length of a tap's pointed end."""
     if not isinstance(tools, list):
         raise ValueError("tools is a list of {number, kind, diameter}")
     out: Dict[int, Dict[str, Any]] = {}
     for t in tools:
-        if not isinstance(t, dict) or set(t) - {"number", "kind", "diameter", "pitch", "left_hand"}:
+        if not isinstance(t, dict) or set(t) - {"number", "kind", "diameter", "pitch", "left_hand", "point"}:
             raise ValueError("a tool has a number, a kind and a diameter, and a tap a pitch")
         number = _number("a tool's number", t.get("number"), 1, 999)
         if number != int(number):
@@ -178,8 +178,10 @@ def check_tools(tools: Any) -> List[Dict[str, Any]]:
                 raise ValueError("tool %d: left_hand is true or false" % number)
             if t.get("left_hand"):
                 out[int(number)]["left_hand"] = True
-        elif t.get("pitch") is not None or t.get("left_hand"):
-            raise ValueError("tool %d: only a tap has a pitch or is left-hand" % number)
+            if t.get("point") is not None:
+                out[int(number)]["point"] = _number("tap %d's point in mm" % number, t["point"], 0, 20)
+        elif t.get("pitch") is not None or t.get("left_hand") or t.get("point") is not None:
+            raise ValueError("tool %d: only a tap has a pitch or a point, or is left-hand" % number)
     return [out[n] for n in sorted(out)]
 
 
@@ -301,11 +303,19 @@ class ToolNumbers:
     def has(self, kind: str, diameter: float) -> bool:
         return any(t["kind"] == kind and abs(t["diameter"] - diameter) < SAME_DIAMETER for t in self.tools)
 
-    def take(self, kind: str, diameter: float, pitch: Optional[float] = None, left_hand: bool = False) -> int:
+    def _own(self, kind: str, diameter: float, pitch: Optional[float], left_hand: bool) -> Optional[Dict[str, Any]]:
         near = [t for t in self.tools if t["kind"] == kind and abs(t["diameter"] - diameter) < SAME_DIAMETER
                 and (pitch is None or abs(t["pitch"] - pitch) < SAME_PITCH) and bool(t.get("left_hand")) == left_hand]
-        if near:
-            return min(near, key=lambda t: abs(t["diameter"] - diameter))["number"]
+        return min(near, key=lambda t: abs(t["diameter"] - diameter)) if near else None
+
+    def tap_point(self, diameter: float, pitch: float, left_hand: bool = False) -> Optional[float]:
+        """How long the pointed end of the tap in the magazine is; None when that is not known."""
+        return (self._own("tap", diameter, pitch, left_hand) or {}).get("point")
+
+    def take(self, kind: str, diameter: float, pitch: Optional[float] = None, left_hand: bool = False) -> int:
+        own = self._own(kind, diameter, pitch, left_hand)
+        if own:
+            return own["number"]
         number = next(n for n in range(1, len(self.taken) + 2) if n not in self.taken)
         self.taken.add(number)
         if self.tools:

@@ -653,6 +653,18 @@ def test_rigid_tapping_with_a_spot_drill(run, doc, root, Part, App):
         tools=[{"number": 9, "kind": "tap", "diameter": 6, "pitch": 1.0}])
     own = run("generate_toolpaths", path="own.nc", **args)
     assert not any("rigid tapping needs" in w for w in own["warnings"]) and "T9 M6" in read(root, own)
+
+    # the point of a tap: nobody said, saved with the tap, or given for all
+    assert "the depth for M4-6H-LH, M6-6H is for a tap with a flat end" in said
+    run("cnc_machine", name="VMC", tools=[{"number": 9, "kind": "tap", "diameter": 6, "pitch": 1.0, "point": 2.5}])
+    own = run("generate_toolpaths", path="point.nc", **args)
+    assert "the depth for M4-6H-LH is for" in " ".join(own["warnings"])
+    assert ops(own)["Tap 3 holes, M6-6H"]["min_z"] == pytest.approx(-15.5)
+    assert ops(own)["Drill 3 holes, 5 mm"]["min_z"] < -16.5
+    own = run("generate_toolpaths", path="flat.nc", tap_point=0, **args)
+    assert not any("flat end" in w for w in own["warnings"])
+    assert ops(own)["Tap 3 holes, M6-6H"]["min_z"] == pytest.approx(-13)
+
     run("cnc_machine", name="VMC", rigid_tapping=False)
     for more, why in (({}, "without rigid tapping"), ({"machine": "none", "post": "grbl"}, "no rigid tapping on Grbl"),
                       ({"machine": "none", "post": "haas", "thread_mill_diameter": 2}, "not both")):
