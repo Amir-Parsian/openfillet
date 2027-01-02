@@ -52,22 +52,37 @@ def test_stage(tmp_path, target):
     assert not (site / "pip").exists()  # pruned
     if windows:
         assert not (stage / "python" / "Lib" / "test").exists() and not (stage / "python" / "tcl").exists()
-        assert (stage / "bin" / "openfillet.cmd").read_text().startswith('@"%~dp0..\\python\\python.exe" -s -E -m openfillet')
+        assert (stage / "bin" / "openfillet.cmd").read_text().startswith('@"%~dp0..\\python\\python.exe" -I -m openfillet')
         assert (stage / "openfillet.ico").is_file()
     else:
         lib = stage / "python" / "lib"
         assert not (lib / "tcl8.6").exists() and not (lib / "python3.12" / "tkinter").exists()
         assert sorted(os.listdir(str(lib / "python3.12" / "lib-dynload"))) == ["_ssl.so"]
     if target == "linux-x86_64":
-        assert "-m openfillet" in (stage / "AppRun").read_text() and os.access(str(stage / "AppRun"), os.X_OK)
+        assert " -I -m openfillet " in (stage / "AppRun").read_text() and os.access(str(stage / "AppRun"), os.X_OK)
         assert "Exec=OpenFillet" in (stage / "openfillet.desktop").read_text()
         assert (stage / "openfillet.png").is_file()
     if target == "macos-arm64":
         contents = stage.parent
         info = plistlib.loads((contents / "Info.plist").read_bytes())
         assert info["CFBundleExecutable"] == "OpenFillet" and info["CFBundleShortVersionString"] == build_bundle.version()
-        assert "openfillet.desktop.launcher" in (contents / "MacOS" / "OpenFillet").read_text()
-        assert "-m openfillet " in (stage / "bin" / "openfillet").read_text()
+        assert " -I -m openfillet.desktop.launcher" in (contents / "MacOS" / "OpenFillet").read_text()
+        assert " -I -m openfillet " in (stage / "bin" / "openfillet").read_text()
+
+
+def test_the_python_is_told_apart_where_case_does_not_matter(tmp_path, monkeypatch):
+    """macOS finds the folder "lib" as "Lib" too, which is where Python for Windows keeps its library."""
+    real = os.path.isdir
+
+    def isdir(path):
+        folder, name = os.path.split(str(path))
+        return real(path) or real(folder) and any(
+            n.lower() == name.lower() and real(os.path.join(folder, n)) for n in os.listdir(folder))
+
+    monkeypatch.setattr(os.path, "isdir", isdir)
+    site = build_bundle.unpack_python(fake_archive(str(tmp_path / "python.tar.gz"), False), str(tmp_path / "root"))
+    assert site == str(tmp_path / "root" / "python" / "lib" / "python3.12" / "site-packages")
+    assert not (tmp_path / "root" / "python" / "lib" / "tcl8.6").exists()  # and it is made smaller
 
 
 def test_the_installation_is_recognised(tmp_path):

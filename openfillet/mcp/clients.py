@@ -58,8 +58,8 @@ def server_command(environ: Optional[Dict[str, str]] = None, executable: Optiona
     if kind == "appimage" and environ.get("APPIMAGE"):  # the mounted folder goes away with the process
         return environ["APPIMAGE"], [], {}
     exe = _console_python(executable or sys.executable)
-    if kind in ("windows", "macos"):  # -s -E: the user's own Python settings cannot reach the bundled one
-        return exe, ["-s", "-E", "-m", "openfillet"], {}
+    if kind in ("windows", "macos"):  # -I: see packaging/build_bundle.py
+        return exe, ["-I", "-m", "openfillet"], {}
     folder = os.path.dirname(exe)
     for name in (("openfillet.exe",) if os.name == "nt" else ("openfillet",)):
         launcher = os.path.join(folder, name)

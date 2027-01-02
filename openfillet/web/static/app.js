@@ -1393,8 +1393,13 @@
       m.loading = false;
       if (done) done();
       if (m.again) { const again = m.again; m.again = null; refreshMesh(again); }
-      // the model may have changed: read the shown properties again (after load() dropped stale picks)
-      else if (state.project && state.project.id === pid) updateProperties(true);
+      // the model may have changed: read the shown properties again, once load() has dropped stale picks and
+      // the tree the objects that are gone (a deleted joint changes nothing in the view: this is done first)
+      else {
+        Promise.resolve(state.tree.asked).then(() => {
+          if (!m.loading && state.project && state.project.id === pid) updateProperties(true);
+        });
+      }
       if (state.project && state.project.id === pid) {
         refreshResults();
         if (window.CopilotSimulation && state.simReady) window.CopilotSimulation.refresh();  // the dynamics run, the studies
@@ -1518,6 +1523,7 @@
       treeNode, treePath,
       tree: () => (state.tree.data && state.tree.data.objects) || [],
       changed: afterCommand, viewChanged, ask: askCopilot,
+      toggleHandsOn, showView: () => { if (els.viewerPane.hidden) setViewerCollapsed(false); },
       filesChanged: () => { if (state.project) refreshMeta(state.project.id); },
     });
     state.ribbonReady = true;
@@ -1706,6 +1712,7 @@
     refreshTree();
     refreshMesh(reason);
     if (window.CopilotHistory) window.CopilotHistory.changed();  // Undo/Redo and the version history
+    if (window.CopilotBuild) window.CopilotBuild.modelChanged();  // the assemblies' joints
   }
 
   // ------------------------------------------------------------------
@@ -1761,12 +1768,19 @@
   }
 
   /** Fetch the design tree when it changed (the server answers 304 otherwise). */
-  async function refreshTree() {
+  /** Read the design tree again. Resolves when it is up to date. */
+  function refreshTree() {
     const t = state.tree;
-    if (!state.project) return;
-    const pid = state.project.id;
-    if (t.loading) { t.again = true; return; }
+    if (!state.project) return Promise.resolve();
+    if (t.loading) { t.again = true; return t.asked; }
     t.loading = true;
+    t.asked = readTree();
+    return t.asked;
+  }
+
+  async function readTree() {
+    const t = state.tree;
+    const pid = state.project.id;
     try {
       const headers = {};
       if (t.etag && t.pid === pid) headers["If-None-Match"] = t.etag;
@@ -1786,7 +1800,7 @@
       if (state.project && state.project.id === pid && t.pid !== pid) { t.error = err.message; renderTree(); }
     } finally {
       t.loading = false;
-      if (t.again) { t.again = false; refreshTree(); }
+      if (t.again) { t.again = false; await refreshTree(); }
     }
   }
 
@@ -2256,6 +2270,12 @@
       keywords: ["import", "open", "restore", "backup", "archive", "load", "ofproj"] });
     projectCmd("delete", "Delete the project…", () => projectAction("delete"), {
       detail: "With its model, files and conversation", keywords: ["remove", "trash", "erase"] });
+
+    if (window.CopilotBuild) {  // shapes, join and cut, moving, mates: as the ribbon offers them now
+      for (const c of window.CopilotBuild.searchCommands()) {
+        projectCmd(c.id, c.title, c.run, { detail: c.detail, keywords: c.keywords, disabled: needProject || c.why || "" });
+      }
+    }
 
     // the 3D view
     const noView = needProject || (v ? "" : "The 3D view is not available");

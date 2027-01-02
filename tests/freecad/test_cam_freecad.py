@@ -574,6 +574,24 @@ def test_clearance_height(run, doc, root, Part, App):
     assert made("call.nc", clearance=8)[1] == pytest.approx(8)
 
 
+@pytest.mark.parametrize("args", [{}, {"strategy": "adaptive"}, {"smaller_tools": [2]}], ids=["offset", "adaptive", "rest"])
+def test_clearance_height_between_features(run, doc, root, Part, App, args):
+    """From one pocket or cut-out to the next the tool crosses stock that stays, and whatever clamps it."""
+    shape = Part.makeBox(120, 80, 12)
+    for x in (10, 90):
+        shape = shape.cut(Part.makeBox(20, 20, 5, App.Vector(x, 10, 7))).cut(Part.makeBox(20, 20, 12, App.Vector(x, 50, 0)))
+    obj = doc.addObject("Part::Feature", "Pair")
+    obj.Shape = shape
+    doc.recompute()
+    res = run("generate_toolpaths", object="Pair", material="aluminium", tool_diameter=6, stock_top=1, clearance=30, **args)
+    across = {}  # by operation: the lowest rapid that goes further than the 20 mm a pocket or cut-out is wide
+    for s in gcode.parse(read(root, res))[3:]:
+        if s.kind == "rapid" and math.hypot(s.end[0] - s.start[0], s.end[1] - s.start[1]) > 30:
+            across[s.op] = min(across.get(s.op, math.inf), s.start[2], s.end[2])
+    assert any(op.startswith("Pocket to Z7") for op in across) and "Profile of the cut-outs" in across
+    assert across == {op: pytest.approx(30) for op in across}
+
+
 @pytest.mark.parametrize("strategy", ["offset", "adaptive"])
 def test_floors_under_an_overhang_are_left(run, doc, root, Part, App, strategy):
     """The tool never cuts through the overhang: only what is open from above is milled."""
@@ -653,6 +671,18 @@ def test_rigid_tapping_with_a_spot_drill(run, doc, root, Part, App):
         tools=[{"number": 9, "kind": "tap", "diameter": 6, "pitch": 1.0}])
     own = run("generate_toolpaths", path="own.nc", **args)
     assert not any("rigid tapping needs" in w for w in own["warnings"]) and "T9 M6" in read(root, own)
+
+    # the point of a tap: nobody said, saved with the tap, or given for all
+    assert "the depth for M4-6H-LH, M6-6H is for a tap with a flat end" in said
+    run("cnc_machine", name="VMC", tools=[{"number": 9, "kind": "tap", "diameter": 6, "pitch": 1.0, "point": 2.5}])
+    own = run("generate_toolpaths", path="point.nc", **args)
+    assert "the depth for M4-6H-LH is for" in " ".join(own["warnings"])
+    assert ops(own)["Tap 3 holes, M6-6H"]["min_z"] == pytest.approx(-15.5)
+    assert ops(own)["Drill 3 holes, 5 mm"]["min_z"] < -16.5
+    own = run("generate_toolpaths", path="flat.nc", tap_point=0, **args)
+    assert not any("flat end" in w for w in own["warnings"])
+    assert ops(own)["Tap 3 holes, M6-6H"]["min_z"] == pytest.approx(-13)
+
     run("cnc_machine", name="VMC", rigid_tapping=False)
     for more, why in (({}, "without rigid tapping"), ({"machine": "none", "post": "grbl"}, "no rigid tapping on Grbl"),
                       ({"machine": "none", "post": "haas", "thread_mill_diameter": 2}, "not both")):

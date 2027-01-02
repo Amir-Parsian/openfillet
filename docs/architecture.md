@@ -203,6 +203,12 @@ upload, since the standard library cannot. See [attachments.md](attachments.md).
 
 The model can therefore experiment safely, and the user gets one Ctrl+Z step per AI action.
 
+A preview is the same with a different end: `FreeCADContext.preview(tool, args, look)` runs the tool and its checks,
+calls `look` on the result and then always takes the rollback path of a failed tool, prepare step included. So it shows
+exactly what the command will do. FreeCAD's assembly keeps pointers to the parts it last solved for its
+own "undo solve", which a new joint triggers; after a rollback they can point at removed parts, so
+`assembly_api.new_joint` clears them first.
+
 One exception: FreeCAD 1.0 corrupts a document when an undo or redo step removes an object whose link
 properties are set (an `App::Link`, an assembly joint), which is what undoing its creation and redoing its
 removal do. The step stops half way, the freed object stays in the document's object list, and the next
@@ -933,6 +939,16 @@ is the same page the web app serves, so there is one UI to maintain.
   `layout` (a copy that shows an assembly exploded or on a board) and `board_for` (a board's plate),
   and `assemblyOf` (`scene.ribbon.assembly_of` in the add-on) reads them. These commands run at once,
   without a form, and the view is fitted afterwards because what is shown changed size.
+- **Building by hand** ([user guide](editing.md#build-by-hand)). `static/build.js` adds the ribbon's Add, Combine,
+  Arrange, Mates and Joint groups, `static/movetool.js` the move handles (`static/movemath.js` is their geometry,
+  unit-tested with node), `static/preview.js` the previews. They use the copilot's own tools through `/command`. What is
+  new on the server is only looking, in `scene/direct.py`. `POST /preview {tool, args}` runs one of
+  `PREVIEW_TOOLS` through `FreeCADContext.preview`, which rolls it back (see
+  [Transactions](#transactions-and-rollback)), and answers with the objects it made or changed as triangles, the parts that only moved with their
+  poses, and what it hid. Nothing is saved, no version is made and the copilot is not told. The page sends one
+  preview at a time and drops answers that are out of date. `GET /placement` says whether an object can be
+  dragged, or what places it instead; `GET /joints` lists the assemblies' parts and joints for the markers and the
+  joint form. A new tool gets a preview by being added to `PREVIEW_TOOLS`.
 - **Views without a GUI.** `capture_view` no longer requires the GUI: without one it renders the cached
   scene with the pure-Python z-buffer renderer in `scene/raster.py` (flat shading, visible edges, about
   0.3 s for 70,000 triangles at 1024 x 768) and encodes the PNG with `zlib`. `set_view` still needs a
