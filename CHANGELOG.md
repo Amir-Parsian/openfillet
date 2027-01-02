@@ -22,6 +22,8 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   grooves, drilling and boring, outside and internal threads, parting off, and a second program for the chuck end when it
   needs one. The program is read back and checked against the part, and `estimate_cost` uses its time. `cnc_machine`
   saves a lathe with `type: "lathe"`. See [docs/turning.md](docs/turning.md).
+- `openfillet mcp --groups cam,recognition` offers an AI app the modelling tools and only the groups it needs: about 62 kB
+  of tool definitions instead of 285 kB.
 - **Rigid tapping**: `generate_toolpaths` taps the `hole` tool's threads with `tap` on Fanuc and Haas (`G84`, `G74`) and
   LinuxCNC (`G33.1`), and `spot_drill_diameter` spots the holes first and chamfers the threaded ones. `cnc_machine`
   saves whether the machine can (`rigid_tapping`), its taps and Fanuc's M code for it. See

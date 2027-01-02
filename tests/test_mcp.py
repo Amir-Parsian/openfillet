@@ -388,6 +388,23 @@ def test_cli_parser():
     assert build_parser().parse_args(["mcp", "--connect", "x.json"]).connect == "x.json"
 
 
+@pytest.mark.parametrize("groups, there, gone", [
+    ("cam,recognition", {"generate_lathe_program", "recognize_features", "extrude"}, {"analyze_stress", "create_drawing"}),
+    ("core", {"extrude", "export_file"}, {"generate_toolpaths", "thread"}),
+])
+def test_only_the_groups_asked_for(groups, there, gone, monkeypatch):
+    import openfillet.mcp.server as server
+    from openfillet import cli
+
+    seen = {}
+    monkeypatch.setattr(cli, "_freecad_importable", lambda quiet_stdout=False: True)
+    monkeypatch.setattr(server, "claim_stdout", lambda: None)
+    monkeypatch.setattr(server, "run_headless", lambda *a, **k: seen.update(k) or 0)
+    assert cli.main(["mcp", "--groups", groups, "--disable", "fillet"]) == 0
+    names = set(build_registry(seen["disabled"]).names())
+    assert there <= names and not gone & names and "fillet" not in names
+
+
 FAKE_FREECAD = '''
 import os, sys
 print("FreeCAD banner on import")            # Python-level noise

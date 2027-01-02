@@ -130,6 +130,7 @@ def test_inside_freecad_nothing_changes(user_dirs, monkeypatch):
     (["bench", "--replay", "{tmp}/no-cassettes"], "No cassette folder"),
     (["mcp", "--root", "{tmp}/no-folder"], "is not a folder"),
     (["mcp", "--disable", "no_such_tool"], "unknown tool(s) no_such_tool"),
+    (["mcp", "--groups", "cam,no_such_group"], "unknown group(s) no_such_group; the groups are core, drawings"),
     (["bench", "--cadgenbench", "{tmp}/no-data", "--profile", "x"], ""),
 ])
 def test_mistakes_are_reported_without_starting_freecad(argv, message, user_dirs, tmp_path, capsys):

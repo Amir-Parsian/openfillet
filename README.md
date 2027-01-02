@@ -1052,6 +1052,7 @@ quoted path with a backslash (`"C:\cad\"`), because `\"` is a literal quote ther
 | `--root DIR` | Keep the file tools (imports, exports, drawings, bill of materials) and `manage_document` inside this folder. Relative paths start there. |
 | `--allow-python` | Offer `run_python`. It is off by default because it runs any code with your permissions, and only the client's approval prompt guards it. `--root` does not confine it. |
 | `--disable TOOL` | Don't offer this tool (repeatable). |
+| `--groups GROUP,...` | Offer the modelling tools and only these groups of the others, such as `cam,recognition`. All the tools' definitions are about 285 kB, which a client may put in every request; with those two groups it is about 62 kB. `core` offers the modelling tools alone. A wrong name lists the groups. |
 | `--freecad PATH` | The FreeCAD to run in: its program, installation folder or macOS app bundle (default: the one the app uses). |
 
 To try the server, run the [MCP Inspector](https://github.com/modelcontextprotocol/inspector):

@@ -1010,7 +1010,8 @@ def cmd_mcp(args) -> int:
     if args.connect is not None:
         out = claim_stdout()
         local = [flag for flag, value in (("--open", args.open), ("--save", args.save), ("--root", args.root),
-                                          ("--allow-python", args.allow_python), ("--disable", args.disable))
+                                          ("--allow-python", args.allow_python), ("--disable", args.disable),
+                                          ("--groups", args.groups is not None))
                  if value]
         if local:
             print("%s cannot be combined with --connect: the running FreeCAD decides those (OpenFillet > MCP "
@@ -1036,6 +1037,16 @@ def cmd_mcp(args) -> int:
     if unknown:
         print("--disable: unknown tool(s) %s; see 'openfillet tools'" % ", ".join(unknown), file=sys.stderr)
         return 2
+    if args.groups is not None:
+        from .agent.toolsets import GROUPS, left_out
+
+        groups = [g.strip().lower() for g in args.groups.split(",") if g.strip()]
+        unknown = sorted(set(groups) - set(GROUPS) - {"core"})
+        if unknown:
+            print("--groups: unknown group(s) %s; the groups are core, %s" % (", ".join(unknown), ", ".join(GROUPS)),
+                  file=sys.stderr)
+            return 2
+        disabled = disabled + left_out(g for g in groups if g != "core")
     if not here:  # run again inside FreeCAD, with this process's stdin and stdout
         return _run_elsewhere(args)
     from .mcp.server import run_headless
@@ -1179,6 +1190,9 @@ def build_parser() -> argparse.ArgumentParser:
     mcp.add_argument("--allow-python", action="store_true",
                      help="offer run_python (it runs code in FreeCAD; the client's approval is the only check)")
     mcp.add_argument("--disable", action="append", metavar="TOOL", help="do not offer this tool (repeatable)")
+    mcp.add_argument("--groups", metavar="GROUP,...",
+                     help="offer only the modelling tools and these groups, such as cam,recognition (core: the modelling "
+                          "tools alone); a wrong name lists the groups")
     mcp.add_argument("--connect", nargs="?", const="", metavar="FILE",
                      help="relay to the MCP server of a running FreeCAD (start it there: OpenFillet > MCP server). "
                           "FILE is the connection file; by default the newest one in FreeCAD's user data folders")

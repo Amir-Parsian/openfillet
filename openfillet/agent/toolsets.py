@@ -109,6 +109,14 @@ def group_of(tool: str) -> str:
     return ""
 
 
+def left_out(groups: Iterable[str]) -> List[str]:
+    """The tools of every group but ``groups``: what ``openfillet mcp --groups`` does not offer. Tools in no group
+    (modelling, measuring, files) always stay."""
+    wanted = set(groups)
+    kept = {t for g in wanted for t in GROUPS[g][1]}
+    return [t for g, (_, tools) in GROUPS.items() if g not in wanted for t in tools if t not in kept]
+
+
 def used_groups(messages: Iterable[Message]) -> Set[str]:
     """Groups whose tools the conversation has already called."""
     out: Set[str] = set()
