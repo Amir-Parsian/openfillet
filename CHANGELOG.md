@@ -17,6 +17,8 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   control. A sample program shows the format before anything is cut. See
   [docs/cam.md](docs/cam.md#your-machine).
 - `generate_toolpaths` also posts for **Fanuc** and **Haas** controllers.
+- **A showreel at the top of the README**: six results at once, then one scene per capability with its number,
+  and a picture that links to each capability film. Made with `tools/demo/make_reel.py`.
 - **Capability films** in `docs/demo/capabilities/`: six short films of the real app, one per area (FEA and
   a redesign, motion and motor sizing, wind load with OpenFOAM, sheet metal to a quote, 3D printing,
   assemblies and renders), each from one demanding request. Made again with

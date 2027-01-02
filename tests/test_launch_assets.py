@@ -223,3 +223,6 @@ def test_capability_films_are_in_the_repository(capabilities):
         poster = os.path.join(folder, film["id"] + ".png")
         assert png_size(poster)[0] >= 1280
         assert os.path.getsize(poster) <= MAX_IMAGE_BYTES, poster
+        picture = "docs/demo/capabilities/%s.webp" % film["id"]
+        assert "](%s)](docs/demo/capabilities/%s.mp4)" % (picture, film["id"]) in read("README.md")
+        assert os.path.getsize(os.path.join(ROOT, picture)) <= 60 * 1024, "the README loads all six"
