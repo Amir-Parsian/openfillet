@@ -287,7 +287,8 @@ About 120 tools, grouped by what they do, most with a link to their guide.
 - CNC toolpaths: facing, pockets (offset or adaptive), rest milling with smaller end mills, drilling,
   thread milling and rigid tapping of the holes the hole tool made, 45 degree chamfers with a V-bit, and cut-outs and the outline with holding tabs,
   milled from the top with FreeCAD's CAM workbench, and from the bottom in a second setup after
-  turning the stock over (with how to zero it again); feeds and speeds from the stock material and the
+  turning the stock over (with how to zero it again), and from the part's sides in more; slopes, filleted floors and
+  freeform faces in 3D with a ball or bull nose mill, checked against the part's exact faces; feeds and speeds from the stock material and the
   end mill; G-code for Grbl, LinuxCNC, Mach3/4, Marlin, Fanuc or Haas, or for your own machine once it
   is saved (tool numbers, offsets, limits, travel, start and end lines), in mm or inches, with coolant, Z
   probing on a touch plate or an air cut; the machining time with acceleration; a material-removal simulation that
@@ -433,9 +434,8 @@ please [say how it went](https://github.com/Amir-Parsian/openfillet/issues/new/c
 - Hand calculations: fatigue of welds, plastics and printed parts, shaft deflection between bearings,
   angular contact and tapered bearings, V-belts and chains
   ([engineering calculations](docs/engineering.md#limits)).
-- CNC: setups on the part's sides (only top and bottom), countersinks and chamfers other than 45 degrees, 3D
-  surfaces (only flat floors and vertical walls), more than one end mill per program
-  ([CAM](docs/cam.md#limits)).
+- CNC: tilted planes (3+2) and five axes: only the top, the bottom and the four sides, a setup each; countersinks with
+  a countersink tool ([CAM](docs/cam.md#limits)).
 - The add-on's panel has no version history; its **Undo turn** goes back one request at a time
   ([history](docs/history.md)).
 - FreeCAD from Flatpak or snap cannot be the engine (see [Install and start](#install-and-start)).

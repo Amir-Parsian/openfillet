@@ -28,7 +28,7 @@ EXTENSIONS = (".nc", ".ngc", ".tap", ".gcode", ".cnc")
 WORK_OFFSETS = ("none", "G54", "G55", "G56", "G57", "G58", "G59")
 TOOL_CHANGES = ("auto", "pause")
 RETRACTS = ("safe_height",) + gcode.RETRACTS
-TOOL_KINDS = ("end mill", "face mill", "drill", "thread mill", "v-bit", "tap", "spot drill")
+TOOL_KINDS = ("end mill", "face mill", "drill", "thread mill", "v-bit", "tap", "spot drill", "ball mill", "bull nose mill")
 MAX_LINE = 80  # characters of an own line: Grbl's limit
 SAME_DIAMETER = 0.011  # mm: 3.175 and 3.18 are the same tool
 SAME_PITCH = 0.004  # mm: 24 threads per inch are 1.058 or 1.06 mm; 1.25 mm and 20 per inch are not the same
@@ -160,8 +160,8 @@ def check_tools(tools: Any) -> List[Dict[str, Any]]:
         raise ValueError("tools is a list of {number, kind, diameter}")
     out: Dict[int, Dict[str, Any]] = {}
     for t in tools:
-        if not isinstance(t, dict) or set(t) - {"number", "kind", "diameter", "pitch", "left_hand"}:
-            raise ValueError("a tool has a number, a kind and a diameter, and a tap a pitch")
+        if not isinstance(t, dict) or set(t) - {"number", "kind", "diameter", "pitch", "left_hand", "corner_radius"}:
+            raise ValueError("a tool has a number, a kind and a diameter, a tap a pitch, and a bull nose mill a corner_radius")
         number = _number("a tool's number", t.get("number"), 1, 999)
         if number != int(number):
             raise ValueError("a tool's number is a whole number")
@@ -180,6 +180,11 @@ def check_tools(tools: Any) -> List[Dict[str, Any]]:
                 out[int(number)]["left_hand"] = True
         elif t.get("pitch") is not None or t.get("left_hand"):
             raise ValueError("tool %d: only a tap has a pitch or is left-hand" % number)
+        if t["kind"] == "bull nose mill":
+            d = out[int(number)]["diameter"]
+            out[int(number)]["corner_radius"] = _number("tool %d's corner_radius" % number, t.get("corner_radius"), 0.01, d / 2)
+        elif t.get("corner_radius") is not None:
+            raise ValueError("tool %d: only a bull nose mill has a corner_radius (a ball mill's is half its diameter)" % number)
     return [out[n] for n in sorted(out)]
 
 
@@ -301,16 +306,19 @@ class ToolNumbers:
     def has(self, kind: str, diameter: float) -> bool:
         return any(t["kind"] == kind and abs(t["diameter"] - diameter) < SAME_DIAMETER for t in self.tools)
 
-    def take(self, kind: str, diameter: float, pitch: Optional[float] = None, left_hand: bool = False) -> int:
+    def take(self, kind: str, diameter: float, pitch: Optional[float] = None, left_hand: bool = False,
+             corner: Optional[float] = None) -> int:
         near = [t for t in self.tools if t["kind"] == kind and abs(t["diameter"] - diameter) < SAME_DIAMETER
-                and (pitch is None or abs(t["pitch"] - pitch) < SAME_PITCH) and bool(t.get("left_hand")) == left_hand]
+                and (pitch is None or abs(t["pitch"] - pitch) < SAME_PITCH) and bool(t.get("left_hand")) == left_hand
+                and (corner is None or abs(t["corner_radius"] - corner) < SAME_DIAMETER)]
         if near:
             return min(near, key=lambda t: abs(t["diameter"] - diameter))["number"]
         number = next(n for n in range(1, len(self.taken) + 2) if n not in self.taken)
         self.taken.add(number)
         if self.tools:
-            self.missing[number] = "%g%s mm %s%s" % (round(diameter, 3), " x %g" % round(pitch, 3) if pitch else "",
-                                                     "left-hand " if left_hand else "", kind)
+            self.missing[number] = "%g%s mm %s%s%s" % (round(diameter, 3), " x %g" % round(pitch, 3) if pitch else "",
+                                                       "left-hand " if left_hand else "", kind,
+                                                       " with %g mm corners" % round(corner, 3) if corner else "")
         return number
 
 

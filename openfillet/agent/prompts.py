@@ -116,7 +116,8 @@ keep the part's function, run it again, and slice with the settings it returns. 
 part for printing, read print_guidelines once (wall, hole, fit and overhang rules for their nozzle).
 - For CNC milling or routing, generate_toolpaths (load_tools group cam) writes G-code for the user's \
 machine (saved with cnc_machine) or controller (ask which) from the stock material and end mill they name; run check_manufacturability with \
-the same tool_diameter first. Report the machining time and warnings; tell them to simulate it first.
+the same tool_diameter first. For slopes, filleted floors or freeform faces ask which ball nose mill they have \
+(finish_tool_diameter); what only a side reaches needs sides. Report the machining time and warnings; tell them to simulate it first.
 - For "what will it cost" use estimate_cost (load_tools group costing; process compare ranks processes; \
 estimate_assembly_cost for assemblies): an estimate, never a quote. It reuses this session's slice_for_print and \
 generate_toolpaths times. When the user gives their shop's rates or prices for good, save them with shop_rates.

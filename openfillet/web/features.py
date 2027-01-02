@@ -349,11 +349,12 @@ FEATURES: Tuple[Feature, ...] = (
        "gcode g-code file read inspect check analyse analyze layers temperature bed size fits printer pause "
        "filament time", "inspect_gcode", "Check bracket.gcode fits my Bambu Lab A1 mini."),
     _f("cam", "CNC toolpaths (G-code)", "Inspect",
-       "Facing, pockets, drilling and profiles with tabs for a CNC mill or router: G-code and machining time.",
+       "Facing, pockets, drilling, 3D surfaces and profiles with tabs for a CNC mill or router: G-code and machining time.",
        "cam cnc gcode g-code toolpath toolpaths mill milling router routing machining machine time grbl linuxcnc "
        "mach3 mach4 marlin fanuc haas post-processor postprocessor end mill feeds speeds pocket profile tabs facing drilling spoilboard flip "
        "two-sided second setup bottom inch coolant probe touch plate air cut dry run acceleration preview svg "
-       "setup sheet thread milling rigid tapping tap spot drill chamfer v-bit rest machining face mill simulation gouge leftover", "generate_toolpaths",
+       "setup sheet thread milling rigid tapping tap spot drill chamfer v-bit rest machining face mill simulation gouge leftover "
+       "3d surface finishing ball nose bull nose scallop stepover slope fillet freeform side setup clamping", "generate_toolpaths",
        "Make CNC toolpaths for the part in aluminium with a 6 mm 2-flute end mill, as grbl G-code."),
     _f("cnc-machine", "Your CNC machine (post-processor)", "Inspect",
        "Save your mill or router: controller, travel, spindle and feed limits, tool numbers, offsets, start and end "

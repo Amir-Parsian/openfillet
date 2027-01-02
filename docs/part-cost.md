@@ -60,8 +60,8 @@ thread tool recorded (`details.drilling`). Per batch: `programming` plus `setup_
 When the part has toolpaths, `generate_toolpaths`' time replaces the rough cutting time (handling per
 setup is still added): it is used by itself after `generate_toolpaths` ran on the part in this
 session, while the shape is unchanged, or pass it as `machining_time_min` (its `time_s` / 60). It covers only the setups that
-have toolpaths (`generate_toolpaths` mills from the top) and leaves out acceleration, so the machine
-takes somewhat longer.
+have toolpaths: the top, and the bottom (`flip`) and the sides (`sides`) when they were asked for; 3D surfaces count with
+`finish_tool_diameter`.
 
 **CNC turning.** For round parts (shafts, pins, bushes, spacers, flanges), turned from round bar on a
 CNC lathe. The turning axis is found from the faces: cylinders, cones, tori and surfaces of
