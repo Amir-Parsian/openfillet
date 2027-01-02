@@ -353,7 +353,7 @@ FEATURES: Tuple[Feature, ...] = (
        "cam cnc gcode g-code toolpath toolpaths mill milling router routing machining machine time grbl linuxcnc "
        "mach3 mach4 marlin fanuc haas post-processor postprocessor end mill feeds speeds pocket profile tabs facing drilling spoilboard flip "
        "two-sided second setup bottom inch coolant probe touch plate air cut dry run acceleration preview svg "
-       "setup sheet thread milling rigid tapping tap spot drill chamfer v-bit simulation gouge leftover", "generate_toolpaths",
+       "setup sheet thread milling rigid tapping tap spot drill chamfer v-bit rest machining face mill simulation gouge leftover", "generate_toolpaths",
        "Make CNC toolpaths for the part in aluminium with a 6 mm 2-flute end mill, as grbl G-code."),
     _f("lathe-program", "CNC lathe program for a turned part", "Inspect",
        "Turn a shaft, bushing or flange from bar or tube: facing, roughing, finishing, grooves, boring, threads and parting "

@@ -658,3 +658,133 @@ def test_rigid_tapping_with_a_spot_drill(run, doc, root, Part, App):
                       ({"machine": "none", "post": "haas", "thread_mill_diameter": 2}, "not both")):
         bad = run.raw("generate_toolpaths", path="no.nc", **dict(args, **more))
         assert bad.is_error and why in bad.content[0].text
+
+
+def test_passes_are_a_stepover_apart(run, doc, root, Part, App):
+    """FreeCAD takes only whole percentages: with its own stepover, 1.0 left islands between a pocket's passes."""
+    plate(doc, Part, App)
+    res = run("generate_toolpaths", object="Plate", material="aluminium", tool_diameter=6, operations=["pocket"],
+              simulate=True)
+    rings = sorted({round(min(s.start[0], s.end[0]), 2) for s in gcode.parse(read(root, res))
+                    if s.kind == "feed" and s.end[2] < -4.9 and abs(s.end[1] - s.start[1]) > 1 and s.start[0] < 30})
+    assert len(rings) > 2 and all(b - a <= 0.4 * 6 + 0.01 for a, b in zip(rings, rings[1:]))
+    # only the tool's radius in the pocket's four corners is left
+    assert res["simulation"]["left_on_part"]["area_mm2"] < 1.2 * 4 * (1 - math.pi / 4) * 3 ** 2
+
+
+@pytest.mark.parametrize("tool_d", [3, 4.2, 6])
+def test_round_steps(run, doc, root, Part, App, tool_d):
+    """A step with a round wall: FreeCAD 26.3 fails on some outlines with small arcs, and made no toolpath."""
+    shape = Part.makeBox(60, 40, 10).cut(Part.makeCylinder(7, 5, App.Vector(5, 5, 5)))
+    res = run("generate_toolpaths", object=made(doc, "Round", shape), material="aluminium", tool_diameter=tool_d,
+              operations=["pocket"], simulate=True)
+    assert res["simulation"]["gouges"]["area_mm2"] == 0 and res["simulation"]["left_on_part"]["area_mm2"] < 1
+
+
+def many(Part, App):
+    """A plate with work for more than one end mill: a pocket (30 x 20), a walled slot 4 mm wide, a slot 4.5 mm wide
+    that is open at the back, a cut-out, a round opening 5 mm across, and a notch 5 mm wide in the outline."""
+    def box(x, y, z, *at):
+        return Part.makeBox(x, y, z, App.Vector(*at))
+
+    shape = Part.makeBox(90, 60, 10)
+    for hollow in (box(30, 20, 5, 10, 10, 5), box(25, 4, 4, 50, 15, 6), box(4.5, 15, 3, 70, 45, 7),
+                   box(20, 15, 10, 10, 38, 0), Part.makeCylinder(2.5, 10, App.Vector(45, 45, 0)), box(8, 5, 10, 82, 25, 0)):
+        shape = shape.cut(hollow)
+    return shape
+
+
+def made(doc, name, shape):
+    obj = doc.addObject("Part::Feature", name)
+    obj.Shape = shape
+    doc.recompute()
+    return name
+
+
+def test_smaller_tools_mill_what_the_first_leaves(run, doc, root, Part, App):
+    name = made(doc, "Many", many(Part, App))
+    args = dict(object=name, material="aluminium", tool_diameter=6, post="linuxcnc", simulate=True)
+    alone = run("generate_toolpaths", path="alone.ngc", **args)
+    assert sum("made no toolpath" in w for w in alone["warnings"]) == 2  # the slots
+    res = run("generate_toolpaths", path="both.ngc", smaller_tools=[3], **args)
+    names = [o["operation"] for o in res["operations"]]
+    rest = [n for n in names if n.startswith("Rest milling")]
+    assert len(rest) == 5 and all(n.endswith(", 3 mm tool") for n in rest)
+    assert [n.split(" on ")[0] for n in rest[:3]] == ["Rest milling to Z7", "Rest milling to Z6", "Rest milling to Z5"]
+    assert rest[3:] == ["Rest milling of the cut-outs, 3 mm tool", "Rest milling of the outline, 3 mm tool"]
+    # the first tool clears, the smaller one follows, and the first comes back to cut the part out
+    text = read(root, res)
+    assert [l.split()[0] for l in text.splitlines() if l.endswith(" M6")] == ["T1", "T2", "T1"]
+    assert names[0].startswith("Pocket") and names[-1].startswith("Profile of the outline")
+    before, after = (r["simulation"] for r in (alone, res))
+    assert after["gouges"]["area_mm2"] == 0 and "rapids_into_stock" not in after
+    # left: the 3 mm tool's radius in the pocket's and the slots' corners
+    assert before["left_on_part"]["area_mm2"] > 140 and after["left_on_part"]["area_mm2"] < 12
+    assert not any("too big" in w or "too small" in w or "does not fit" in w for w in res["warnings"])
+    assert any("leaves a radius of 1.5 mm" in w for w in res["warnings"])  # the corners' check is the smallest tool's
+    assert [t["tool"] for t in res["tools"]] == ["6 mm 2-flute carbide end mill", "3 mm 2-flute carbide end mill"]
+    # the openings are cut all the way through: the small one whole, the notch to its end
+    cuts = [s for s in gcode.parse(text) if s.tool == 2 and s.kind == "feed" and s.end[2] < -10.1]
+    x0, y0 = 8, 8  # the margin
+    assert any(math.hypot(s.end[0] - x0 - 45, s.end[1] - y0 - 45) < 1.1 for s in cuts)
+    assert min(s.end[0] - x0 for s in cuts if 25 < s.end[1] - y0 < 30 and s.end[0] - x0 > 70) == pytest.approx(83.5, abs=0.02)
+
+
+def test_three_mills_and_a_face_mill(run, doc, root, Part, App):
+    name = made(doc, "Many", many(Part, App))
+    args = dict(object=name, material="aluminium", tool_diameter=10, smaller_tools=[2, 4.2], stock_top=3, simulate=True)
+    run("cnc_machine", name="Mill", controller="haas", tools=[
+        {"number": 7, "kind": "face mill", "diameter": 50}, {"number": 3, "kind": "end mill", "diameter": 10}])
+    res = run("generate_toolpaths", face_tool_diameter=50, setup_sheet=True, **args)
+    assert {t["tool"]: t["number"] for t in res["tools"]} == {
+        "10 mm 2-flute carbide end mill": 3, "4.2 mm 2-flute carbide end mill": 1, "2 mm 2-flute carbide end mill": 2,
+        "50 mm 4-flute carbide face mill": 7}
+    sim = res["simulation"]
+    assert sim["gouges"]["area_mm2"] == 0 and "rapids_into_stock" not in sim and sim["left_on_part"]["area_mm2"] < 6
+    assert "on_top" not in sim["left_on_part"]
+    # the order of the sizes does not matter: the larger of the two comes first
+    tools = [n.rsplit(", ", 1)[1] for n in ops(res) if n.startswith("Rest")]
+    assert tools == sorted(tools, key=lambda t: -float(t.split()[0])) and len(set(tools)) == 2
+    # the face mill goes down and turns beside the stock (114 x 84), and takes 3 mm in two passes
+    face = [s for s in gcode.parse(read(root, res)) if s.tool == 7]
+    downs = [s for s in face if s.kind == "feed" and s.end[2] < s.start[2] - 1e-6]
+    assert len(downs) == 2 and all(s.end[0] < -25 or s.end[0] > 114 + 25 for s in downs)
+    assert ops(res)["Facing to Z10"]["min_z"] == pytest.approx(-3)
+    said = " ".join(res["warnings"])
+    assert "52 mm past the stock" in said and "leaves the stock" not in said
+
+
+def test_smaller_tools_on_a_round_part(run, doc, root, Part, App):
+    """OpenCascade 7.8 (FreeCAD 1.0) crashed, and FreeCAD with it, when the outline of a disc with a notch was moved."""
+    shape = Part.makeCylinder(38, 12, App.Vector(45, 30, 0))
+    for hollow in (Part.makeBox(17, 4, 14, App.Vector(-1, 20, -1)), Part.makeBox(18, 14, 9, App.Vector(30, 20, 4))):
+        shape = shape.cut(hollow)
+    args = dict(object=made(doc, "Round", shape), material="aluminium", tool_diameter=8, simulate=True)
+    one = run("generate_toolpaths", path="one.nc", **args)["simulation"]
+    res = run("generate_toolpaths", path="two.nc", smaller_tools=[3], **args)
+    assert any(o["operation"] == "Rest milling of the outline, 3 mm tool" for o in res["operations"])
+    assert res["simulation"]["gouges"]["area_mm2"] == 0 and "rapids_into_stock" not in res["simulation"]
+    assert res["simulation"]["left_on_part"]["area_mm2"] < 2 < one["left_on_part"]["area_mm2"]
+
+
+def test_smaller_tools_with_nothing_to_do(run, doc, root, Part, App):
+    name = made(doc, "Disc", Part.makeCylinder(20, 8))
+    res = run("generate_toolpaths", object=name, material="brass", smaller_tools=[3], face_tool_diameter=40, path="d.nc")
+    said = " ".join(res["warnings"])
+    assert "nothing for the 3 mm end mill to do" in said and "nothing to face" in said
+    assert len(res["tools"]) == 1 and [n.split(",")[0] for n in ops(res)] == ["Profile of the outline"]
+    for sizes in ([6], [8], [3, 3]):
+        bad = run.raw("generate_toolpaths", object=name, material="brass", smaller_tools=sizes, path="e.nc")
+        assert bad.is_error and "smaller than the 6 mm one" in bad.content[0].text
+
+
+def test_smaller_tools_in_both_setups(run, doc, root, Part, App):
+    """A narrow slot from below, and one on top under an overhang that only the smaller tool fits."""
+    shape = Part.makeBox(60, 40, 12).cut(Part.makeBox(30, 4, 4, App.Vector(15, 18, 0)))
+    shape = shape.cut(Part.makeBox(40, 10, 4, App.Vector(10, 5, 5))).cut(Part.makeBox(40, 4.5, 3, App.Vector(10, 5, 9)))
+    name = made(doc, "Both", shape)
+    res = run("generate_toolpaths", object=name, material="aluminium", smaller_tools=[3], flip="y", simulate=True)
+    by = {(o["setup"], o["operation"].split(" on ")[0].split(",")[0]) for o in res["operations"]}
+    assert ("top", "Rest milling to Z5") in by and ("bottom", "Rest milling to Z8") in by
+    assert all(s["simulation"]["gouges"]["area_mm2"] == 0 and "rapids_into_stock" not in s["simulation"]
+               for s in res["setups"])

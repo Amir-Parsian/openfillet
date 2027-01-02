@@ -34,7 +34,7 @@ spoilboard, or on parallels in a vise.
 
 | Operation | What it does |
 | --- | --- |
-| `face` | Mills the stock above the part's top flat (only when `stock_top` is more than 0). The tool's centre goes to the stock's edge, so its corners are cleared too: keep clamps clear of the stock's sides by the tool's radius. |
+| `face` | Mills the stock above the part's top flat (only when `stock_top` is more than 0), with the end mill or a [face mill](#several-mills). The tool's centre goes to the stock's edge, so its corners are cleared too: keep clamps clear of the stock's sides by the tool's radius. |
 | `drill` | Drills the holes made by the `hole` tool from the top, one drill per diameter (the recorded drill size: tap drills for tapped holes). Through holes go through by `breakthrough` plus the drill's point; holes deeper than 3 x their diameter are pecked in metals. |
 | `pocket` | Clears every flat floor below the top (pockets, steps, counterbores, blind holes wide enough for the tool) down to its depth, one operation per depth. `strategy`: `offset` (default) or `adaptive` (constant tool load, kinder to small machines, slower to compute; where it finds no room, `offset` is used and a warning says so). |
 | `profile` | Cuts out the inner openings that go through the part (cut-outs and round holes the hole tool didn't make; not drilled holes, nor the mouth of a pocket from below), then the outline, `breakthrough` (default 0.2 mm) below the part, with `tabs` holding tabs (default 4, `tab_height` 2 mm) so the part stays in the sheet. |
@@ -101,14 +101,15 @@ the V-bit's side: its tip follows each chamfer's lower edge, at the chamfer's de
 profiles, while the stock still holds the part (on an outer edge the V-bit's other side cuts a groove in
 the waste around it). With `flip`, the bottom's chamfers are cut in the bottom setup.
 
-The operations run in this order: facing, spot drilling, drilling, thread milling, pockets, chamfers, tapping,
-profiles. Give `operations` to choose some of them.
+The operations run in this order: facing, spot drilling, drilling, thread milling, pockets, rest milling with
+the smaller end mills, chamfers, tapping, profiles. Give `operations` to choose some of them.
 
 **Floors that are open at the side** (a step along an edge, a slot that runs out of the part, the floor round a
 boss) are milled from outside the part, so a step may be narrower than the tool. The tool's centre goes past
 the open side by a tenth of its diameter, or by up to its radius where the step is narrower and `margin` has the
 room. With `margin: 0` the tool overhangs the stock there: leave that side free of jaws. A slot no wider than
-the tool gets no toolpath, and a floor the tool reaches only partly is reported; both need a smaller tool.
+the tool gets no toolpath, and a floor the tool reaches only partly is reported; both need a
+[smaller tool](#several-mills).
 
 **Clearance height.** Moves across the stock run `clearance` above it (default 5 mm). Raise it to
 more than your clamps, screws or vise jaws stand up, or save it with [your machine](#your-machine). It does not
@@ -145,6 +146,35 @@ The part rests on its flat top in the bottom setup. When that is less than a qua
 fixture under it so the bottom cuts don't push it down. With `flip` the result has `files` and `setups`
 (each with its file, time, operations, zero and cut box) instead of `file`; `time` and `time_s` are the
 total of both programs. Drills keep the same tool number in both programs.
+
+## Several mills
+
+One program can use several mills, with a tool change between them, when one size is not right for everything.
+
+**Smaller end mills.** `smaller_tools` takes their diameters, such as `tool_diameter: 10, smaller_tools: [4, 2]`.
+The end mill of `tool_diameter` does the bulk of the work. Each smaller one then mills only what the larger ones
+could not reach, largest first:
+
+- the inside corners of pockets and steps, which keep the larger tool's radius otherwise;
+- pockets and slots the larger tool does not fit in;
+- cut-outs, round openings and notches in the outline that are too narrow for it.
+
+These operations are named "Rest milling", with the tool's size. Each goes a little over the edge of what is left,
+so no ridge stands between the two tools' work. The first end mill cuts the outline last, as before. A tool
+that finds nothing to do stays out of the program, and a warning says so. What no tool reaches is still
+reported: an end mill always leaves its own radius in an inside corner.
+
+Each mill gets its own feeds and speeds. `rpm`, `feed`, `plunge_feed` and `depth_per_pass` are for the end
+mill of `tool_diameter`. `smaller_flutes` is for smaller mills with another number of flutes. A
+warning says when a mill has to cut deeper than 4 x its diameter: small end mills are often too short for that.
+
+**A face mill.** With `stock_top`, `face_tool_diameter` faces the stock with a face mill or a router's surfacing
+bit (carbide edges, `face_tool_flutes` of them, default 4). It goes back and forth in passes 0.6 x its
+diameter wide and at most 2 mm deep, and comes down outside the stock. It runs past the stock on every side by 2 mm
+more than its diameter, as deep as the part's top: clamps and jaws must be lower than that.
+
+Measure the length of every tool: with `probe_plate` the program stops to probe Z after each change, and
+with `length_offset` the lengths come from the control's table. A wrong length shows as a step in the floor.
 
 ## Tools, feeds and speeds
 
@@ -236,7 +266,7 @@ call with another controller's `post` leaves the default machine out, and says s
 | `max_rpm`, `min_rpm` | The spindle's range, for the speeds worked out. |
 | `max_feed`, `max_plunge` | The fastest cutting feed in X Y and in Z, mm/min. When `max_feed` applies, the spindle slows down with the feed so the chip load stays the same, but not below `min_rpm`; a warning says when the chip gets thinner. Drills, and the helix of a thread mill, keep to `max_plunge`. |
 | `rapid_rate`, `acceleration` | For the time estimate. |
-| `tools` | What is in the magazine: number, kind (`end mill`, `drill`, `spot drill`, `thread mill`, `tap`, `v-bit`) and diameter; a tap also its `pitch` in mm (25.4 / threads per inch) and, for left-hand threads, `left_hand`. Programs use those T and H numbers. A tool that is not in the list gets a free number, and a warning to load it. |
+| `tools` | What is in the magazine: number, kind (`end mill`, `face mill`, `drill`, `spot drill`, `thread mill`, `tap`, `v-bit`) and diameter; a tap also its `pitch` in mm (25.4 / threads per inch) and, for left-hand threads, `left_hand`. Programs use those T and H numbers. A tool that is not in the list gets a free number, and a warning to load it. |
 | `tool_change` | `auto` (`T.. M6`) or `pause` (M0 and a comment). `auto` suits Grbl only with a sender or firmware that handles M6. |
 | `length_offset` | `G43 H..` after each tool change, from the control's tool length table. Not together with `probe_plate`, which zeroes Z for each tool instead. |
 | `work_offset` | `G54` to `G59`, or `none`. |
@@ -348,7 +378,8 @@ project folder and replaces an existing file only with `overwrite`, like other e
   tool does not make.
 - Three axes: no rotary axes, no subprograms, no cutter compensation (G41/G42), and no
   peck tapping or floating tap holders.
-- One end mill per program, plus the drills, the spot drill, the taps or the thread mill, and the V-bit.
+- A smaller mill goes round what is left in pocket passes: it does not follow a corner's wall in one pass, and it
+  plunges straight down, which needs a centre-cutting end mill.
 - The simulation is from above, on a grid: undercuts, side walls cut by a tool's flank and features
   smaller than about two columns are not judged, and it does not simulate the machine (no axis limits,
   no holder or clamp collisions).

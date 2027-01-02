@@ -66,6 +66,9 @@ TAP_SPEED = {"aluminium": 15, "steel": 8, "stainless": 4, "cast_iron": 8, "titan
              "plastic": 10}
 TAP_MAX_RPM = 1000  # above this small spindles are late in turning round
 
+FACE_STEPOVER = 0.6  # x a face mill's diameter: wide enough to be quick, with the edge still entering at a good angle
+FACE_DEPTH = 2.0  # mm, the deepest pass of a face mill
+
 TOOL_MATERIALS = ("carbide", "hss")
 # the project's material categories (tools/material_library.py) -> a group here. The other categories have
 # no cutting data: nickel alloys, magnesium (its chips burn), zinc, lead, tungsten, magnets, rubber,
@@ -158,6 +161,15 @@ def end_mill(material: str, diameter: float, flutes: int = 2, tool_material: str
     load = _chip_load(m, diameter, tool_material)
     feed = rpm * flutes * load
     return Speeds(int(round(rpm)), feed, feed / 3.0, load, m.depth_ratio * diameter, m.stepover * diameter, notes)
+
+
+def face_mill(material: str, diameter: float, flutes: int = 4, max_rpm: float = 24000, min_rpm: float = 0) -> Speeds:
+    """Cutting data for a face mill or surfacing bit with carbide edges: shallow passes, FACE_STEPOVER of its
+    diameter wide. The depth is that of a 6 mm end mill: across such a width a light spindle has no power for more."""
+    sp = end_mill(material, diameter, flutes, "carbide", max_rpm, min_rpm)
+    sp.depth_per_pass = min(sp.depth_per_pass, _material(material).depth_ratio * REFERENCE_DIAMETER, FACE_DEPTH)
+    sp.stepover = FACE_STEPOVER * diameter
+    return sp
 
 
 def drill(material: str, diameter: float, tool_material: str = "hss", max_rpm: float = 24000,
