@@ -34,6 +34,27 @@ def run_cost(tokens: Dict[str, Any], prices: Dict[str, Any]) -> Optional[float]:
     return round(total / 1e6, 6)
 
 
+_REASONS = {"budget": "the budget of $%.2f ran out", "service": "the model's service failed",
+            "interrupted": "the benchmark was interrupted"}
+
+
+def unfinished_text(results: Dict[str, Any]) -> str:
+    """Why runs are missing from the results: "12 run(s) were not finished and are not counted: 12 because the
+    budget of $5.00 ran out." Empty when none are."""
+    runs = results.get("unfinished") or []
+    if not runs:
+        return ""
+    reasons: Dict[str, int] = {}
+    for r in runs:
+        reasons[r.get("reason") or "budget"] = reasons.get(r.get("reason") or "budget", 0) + 1
+    budget = (results.get("options") or {}).get("budget") or 0.0
+    parts = []
+    for reason, n in sorted(reasons.items()):
+        text = _REASONS.get(reason, reason)
+        parts.append("%d because %s" % (n, text % budget if "%" in text else text))
+    return "%d run(s) were not finished and are not counted: %s." % (len(runs), ", ".join(parts))
+
+
 def _rate(passed: int, total: int) -> Optional[float]:
     return passed / total if total else None
 
@@ -56,7 +77,8 @@ def finish_results(results: Dict[str, Any]) -> Dict[str, Any]:
     prices = {p["label"]: p.get("prices") or {} for p in results.get("profiles", [])}
     runs = [r for r in results.get("runs", []) if r]
     for r in runs:
-        r["cost"] = run_cost(r.get("tokens") or {}, prices.get(r.get("profile"), {}))
+        r["cost"] = r["spent"] if isinstance(r.get("spent"), (int, float)) else run_cost(
+            r.get("tokens") or {}, prices.get(r.get("profile"), {}))
     labels = [p["label"] for p in results.get("profiles", [])]
     for r in runs:
         if r.get("profile") not in labels:
@@ -205,8 +227,9 @@ def render_markdown(results: Dict[str, Any]) -> str:
     out += ["", "Steps, tool calls, errors, tokens and time are averages per run. *Tasks solved*: passed in at least "
             "one repeat. Cost is estimated from the profile's `price_*` options, else from the built-in prices.", ""]
     if results.get("unfinished"):
-        out += ["**Incomplete:** the budget of $%.2f ran out, so %d run(s) were not finished and are not counted." % (
-            (results.get("options") or {}).get("budget") or 0.0, len(results["unfinished"])), ""]
+        out += ["**Incomplete:** " + unfinished_text(results), ""]
+        errors = sorted({"%s: %s" % (r["profile"], r["error"]) for r in results["unfinished"] if r.get("error")})
+        out += ["- %s" % _md(e)[:500] for e in errors] + ([""] if errors else [])
     statuses = {label: summary["profiles"][label]["statuses"] for label in labels}
     if any(set(st) - {"done"} for st in statuses.values()):
         out += ["Run endings: " + "; ".join("%s: %s" % (_md(label), ", ".join("%s %d" % (_md(k), v) for k, v in sorted(st.items())))
@@ -339,8 +362,7 @@ def render_html(results: Dict[str, Any]) -> str:
     parts.append("</table><p class=\"muted\">Averages per run. Cost is estimated from the profile's "
                  "<code>price_*</code> options, else from the built-in prices.</p>")
     if results.get("unfinished"):
-        parts.append("<p><b>Incomplete:</b> the budget ran out, so %d run(s) were not finished and are not "
-                     "counted.</p>" % len(results["unfinished"]))
+        parts.append("<p><b>Incomplete:</b> %s</p>" % e(unfinished_text(results)))
 
     head = "".join("<th>%s</th>" % e(lb) for lb in labels)
     parts.append("<h2>Pass rate by category</h2><table><tr><th>Category</th>%s</tr>" % head)
@@ -534,6 +556,14 @@ def render_table(result_sets: Sequence[Dict[str, Any]], by: str = "tier",
             (results.get("started") or "?")[:10], results.get("mode") or "live", results.get("freecad") or "?",
             results.get("openfillet") or "?", len(results.get("tasks") or []), opts.get("repeat") or 1, python or "?"))
     out += ["", "Runs: " + "; ".join(_md(s) for s in sources) + "."]
+    for results in result_sets:
+        if results.get("unfinished"):
+            per = {}  # type: Dict[str, int]
+            for r in results["unfinished"]:
+                per[r["profile"]] = per.get(r["profile"], 0) + 1
+            out += ["", "**Incomplete:** %s: %s Per profile: %s." % (
+                (results.get("started") or "?")[:10], unfinished_text(results),
+                ", ".join("%s %d" % (_md(k), v) for k, v in sorted(per.items())))]
     return "\n".join(out) + "\n"
 
 

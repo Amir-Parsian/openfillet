@@ -1,7 +1,8 @@
 name: Benchmark
 
 # Runs the CAD benchmark against real models. Started by hand (Actions -> Benchmark -> Run workflow);
-# it calls the model APIs with the repository's secrets, so every run costs tokens. The job summary and
+# it calls the model APIs with the repository's secrets, so every run costs money, at most the "budget"
+# input plus the calls under way when it is reached. The summary starts with an estimate. The job summary and
 # the artifact include the pass-rate table for docs/results.md (bench-results/table.md).
 #
 # Secrets: ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY (whichever the profiles need).
@@ -24,6 +25,10 @@ on:
       tasks:
         description: "Task ids or patterns, space-separated (empty: all tasks of the tier)"
         default: ""
+      budget:
+        description: "Spending limit in US dollars for the whole run (it stops there and reports what finished)"
+        default: "10"
+        required: true
       repeat:
         description: "Runs per task and profile"
         default: "1"
@@ -44,6 +49,35 @@ jobs:
         shell: bash -el {0}
     steps:
       - uses: actions/checkout@v4
+      - name: Check the keys and estimate the cost
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          BENCH_CONFIG: ${{ secrets.OPENFILLET_BENCH_CONFIG }}
+          PROFILES: ${{ inputs.profiles }}
+          TASKS: ${{ inputs.tasks }}
+          TIER: ${{ inputs.tier }}
+          REPEAT: ${{ inputs.repeat }}
+          BUDGET: ${{ inputs.budget }}
+        run: |
+          if [ -z "$ANTHROPIC_API_KEY$OPENAI_API_KEY$GEMINI_API_KEY$BENCH_CONFIG" ]; then
+            echo "::error::This repository has no model API key: add ANTHROPIC_API_KEY, OPENAI_API_KEY or GEMINI_API_KEY under Settings > Secrets and variables > Actions. Nothing was run."
+            exit 1
+          fi
+          set -o pipefail
+          set -f  # task patterns such as param-* are for the benchmark, not file names
+          if [ -n "$BENCH_CONFIG" ]; then
+            printf '%s' "$BENCH_CONFIG" > "$RUNNER_TEMP/config.json"
+            echo "OPENFILLET_CONFIG=$RUNNER_TEMP/config.json" >> "$GITHUB_ENV"
+            export OPENFILLET_CONFIG="$RUNNER_TEMP/config.json"
+          fi
+          args=(--repeat "$REPEAT" --jobs 2 --budget "$BUDGET")
+          for p in $PROFILES; do args+=(--profile "$p"); done
+          for t in $TASKS; do args+=(--task "$t"); done
+          if [ "$TIER" != "all" ]; then args+=(--tier "$TIER"); fi
+          printf '%s\n' "${args[@]}" > "$RUNNER_TEMP/bench-args"
+          python3 -m openfillet bench --estimate "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: mamba-org/setup-micromamba@v2
         with:
           environment-name: fc
@@ -56,44 +90,38 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          BENCH_CONFIG: ${{ secrets.OPENFILLET_BENCH_CONFIG }}
-          PROFILES: ${{ inputs.profiles }}
-          TASKS: ${{ inputs.tasks }}
-          TIER: ${{ inputs.tier }}
-          REPEAT: ${{ inputs.repeat }}
           RECORD: ${{ inputs.record }}
         run: |
-          args=()
-          if [ -n "$BENCH_CONFIG" ]; then
-            printf '%s' "$BENCH_CONFIG" > "$RUNNER_TEMP/config.json"
-            args+=(--config "$RUNNER_TEMP/config.json")
-          fi
-          # starting this workflow by hand is the consent to send the tasks to the chosen model services
-          args+=(bench --out bench-results --repeat "$REPEAT" --jobs 2 --allow-remote)
-          for p in $PROFILES; do args+=(--profile "$p"); done
-          for t in $TASKS; do args+=(--task "$t"); done
-          if [ "$TIER" != "all" ]; then args+=(--tier "$TIER"); fi
+          mapfile -t args < "$RUNNER_TEMP/bench-args"
           if [ "$RECORD" = "true" ]; then args+=(--record bench-results/cassettes); fi
-          python -m openfillet "${args[@]}"
+          # Starting this workflow by hand is the consent to send the tasks to the chosen model services.
+          # Ctrl+C half an hour before the job's own limit: the runs that finished are still reported and uploaded.
+          timeout --signal=INT --kill-after=10m 330m \
+            python -m openfillet bench --out bench-results --allow-remote "${args[@]}"
       - name: Pass-rate table (for docs/results.md)
         if: ${{ !cancelled() }}
         run: |
-          python -m openfillet bench --table bench-results --table-out bench-results/table.md || exit 0
-          for by in category difficulty; do
-            python -m openfillet bench --table bench-results --by "$by" --table-out "bench-results/table-by-$by.md" || true
-          done
-          {
-            echo "## Pass-rate table"
-            echo
-            echo "Paste between the bench-results markers in docs/results.md, or download the artifact and run"
-            echo '`python -m openfillet bench --table bench-results --update docs/results.md`.'
-            echo
-            cat bench-results/table.md
-            echo
-          } >> "$GITHUB_STEP_SUMMARY"
+          if [ ! -f bench-results/results.json ]; then
+            echo "No results: nothing was run."
+          else
+            python -m openfillet bench --table bench-results --table-out bench-results/table.md
+            for by in category difficulty; do
+              python -m openfillet bench --table bench-results --by "$by" --table-out "bench-results/table-by-$by.md"
+            done
+            {
+              echo "## Pass-rate table"
+              echo
+              echo "Paste between the bench-results markers in docs/results.md, or download the artifact and run"
+              echo '`python -m openfillet bench --table bench-results --update docs/results.md`.'
+              echo
+              cat bench-results/table.md
+              echo
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Report
         if: ${{ !cancelled() }}
-        run: cat bench-results/report.md >> "$GITHUB_STEP_SUMMARY" || true
+        run: |
+          if [ -f bench-results/report.md ]; then cat bench-results/report.md >> "$GITHUB_STEP_SUMMARY"; fi
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:

@@ -37,6 +37,7 @@ and `gemini` work as names. `NAME=MODEL` benchmarks a profile with another model
 | `--python allow\|deny\|off` | `run_python`: auto-approve (default), decline every call, or don't offer the tool |
 | `--jobs N` | runs in parallel, each in its own process |
 | `--budget USD` | spending limit for all runs together, estimated from the model's prices. At the limit the benchmark stops; runs it cut short or never started are listed as unfinished and not counted as failures. Only the model call under way can go past it (one per parallel run) |
+| `--estimate` | print what the benchmark would cost and stop: no model, key or FreeCAD needed; `--from DIR...` uses the costs measured in a trial (see [What it will cost](#what-it-will-cost)) |
 | `--record DIR` / `--replay DIR` | store provider exchanges as cassettes / replay them without API keys |
 | `--solutions` | run the reference solutions instead of a model (checks the checks) |
 | `--check FILE` | check a FreeCAD document you made against the one task named with `--task`, instead of running a model (see [Checking a file you made](#checking-a-file-you-made)); `--answer TEXT` gives the copilot's final answer |
@@ -55,7 +56,26 @@ settings are not applied, so results stay comparable.
 By default every run executes in its own worker process. A crash, a hung tool call or a model that runs
 past the time limit is recorded for that run (`crashed`, `timeout`) and the benchmark continues. After the
 time limit the run is cancelled; if a tool call still does not return, the worker is killed 3 minutes later.
-Ctrl+C stops the benchmark and still writes the report for the runs that finished.
+Ctrl+C stops the benchmark, also its parallel runs, and still writes the report for the runs that finished.
+
+When the model's service fails (no credit, a wrong key, rate limits that don't pass, an outage), the run says
+nothing about the model: it is listed as unfinished and not counted. After a refusal, or three failures in a row, that
+profile gets no more runs. Anthropic's fallback to another model is off in benchmarks, so a result is always the
+named model's. A report or table with unfinished runs says so.
+
+## What it will cost
+
+```bash
+python -m openfillet bench --estimate --profile anthropic --repeat 3                       # before any run
+python -m openfillet bench --estimate --from bench-results/trial --profile anthropic --repeat 3   # from a trial
+```
+
+The first form counts the instructions and tools every request carries (about 26,000 tokens) and uses the built-in
+prices, but how many calls a model needs and how much it writes are **guesses**: it gives a low, an expected and a high
+number, which are far apart. The second form multiplies what the trial's runs really cost, per model and tier. Neither
+calls a model. What limits the spending is `--budget`: all runs share it, also parallel ones, each call is added before
+the next one starts, and if the spending can't be recorded the benchmark stops. A reply that is cut off in the middle
+is not counted, since the service doesn't say what it cost; set a limit with the provider too.
 
 ## Results
 
@@ -84,8 +104,8 @@ million tokens:
             "price_cached_per_mtok": 0.3, "price_cache_write_per_mtok": 3.75}
 ```
 
-Cache prices you leave out fall back to the input price. The report adds up a run's tokens, so it leaves out
-the higher prices some models have for long prompts; `--budget` counts them. `results.json` records the prices used.
+Cache prices you leave out fall back to the input price. Each call is priced on its own, with the higher prices some
+models have for long prompts. `results.json` records the prices used.
 
 ## Tasks
 
@@ -276,8 +296,9 @@ it once with `openfillet consent --grant PROFILE` (see [Addon Index](addon-index
   `--min-pass-rate 1`.
 - `.github/workflows/bench.yml` (started by hand): runs real models with the repository secrets
   `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and `GEMINI_API_KEY`, adds the report to the job summary and uploads
-  the results folder. Inputs: profiles, tier, tasks, repeats, whether to record cassettes and the FreeCAD
-  version. It also writes the pass-rate table (`table.md`, and by category and difficulty) to the artifact
+  the results folder. Inputs: profiles, tier, tasks, the spending limit (`budget`, $10 unless changed), repeats, whether
+  to record cassettes and the FreeCAD version. It stops at once when the repository has no key, puts the
+  estimate in the summary, and ends after 5.5 hours with the runs that finished. It also writes the pass-rate table (`table.md`, and by category and difficulty) to the artifact
   and the job summary.
   An optional secret `OPENFILLET_BENCH_CONFIG` holds a complete settings file, for your own profiles and
   prices.

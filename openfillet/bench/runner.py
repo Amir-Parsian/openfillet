@@ -20,16 +20,18 @@ import math
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
 import time
 import traceback
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import asdict, dataclass
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from .. import __version__
+from . import spending
 from .cassette import Cassette, CassetteError, RecordingHttp, ReplayHttp, cassette_path, find_cassettes, sanitize_profile
 from .checks import evaluate
 from .tasks import Suite, Task
@@ -41,6 +43,13 @@ DEFAULT_MAX_STEPS = 40
 REFERENCE_LABEL = "reference"
 SPEC_ENV = "OPENFILLET_BENCH_SPEC"
 TOKENS_FILE = "tokens.json"
+
+# A run whose model service failed (no credit, a wrong key, rate limits, an outage) says nothing about the
+# model. It is listed as unfinished, not counted as a failure, and a service that refuses or keeps failing
+# gets no more runs.
+SERVICE_ERROR = "service_error"
+REFUSED_STATUSES = (401, 402, 403, 404)
+MAX_SERVICE_ERRORS = 3  # in a row, per profile
 
 # Added to the system prompt for benchmark runs (like the web app's note): one document per run,
 # files stay in the run's folder, and nobody answers follow-up questions.
@@ -113,7 +122,8 @@ class RunSpec:
     timeout: float = DEFAULT_TIMEOUT
     config: Optional[str] = None
     cassette: Optional[str] = None
-    budget: Optional[float] = None  # dollars this run may still spend
+    budget: Optional[float] = None  # dollars all runs together may spend
+    spending: Optional[str] = None  # this run's file in the folder that adds them up (spending.py)
 
     def task_obj(self) -> Task:
         data = dict(self.task)
@@ -270,7 +280,8 @@ class Recorder:
     def save_tokens(self) -> None:
         """Keep the tokens used so far on disk, so a run that is killed or crashes is still paid for."""
         if self.transcript_path and self.agent is not None:
-            _write_json(os.path.join(os.path.dirname(self.transcript_path), TOKENS_FILE), usage_tokens(self.agent.usage))
+            _write_json(os.path.join(os.path.dirname(self.transcript_path), TOKENS_FILE),
+                        dict(usage_tokens(self.agent.usage), spent=metered_cost(self.agent)))
 
     def save(self) -> None:
         if self.transcript_path and self.agent is not None:
@@ -282,6 +293,12 @@ class Recorder:
 def usage_tokens(usage: Any) -> Dict[str, int]:
     return {"input": usage.input_tokens, "cached": usage.cache_read_tokens, "cache_write": usage.cache_write_tokens,
             "output": usage.output_tokens}
+
+
+def metered_cost(agent: Any) -> Optional[float]:
+    """What the run's calls cost, each at its own price (a long prompt can cost more); None if unknown."""
+    own = agent.meter.ledger.conversation
+    return round(own.cost, 6) if agent.meter.price is not None and own.priced else None
 
 
 def _write_text(path: str, text: str) -> None:
@@ -346,6 +363,8 @@ def resolve_profile(spec: RunSpec, cassette: Optional[Cassette] = None) -> Any:
         raise ValueError("unknown profile %r; see 'openfillet profiles'" % ref.ref)
     if ref.model:
         profile.model = ref.model
+    if profile.kind == "anthropic":  # a request another model answered is not this model's result
+        profile.options = dict(profile.options, fallbacks="")
     return profile
 
 
@@ -390,11 +409,14 @@ def _run_agent(spec: RunSpec, task: Task, ctx: Any, result: Dict[str, Any], agen
     profile = resolve_profile(spec, cassette)
     result["model"] = profile.model
     settings = bench_settings(profile, spec.python, spec.max_steps)
-    if spec.budget is not None:  # the day limit counts every turn of this run (its ledger starts empty)
-        settings.budget_day_usd = spec.budget
+    extra: Dict[str, Any] = {}
+    if spec.budget is not None and spec.spending:  # not the day limit: that starts again at midnight
+        settings.budget_project_usd = spec.budget
+        extra["ledger"] = spending.SharedSpend(spec.spending)
     approver = (lambda name, args: spec.python == "allow")
     factory = agent_factory or create_agent
-    agent = factory(settings, profile, gui=False, approver=approver, tool_context=ctx, environment=BENCH_ENVIRONMENT)
+    agent = factory(settings, profile, gui=False, approver=approver, tool_context=ctx, environment=BENCH_ENVIRONMENT,
+                    **extra)
     if spec.mode == "record":
         meta = {"task": task.id, "repeat": spec.repeat, "label": spec.profile["label"],
                 "profile": sanitize_profile(asdict(profile)),
@@ -430,6 +452,9 @@ def _run_agent(spec: RunSpec, task: Task, ctx: Any, result: Dict[str, Any], agen
             result["turns"] = i + 1
             steps += res.steps
             status, error = res.status, res.error
+            if res.service_error and spec.mode in ("live", "record"):
+                status = SERVICE_ERROR
+                result["service_status"] = res.service_status
             if res.text:
                 text = res.text
             if res.status != "done":
@@ -450,6 +475,8 @@ def _run_agent(spec: RunSpec, task: Task, ctx: Any, result: Dict[str, Any], agen
             "tokens": usage_tokens(agent.usage),
             "final_text": text[:4000],
         })
+        if spec.mode in ("live", "record"):
+            result["spent"] = metered_cost(agent)
         if recorder.model:
             result["model"] = recorder.model
         recorder.save()
@@ -575,6 +602,10 @@ def check_file_report(result: Dict[str, Any]) -> str:
 
 def worker_main() -> None:
     """Entry point of an isolated run: ``OPENFILLET_BENCH_SPEC`` names the spec file."""
+    try:  # Ctrl+C reaches this process too; the benchmark itself decides what happens to its workers
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+    except ValueError:  # pragma: no cover - not the main thread
+        pass
     path = os.environ.get(SPEC_ENV)
     if not path:
         raise SystemExit("%s is not set" % SPEC_ENV)
@@ -617,8 +648,9 @@ def _tail(path: str, lines: int = 15) -> str:
         return ""
 
 
-def spawn(spec: RunSpec, grace: float) -> Dict[str, Any]:
-    """Run ``spec`` in a worker process, killing it after its time limit plus ``grace`` seconds."""
+def spawn(spec: RunSpec, grace: float, on_start: Optional[Callable[[Any], None]] = None) -> Dict[str, Any]:
+    """Run ``spec`` in a worker process, killing it after its time limit plus ``grace`` seconds.
+    ``on_start`` gets the process, so that the caller can end it too."""
     if os.path.isdir(spec.run_dir):
         shutil.rmtree(spec.run_dir, ignore_errors=True)
     os.makedirs(spec.run_dir, exist_ok=True)
@@ -637,6 +669,8 @@ def spawn(spec: RunSpec, grace: float) -> Dict[str, Any]:
         proc = subprocess.Popen(worker_command(), stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                 env=env, cwd=spec.run_dir)
         try:
+            if on_start is not None:
+                on_start(proc)
             code = proc.wait(timeout=spec.timeout + grace)
         except subprocess.TimeoutExpired:
             proc.kill()
@@ -654,7 +688,9 @@ def spawn(spec: RunSpec, grace: float) -> Dict[str, Any]:
     result["seconds"] = round(time.time() - started, 2)
     try:
         with open(os.path.join(spec.run_dir, TOKENS_FILE), "r", encoding="utf-8") as fh:
-            result["tokens"].update(json.load(fh))
+            used = json.load(fh)
+        result["spent"] = used.pop("spent", None)
+        result["tokens"].update(used)
     except (OSError, ValueError):  # it made no model call
         pass
     if os.path.exists(os.path.join(spec.run_dir, "transcript.md")):
@@ -753,7 +789,7 @@ def run_bench(suite: Suite, tasks: Sequence[Task], profiles: Sequence[ProfileRef
               log: Callable[[str], None] = print, backend: Any = None,
               agent_factory: Optional[Callable] = None) -> Dict[str, Any]:
     """Execute every planned run, write ``results.json`` as runs finish, and return the results."""
-    from .report import finish_results, run_cost, write_reports
+    from .report import finish_results, run_cost, unfinished_text, write_reports
 
     if options.mode not in MODES:
         raise ValueError("unknown mode %r" % options.mode)
@@ -790,50 +826,89 @@ def run_bench(suite: Suite, tasks: Sequence[Task], profiles: Sequence[ProfileRef
     }
     lock = threading.Lock()
     done = [0]
-    spent = [0.0]
-    unfinished: List[Dict[str, Any]] = []  # runs the budget prevented or cut short: not the model's failures
+    unfinished: Dict[int, Dict[str, Any]] = {}  # runs that say nothing about the model, with the reason
+    service_errors: Dict[str, int] = {}  # in a row, per profile
+    given_up: Dict[str, str] = {}  # profiles whose service gets no more runs, and why
     width = len(str(len(specs)))
     stop = threading.Event()
+    workers: Dict[int, Any] = {}
+    spend_dir = spending.start(os.path.join(out_dir, spending.FOLDER)) if budget is not None else ""
     n_tasks = len({s.task["id"] for s in specs})
     n_profiles = len({s.profile["label"] for s in specs})
     log("%d run(s): %d task(s) x %d profile(s), mode %s. Results in %s" % (
         len(specs), n_tasks, n_profiles, options.mode, out_dir))
 
+    def leave_out(index: int, reason: str, error: Optional[str] = None, cost: Optional[float] = 0.0) -> None:
+        spec = specs[index]
+        unfinished[index] = {"profile": spec.profile["label"], "task": spec.task["id"], "repeat": spec.repeat,
+                             "cost": cost, "reason": reason}
+        if error:
+            unfinished[index]["error"] = error
+
+    def started(index: int, proc: Any) -> None:
+        with lock:
+            workers[index] = proc
+        if stop.is_set():  # interrupted while it was starting
+            proc.kill()
+
     def one(index: int) -> None:
         if stop.is_set():
             return
         spec = specs[index]
-        if budget is not None:
-            with lock:
-                left = budget - spent[0]
-                if left <= 0:
-                    unfinished.append({"profile": spec.profile["label"], "task": spec.task["id"],
-                                       "repeat": spec.repeat, "cost": 0.0})
+        label = spec.profile["label"]
+        with lock:
+            if label in given_up:
+                leave_out(index, "service", given_up[label])
+                return
+            if budget is not None:
+                if spending.total_spent(spend_dir) >= budget:
+                    leave_out(index, "budget")
                     return
-            spec.budget = left
+                spec.budget, spec.spending = budget, os.path.join(spend_dir, "%d.json" % index)
         try:
             if options.isolate:
-                res = spawn(spec, options.grace)
+                res = spawn(spec, options.grace, lambda proc: started(index, proc))
             else:
                 res = execute(spec, backend if backend is not None else FreeCADBackend(), agent_factory)
         except Exception as exc:  # never let one run stop the benchmark
             res = base_result(spec)
             res["error"] = "%s: %s" % (type(exc).__name__, exc)
+        finally:
+            with lock:
+                workers.pop(index, None)
         with lock:
-            cost = run_cost(res.get("tokens") or {}, prices.get(spec.profile["label"], {}))
-            spent[0] += cost or 0.0
-            if budget is not None and res.get("status") == "budget":
-                unfinished.append({"profile": spec.profile["label"], "task": spec.task["id"],
-                                   "repeat": spec.repeat, "cost": cost})
-                log("%s · %s #%s: cut short by the budget" % (spec.profile["label"], spec.task["id"], spec.repeat))
+            if stop.is_set():  # its worker was killed
                 return
+            name = "%s · %s #%s" % (label, spec.task["id"], spec.repeat)
+            cost = res.get("spent")
+            if cost is None:
+                cost = run_cost(res.get("tokens") or {}, prices.get(label, {}))
+            if budget is not None and res.get("status") == "budget":
+                leave_out(index, "budget", cost=cost)
+                log("%s: cut short by the budget" % name)
+                return
+            if res.get("status") == SERVICE_ERROR:
+                error = str(res.get("error") or "the model's service failed")
+                leave_out(index, "service", error, cost)
+                log("%s: not counted, the model's service failed: %s" % (name, error[:300]))
+                service_errors[label] = service_errors.get(label, 0) + 1
+                if res.get("service_status") in REFUSED_STATUSES or service_errors[label] >= MAX_SERVICE_ERRORS:
+                    if label not in given_up:
+                        given_up[label] = error
+                        log("%s: no more runs, its service refused or failed %d time(s) in a row"
+                            % (label, service_errors[label]))
+                return
+            service_errors[label] = 0
             results["runs"][index] = res
             if res.get("freecad") and not results["freecad"]:
                 results["freecad"] = res["freecad"]
             done[0] += 1
             log("[%*d/%d] %s%s" % (width, done[0], len(specs), run_line(res),
-                                   " [$%.2f of $%.2f]" % (spent[0], budget) if budget is not None else ""))
-            _write_json(os.path.join(out_dir, "results.json"), dict(results, runs=[r for r in results["runs"] if r]))
+                                   " [$%.2f of $%.2f]" % (spending.total_spent(spend_dir), budget)
+                                   if budget is not None else ""))
+            _write_json(os.path.join(out_dir, "results.json"), dict(
+                results, runs=[r for r in results["runs"] if r],
+                unfinished=[unfinished[i] for i in sorted(unfinished)]))
 
     jobs = max(1, options.jobs) if options.isolate else 1
     try:
@@ -842,21 +917,35 @@ def run_bench(suite: Suite, tasks: Sequence[Task], profiles: Sequence[ProfileRef
                 one(i)
         else:
             with ThreadPoolExecutor(max_workers=jobs) as pool:
-                futures = [pool.submit(one, i) for i in range(len(specs))]
-                for f in futures:
-                    f.result()
+                try:
+                    waiting = {pool.submit(one, i) for i in range(len(specs))}
+                    while waiting:  # in short waits: Windows delivers Ctrl+C only between them
+                        finished, waiting = wait(waiting, timeout=1.0)
+                        for f in finished:
+                            f.result()
+                except BaseException:  # leaving the pool waits for every run: start no more, end these
+                    stop.set()
+                    with lock:
+                        running = list(workers.values())
+                    for proc in running:
+                        proc.kill()
+                    raise
     except KeyboardInterrupt:  # keep (and report) the runs that finished
         stop.set()
         results["interrupted"] = True
         log("Interrupted: reporting the %d finished run(s)." % done[0])
+    for i, res in enumerate(results["runs"]):
+        if res is None and i not in unfinished:
+            file = os.path.join(spend_dir, "%d.json" % i) if spend_dir else ""
+            leave_out(i, "interrupted", cost=spending.spent_in(file) if file and os.path.exists(file) else None)
     results["finished"] = time.strftime("%Y-%m-%dT%H:%M:%S")
     results["runs"] = [r for r in results["runs"] if r]
     if budget is not None:
-        results["spent"] = round(spent[0], 6)
+        results["spent"] = round(spending.total_spent(spend_dir), 6)
     if unfinished:
-        results["unfinished"] = unfinished
-        log("The budget of $%.2f is used up ($%.2f spent): %d run(s) were not finished and are not in the results."
-            % (budget, spent[0], len(unfinished)))
+        results["unfinished"] = [unfinished[i] for i in sorted(unfinished)]
+        log("%s%s" % (unfinished_text(results), " $%.2f of $%.2f spent." % (results["spent"], budget)
+                      if budget is not None else ""))
     finish_results(results)
     write_reports(out_dir, results)
     return results

@@ -13,6 +13,7 @@ the website link. Still to do: the social preview. The plan for finding the firs
 - [The narrated tour](#the-narrated-tour): a longer film with a voice, subtitles and chapters
 - [The capability films](#the-capability-films): six short films, one per thing OpenFillet does, each with
   one demanding request
+- [The live demo](live-demo.md): how to record a real model, unscripted (none is recorded yet)
 - [The name](#the-name-openfillet-formerly-cad-copilot): why CAD Copilot became OpenFillet, and what is left
   to check
 

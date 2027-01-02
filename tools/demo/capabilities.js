@@ -335,7 +335,16 @@ async function main() {
   for (const a of film.actions) {
     const fn = ACTIONS[a.do];
     if (!fn) throw new Error("unknown action " + a.do);
-    await fn(a);
+    if (!a.optional) {
+      await fn(a);
+      continue;
+    }
+    try { // a live take can't know beforehand that there is, say, a file to open
+      await fn(a);
+    } catch (e) {
+      console.log("skipped", a.do + ":", String(e.message).split("\n")[0]);
+      await page.keyboard.press("Escape");
+    }
   }
   await sleep(900);
   scene("end");

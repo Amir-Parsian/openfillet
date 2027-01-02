@@ -911,7 +911,8 @@ def cmd_bench_check(args, suite, tasks) -> int:
 
 
 def cmd_bench(args) -> int:
-    from .bench.runner import BenchOptions, ProfileRef, run_bench
+    from .bench.launch import prepare
+    from .bench.runner import BenchOptions, run_bench
     from .bench.tasks import TaskError, load_suite
 
     if args.table:
@@ -936,45 +937,19 @@ def cmd_bench(args) -> int:
         print("%d task(s) in %s" % (len(tasks), suite.tasks_dir))
         return 0
 
+    if args.estimate:
+        from .bench.estimate import cmd_estimate
+
+        return cmd_estimate(args, tasks)
     if args.check:
         return cmd_bench_check(args, suite, tasks)
     if args.answer is not None:
         print("--answer goes with --check.", file=sys.stderr)
         return 2
-    if args.budget is not None and not 0 < args.budget < float("inf"):
-        print("--budget must be more than 0.", file=sys.stderr)
-        return 2
     mode = "replay" if args.replay else "record" if args.record else "solutions" if args.solutions else "live"
-    profiles = [ProfileRef.parse(p) for p in args.profile or ()]
-    if mode in ("live", "record"):
-        settings = _settings(args)
-        if not profiles:
-            active = settings.active()
-            if active is None:
-                print("No model profile is configured; see 'openfillet profiles'.", file=sys.stderr)
-                return 2
-            profiles = [ProfileRef(label=active.name, ref=active.name)]
-        for ref in profiles:
-            profile = settings.get_profile(ref.ref)
-            if profile is None:
-                print("unknown profile %r; see 'openfillet profiles'" % ref.ref, file=sys.stderr)
-                return 2
-            from .cli_consent import require, worker_environment
-
-            refused = require([profile], args.allow_remote)
-            if refused is not None:
-                return refused
-            worker_environment(os.environ)  # isolated runs inherit --allow-remote
-            if profile.needs_key and not profile.has_key:
-                print("The profile %r has no API key%s." % (profile.name, " (set %s)" % profile.api_key_env
-                                                             if profile.api_key_env else ""), file=sys.stderr)
-                return 2
-    if len({p.slug for p in profiles}) < len(profiles):
-        print("Two profiles would share a results folder; give them different names.", file=sys.stderr)
-        return 2
-    if args.replay and not os.path.isdir(args.replay):
-        print("No cassette folder at %s" % args.replay, file=sys.stderr)
-        return 2
+    profiles = prepare(args, mode)
+    if isinstance(profiles, int):
+        return profiles
     elsewhere = without_freecad(args)
     if elsewhere is not None:
         return elsewhere
@@ -993,6 +968,8 @@ def cmd_bench(args) -> int:
         return 130
     overall = results["summary"]["overall"]
     rate = overall["pass_rate"]
+    if not overall["runs"] and results.get("unfinished"):  # no result at all: don't look like a success
+        return 1
     print("Pass rate %s (%d of %d runs). Report: %s" % (
         "-" if rate is None else "%d%%" % round(rate * 100), overall["passed"], overall["runs"],
         os.path.join(os.path.abspath(args.out), "report.md")))
@@ -1135,9 +1112,14 @@ def build_parser() -> argparse.ArgumentParser:
     mode.add_argument("--record", metavar="DIR", help="also store every provider exchange as a cassette in DIR")
     mode.add_argument("--replay", metavar="DIR", help="replay the cassettes in DIR instead of calling a model (no keys)")
     mode.add_argument("--solutions", action="store_true", help="run the reference solutions instead of a model")
+    mode.add_argument("--estimate", action="store_true",
+                      help="print what this benchmark would cost, without calling a model, then exit (no FreeCAD or "
+                           "key needed)")
     mode.add_argument("--check", metavar="FILE",
                       help="check a FreeCAD document you made (.FCStd) against the checks of the one task named "
                            "with --task, instead of running a model; the file is not changed")
+    bench.add_argument("--from", dest="measured", nargs="+", metavar="RESULTS",
+                       help="with --estimate: use the costs measured in these results folders, such as a trial's")
     bench.add_argument("--answer", metavar="TEXT",
                        help="with --check: the copilot's final answer, for tasks that check a number in it")
     bench.add_argument("--jobs", type=int, default=1, help="runs in parallel (default: 1)")
@@ -1160,6 +1142,9 @@ def build_parser() -> argparse.ArgumentParser:
                      help="run the CADGenBench samples in DATA_DIR (a download of HuggingAI4Engineering/"
                           "cadgenbench-data) and package one output.step per sample for submission; --task "
                           "selects samples, --category generation/editing")
+    cgb.add_argument("--package-only", action="store_true",
+                     help="make the submission again from the runs already in --out, for example with other names or "
+                          "--agree-to-publish; calls no model")
     cgb.add_argument("--submitter", help="submitter_name in the submission's meta.json")
     cgb.add_argument("--submission-name", help="submission_name in meta.json (default: the profile's model)")
     cgb.add_argument("--agent-url", help="agent_url in meta.json (default: this project's repository)")

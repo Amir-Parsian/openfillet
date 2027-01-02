@@ -357,7 +357,7 @@ def test_cli_cadgenbench(tmp_path, capsys, monkeypatch):
     assert cli.main(args) == 0
     assert seen["tasks"] == ["101"] and seen["options"].mode == "live"
     err = capsys.readouterr().err
-    assert "agree_to_publish = false" in err
+    assert "agree_to_publish is not true" in err and "1 sample(s) of the dataset have no folder (201)" in err
     meta = json.loads((tmp_path / "o" / "cadgenbench" / "Local" / "meta.json").read_text())
     assert meta["submitter_name"] == "Me" and meta["agree_to_publish"] is False
     assert os.path.isdir(tmp_path / "o" / "cadgenbench" / "Local" / "101")

@@ -108,6 +108,8 @@ class TurnResult:
     error: Optional[str] = None
     steps: int = 0
     tool_calls: int = 0
+    service_error: bool = False  # the model's service failed or refused, rather than the model
+    service_status: Optional[int] = None  # its HTTP status, when it gave one
 
 
 EventCallback = Callable[[AgentEvent], None]
@@ -285,6 +287,7 @@ class Agent:
                 return
             except ProviderError as exc:
                 result.status, result.error = "error", str(exc)
+                result.service_error, result.service_status = True, exc.status
                 emit(AgentEvent("error", {"message": str(exc)}))
                 return
 

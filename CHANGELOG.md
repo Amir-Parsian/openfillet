@@ -73,6 +73,8 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   pauses (`pause_at`) or changes filament (`color_change_at`) at heights, with the printer profile's commands.
   `inspect_gcode` reads a G-code file: slicer, time, filament, layers, size on the bed, temperatures, pauses, and
   whether it fits a printer.
+- **`openfillet bench --estimate`** prints what a benchmark would cost before it runs, and the Benchmark workflow has a
+  spending limit. `tools/demo/make_live.py` records a live, unscripted demo ([docs/live-demo.md](docs/live-demo.md)).
 
 ### Changed
 
@@ -139,6 +141,10 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
   rows before falling back to the chart.
 - `export_flat_pattern` setup sheet (`.csv`): text cells that start like a spreadsheet formula (`=`, `+`,
   `-`, `@`) are written with a leading `'`, so Excel or LibreOffice does not run them.
+- **`openfillet bench --budget` holds for parallel runs**: each used to get what was left of the limit to itself, and it
+  started again at midnight. Ctrl+C now also stops parallel runs, a failing model service no longer counts as the
+  model's failure, and published tables say when runs are missing.
+- `bench --cadgenbench` can run live again (`--allow-remote` was ignored) and lists what the leaderboard would reject.
 
 ## [0.6.0] - 2027-01-01
 

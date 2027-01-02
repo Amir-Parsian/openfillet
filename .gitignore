@@ -7,5 +7,6 @@ dist/
 .venv/
 *.FCStd1
 bench-results/
+live-demo/
 bench-replay/
 dist-bundle/

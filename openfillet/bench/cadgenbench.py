@@ -38,6 +38,7 @@ AGENT_URL = "https://github.com/Amir-Parsian/openfillet"
 CANDIDATE = "output.step"
 TIER = "cadgenbench"
 STEP_TYPES = (".step", ".stp")
+SAMPLES = 81  # in the public inputs, read January 2027; the leaderboard wants a folder for each
 DEFAULT_TIMEOUT = 900.0
 DEFAULT_MAX_STEPS = 60
 
@@ -268,7 +269,7 @@ def submission_meta(submitter: Optional[str] = None, name: Optional[str] = None,
     except Exception:  # pragma: no cover - no user name on this system
         user = submitter or ""
     return {"submitter_name": user, "submission_name": name or "OpenFillet", "agent_url": agent_url or AGENT_URL,
-            "notes": (notes or "")[:500] or None, "agree_to_publish": bool(agree)}
+            "notes": " ".join((notes or "").split())[:500] or None, "agree_to_publish": bool(agree)}
 
 
 def package(results: Dict[str, Any], out_dir: str, samples: Sequence[Sample], meta: Dict[str, Any],
@@ -336,10 +337,66 @@ def package(results: Dict[str, Any], out_dir: str, samples: Sequence[Sample], me
     return summary
 
 
+def submission_problems(path: str, names: Sequence[str]) -> List[str]:
+    """What the leaderboard would reject in the zip at ``path``: its checks as read in January 2027 (the
+    Space's ``submit.py``), without the geometry. ``names`` are all the samples of the dataset."""
+    try:
+        with zipfile.ZipFile(path) as zf:
+            entries = zf.namelist()
+            meta = json.loads(zf.read("meta.json").decode("utf-8")) if "meta.json" in entries else None
+    except (OSError, ValueError, zipfile.BadZipFile) as exc:
+        return ["the zip cannot be read: %s" % exc]
+    if not isinstance(meta, dict):
+        return ["there is no meta.json at the top of the zip"]
+    out = []
+    for key in ("submitter_name", "submission_name"):
+        if not isinstance(meta.get(key), str) or not meta[key].strip():
+            out.append("%s is empty" % key)
+    for key in ("agent_url", "notes"):
+        if key not in meta or not (meta[key] is None or isinstance(meta[key], str)):
+            out.append("%s must be a text or null" % key)
+    if meta.get("agree_to_publish") is not True:
+        out.append("agree_to_publish is not true (--agree-to-publish)")
+    folders = {e.split("/", 1)[0] for e in entries if "/" in e}
+    missing, extra = sorted(set(names) - folders), sorted(folders - set(names))
+    if missing:
+        out.append("%d sample(s) of the dataset have no folder (%s%s): only a run of all samples can be submitted"
+                   % (len(missing), ", ".join(missing[:5]), ", ..." if len(missing) > 5 else ""))
+    if extra:
+        out.append("folders that are not samples: %s" % ", ".join(extra[:5]))
+    if len(set(names)) < SAMPLES:
+        out.append("the data folder has %d of the dataset's %d samples" % (len(set(names)), SAMPLES))
+    return out
+
+
+def package_all(args: Any, results: Dict[str, Any], out_dir: str, samples: Sequence[Sample],
+                names: Sequence[str]) -> None:
+    """A submission per profile in ``results``, and what still keeps the leaderboard from taking each."""
+    meta = submission_meta(args.submitter, args.submission_name, args.agent_url, None, args.agree_to_publish)
+    for label in [p["label"] for p in results.get("profiles") or []]:
+        s = package(results, out_dir, samples, meta, label)
+        print("%s: %d of %d samples have an output.step (%d locally valid). Submission: %s" % (
+            label, s["with_candidate"], s["samples"], s["locally_valid"], s["zip"]))
+        unfinished = [u for u in results.get("unfinished") or [] if u.get("profile") == label]
+        if unfinished:
+            print("%s: %d run(s) were not finished; their samples would score 0." % (label, len(unfinished)),
+                  file=sys.stderr)
+        problems = submission_problems(s["zip"], names)
+        if problems:
+            print("%s: the leaderboard would reject this zip:\n%s" % (label, "\n".join("  - " + p for p in problems)),
+                  file=sys.stderr)
+    print("Nothing was uploaded. To submit, upload the zip yourself on the Submit tab of %s; change its names or "
+          "consent with --package-only, which runs no model." % LEADERBOARD, file=sys.stderr)
+
+
 def cmd_cadgenbench(args: Any) -> int:
     """``openfillet bench --cadgenbench DATA_DIR ...``"""
-    from ..cli import _settings, without_freecad
-    from .runner import BenchOptions, ProfileRef, run_bench
+    import fnmatch
+
+    from ..cli import without_freecad
+    from .launch import prepare
+    from .report import load_results
+    from .runner import BenchOptions, run_bench
     from .tasks import TaskError
 
     try:
@@ -347,8 +404,7 @@ def cmd_cadgenbench(args: Any) -> int:
     except CADGenBenchError as exc:
         print("CADGenBench: %s" % exc, file=sys.stderr)
         return 2
-    import fnmatch
-
+    names = [s.name for s in samples]
     if args.task:
         samples = [s for s in samples if any(fnmatch.fnmatchcase(s.name, p) for p in args.task)]
     if args.category:
@@ -364,31 +420,30 @@ def cmd_cadgenbench(args: Any) -> int:
     if args.solutions:
         print("CADGenBench has no reference solutions (its ground truth is private).", file=sys.stderr)
         return 2
+    if args.estimate:
+        from .estimate import cmd_estimate
+        from .tasks import Task
+
+        known = Task.__dataclass_fields__
+        return cmd_estimate(args, [Task(**{k: v for k, v in sample_task(s).items() if k in known}) for s in samples])
     out_dir = os.path.abspath(args.out)
+    if args.package_only:
+        try:
+            results = load_results(out_dir)
+        except (OSError, ValueError) as exc:
+            print("--package-only: no finished runs in %s: %s" % (out_dir, exc), file=sys.stderr)
+            return 2
+        package_all(args, results, out_dir, samples, names)
+        return 0
+    mode = "replay" if args.replay else "record" if args.record else "live"
+    profiles = prepare(args, mode)
+    if isinstance(profiles, int):
+        return profiles
     try:
         suite = prepare_suite(samples, os.path.join(out_dir, "suite"))
     except (OSError, CADGenBenchError, TaskError) as exc:
         print("CADGenBench: %s" % exc, file=sys.stderr)
         return 2
-    mode = "replay" if args.replay else "record" if args.record else "live"
-    profiles = [ProfileRef.parse(p) for p in args.profile or ()]
-    if mode != "replay":
-        settings = _settings(args)
-        if not profiles:
-            active = settings.active()
-            if active is None:
-                print("No model profile is configured; see 'openfillet profiles'.", file=sys.stderr)
-                return 2
-            profiles = [ProfileRef(label=active.name, ref=active.name)]
-        for ref in profiles:
-            profile = settings.get_profile(ref.ref)
-            if profile is None:
-                print("unknown profile %r; see 'openfillet profiles'" % ref.ref, file=sys.stderr)
-                return 2
-            if profile.needs_key and not profile.has_key:
-                print("The profile %r has no API key%s." % (profile.name, " (set %s)" % profile.api_key_env
-                                                             if profile.api_key_env else ""), file=sys.stderr)
-                return 2
     elsewhere = without_freecad(args)  # the checks above passed: run inside FreeCAD from here on
     if elsewhere is not None:
         return elsewhere
@@ -396,14 +451,12 @@ def cmd_cadgenbench(args: Any) -> int:
                            python=args.python, mode=mode, cassette_dir=args.replay or args.record,
                            isolate=not args.in_process, jobs=max(1, args.jobs), config=args.config,
                            budget=args.budget)
-    results = run_bench(suite, suite.tasks, profiles, options)
-    meta = submission_meta(args.submitter, args.submission_name, args.agent_url, None, args.agree_to_publish)
-    labels = [p["label"] for p in results.get("profiles") or []]
-    for label in labels:
-        s = package(results, out_dir, samples, meta, label)
-        print("%s: %d of %d samples have an output.step (%d locally valid). Submission: %s" % (
-            label, s["with_candidate"], s["samples"], s["locally_valid"], s["zip"]))
-    if labels and not args.agree_to_publish:
-        print("meta.json has agree_to_publish = false: the leaderboard rejects it until you set it (or rerun with "
-              "--agree-to-publish). Upload the zip yourself on the Submit tab of %s." % LEADERBOARD, file=sys.stderr)
-    return 130 if results.get("interrupted") else 0
+    try:
+        results = run_bench(suite, suite.tasks, profiles, options)
+    except ValueError as exc:
+        print("Cannot start: %s" % exc, file=sys.stderr)
+        return 2
+    package_all(args, results, out_dir, samples, names)
+    if results.get("interrupted"):
+        return 130
+    return 1 if results.get("unfinished") and not results["runs"] else 0

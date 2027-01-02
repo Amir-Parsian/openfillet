@@ -152,6 +152,10 @@ def respond(body):
         return "Done.", []
     results = []
     for m in reversed(messages):
+        content = m.get("content")
+        if not results and m.get("role") == "user" and isinstance(content, list) and any(
+                p.get("type") == "image_url" for p in content if isinstance(p, dict)):
+            continue  # the adapter sends a tool's picture (a stress plot) in a message after the results
         if m.get("role") != "tool":
             break
         results.insert(0, _text(m.get("content")))
