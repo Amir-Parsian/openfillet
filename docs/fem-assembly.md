@@ -13,7 +13,9 @@ It reports each part's highest stress, displacement and safety factor, the force
 carries, and for a contact whether it is closed, open or partly open. A colour plot shows all parts in
 one picture.
 
-The parts can also be [heated or spun](#temperature-and-spinning), and bonded parts analysed for
+Bolts can be [tightened first](#tightened-bolts): the result then has each bolt's force before and under the
+load, and whether the joint opens or slips. Shafts and hubs can be [pressed together](#press-fits) with an interference. The
+parts can also be [heated or spun](#temperature-and-spinning), and bonded parts analysed for
 [natural frequencies, buckling and vibration](#frequencies-buckling-and-vibration).
 
 It is a **linear** analysis with the same programs as `analyze_stress`: Gmsh meshes each part and
@@ -31,6 +33,7 @@ In chat, ask in your own words:
 - *"The clamp sits on the tube with friction 0.2. Is 300 N sideways too much?"*
 - *"Analyse the whole assembly under its own weight with the base fixed."*
 - *"A steel strip bonded to an aluminium one warms up by 50 K. How far does it curl?"*
+- *"The cover is held by four M8 8.8 screws tightened to 25 N m. Pull it up with 20 kN: does the joint open?"*
 - *"At which frequencies does the frame with the motor plate ring? The motor turns at 3000 rpm."*
 
 The copilot loads the tool on request (`load_tools`, group `assembly_stress`), looks up the faces of
@@ -55,6 +58,9 @@ Ctrl+K "several parts", "contact" or "bonded" writes a starter request.
 | `check_convergence` | Static: solve again with elements 1.5 times smaller and report how much the numbers change. |
 | `contacts` | Pairs in contact instead of bonded: `[{"between": ["Pin", "Hub"], "friction": 0.2}]`. Friction 0 (the default) is frictionless. `faces_a` and `faces_b` name the faces of the first and second part that may touch; without them the faces that touch now are used. |
 | `free` | Pairs that are not connected although they touch: `[{"between": ["Cover", "Housing"]}]`. |
+| `bolts` | Static: bolts to tighten before the loads act: `[{"objects": ["Screw"], "property_class": "8.8", "torque": 25}]`. See [below](#tightened-bolts). |
+| `bonded` | With `bolts`: clamped pairs that are glued or welded too and stay bonded: `[{"between": ["Rib", "Plate"]}]`. |
+| `press_fits` | Static: shafts pressed or shrunk into hubs: `[{"between": ["Shaft", "Hub"], "interference": 0.03}]`. See [below](#press-fits). |
 | `materials` | A material for this analysis instead of the assigned one: `[{"object": "Hub", "material": "aluminium 6061"}]`, or `youngs_modulus_gpa`, `poisson_ratio`, `yield_strength_mpa`, `tensile_strength_mpa`, `compressive_strength_mpa`, `expansion_um_m_k`. |
 | `tolerance` | Faces closer than this count as touching (mm, default 0.01). |
 | `mesh` | `coarse`, `medium` (default) or `fine`. The node limit of `analyze_stress` holds for all parts together. |
@@ -77,7 +83,8 @@ a line and are not found: name their faces in `contacts` (`faces_a`, `faces_b`).
 
 **Bonded.** The nodes of the part with the finer mesh that lie on the other part's touching faces are
 tied to those faces (CalculiX `*TIE`): they move with the point of the other part's surface they sit
-on. The bond covers the whole touching area. Bolts, spot welds, glue lines and press fits hold less.
+on. The bond covers the whole touching area. Spot welds and glue lines hold less, and so do bolts and press fits,
+which have their own options ([`bolts`](#tightened-bolts), [`press_fits`](#press-fits)).
 
 **Contact.** The faces press on each other where they meet and separate where they are pulled apart
 (surface-to-surface penalty contact). CalculiX solves this in several rounds, so a contact analysis
@@ -174,6 +181,112 @@ pulls on its hub with. The axis is that of the machine, not of a part.
 peaks right there belong to the ideal clamp or bond and never settle. The result (`convergence`) is as in
 [`analyze_stress`](fem.md#mesh-convergence), and the finer mesh's numbers are the ones reported.
 
+## Tightened bolts
+
+A bolted joint holds because its bolts press the parts together. `bolts` names the parts of the analysis that are
+bolts, and how hard they are tightened:
+
+```json
+{"objects": ["Cover", "Housing", "Screw1", "Screw2"],
+ "fixed_faces": [{"object": "Housing", "faces": ["Face5"]}],
+ "loads": [{"object": "Cover", "faces": ["Face6"], "force": 8000, "direction": [0, 0, 1]}],
+ "bolts": [{"objects": ["Screw1", "Screw2"], "property_class": "8.8", "torque": 25}]}
+```
+
+| In `bolts` | What it is |
+|------------|------------|
+| `objects` | The bolts tightened like this. |
+| `preload` | The preload in N, for instance from [`bolt_joint`](holes.md#bolt-preload-torque-and-engagement) (`preload_kn` x 1000). |
+| `property_class`, `torque`, `friction`, `head_friction`, `utilization` | Or what `bolt_joint` takes, and the preload is worked out as it does (VDI 2230): from the `torque` in N m, or without one the preload that uses 90 % of the yield strength. `property_class` is also what the bolt's stress is rated against. `head_friction` is the friction under the head too (0.12 unless given). |
+| `size` | The thread, e.g. `M8`. Known for bolts from `add_standard_part` and `fasten`. |
+| `threaded_in` | The nut or tapped part that holds the thread, when it is not the one farthest from the head. |
+
+Without loads the analysis is of the tightening alone.
+
+**What is joined how** follows from each bolt's geometry, and the result lists it:
+
+- the face under the **head** is in contact with the part it lies on;
+- the **thread** is bonded where the end of the shank sits in a hole of its own diameter (the nuts of the standard parts) or
+  of the tap drill (a hole from the `hole` tool, where shank and wall overlap by the thread's depth). A threaded
+  rod without a head needs two such ends;
+- the **clamped parts** are in contact with each other, with friction 0.15, and not bonded as they are without `bolts`.
+  List a pair under `contacts` to give another friction, or under `bonded`;
+- a part between head and thread whose hole is drawn at the bolt's own diameter counts as having a **clearance
+  hole**: the shank does not touch it. List the bolt and that part under `contacts` for a fitted bolt.
+
+**Two steps.** The bolts are tightened, all at once. Then each bolt keeps the length it was tightened to and the
+working loads come on. A bolt's force changes from there as the joint gives: that is the result.
+
+**In the result**, `bolts` has for each bolt:
+
+- `bolt_force_n`: its force `after_tightening` and `under_load`, with `shear_force_n` and `bending_moment_n_m`;
+- `clamping_force_n`: the force that presses the clamped parts together at this bolt, before and under load, and the
+  share that is left. With several bolts the contact pressure is divided by which bolt is nearest;
+- `working_load_n`: the part of the load that pulls at this bolt (what the bolt gains plus what the clamping loses;
+  prying included), and `bolt_takes_percent`: how much of that the bolt takes, VDI 2230's load factor. The rest only
+  relieves the parts;
+- `stress_mpa`: nominal stresses in the thread's stress section (without a size: in the shank) with the torsion of tightening,
+  half of which is taken to stay under load, and the safety factor against the property class;
+- `pressure`: the mean and the highest pressure under the head and the nut, against the yield strength of the part it
+  presses on. Compare the limiting surface pressure of your material (VDI 2230, table A9), which is usually higher;
+- `preload_lost_per_um_n`: what each micrometre of settling costs. A few micrometres are normal (VDI 2230, table 5).
+
+`joints` has each pair of clamped parts: the clamping force before and under load, the area pressed together, whether it
+`opens` (`no`; `partly`: a gap reaches the bolts; `separated`: no clamping force left), the shear it carries, the share of
+the friction that uses, and whether it `slips`. A joint that opens or slips is also in the summary and the warnings. At the
+edges, plates part as soon as a bolt is tightened; that is not counted as opening.
+
+A bolt is **rated** by its nominal stress, and a clamped part by its stress away from the joints (`rated_on`): under the
+sharp edge of a head and at the start of a bonded thread the stress has no limit in theory and is above yield in sound
+joints.
+
+**Idealised:** the shank is as thick as drawn. Where the real one is threaded it is about a quarter softer, so the
+bolt's share of the load comes out high and the clamping force left a little high. The thread is a bond, without play or
+torsion. All bolts are tightened at once: that tightening one relaxes its neighbour is not followed. Nothing
+settles. When the joint slips, the bolts bend, but their shanks do not come to bear in the holes.
+
+**Refused, with the reason:** a bolt without a head that bears on a part and without a second nut; nothing around its
+thread; a thread in two parts (the outer one needs a clearance hole); a modelled helical thread; a bolt that stands on
+the bottom of its hole; no free length between head and thread; a preload above the yield strength of its class; a
+support on a bolt; frequencies, buckling and vibration with `bolts` (the parts can be bonded there instead).
+
+## Press fits
+
+`press_fits` names pairs of a shaft and a hub and how much larger the shaft is than the bore:
+
+```json
+{"objects": ["Shaft", "Gear"],
+ "fixed_faces": [{"object": "Shaft", "faces": ["Face1"]}],
+ "loads": [{"object": "Gear", "faces": ["Face4"], "torque": 60, "axis": [0, 0, 1]}],
+ "press_fits": [{"between": ["Shaft", "Gear"], "interference": 0.03}]}
+```
+
+`interference` is in mm **on the diameter**. It is given, not measured: draw shaft and bore at the same diameter. For a fit
+such as H7/s6, `fit_calc` gives the smallest and largest interference; check the holding with the smallest and the
+stress with the largest. `friction` is 0.12 unless given.
+
+The parts are pressed together first, then the working loads come on. `press_fits` in the result has for each fit:
+
+- `pressure_mpa`: the mean pressure `after_fitting` and `under_load`, and `lowest_under_load`, the lowest of 16 patches
+  (8 around, 2 along the fit). Spinning, warming a hub that expands more, and bending take pressure away;
+- `axial_force_n`, `torque_n_m` and `sideways_force_n`: what the working loads send through the fit;
+- `friction_holds`: the axial force or the torque that friction can hold at the pressure under load, and
+  `friction_used_percent`, with force and torque taken together. At 100 % the fit `slips`;
+- `opens`: the pressure is gone on one side, so the real parts would part there;
+- `von_mises_at_fit_mpa`: each part's highest stress at the fit, without the quarter of its length at each end.
+
+A fit that slips or opens is also in the warnings. The highest stress of a hub is the hoop stress at its bore. It is real,
+so it counts for the safety factor.
+
+**Idealised:** shaft and hub stay bonded after pressing. In a real fit the faces slide a little lengthwise while it is made,
+which the hand formula (Lamé) assumes to be free and the bond prevents. The pressure is therefore Lamé's in a thin disc
+and up to 1 / (1 - ν²), 10 % in steel, above it in a long hub. Real fits lie between the two, so keep that much in
+reserve when the holding force counts. Roughness takes away up to 0.8 (Rz of the shaft + Rz of the bore);
+`fit_calc` takes it off. A shoulder or key beside the fit carries nothing in this analysis.
+
+**Refused, with the reason:** tapers, splines and other fits that are not round; an interference above 1 % of the
+diameter; a pair that is also in `contacts`, `free` or `bonded`; frequencies, buckling and vibration.
+
 ## Frequencies, buckling and vibration
 
 These three are linear, so they take **bonded parts only**: a contact opens, closes and slides, which none
@@ -206,11 +319,34 @@ buckling loads than these results, and more damping.
 3. Bonded pairs become ties, contact pairs become contact pairs with a stiffness of ten times the
    softer Young's modulus per element length (once for curved faces, see Limits), supports and loads
    become node sets and nodal forces as in `analyze_stress`.
-4. One static step: linear with bonded connections only; iterated with contact.
+4. One static step: linear with bonded connections only; iterated with contact. With `bolts` or
+   `press_fits` two: see [below](#how-a-bolt-is-tightened).
 5. Forces come from the nodal forces CalculiX writes: at a free node they equal the applied load, and
    the difference at held and tied nodes is what supports and connections carry. Contact forces come
    from CalculiX's contact statistics. Stress and displacement are summarised per part with the code
    of `analyze_stress`.
+
+### How a bolt is tightened
+
+The bolt's mesh is parted across its free shank, between two layers of elements, and the nodes there get a second set for
+the elements beyond. Equations tie each second node to the first, shifted along the bolt by one amount that all share.
+A force on that amount is the preload; holding the amount keeps the length. The cut is as ragged as the mesh, which
+changes nothing: moving one side of a body by the same amount everywhere gives the same stresses whatever surface it was
+parted at. The bolt's force, shear and moment are the sums of the elements' internal forces at the cut.
+
+These are the equations CalculiX's own `*PRE-TENSION SECTION` writes, and it is not used because CalculiX 2.24 gets them wrong
+in tetrahedra, without an error. In a bar tightened with 1000 N, 1000 N arrive at the ends when it is meshed in bricks, and
+136 N in tetrahedra; with the equations written out, 1000.0 N. A test compares them.
+
+CalculiX accepts a round of the contact solution when the largest force out of balance is small against the average
+nodal force, a few newtons here. With bolts it is measured against the preload and the loads instead (at most 0.02 % of the
+smallest preload at any node).
+
+### How a fit is pressed
+
+A few hundredths of a millimetre are no more than what two meshes of one cylinder differ by, so a contact with that overlap
+gives pressures that scatter several times over. Instead every node that ties one part to the other moves as the other
+part's surface plus half the interference along the radius. What the surfaces' meshes look like then does not matter.
 
 ## What it was checked against
 
@@ -236,6 +372,34 @@ With real Gmsh 4.15 and CalculiX 2.24 (`tests/freecad/test_fem_assembly_freecad.
 | The same shaken at 2 g, 20 Hz (far below resonance) | twice the sag under its own weight | within 3 % |
 | Pressure on the element faces named for a cube's top | the base takes p A | exact: the solver's face numbers are right |
 
+Tightened bolts and press fits (`tests/freecad/test_fem_bolts_freecad.py`; the numbers of both meshes were measured once, the
+tests run the coarse one). The bolted joint is a 10 mm bolt with an 18 mm head through two steel tubes (18 x 11 mm, each
+50 mm long) into a nut, tightened to 20 000 N and pulled at the head. The tubes are as wide as the head, so their stiffness is
+E A / l without a guess about the pressure cone.
+
+| Case | Formula | Coarse mesh | Medium mesh |
+|------|---------|-------------|-------------|
+| Force in the bolt and between the tubes after tightening | 20 000 N each | 20 000 and 20 000 N | the same |
+| Stiffness of the joint: bolt and tubes together | VDI 2230: δS + δP = (l + 1.3 d) / (E A) + l / (E A tube) = 9.84 nm/N | 9.52 nm/N (-3.2 %) | 9.52 nm/N (-3.2 %) |
+| The same with tubes of 20 mm | 4.41 nm/N | 4.10 nm/N (-7.0 %) | |
+| What 60 mm more bolt and tube add (no head, no thread) | 60 mm / (E A) of both = 5.430 nm/N | -0.1 % | |
+| The bolt's share of 10 000 N (load factor Φ) | VDI 2230: δP / (δS + δP) = 30.4 % | 33.2 % | 33.2 % |
+| Force under 10 000 N in bolt and joint | bolt force = clamping force + load | 23 320 and 13 320 N | 23 320 and 13 320 N |
+| Load at which the joint separates | FV / (1 - Φ) = 28.7 kN with VDI's Φ, 29.9 kN with the measured one | closed at 29 kN with 930 N left, separated at 31 kN with 31 000 N in the bolt | closed at 29 kN with 920 N left, separated at 31 kN with 31 000 N in the bolt |
+| Supports against the load | equal | within 0.003 % | within 0.001 % |
+| Aluminium tubes, warmed by 40 K | ΔF = Δα ΔT l / (δS + δP) = 3029 N | 3000 N (-1.0 %) | |
+| Tubes of 20 mm, 2000 N sideways (below friction x 20 000 N = 3000 N) | does not slip; joint and bolt carry 2000 N | 1964 + 35 N | 1962 + 34 N |
+| 4000 N sideways | slips; the joint carries 0.15 x 19 890 = 2984 N, the bolt the rest | 2987 N, bolt 1010 N, `slips` | 2986 N, bolt 1012 N, `slips` |
+| M8 x 35 screw and nut of the standard parts, tightened with 24.6 N m | 18 650 N; stiffness has no closed formula (pressure cone) | 18 650 N; 276 N per µm | 18 650 N; 274 N per µm |
+| Press fit in a thin disc, 40 / 80 x 4 mm, interference 0.04 mm | Lamé, plane stress: 78.75 MPa | 79.2 MPa (+0.6 %) | 79.2 MPa (+0.6 %) |
+| Press fit in a long hub, 20 / 40 x 80 mm, 0.02 mm | with equal lengths: 78.75 / (1 - ν²) = 86.5 MPa | 85.9 MPa (-0.8 %) | 85.6 MPa (-1.1 %) |
+| The same 30 mm long, between the two | 78.75 to 86.5 MPa | 84.3 MPa | 84.2 MPa |
+| A disc of 200 mm on a 40 mm shaft, spinning at 9000 rpm | loses (3 + ν) / 8 ρ ω² (R² - r²) = 27.6 MPa | 27.6 MPa | 27.6 MPa |
+| 250 N m on a fit that holds 186 N m | `slips`; the fit carries 250 N m | 250.9 N m, `slips` | 250.2 N m, `slips` |
+
+The bolt's share comes out above VDI 2230's because the guide adds a length for the head and the thread to the bolt's
+softness, and in the model these are stiffer. In the part of the joint that has neither, both agree to 0.1 %.
+
 The touching areas of coincident flat and cylindrical faces are exact (a pin in a hole, a bolt head
 and its shank in a plate).
 
@@ -248,7 +412,8 @@ and its shank in a plate).
   and preload change them.
 - **Bonds are ideal.** A bonded connection holds over the whole touching area and never fails. It says
   what a perfect joint would carry (`force_n`, `moment_n_m`), not whether a weld, a glue line or a
-  bolt pattern takes it. Bolt preload and press fits are not modelled.
+  bolt pattern takes it. Bolts and shafts are bonded too unless they are [tightened](#tightened-bolts) or
+  [pressed in](#press-fits).
 - **Stress at a joint.** The parts are meshed separately and their meshes do not match at the joint.
   A uniform stress crossing a bonded joint comes out within about 5 to 8 % right at the joint and
   within 2 % away from it. Peaks at the edge of a joint depend on the mesh. Forces through joints,
@@ -260,11 +425,15 @@ and its shank in a plate).
 - **Faces that lie on each other without pressing** (two beams bending together) have many points
   that carry nothing; the area reported for such a contact is uncertain, the force is not.
 - **A part held only by contact must be pressed on.** It is refused when it lifts off, tips over or
-  slides. A part the contact leaves free to turn or slide without loading that direction (a pin in a
+  slides (a bolted joint that slips is held by its bolts, and reported). A part the contact leaves free to turn or slide without loading that direction (a pin in a
   hole without friction) is solved, held by the soft springs, and can show a small rigid movement in
   its displacement. Give such parts a little friction or a support when the displacement matters.
 - **Friction.** Coulomb friction with one load step: the faces stick or the part is refused as not
-  held. Sliding to a new position, and loads applied one after the other, are not followed.
+  held. Sliding to a new position, and loads applied one after the other, are not followed, apart from tightening
+  bolts and pressing fits before the loads.
+- **Tightened bolts** are elastic, have plain shanks and do not settle; see [what is idealised](#tightened-bolts).
+- **Press fits** are round, elastic and bonded after pressing, with the pressure up to 10 % high; see
+  [what is idealised](#press-fits).
 - **Touching means face on face.** Parts that run into each other (overlap) are not connected; the
   refusal says so, and `check_interference` lists overlaps. Line and point contact needs named faces.
   A gap within the tolerance counts as touching: a bonded pair is tied across it.
@@ -273,8 +442,9 @@ and its shank in a plate).
 - **Torque loads** are a little too large on a coarse mesh, as in `analyze_stress` (0.8 % for the pin
   in the table above, 0.1 % with the medium mesh).
 - **No 3D view.** The coloured 3D view of the web app shows results of single parts only.
-- **Time.** Finding the touching faces stops after 120 s; meshing and solving have the time limits of
-  `analyze_stress`, three times as long for the solver with contact. A stopped analysis says which step
+- **Time.** Tightened bolts take longer: half a minute to 6 minutes on a coarse mesh, 1 to 8 on a medium one, in the cases tried. Start with `mesh: "coarse"`; the
+  forces change little (see the table above). Finding the touching faces stops after 120 s; meshing and solving have the time limits of
+  `analyze_stress`, three times as long for the solver with contact, and twice that with bolts or press fits. A stopped analysis says which step
   ran out of time.
 
 ## Where the code is
@@ -283,6 +453,10 @@ and its shank in a plate).
   the parts, finding touching faces, running the programs).
 - `openfillet/tools/fem_assembly.py`: joining the meshes, ties and contact pairs, soft springs, the
   CalculiX input, reading contact forces, the per-part summaries (plain Python).
+- `openfillet/tools/fem_bolts.py` and `fem_bolts_tools.py`: tightened bolts. The first parts the mesh, writes the steps and
+  works out the results (plain Python); the second reads head, shank and thread from the CAD model.
 - `openfillet/tools/fem_assembly_modes.py`: the modal, buckling and harmonic analyses, on the code that
   `analyze_stress` and `analyze_vibration` use for one part.
-- Tests: `tests/test_fem_assembly.py` and `tests/freecad/test_fem_assembly_freecad.py`.
+- `openfillet/tools/fem_fits.py`: press fits.
+- Tests: `tests/test_fem_assembly.py` and `tests/freecad/test_fem_assembly_freecad.py`, and for bolts
+  and press fits `tests/test_fem_bolts.py`, `tests/test_fem_fits.py` and `tests/freecad/test_fem_bolts_freecad.py`.

@@ -401,17 +401,19 @@ def face_stats(mesh: Mesh) -> Dict[int, Tuple[float, Vec]]:
             for f, s in acc.items()}
 
 
-def check_face_numbers(mesh: Mesh, faces: Sequence[Tuple[float, Sequence[float]]], diagonal: float) -> None:
+def check_face_numbers(mesh: Mesh, faces: Sequence[Tuple[float, Sequence[float]]], diagonal: float,
+                       ragged: Sequence[int] = ()) -> None:
     """Make sure the mesh's face numbers are the CAD part's (``faces``: (area, centre of mass) of
     Face1, Face2, ...): the mesh and the CAD face must have about the same area and centre. A
-    mismatch would put loads and supports on the wrong faces, so it stops the analysis."""
+    mismatch would put loads and supports on the wrong faces, so it stops the analysis. ``ragged`` faces may
+    differ by more: a few elements cannot follow the chamfer on a hexagon head, whose area is then 10 to 20 % off."""
     stats = face_stats(mesh)
     for i, (area, center) in enumerate(faces, 1):
         got = stats.get(i)
         if got is None:
             continue  # checked by the caller for the faces it uses
         marea, mcenter = got
-        tol_area = 0.05 * max(area, marea) + 1e-9
+        tol_area = (0.25 if i in ragged else 0.05) * max(area, marea) + 1e-9
         tol_center = 0.02 * diagonal + math.sqrt(max(area, 0.0)) * 0.1
         if abs(marea - area) > tol_area or math.sqrt(_dist2(mcenter, center)) > tol_center:
             raise ToolError("the mesher numbered the faces differently from FreeCAD (Face%d: area %.4g mm^2 in the "

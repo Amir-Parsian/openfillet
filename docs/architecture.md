@@ -562,6 +562,10 @@ image. In the web app the tool also keeps the mesh boundary with a value per ver
 (`fem_view`, with the object's `geometry_key`); `GET /results` serves it while the key still matches, and
 the viewer draws it with a banded shader in place of the part's surface, with a legend and a marker.
 
+Several parts are `tools/fem_assembly*.py` ([fem-assembly.md](fem-assembly.md)). Tightened bolts are
+`tools/fem_bolts.py` and `fem_bolts_tools.py`: a cut through the bolt's mesh with the pretension equations written out, because
+CalculiX's `*PRE-TENSION SECTION` loses most of the force in tetrahedra. Press fits are `tools/fem_fits.py`: ties with an offset along the radius.
+
 ### Topology optimisation
 `tools/topology_tools.py` registers `optimize_topology`; the user guide is [topology.md](topology.md). It
 meshes the design space once with the stress analysis's functions and runs CalculiX some tens of times.

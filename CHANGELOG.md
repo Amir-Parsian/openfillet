@@ -10,6 +10,13 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Added
 
+- **Bolt preload and press fits in the stress analysis of several parts**: `analyze_assembly_stress` tightens `bolts` (to a
+  force, or from size, property class and torque as `bolt_joint` does) before the loads act, and gives each bolt's
+  force and stress before and under load, its share of the load, the clamping force left and the pressure under the
+  head, and points out a joint that opens or slips. `press_fits` presses shafts into hubs by an interference: the
+  pressure before and under load, and whether friction holds. See
+  [docs/fem-assembly.md](docs/fem-assembly.md#tightened-bolts).
+- `bolt_joint` takes a `torque` and gives the preload it makes.
 - **G-code for your own CNC machine**: `cnc_machine` saves a machine in the project (`cnc-machines.json`): its
   controller, travel, spindle and feed limits, tool numbers, tool length and work offsets, tool change, where
   Z goes, program number, and its own start and end lines. `generate_toolpaths` then posts for it, warns when a

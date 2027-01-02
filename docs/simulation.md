@@ -11,6 +11,8 @@ which one fits a question and how they work together.
 | At which frequencies does it resonate? Does it buckle? | `analyze_stress` with `analysis: "modal"` or `"buckling"` | [Natural frequencies](fem.md#natural-frequencies-modal-analysis), [Buckling](fem.md#buckling) |
 | Does it survive a load that repeats a million times? | `analyze_stress` with `fatigue`, or `fatigue_check` | [Fatigue](fem.md#fatigue), [hand calculations](engineering.md) |
 | Do these parts hold together, glued, welded or pressed on each other? | `analyze_assembly_stress` | [Several parts](fem-assembly.md) |
+| Do the bolts hold? Does the joint open or slip under the load? | `analyze_assembly_stress` with `bolts` | [Tightened bolts](fem-assembly.md#tightened-bolts) |
+| Does this press fit hold the torque? What does its pressure do to the hub? | `analyze_assembly_stress` with `press_fits` | [Press fits](fem-assembly.md#press-fits) |
 | Where do several bonded parts resonate, buckle or swing when shaken? A bimetal strip heated, a rotor spun? | `analyze_assembly_stress` with `analysis`, `temperature_change` or `rotation` | [Frequencies, buckling and vibration](fem-assembly.md#frequencies-buckling-and-vibration), [Temperature and spinning](fem-assembly.md#temperature-and-spinning) |
 | What happens when it is shaken, hit or dropped? | `analyze_vibration` | [Vibration, shock and drop](vibration.md) |
 | How hot does it get, where, and how fast? Is the heat sink enough? | `analyze_heat` | [Heat transfer](heat.md) |

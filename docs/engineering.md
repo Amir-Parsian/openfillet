@@ -204,7 +204,8 @@ small pulley is smaller than the profile usually allows.
   low-cycle fatigue (under about 1000 cycles) and no crack growth. Loads are taken to be in phase. Shoulder
   fillets, keyways and retaining ring grooves have their Kt built in; other notches need `kt` from a chart.
 - **Simple models.** Press fits are elastic Lamé cylinders of the same length (no hub edge effects, no
-  centrifugal loosening at speed, no temperature difference in service). Beams are the six classic cases with
+  centrifugal loosening at speed, no temperature difference in service; [`press_fits`](fem-assembly.md#press-fits) in the
+  stress analysis of several parts has these). Beams are the six classic cases with
   one load, prismatic, small deflection; a shaft's deflection between bearings is not calculated.
 - **Bearings.** Basic rating life only, for deep-groove ball and cylindrical roller bearings: no a_ISO
   (lubrication and contamination), no angular contact, tapered or thrust bearings, and no catalogue of load
