@@ -89,6 +89,9 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 - macOS with Python from python.org: `openfillet models`, `openfillet install-freecad` and everything else that
   runs outside FreeCAD failed with `CERTIFICATE_VERIFY_FAILED`, because this Python has no certificates of its own.
   OpenFillet now uses those of macOS. When a certificate still can't be checked, the message says what to do.
+- Conflicting and redundant sketch constraints are reported: in a sketch's details, in the properties panel and
+  when `trim_sketch` or `offset_sketch` fails. OpenFillet read them under names FreeCAD doesn't have, so they
+  never showed. The tools give them as the indices `edit_sketch` takes, malformed constraints too.
 - `openfillet models` prints one line when it fails (a wrong key, no connection), not a Python traceback.
 - With newer Claude models the chat stopped with "Invalid `signature` in `thinking` block" as soon as the model loaded
   more tools (drawings, toolpaths, stress analysis and others), and when a saved chat was continued after an update.

@@ -362,8 +362,10 @@ def sketch_rows(sketch: Any) -> List[Dict[str, str]]:
     rows.append(_row("Geometry", "%s (%d construction)" % (text, construction) if construction else text))
     rows.append(_row("Constraints", str(len(getattr(sketch, "Constraints", None) or []))))
     status = ""
-    for attr, label in (("Conflicting", "Conflicting constraints"), ("MalformedConstraints", "Malformed constraints"),
-                        ("Redundant", "Redundant constraints")):
+    # numbered from 1, as in FreeCAD's own list of constraints
+    for attr, label in (("ConflictingConstraints", "Conflicting constraints"),
+                        ("MalformedConstraints", "Malformed constraints"),
+                        ("RedundantConstraints", "Redundant constraints")):
         found = getattr(sketch, attr, None)
         if found:
             status = "%s: %s" % (label, ", ".join(str(c) for c in list(found)[:MAX_ITEMS]))

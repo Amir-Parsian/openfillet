@@ -11,6 +11,7 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, List, Optional, Tuple
 
+from .document_tools import sketch_problems
 from .fc import FreeCADContext, center_of
 from .registry import ToolError, ToolRegistry, array, boolean, enum, integer, num, string, vec2
 
@@ -30,17 +31,28 @@ def _status(ctx: FreeCADContext, sk) -> Dict[str, Any]:
     return sketch_report(ctx, sk)
 
 
-def _check_solved(sk, what: str) -> None:
+def _constraint_words(c) -> str:
+    """A constraint without its index, e.g. 'DistanceX 20 "width"'."""
+    words = c.Type
+    if c.Type in ("Distance", "DistanceX", "DistanceY", "Radius", "Diameter", "Angle"):
+        words += " %g" % (math.degrees(c.Value) if c.Type == "Angle" else c.Value)
+    return words + (' "%s"' % c.Name if c.Name else "")
+
+
+def _check_solved(sk, what: str, before: Dict[str, List[int]]) -> None:
+    """Fail when the edited sketch cannot be solved. ``before`` is ``sketch_problems`` from before the
+    edit: the edit is undone when this fails, so only those indices still fit the sketch."""
     try:
         code = sk.solve()
     except Exception as exc:  # pragma: no cover - FreeCAD raises on broken sketches
         raise ToolError("after %s the sketch cannot be solved: %s" % (what, exc))
     if code not in (0, None):
-        bad = []
-        for attr in ("Conflicting", "MalformedConstraints"):
-            found = list(getattr(sk, attr, None) or [])
-            if found:
-                bad.append("%s constraints %s" % (attr.replace("MalformedConstraints", "malformed").lower(), found))
+        if before:
+            raise ToolError("the sketch could not be solved before %s either (%s); delete or change these "
+                            "constraints with edit_sketch first"
+                            % (what, "; ".join("%s constraints %s" % item for item in before.items())))
+        bad = ["%s constraints: %s" % (key, ", ".join(_constraint_words(sk.Constraints[i]) for i in found))
+               for key, found in sketch_problems(sk).items()]
         raise ToolError("after %s the sketch cannot be solved%s" % (what, " (%s)" % "; ".join(bad) if bad else ""))
 
 
@@ -212,6 +224,7 @@ def register(reg: ToolRegistry) -> None:
         if dist > max(0.02 * size, 0.5):
             raise ToolError("(%g, %g) is %.3g mm from geometry %d; give a point on the curve" % (x, y, dist, gi))
         before = (count, len(sk.Constraints))
+        problems = sketch_problems(sk)
         if a["mode"] == "split" and not hasattr(sk, "split"):  # added in FreeCAD 0.20
             raise ToolError("this FreeCAD cannot split sketch curves; trim them, or delete and redraw the curve")
         try:
@@ -223,7 +236,7 @@ def register(reg: ToolRegistry) -> None:
             raise ToolError("could not %s geometry %d at (%g, %g): %s" % (a["mode"], gi, x, y, exc))
         if (len(sk.Geometry), len(sk.Constraints)) == before and a["mode"] == "split":
             raise ToolError("the point is at an end of geometry %d; nothing to split" % gi)
-        _check_solved(sk, a["mode"] == "split" and "splitting" or "trimming")
+        _check_solved(sk, a["mode"] == "split" and "splitting" or "trimming", problems)
         ctx.active_doc().recompute()
         report = _status(ctx, sk)
         report.update({"sketch": sk.Name, "geometry": gi, "mode": a["mode"],
@@ -297,6 +310,7 @@ def register(reg: ToolRegistry) -> None:
                 g = _edge_geometry(App, Part, e)
                 if g is not None:
                     new_geo.append(g)
+        problems = sketch_problems(sk)
         cons = bool(a["construction"])
         added = [sk.addGeometry(g, cons) for g in new_geo]
         geos = [(gi, sk.Geometry[gi]) for gi in added]
@@ -309,7 +323,7 @@ def register(reg: ToolRegistry) -> None:
                 deleted.append(i)
             shift = len(ids)
             added = [g - shift for g in added]
-        _check_solved(sk, "offsetting")
+        _check_solved(sk, "offsetting", problems)
         ctx.active_doc().recompute()
         report = _status(ctx, sk)
         report.update({"sketch": sk.Name, "added_geometry": added, "join_constraints": len(constraints),

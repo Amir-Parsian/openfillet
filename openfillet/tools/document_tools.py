@@ -714,6 +714,18 @@ def _at_extreme(ebb, bb, spec: str, tol: float) -> bool:
     return getattr(ebb, A + "Max") <= getattr(bb, A + "Min") + tol
 
 
+def sketch_problems(sk) -> Dict[str, List[int]]:
+    """Constraints the solver found at fault the last time it ran, as indices into ``sk.Constraints``
+    (FreeCAD numbers them from 1)."""
+    out: Dict[str, List[int]] = {}
+    for attr, key in (("ConflictingConstraints", "conflicting"), ("RedundantConstraints", "redundant"),
+                      ("MalformedConstraints", "malformed")):
+        found = getattr(sk, attr, None)
+        if found:
+            out[key] = [i - 1 for i in found]
+    return out
+
+
 def sketch_details(ctx: FreeCADContext, sk) -> Dict[str, Any]:
     geo = []
     for i, g in enumerate(sk.Geometry):
@@ -759,10 +771,7 @@ def sketch_details(ctx: FreeCADContext, sk) -> Dict[str, Any]:
                 out["fully_constrained"] = bool(getattr(sk, attr))
             except Exception:
                 pass
-    for attr, key in (("Conflicting", "conflicting"), ("Redundant", "redundant"), ("MalformedConstraints", "malformed")):
-        val = getattr(sk, attr, None)
-        if val:
-            out[key] = list(val) if isinstance(val, (list, tuple)) else val
+    out.update(sketch_problems(sk))
     try:
         out["closed_wires"] = sum(1 for w in sk.Shape.Wires if w.isClosed())
         out["open_wires"] = sum(1 for w in sk.Shape.Wires if not w.isClosed())

@@ -345,7 +345,7 @@ def test_errors_sketches_meshes_and_groups():
     assert data["icon"] == "sketch" and data["sections"][0]["title"] == "Sketch"
     assert flat(data["sections"][0]) == [("Geometry", "4 elements (1 construction)"), ("Constraints", "10"),
                                          ("Status", "Fully constrained"), ("Wires", "1 closed, 0 open")]
-    sketch.Conflicting = [2, 5]
+    sketch.ConflictingConstraints = [2, 5]
     assert ("Status", "Conflicting constraints: 2, 5") in flat(object_properties(sketch, shape_of=lambda o: o.Shape)
                                                                ["sections"][0])
 
