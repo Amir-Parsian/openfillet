@@ -70,6 +70,21 @@ def test_stage(tmp_path, target):
         assert "-m openfillet " in (stage / "bin" / "openfillet").read_text()
 
 
+def test_the_python_is_told_apart_where_case_does_not_matter(tmp_path, monkeypatch):
+    """macOS finds the folder "lib" as "Lib" too, which is where Python for Windows keeps its library."""
+    real = os.path.isdir
+
+    def isdir(path):
+        folder, name = os.path.split(str(path))
+        return real(path) or real(folder) and any(
+            n.lower() == name.lower() and real(os.path.join(folder, n)) for n in os.listdir(folder))
+
+    monkeypatch.setattr(os.path, "isdir", isdir)
+    site = build_bundle.unpack_python(fake_archive(str(tmp_path / "python.tar.gz"), False), str(tmp_path / "root"))
+    assert site == str(tmp_path / "root" / "python" / "lib" / "python3.12" / "site-packages")
+    assert not (tmp_path / "root" / "python" / "lib" / "tcl8.6").exists()  # and it is made smaller
+
+
 def test_the_installation_is_recognised(tmp_path):
     """What uninstall and mcp-setup make of the staged AppImage."""
     from openfillet import installation

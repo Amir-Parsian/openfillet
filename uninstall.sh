@@ -53,6 +53,7 @@ DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
 CACHE_HOME=${XDG_CACHE_HOME:-$HOME/.cache}
 APP_HOME=${OPENFILLET_HOME:-$DATA_HOME/openfillet/app}
 BIN_DIR=${OPENFILLET_BIN_DIR:-$HOME/.local/bin}
+SYSTEM=${OPENFILLET_TEST_ROOT:-}   # only for the tests: a folder in place of / for the apps and Pythons below
 
 # a terminal to ask at, also when the script comes through a pipe (curl ... | sh)
 TTY=""
@@ -72,7 +73,7 @@ ask() {  # $1: question; yes -> 0
 # A Python for editing the AI apps' JSON files. Not macOS's /usr/bin/python3 without the command
 # line tools: that one only offers to install them.
 PY=""
-for p in /opt/homebrew/bin/python3 /usr/local/bin/python3 python3; do
+for p in "$SYSTEM/opt/homebrew/bin/python3" "$SYSTEM/usr/local/bin/python3" python3; do
     have "$p" || continue
     p=$(command -v "$p")
     if [ "$OS" = Darwin ] && [ "$p" = /usr/bin/python3 ] && ! xcode-select -p >/dev/null 2>&1; then
@@ -99,7 +100,7 @@ PIPX_HAS=0
 PIP_PYTHONS=""
 have uv && uv tool list 2>/dev/null | grep -q '^openfillet ' && UV_HAS=1
 have pipx && pipx list --short 2>/dev/null | grep -q '^openfillet ' && PIPX_HAS=1
-for p in python3 python /opt/homebrew/bin/python3 /usr/local/bin/python3; do
+for p in python3 python "$SYSTEM/opt/homebrew/bin/python3" "$SYSTEM/usr/local/bin/python3"; do
     have "$p" || continue
     p=$(command -v "$p")
     [ "$OS" = Darwin ] && [ "$p" = /usr/bin/python3 ] && ! xcode-select -p >/dev/null 2>&1 && continue
@@ -108,7 +109,7 @@ for p in python3 python /opt/homebrew/bin/python3 /usr/local/bin/python3; do
 done
 
 APPS=""      # OpenFillet.app and AppImages
-for f in /Applications/OpenFillet.app "$HOME/Applications/OpenFillet.app" \
+for f in "$SYSTEM/Applications/OpenFillet.app" "$HOME/Applications/OpenFillet.app" \
     "$HOME"/Applications/OpenFillet*.AppImage "$HOME"/Downloads/OpenFillet*.AppImage \
     "$HOME"/Desktop/OpenFillet*.AppImage "$HOME"/.local/bin/OpenFillet*.AppImage "$HOME"/bin/OpenFillet*.AppImage; do
     [ -e "$f" ] && APPS="$APPS
@@ -206,9 +207,9 @@ FC_APPS=""
 FC_NOTES=""
 if have brew && brew list --cask 2>/dev/null | grep -qx freecad; then FC_BREW=1; fi
 if [ "$OS" = Darwin ]; then
-    for f in /Applications/FreeCAD*.app "$HOME"/Applications/FreeCAD*.app; do
+    for f in "$SYSTEM"/Applications/FreeCAD*.app "$HOME"/Applications/FreeCAD*.app; do
         [ -e "$f" ] || continue
-        [ "$FC_BREW" = 1 ] && [ "$f" = /Applications/FreeCAD.app ] && continue   # brew removes that one
+        [ "$FC_BREW" = 1 ] && [ "$f" = "$SYSTEM/Applications/FreeCAD.app" ] && continue   # brew removes that one
         FC_APPS="$FC_APPS
 $f"
     done
