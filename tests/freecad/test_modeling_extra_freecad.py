@@ -65,6 +65,12 @@ def test_tapered_and_two_sided_extrusions(run, doc, workflow):
     assert _vol(doc, two) == pytest.approx(800) and (bb.ZMin, bb.ZMax) == (pytest.approx(-3), pytest.approx(5))
     res = run.raw("extrude", profile=_sketch(run), length=5, length2=3, symmetric=True)
     assert res.is_error and "symmetric" in res.text
+    # symmetric: both halves narrow away from the sketch, in both workflows
+    body = _body(run) if workflow == "PartDesign" else None
+    sym = run("extrude", profile=_sketch(run, body), length=10, taper=10, symmetric=True)
+    bb = _bb(doc, sym)
+    assert _vol(doc, sym) == pytest.approx(2 * TAPER_VOL, rel=1e-6)
+    assert (bb.ZMin, bb.ZMax) == (pytest.approx(-5), pytest.approx(5))
 
 
 def test_extrude_and_pocket_up_to_a_face_in_part(run, doc):
@@ -85,6 +91,10 @@ def test_extrude_and_pocket_up_to_a_face_in_part(run, doc):
     assert res.is_error and "not parallel" in res.text
     res = run.raw("extrude", profile=_sketch(run), up_to_face="Face6")
     assert res.is_error and "Object.FaceN" in res.text
+    for kw in (dict(symmetric=True), dict(reversed=True), dict(direction=[1, 0, 1])):
+        res = run.raw("extrude", profile=_sketch(run), up_to_face="%s.%s" % (above, _face(doc, above, (0, 0, 1))),
+                      **kw)
+        assert res.is_error and "leave out %s" % list(kw)[0] in res.text
     # a pocket outside a Body reaches a face of its own target by default
     inner = run("pocket", profile=_sketch(run, geometry=circle, offset=20), target=cut["created"]["name"],
                 up_to_face=_face(doc, cut["created"]["name"], (0, 0, -1)))

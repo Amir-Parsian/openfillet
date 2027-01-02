@@ -38,7 +38,8 @@ def chamfer_second_distance(size: float, size2: Optional[float], angle: Optional
 
 
 def check_extent(a: Dict[str, Any], length_key: str) -> None:
-    """Check how far an extrusion goes: a length or a face to go up to, plus length2 and taper."""
+    """Check how far an extrusion goes: a length or a face to go up to (alone: no symmetric, reversed or
+    direction), plus length2 and taper."""
     length, face = a.get(length_key), a.get("up_to_face")
     if face and length:
         raise ToolError("give %s or up_to_face, not both" % length_key)
@@ -47,6 +48,12 @@ def check_extent(a: Dict[str, Any], length_key: str) -> None:
             raise ToolError("give a %s or up_to_face" % length_key)
         if float(length) <= 0:
             raise ToolError("%s must be positive" % length_key)
+    if face:
+        # the face decides how far and which way: these would send the solid past it, short of it or away
+        clash = [k for k in ("symmetric", "reversed") if a.get(k)] + (["direction"] if a.get("direction") is not None
+                                                                     else [])
+        if clash:
+            raise ToolError("up_to_face sets how far and which way to extrude; leave out %s" % ", ".join(clash))
     if a.get("length2") is not None:
         if float(a["length2"]) <= 0:
             raise ToolError("length2 must be positive")

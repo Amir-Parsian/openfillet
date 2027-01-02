@@ -577,7 +577,8 @@ def register(reg: ToolRegistry) -> None:
             if a.get("length2"):
                 feat.LengthRev = float(a["length2"])
             if a.get("taper"):
-                tapered_side(ctx, feat, float(a["taper"]), two_sides=bool(a.get("length2")))
+                # a symmetric Part::Extrusion makes its reverse half with TaperAngleRev
+                tapered_side(ctx, feat, float(a["taper"]), two_sides=bool(a.get("length2")) or bool(a["symmetric"]))
         ctx.hide(profile)
         _label(feat, a.get("label"))
         out: Dict[str, Any] = {"created": ctx.later(feat)}
