@@ -27,10 +27,18 @@ when context compaction rewrites older parts of the request, the assistant
 turns before the rewrite are sent rebuilt from their text and tool calls,
 without thinking (``Provider.detach``); between compactions the request only
 grows at the end.
+
+The system prompt and the tools are part of that history, and they do change
+within a conversation: ``load_tools`` adds a group, settings and OpenFillet
+versions differ. Each reply is therefore stored with a digest of what it was
+written after (``raw["after"]``), and thinking whose digest no longer matches
+is left out, together with all thinking before it (``_drop_stale_thinking``):
+newer Claude models reject the whole request otherwise.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from typing import Any, Dict, List, Optional
@@ -73,11 +81,47 @@ _STOP_MAP = {
     "refusal": STOP_REFUSAL,
 }
 
+_THINKING = ("thinking", "redacted_thinking")
+
 _ID_RE = re.compile(r"[^a-zA-Z0-9_-]")
 
 
 def _tool_id(value: str) -> str:
     return _ID_RE.sub("_", value or "toolu_unknown")[:64]
+
+
+def _is_thinking(block: Any) -> bool:
+    return isinstance(block, dict) and block.get("type") in _THINKING
+
+
+def _digests(body: Dict[str, Any]) -> List[str]:
+    """For each message of a request, and for the reply to it (last): a digest of everything before it that
+    thinking is bound to, which is the system prompt, the tools in any order, and the messages without their
+    thinking."""
+    def data(value: Any) -> bytes:
+        return json.dumps(value, sort_keys=True).encode("utf-8") + b"\n"
+
+    tools = sorted((t["name"], t["description"], json.dumps(t["input_schema"], sort_keys=True))
+                   for t in body.get("tools") or [])
+    running = hashlib.sha256(data([[b["text"] for b in body.get("system") or []], tools]))
+    out = [running.hexdigest()]
+    for m in body["messages"]:
+        running.update(data([m["role"], [b for b in m["content"] if not _is_thinking(b)]]))
+        out.append(running.hexdigest())
+    return out
+
+
+def _drop_stale_thinking(body: Dict[str, Any], messages: List[Message]) -> None:
+    """Leave out thinking that was written after another history than the one it would be sent with, and all
+    thinking before it: thinking may only be taken away from the front. Replies saved before the digest was
+    stored count as stale."""
+    sent = body["messages"]  # one for each of ``messages``
+    digests = _digests(body)
+    stale = [i for i, m in enumerate(sent) if m["role"] == "assistant" and any(map(_is_thinking, m["content"]))
+             and (messages[i].raw or {}).get("after") != digests[i]]
+    for m in sent[:stale[-1] + 1] if stale else []:
+        if m["role"] == "assistant":
+            m["content"] = [b for b in m["content"] if not _is_thinking(b)]
 
 
 class AnthropicProvider(Provider):
@@ -142,6 +186,7 @@ class AnthropicProvider(Provider):
             body["fallbacks"] = self.config.options.get("fallbacks", "default")
         if stream:
             body["stream"] = True
+        _drop_stale_thinking(body, request.messages)
         return body
 
     def convert_messages(self, messages: List[Message]) -> List[Dict[str, Any]]:
@@ -222,11 +267,14 @@ class AnthropicProvider(Provider):
         body = self.build_body(request, stream)
         try:
             if stream:
-                return self._stream(url, body, on_event, cancel)
-            data = self.http.post_json(url, self._headers(), body, cancel)
-            return self.parse_response(data)
+                resp = self._stream(url, body, on_event, cancel)
+            else:
+                resp = self.parse_response(self.http.post_json(url, self._headers(), body, cancel))
         except HTTPStatusError as exc:
             raise self._wrap_http_error(exc)
+        if resp.message.raw is not None:
+            resp.message.raw["after"] = _digests(body)[-1]
+        return resp
 
     def parse_response(self, data: Dict[str, Any]) -> ChatResponse:
         raw_content = data.get("content") or []

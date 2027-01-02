@@ -77,6 +77,9 @@ tool names and the MCP surface; such changes are listed under **Changed** or **R
 
 ### Fixed
 
+- With newer Claude models the chat stopped with "Invalid `signature` in `thinking` block" as soon as the model loaded
+  more tools (drawings, toolpaths, stress analysis and others), and when a saved chat was continued after an update.
+  Reasoning that no longer fits the request is now left out. A chat that got stuck this way continues.
 - `generate_toolpaths` facing left the stock's corners standing when the stock had no margin. The tool now goes to
   the stock's edge, and the simulation warns about material left on a faced top.
 - `generate_toolpaths` mills steps and other floors that are open at the side from outside the part, also when
