@@ -600,3 +600,116 @@ def test_material_left_on_a_faced_top_is_a_warning():
     warned = _simulation_warnings(out, "", True)
     assert len(warned) == 1 and "left on the part's top" in warned[0]
     assert not _simulation_warnings(out, "", False)  # without facing, a top below the stock's is meant to stay
+
+
+def tapped(dialect, g="G84", lead=1.25, rpm=500, thread="M8-6H", **kw):
+    """Two M8 holes tapped 12 mm deep from 4 mm above the stock, then a milling cut; X0 Y0 Z0 is the model's."""
+    tap = gcode.Tool(5, 8, "tap", material="hss", thread=thread, left_hand=g == "G74")
+    holes = [(g, {"X": x, "Y": 10, "Z": -12, "R": 4, "K": lead}) for x in (10, 30)]
+    ops = [gcode.Operation("Tap", tap, rpm, [("G0", {"Z": 5}), ("G0", {"X": 10, "Y": 10}), ("G98", {})] + holes),
+           gcode.Operation("Cut", MILL, 8000, [("G0", {"X": 0, "Y": 0}), ("G1", {"Z": -1, "F": 300}),
+                                               ("G1", {"X": 50, "F": 900})])]
+    return gcode.post(gcode.Program("Tapped", dialect, ops, **kw))[0]
+
+
+def test_rigid_tapping_on_fanuc_and_haas():
+    fanuc = lines(tapped("fanuc"))
+    i = fanuc.index("M29 S500")
+    assert fanuc[i + 1:i + 4] == ["G84 X10. Y10. Z-12. R4. F625.", "G84 X30. Y10. Z-12. R4. F625.", "G80"]
+    assert "M3" not in " ".join(fanuc[:i]).split() and not any(l.startswith("G4") for l in fanuc[:i])  # the cycle starts it
+    assert "S8000 M3" in fanuc[i:] and "G1 X50. F900." in fanuc
+    haas = lines(tapped("haas"))
+    i = haas.index("S500")
+    assert haas[i + 1] == "G84 X10. Y10. Z-12. R4. F625." and not any("M29" in l for l in haas)
+    assert any(l.startswith("G74 X10.") for l in lines(tapped("haas", "G74")))
+    other = lines(tapped("fanuc", overrides={"rigid_tap_m": 135}))
+    assert "M135 S500" in other and "S500" in lines(tapped("fanuc", overrides={"rigid_tap_m": 0}))
+    # written out drilling does not write out tapping: it cannot be
+    assert any(l.startswith("G84") for l in lines(tapped("haas", overrides={"canned": False})))
+
+
+def test_rigid_tapping_on_linuxcnc_goes_straight_down():
+    code = lines(tapped("linuxcnc"))
+    i = code.index("G33.1 Z-12 K1.25")
+    assert code[i - 1:i + 5] == ["G0 Z4", "G33.1 Z-12 K1.25", "G0 Z5", "G0 X30 Y10", "G0 Z4", "G33.1 Z-12 K1.25"]
+    assert "S500 M3" in code and not any("G84" in l or "G33.1 X" in l for l in code)
+    assert "S500 M4" in lines(tapped("linuxcnc", "G74"))  # left-hand: the spindle turns the other way
+
+
+@pytest.mark.parametrize("dialect", ["fanuc", "haas", "linuxcnc"])
+@pytest.mark.parametrize("units", ["mm", "inch"])
+def test_tapping_reads_back_in_step_with_the_spindle(dialect, units):
+    for lead, rpm in ((1.25, 500), (25.4 / 24, 480), (0.35, 1000)):
+        segs = [s for s in gcode.parse(tapped(dialect, lead=lead, rpm=rpm, units=units)) if s.op.lower() == "tap"]
+        cuts = [s for s in segs if s.kind == "feed"]
+        assert [round(s.end[2], 2) for s in cuts] == [-12, 4, -12, 4]
+        assert all(s.feed == pytest.approx(rpm * lead, rel=1e-4) for s in cuts)
+        assert all(math.hypot(s.end[0] - s.start[0], s.end[1] - s.start[1]) == 0 for s in cuts)
+        sideways = [s for s in segs if s.kind == "rapid" and math.hypot(s.end[0] - s.start[0], s.end[1] - s.start[1])]
+        # the first comes from the tool change, where the program does not know how high Z is
+        assert len(sideways) == 2 and min(sideways[1].start[2], sideways[1].end[2]) > 3.9
+
+
+@pytest.mark.parametrize("dialect", ["grbl", "marlin", "mach3", "mach4"])
+def test_no_tapping_where_the_control_has_none(dialect):
+    with pytest.raises(ValueError, match="no rigid tapping"):
+        tapped(dialect)
+
+
+def test_tap_speeds_give_exact_feeds():
+    for m, d, pitch, tpi in (("steel", 6, 1.0, None), ("aluminium", 3, 0.5, None), ("steel", 6.35, 1.27, 20),
+                             ("brass", 9.525, 25.4 / 16, 16), ("steel", 50.8, 25.4 / 4.5, 4.5), ("plastic", 2, 0.4, None)):
+        s = feeds.tap(m, d, pitch, tpi)
+        assert s.feed == s.rpm * pitch and abs(s.feed * 10 - round(s.feed * 10)) < 1e-6 and s.rpm <= feeds.TAP_MAX_RPM
+    assert feeds.tap("stainless", 8, 1.25).rpm < feeds.tap("aluminium", 8, 1.25).rpm
+    assert feeds.tap("steel", 6, 1.0, max_feed=200).feed <= 200
+    assert feeds.tap("steel", 6, 1.0, min_rpm=500).rpm == 500 and feeds.tap("steel", 6, 1.0, min_rpm=500).notes
+    with pytest.raises(ValueError, match="no slower than"):
+        feeds.tap("steel", 6, 1.0, min_rpm=8000)
+    with pytest.raises(ValueError, match="no tapping speeds"):
+        feeds.tap("hardwood", 6, 1.0)
+
+
+def hole(**kw):
+    spec = dict({"designation": "M6-6H", "major": 6.0, "pitch": 1.0, "exact": 1.0, "tpi": None, "lead": 1.0, "starts": 1,
+                 "left_hand": False, "taper": False, "lead_screw": False, "length": 10.0}, **kw.pop("spec", {}))
+    return dict({"ref": "H1", "x": 5.0, "y": 5.0, "z_top": 20.0, "depth": 16.5, "diameter": 5.0, "through": False,
+                 "thread": True, "head": False, "thread_spec": spec}, **kw)
+
+
+def test_how_deep_taps_go():
+    from openfillet.tools.cam_tools import plan_tapping, tap_commands
+
+    def plan(lead=3.0, **kw):
+        h = hole(**kw)
+        found, warnings = plan_tapping([h], lead)
+        return (h if found else None), " ".join(warnings)
+
+    h, said = plan()  # drilled 15 mm deep and its point: 10 mm of thread and 3 of lead fit
+    assert h["tap_depth"] == 13 and said == ""
+    h, said = plan(depth=13.5)  # 12 mm: stops at 11, so 8 full threads
+    assert h["tap_depth"] == 11 and "full threads to 8 mm, not 10" in said and "2 mm deeper" in said
+    assert plan(depth=13.5, lead=1.0)[0]["tap_depth"] == 11 and plan(depth=13.5, lead=1.0)[1] == ""
+    h, said = plan(depth=5.5)
+    assert h is None and "too shallow" in said
+    h, said = plan(through=True, depth=10.0)
+    assert h["tap_depth"] == 13 and h["below"] == 4 and said == ""  # the drill goes further down than the tap
+    for spec, why in (({"taper": True}, "taper"), ({"lead_screw": True}, "lead screw"), ({"starts": 2}, "multi-start")):
+        h, said = plan(spec=spec)
+        assert h is None and why in said
+    found, _ = plan_tapping([hole(), hole(x=15.0)], 3.0)
+    cmds = tap_commands(found, 21.0, 2.0)  # a clearance below the start height: the start height counts
+    assert cmds[0] == ("G0", {"Z": 24.0}) and cmds[-1] == ("G84", {"X": 15.0, "Y": 5.0, "Z": 7.0, "R": 24.0, "K": 1.0})
+
+
+def test_spot_drilling():
+    from openfillet.tools.cam_tools import spot_commands
+
+    plain = hole(x=25.0, diameter=8.0)
+    plain["thread_spec"] = None
+    sunk = hole(x=35.0, z_top=15.0)  # in a pocket that is milled later
+    cmds, chamfered, said = spot_commands([hole(), plain, sunk], 10, 20, 25, 22, 100)
+    depths = [round(20 - p["Z"], 3) for g, p in cmds if g == "G81"]
+    assert depths == [3.15, 3.6, 2.25] and chamfered == 1 and said == []  # 6.3 wide; narrower than the holes
+    cmds, chamfered, said = spot_commands([hole()], 6, 20, 25, 22, 100)
+    assert chamfered == 0 and "too small to chamfer" in said[0]

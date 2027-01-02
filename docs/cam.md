@@ -54,8 +54,43 @@ the part's bottom), moves out to the thread's major diameter and climbs one lead
 threads get one pass per start. The feed is half the end mill's side-milling feed, slowed further for
 the tool's centre on the inside arc. Taper threads (NPT, BSPT), lead screw nuts (Tr and ACME: their 30 and
 29 degree flanks need a tap or a single-point tool) and holes the thread mill does not fit are reported,
-not milled. Without it, tapped holes are drilled to the tap drill size and the tool says
+not milled. Without it or `tap`, tapped holes are drilled to the tap drill size and the tool says
 to tap them.
+
+**Rigid tapping.** With `tap: true`, the tapped holes the `hole` tool made are tapped with machine taps, one
+tap per thread size, pitch and hand, in an operation each. The spindle and Z turn and move in step, so the
+machine must be able to do that:
+
+| `post` | What is written | What the machine needs |
+| --- | --- | --- |
+| `fanuc` | `M29 S..`, then `G84` (left-hand threads: `G74`) | The rigid tapping option. The machine's builder chooses the M code: set `rigid_tap_m` on [your machine](#your-machine) if it is not M29. |
+| `haas` | `S..`, then `G84` or `G74` | The rigid tapping option. |
+| `linuxcnc` | `G33.1`, the spindle turning with M3 (left-hand: M4) | An encoder on the spindle. LinuxCNC's own `G84` is not synchronized and needs a floating tap holder, so it is not used. |
+| `grbl`, `marlin`, `mach3`, `mach4` | Refused | Grbl and Marlin have no tapping cycle; on Mach it depends on the motion controller. Use `thread_mill_diameter`. |
+
+**Without rigid tapping on the machine the taps break**, so the tool warns until the machine is saved with
+`rigid_tapping: true`, and refuses when it is saved with `false`.
+
+- *Depth.* A tap's first threads are tapered and cut no full thread: `tap_lead` of them, default 3. The tap goes
+  that much deeper than the thread. In a blind hole it stops one pitch above the end of the drilled cylinder,
+  because the spindle overruns a little as it turns round. Where the hole is too shallow for that, the warning
+  says how deep the full threads go and how much deeper to drill.
+- *Through holes.* The tap comes out below the part, and the hole is drilled a pitch deeper than the tap goes. The
+  warning says how far: **leave that room under the stock**, clear of parallels, the vise and the table.
+- *Speed.* For HSS taps, m/min: aluminium 15, steel 8, stainless 4, cast iron 8, titanium 3, brass 15, copper 8,
+  plastic 10, and 1000 rpm at most. They are cautious starting values for rigid tapping, not a tap maker's:
+  check them against your taps. The feed is always exactly speed x pitch, so `max_plunge` slows the spindle.
+  Wood is refused, and so is a spindle that cannot turn slowly enough.
+- *Start.* Every hole starts above the stock, at least three pitches up, so the spindle is in step when the tap
+  touches.
+
+Use a rigid (collet) holder and leave the speed and feed overrides at 100 %. Taper threads, lead screw nuts
+and multi-start threads are reported, not tapped.
+
+**Spot drilling.** With `spot_drill_diameter` (a 90 degree spot drill) every hole is spotted before it is
+drilled, so the drill starts where it should. Threaded holes that start at the top also get a chamfer, 1.05 x
+the thread's diameter wide, when the spot drill is large enough. The model does not show that chamfer. Other
+holes only get a mark narrower than the hole. It works without `tap` too.
 
 **Chamfers.** With `chamfer_tool_diameter` (a 90 degree V-bit), the part's 45 degree chamfers that
 face the cutter (made with the `chamfer` tool, on straight edges or round a hole or boss) are cut with
@@ -64,8 +99,8 @@ the V-bit's side: its tip follows each chamfer's lower edge, at the chamfer's de
 profiles, while the stock still holds the part (on an outer edge the V-bit's other side cuts a groove in
 the waste around it). With `flip`, the bottom's chamfers are cut in the bottom setup.
 
-The operations run in that order: facing, drilling, thread milling, pockets, chamfers, profiles. Give `operations` to choose some
-of them.
+The operations run in this order: facing, spot drilling, drilling, thread milling, pockets, chamfers, tapping,
+profiles. Give `operations` to choose some of them.
 
 **Floors that are open at the side** (a step along an edge, a slot that runs out of the part, the floor round a
 boss) are milled from outside the part, so a step may be narrower than the tool. The tool's centre goes past
@@ -197,14 +232,16 @@ call with another controller's `post` leaves the default machine out, and says s
 | `max_rpm`, `min_rpm` | The spindle's range, for the speeds worked out. |
 | `max_feed`, `max_plunge` | The fastest cutting feed in X Y and in Z, mm/min. When `max_feed` applies, the spindle slows down with the feed so the chip load stays the same, but not below `min_rpm`; a warning says when the chip gets thinner. Drills, and the helix of a thread mill, keep to `max_plunge`. |
 | `rapid_rate`, `acceleration` | For the time estimate. |
-| `tools` | What is in the magazine: number, kind (`end mill`, `drill`, `thread mill`, `v-bit`) and diameter. Programs use those T and H numbers. A tool that is not in the list gets a free number, and a warning to load it. |
+| `tools` | What is in the magazine: number, kind (`end mill`, `drill`, `spot drill`, `thread mill`, `tap`, `v-bit`) and diameter; a tap also its `pitch` in mm (25.4 / threads per inch) and, for left-hand threads, `left_hand`. Programs use those T and H numbers. A tool that is not in the list gets a free number, and a warning to load it. |
 | `tool_change` | `auto` (`T.. M6`) or `pause` (M0 and a comment). `auto` suits Grbl only with a sender or firmware that handles M6. |
 | `length_offset` | `G43 H..` after each tool change, from the control's tool length table. Not together with `probe_plate`, which zeroes Z for each tool instead. |
 | `work_offset` | `G54` to `G59`, or `none`. |
 | `retract` | Where Z goes before a tool change and at the end: `safe_height` (`clearance` above the stock), `G28` (`G91 G28 Z0`) or `G53` (`G53 G0 Z0`): the machine's top, so **home it first**. On LinuxCNC and Grbl, G28 goes to the position you stored with G28.1. After either, the tool comes down over the operation's first point. |
 | `clearance` | The height above the stock for moves across it, in mm: more than its clamps stand up (default 5). |
 | `spindle_wait` | Seconds for the spindle to reach its speed (default 2). |
-| `canned_cycles` | `false` writes drilling out as moves. |
+| `canned_cycles` | `false` writes drilling out as moves (not tapping, which cannot be). |
+| `rigid_tapping` | `true`: the machine can tap rigidly (Fanuc, Haas, LinuxCNC). `false`: `tap` is refused. |
+| `rigid_tap_m` | Fanuc: the M code before the tapping cycle (default 29; 0 for none). |
 | `program_number` | Fanuc and Haas: 1 to 7999 (default 1001). With `flip`, the bottom's program gets the next number. |
 | `line_numbers` | N10, N20 ..., starting again after N9990. |
 | `units`, `coolant`, `extension` | As the options of `generate_toolpaths`; `.nc`, `.ngc`, `.tap`, `.gcode` or `.cnc`. |
@@ -219,7 +256,8 @@ or Marlin, or G28 on Marlin, where it can drive the tool into the work.
 The result's `at_the_machine`, also on the setup sheet, lists what to set at the control: the work offset,
 the tool lengths and homing.
 
-**Check it once.** Ask for a sample (`sample: true`): a slot and two holes in your machine's format. Hold its
+**Check it once.** Ask for a sample (`sample: true`): a slot and two holes in your machine's format, one of them
+tapped if it has `rigid_tapping`. Hold its
 first lines, tool change and end against a program that is known to run on your machine, then run an air cut.
 
 ### Simulation
@@ -239,7 +277,7 @@ surface, from its triangles. Then:
 
 A column counts as gouged or left only beyond the part under it and its neighbours (by 0.05 mm), so the
 grid's steps at the walls don't count, and anything narrower than a column or two can hide. Thread
-milling is left out (it cuts past the modelled hole, on purpose). With `flip` each setup is checked for
+milling, tapping and spot drilling are left out (they cut past the modelled hole, on purpose). With `flip` each setup is checked for
 gouges and rapids on its own, from a full block, and material left is not reported. It takes a few
 seconds; the result's `simulation` (per setup with `flip`) has the numbers. A program so long that it would take
 much longer is simulated on a coarser grid, and `coarser` says so.
@@ -301,11 +339,12 @@ project folder and replaces an existing file only with `overwrite`, like other e
 - Holes are drilled only when the `hole` tool made them. Other round holes that go through are milled
   by the cut-out profile when they are larger than the tool, and reported when they are smaller.
 - Countersinks and counterbores: the counterbore's floor is pocketed, but a countersink needs a
-  countersink tool, so the tool warns. Threads are milled only with `thread_mill_diameter`, in one pass
+  countersink tool, so the tool warns. Threads are cut only with `tap` or `thread_mill_diameter`; thread milling is in one pass
   at full depth: a large or fine thread in a hard material may need several radial passes, which the
   tool does not make.
-- Three axes: no rotary axes, no subprograms, no cutter compensation (G41/G42) and no tapping cycles.
-- One end mill per program, plus the drills, the thread mill and the V-bit.
+- Three axes: no rotary axes, no subprograms, no cutter compensation (G41/G42), and no
+  peck tapping or floating tap holders.
+- One end mill per program, plus the drills, the spot drill, the taps or the thread mill, and the V-bit.
 - The simulation is from above, on a grid: undercuts, side walls cut by a tool's flank and features
   smaller than about two columns are not judged, and it does not simulate the machine (no axis limits,
   no holder or clamp collisions).
@@ -314,4 +353,5 @@ project folder and replaces an existing file only with `overwrite`, like other e
 - Tested with FreeCAD 1.0 and 26.3 on Linux. The programs were checked by reading them back. Those
   for Fanuc and Haas also ran on a simulator of a Fanuc-style machining center: a plate with a pocket and four
   drilled holes came out to size. That says little about a real Haas, and no program has been run on a real
-  machine.
+  machine. **Tapping programs have only been read back**, not simulated or run: try the first one in the air
+  (`air_cut`), then in scrap.

@@ -134,7 +134,9 @@ def register(reg: ToolRegistry) -> None:
             "acceleration": num("Acceleration, mm/s^2, for the time estimate."),
             "tools": array({"type": "object", "properties": {
                 "number": integer("T number."), "kind": enum("Kind.", list(machine.TOOL_KINDS)),
-                "diameter": num("Diameter in mm.")}, "required": ["number", "kind", "diameter"]},
+                "diameter": num("Diameter in mm (a tap's: its thread's)."),
+                "pitch": num("A tap's pitch in mm."),
+                "left_hand": boolean("A tap for left-hand threads.")}, "required": ["number", "kind", "diameter"]},
                 "The tools in its magazine (the whole list): programs use these T numbers."),
             "tool_change": enum("auto: T.. M6. pause: M0, for a change by hand.", list(machine.TOOL_CHANGES)),
             "length_offset": boolean("Use the control's tool length table (G43 H..)."),
@@ -144,6 +146,9 @@ def register(reg: ToolRegistry) -> None:
             "clearance": num("Height above the stock for moves across it, mm: above its clamps or vise jaws."),
             "spindle_wait": num("Seconds to wait for the spindle to reach its speed."),
             "canned_cycles": boolean("Drill with G81 and G83 (else written out as moves)."),
+            "rigid_tapping": boolean("It can tap rigidly, the spindle and Z in step (fanuc, haas, linuxcnc). Ask; don't "
+                                     "assume it."),
+            "rigid_tap_m": integer("fanuc: the M code before the tapping cycle (default 29; 0 for none)."),
             "program_number": integer("O number (fanuc, haas), 1 to 7999; a second setup gets the next one."),
             "line_numbers": boolean("Number the lines (N10, N20 ...)."),
             "units": enum("Program units.", list(gcode.UNITS)),

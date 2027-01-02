@@ -174,7 +174,7 @@ def _cut(grid: Grid, p: Tuple[float, float, float], q: Tuple[float, float, float
 
 def simulate(segs: Sequence[Segment], tools: Dict[int, Tuple[str, float]], box: Tuple[float, float, float, float],
              depth: float, triangles: Optional[Sequence[Sequence[Tuple[float, float, float]]]] = None,
-             tolerance: float = 0.05, skip: Sequence[str] = ("thread mill",), leftover: bool = True,
+             tolerance: float = 0.05, skip: Sequence[str] = ("thread mill", "tap", "spot drill"), leftover: bool = True,
              stopped: Callable[[], bool] = lambda: False) -> Dict[str, Any]:
     """Run the program over a block of stock ``box`` (xmin, ymin, xmax, ymax), ``depth`` deep below Z0.
     ``tools`` maps T numbers to (kind, diameter). Moves by tools of a kind in ``skip`` are left out.

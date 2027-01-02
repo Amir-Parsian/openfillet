@@ -60,6 +60,12 @@ MATERIALS: Tuple[Cutting, ...] = (
             ("mdf", "plywood", "ply", "hdf", "particle board", "chipboard"), "dust extraction"),
 )
 
+# cutting speeds for HSS machine taps, m/min: cautious starting values for rigid tapping. A tap is fed by its
+# own thread and has to stop and turn round at the bottom, so it runs far slower than a drill. Wood is not here
+TAP_SPEED = {"aluminium": 15, "steel": 8, "stainless": 4, "cast_iron": 8, "titanium": 3, "brass": 15, "copper": 8,
+             "plastic": 10}
+TAP_MAX_RPM = 1000  # above this small spindles are late in turning round
+
 TOOL_MATERIALS = ("carbide", "hss")
 # the project's material categories (tools/material_library.py) -> a group here. The other categories have
 # no cutting data: nickel alloys, magnesium (its chips burn), zinc, lead, tungsten, magnets, rubber,
@@ -166,6 +172,31 @@ def drill(material: str, diameter: float, tool_material: str = "hss", max_rpm: f
     feed = rpm * per_rev
     peck = diameter if m.key not in ("plastic", "hardwood", "softwood", "sheet_wood") else 0.0
     return Speeds(int(round(rpm)), feed, feed, per_rev / 2.0, peck, 0.0, notes)
+
+
+def tap(material: str, diameter: float, pitch: float, tpi: Optional[float] = None, max_rpm: float = 24000,
+        min_rpm: float = 0, max_feed: Optional[float] = None) -> Speeds:
+    """Speed and feed for a tap (single start, so its lead is the pitch). The feed is exactly speed x pitch, so the
+    speed is one that gives a feed with few decimals: a multiple of 20 rpm, or of the threads per inch."""
+    m = _material(material)
+    _check(diameter, 1, "hss")
+    if pitch <= 0:
+        raise ValueError("a thread's pitch must be positive")
+    if m.key not in TAP_SPEED:
+        raise ValueError("there are no tapping speeds for %s; use threaded inserts, or tap by hand" % m.name.lower())
+    step = 20 if not tpi else int(round(tpi)) if abs(tpi - round(tpi)) < 1e-9 else int(round(2 * tpi))
+    wanted = TAP_SPEED[m.key] * 1000.0 / (math.pi * diameter)
+    highest = min(wanted, TAP_MAX_RPM, max_rpm or TAP_MAX_RPM, max_feed / pitch if max_feed else TAP_MAX_RPM)
+    rpm = max(1, int(highest // step)) * step
+    notes: List[str] = []
+    if min_rpm and rpm < min_rpm:
+        slowest = int(math.ceil(min_rpm / step)) * step
+        if slowest > 1.5 * highest:
+            raise ValueError("a %s mm tap in %s runs at about %d rpm, and the spindle turns no slower than %d rpm: "
+                             "thread mill the holes, or tap them by hand" % (_num(diameter), m.name.lower(), rpm, min_rpm))
+        notes.append("the %s mm tap runs at %d rpm, the slowest the spindle turns, not %d" % (_num(diameter), slowest, rpm))
+        rpm = slowest
+    return Speeds(rpm, rpm * pitch, rpm * pitch, 0.0, 0.0, 0.0, notes)
 
 
 def _material(name: str) -> Cutting:
